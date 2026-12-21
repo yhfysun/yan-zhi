@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { parseFloorplanSvg, svgRoomsToRoomGraph, floorplanInputFromSvg } from '@yan-zhi/shared';
-import { guardRasterSvg, unwrapModelSvg } from '../src/services/design-raster-svg.js';
+import {
+  guardRasterSvg,
+  rasterJsonToSvg,
+  unwrapModelSvg,
+} from '../src/services/design-raster-svg.js';
 
 describe('unwrapModelSvg（剥大模型脏外壳）', () => {
   it('纯 SVG 原样透传', () => {
@@ -128,5 +132,53 @@ describe('真实模型脏输出 → 剥壳 → 确定性解析器（串接，不
     const guard = guardRasterSvg(svg);
     expect(guard.ok).toBe(false);
     expect(guard.message).toContain('位图');
+  });
+});
+
+describe('rasterJsonToSvg（弱视觉模型适配）', () => {
+  const roomsJson = {
+    floors: [{
+      floor: 1,
+      width: 1000,
+      depth: 800,
+      rooms: [
+        { name: '客厅', kind: 'living', x: 0, y: 0, w: 550, h: 420 },
+        { name: '主卧', kind: '卧室', x: 0, y: 420, w: 400, h: 380 },
+        { name: '阳台', kind: 'terrace', x: 800, y: 420, w: 200, h: 380 },
+      ],
+    }],
+  };
+
+  it('把归一化房间 JSON 转成毫米 SVG，并交给现有确定性解析器', () => {
+    const result = rasterJsonToSvg(roomsJson, 1);
+    expect(result).not.toBeNull();
+    expect(result!.svg).toContain('data-kind="living"');
+    expect(result!.svg).toContain('data-name="客厅"');
+    expect(result!.svg).toContain('data-floor="1"');
+    const parse = parseFloorplanSvg(result!.svg, { scaleMmPerUnit: 1 });
+    expect(parse.rooms).toHaveLength(3);
+    expect(parse.widthMm).toBe(12000);
+    expect(parse.depthMm).toBe(9600);
+    expect(parse.issues.filter((item) => /启发式/.test(item))).toEqual([]);
+  });
+
+  it('兼容顶层 rooms、w/h 简写和未知 kind，并对重叠给出提示', () => {
+    const result = rasterJsonToSvg({
+      width: 1000,
+      depth: 600,
+      rooms: [
+        { name: '书房', kind: 'study', x: 0, y: 0, w: 600, h: 600 },
+        { name: '未知空间', kind: 'other', x: 300, y: 0, w: 500, h: 600 },
+      ],
+    }, 1);
+    expect(result).not.toBeNull();
+    expect(result!.svg).toContain('data-kind="storage"');
+    expect(result!.warnings.join('')).toContain('重叠');
+  });
+
+  it('空房间或非法模型输出返回 null，不伪造结果', () => {
+    expect(rasterJsonToSvg({ floors: [{ rooms: [] }] })).toBeNull();
+    expect(rasterJsonToSvg({ svg: { rooms: [] } })).toBeNull();
+    expect(rasterJsonToSvg(null)).toBeNull();
   });
 });

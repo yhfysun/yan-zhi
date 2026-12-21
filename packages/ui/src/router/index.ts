@@ -166,6 +166,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '平台工作台', requiresSuperAdmin: true },
   },
   {
+    path: '/admin/design-image-requests',
+    name: 'admin-design-image-requests',
+    component: () => import('../views/admin/DesignImageRequests.vue'),
+    meta: { title: '生图请求记录', requiresSuperAdmin: true },
+  },
+  {
     // 安全与入口（2026-12-19，融入百智办公 B5/B3）
     path: '/admin/security',
     name: 'admin-security',

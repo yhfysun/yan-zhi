@@ -41,6 +41,17 @@ describe('言智客服 / 销售智能体内置定义', () => {
     }
   });
 
+  it('产品事实底稿使用 20 个模式口径', () => {
+    const facts = builtinPromoSkillDefaults.find((skill) => skill.id === 'skill_yanzhi_product_facts');
+    expect(facts?.description).toContain('20 个模式');
+    expect(facts?.body).toContain('20 个专业模式');
+    for (const mode of ['数控工作室', '电子工坊', '带货视频']) {
+      expect(facts?.body).toContain(mode);
+    }
+    expect(facts?.body).not.toContain('17 个模式');
+    expect(facts?.body).not.toContain('17 个专业模式');
+  });
+
   it('提示词包含咨询流程与禁止编造、禁止索要凭证的边界', () => {
     const service = builtinPromoAgentDefs[0];
     const sales = builtinPromoAgentDefs[1];

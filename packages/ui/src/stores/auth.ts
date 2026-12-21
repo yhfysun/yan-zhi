@@ -26,6 +26,7 @@ export interface WorkspaceInfo {
   loginSubtitle?: string;
   supportContact?: string;
   enabledModules?: string[];
+  settings?: Record<string, unknown>;
   role?: 'super_admin' | 'tenant_admin' | 'member';
 }
 

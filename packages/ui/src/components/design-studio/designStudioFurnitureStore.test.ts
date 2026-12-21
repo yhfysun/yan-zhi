@@ -27,7 +27,7 @@ import {
   type FurnitureTemplate,
 } from './designStudioFurnitureStore';
 import { addFloor, removeFloor, resetFloors } from './designStudioFloors';
-import { setPreset } from './designStudioPlanStore';
+import { setPreset, planOutlineBounds } from './designStudioPlanStore';
 
 describe('家具参数化（B2）', () => {
   it('家具都有正的高度参数（3D 体积与检查器编辑共用）', () => {
@@ -88,11 +88,12 @@ describe('家具 store（编辑唯一写入口）', () => {
     // 中心换算正确
     expect(item.x + item.w / 2).toBeCloseTo(snapLocal(6000));
     expect(item.y + item.h / 2).toBeCloseTo(snapLocal(2000));
-    // 推出室外的目标被夹回室内
+    // 推出室外的目标被夹回室内（夹到当前楼层实际墙网外轮廓）
     moveFurnitureCenter('furn-sofa-family', 99999, 99999);
     const clamped = findFurnitureItem('furn-sofa-family')!;
-    expect(clamped.x + clamped.w).toBeLessThanOrEqual(13360);
-    expect(clamped.y + clamped.h).toBeLessThanOrEqual(8160);
+    const box = planOutlineBounds('floor1');
+    expect(clamped.x + clamped.w).toBeLessThanOrEqual(box.maxX + 1);
+    expect(clamped.y + clamped.h).toBeLessThanOrEqual(box.maxY + 1);
     void sofa;
   });
 
@@ -179,7 +180,7 @@ describe('AI 智能布局（规则式预设）', () => {
     expect(sofa.invalid).toBe(false);
     const bed = findFurnitureItem('furn-bed-master')!;
     expect(bed.rotation).toBe(180);
-    expect(bed.y + bed.h).toBeLessThanOrEqual(8160);
+    expect(bed.y + bed.h).toBeLessThanOrEqual(planOutlineBounds('floor1').maxY + 1);
     // 全屋无穿墙
     for (const floor of ['floor1', 'floor2'] as const) {
       for (const item of furnitureItems(floor)) {

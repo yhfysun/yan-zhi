@@ -1089,7 +1089,7 @@ html.yz-learning-study .main-content.no-shell-topbar {
 .page > .st-bar { margin-bottom: 14px; }
 
 /* ===== Web 端专属布局：WebTopBar 在外层（apps/web/src/App.vue）接管主导航 ===== */
-.platform-web.app-shell { --titlebar-h: 56px; }
+.platform-web.app-shell { --titlebar-h: 42px; }
 .platform-web .main-content {
   margin-left: 0;                 /* web 端 SideNav 已退役（导航上移 WebTopBar），主区全宽 */
   padding-right: 0;
@@ -1855,7 +1855,7 @@ html.yz-learning-study .main-content.no-shell-topbar {
 /* ===== Electron 桌面端：VS Code 风格 ===== */
 /* 独立窗口和兼容侧栏从应用标题栏下方开始 */
 .is-electron.app-shell {
-  --titlebar-h: 56px;
+  --titlebar-h: 42px;
 }
 /* VS Code 风格：紧凑间距、桌面字体、原生滚动条 */
 .is-electron .app-body {

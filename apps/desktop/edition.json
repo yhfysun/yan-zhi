@@ -21,7 +21,8 @@
     "learning",
     "visual-learning",
     "career",
-    "game-studio"
+    "game-studio",
+    "video-commerce"
   ],
   "plugins": [
     "office-core",
@@ -33,6 +34,7 @@
     "visual-learning-mode",
     "career-mode",
     "game-studio",
+    "video-commerce-pipeline",
     "game-pilot",
     "clip-mode",
     "director-mode",
@@ -73,5 +75,6 @@
   ],
   "artifactSuffix": "-pro",
   "authMode": "multi",
-  "productMode": "enterprise"
+  "productMode": "enterprise",
+  "releaseChannel": "desktop-pro"
 }

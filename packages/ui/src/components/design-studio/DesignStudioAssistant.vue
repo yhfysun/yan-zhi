@@ -6,7 +6,7 @@
       </span>
       <div>
         <strong>{{ domain === 'mechanical' ? 'AI 工程师' : 'AI 设计师' }}</strong>
-        <span>{{ selectedObject ? `正在读取 ${selectedObject.name}` : '读取当前专业域与视图' }}</span>
+        <span>{{ assistantModeLine }}</span>
       </div>
       <button
         type="button"
@@ -59,10 +59,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Focus, Ruler, ScanSearch, Sparkles, SwatchBook } from 'lucide-vue-next';
 import { useChat } from '../../composables/chat/useChat';
 import { useChatStore } from '../../stores/chat';
+import { api } from '../../api/client';
 import ChatInputArea from '../chat/ChatInputArea.vue';
 import ChatMessageList from '../chat/ChatMessageList.vue';
 import type { DesignDomain, DesignObject } from './designStudioModel';
@@ -79,6 +80,23 @@ const props = withDefaults(defineProps<{
 const chat = useChat();
 const chatStore = useChatStore();
 let staleConversationTimer: ReturnType<typeof setTimeout> | null = null;
+const preferredConnectorLabel = ref('');
+const ONE_SHOT_WEB_AGENT_ID = 'a_builtin_web_connector_agent';
+
+interface WebPlatformRow {
+  id: string;
+  name: string;
+  protocol: string;
+  preset_key?: string | null;
+  llm_enabled?: boolean;
+}
+
+interface WebPlatformModelRow {
+  id: string;
+  model_id: string;
+  alias?: string | null;
+  type?: string;
+}
 
 function clearStaleConversation(): void {
   const currentId = chatStore.currentConvId;
@@ -89,6 +107,7 @@ function clearStaleConversation(): void {
 
 onMounted(() => {
   staleConversationTimer = setTimeout(clearStaleConversation, 1500);
+  void bindPreferredOneShotConnector();
 });
 
 onBeforeUnmount(() => {
@@ -122,6 +141,45 @@ const contextLine = computed(() => {
   if (!props.selectedObject) return '从左侧模型树或中央视口选择一个对象';
   return `${props.selectedObject.type} · ${props.selectedObject.dimensions} · ${props.selectedObject.material}`;
 });
+const assistantModeLine = computed(() => {
+  if (preferredConnectorLabel.value) return `一问一答 · ${preferredConnectorLabel.value}`;
+  return props.selectedObject ? `正在读取 ${props.selectedObject.name}` : '读取当前专业域与视图';
+});
+
+async function bindPreferredOneShotConnector(): Promise<void> {
+  try {
+    const platforms = await api.get<WebPlatformRow[]>('/platforms');
+    if ('error' in platforms) return;
+    const connector = (platforms.data || []).find((item) => (
+      item.protocol === 'web-session'
+      && item.preset_key === 'tiancai-web'
+      && item.llm_enabled !== false
+    ));
+    if (!connector) return;
+
+    const models = await api.get<WebPlatformModelRow[]>(
+      `/platforms/${encodeURIComponent(connector.id)}/models`,
+    );
+    if ('error' in models) return;
+    const available = (models.data || []).filter((item) => item.type === 'llm');
+    const selected = available.find((item) => item.model_id === 'gpt-5-mini') || available[0];
+    if (!selected) return;
+
+    chat.setWebConnectorSelection({
+      connectorId: connector.id,
+      connectorName: connector.name,
+      modelRowId: selected.id,
+      modelId: selected.model_id,
+      modelName: selected.alias || selected.model_id,
+      modelType: selected.type || 'llm',
+    });
+    chat.onAgentSwitch(ONE_SHOT_WEB_AGENT_ID, false, true);
+    preferredConnectorLabel.value = `${connector.name} / ${selected.alias || selected.model_id}`;
+  } catch {
+    // 没有网页连接器时继续使用当前普通模型，不影响设计助手启动。
+  }
+}
+
 const suggestions = computed(() => {
   const name = props.selectedObject?.name || '当前对象';
   if (props.domain === 'mechanical') {

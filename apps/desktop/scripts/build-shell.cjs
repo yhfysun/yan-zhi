@@ -3,7 +3,7 @@
  * 轻量壳打包入口（2026-11-02）：只出前端壳，不含后端，开箱直连远程 yan-zhi 后端。
  *
  * 用法：
- *   node scripts/build-shell.cjs                                  # 默认 http://127.0.0.1:3001
+ *   node scripts/build-shell.cjs                                  # 默认 https://vigorduovex.xyz
  *   node scripts/build-shell.cjs --server-url http://192.168.1.100:3001
  *   YZ_SERVER_BASE=http://10.0.0.8:3001 node scripts/build-shell.cjs
  *   node scripts/build-shell.cjs --skip-builder                   # 只写配置 + 构建前端，不打安装包
@@ -34,7 +34,7 @@ function configuredServerBase() {
       return current.serverBase;
     }
   } catch { /* 首次打包或文件损坏时回落 */ }
-  return 'http://127.0.0.1:3001';
+  return 'https://vigorduovex.xyz';
 }
 
 const DEFAULT_SERVER_BASE = configuredServerBase();

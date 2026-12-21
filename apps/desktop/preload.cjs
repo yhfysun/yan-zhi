@@ -82,6 +82,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
       return () => ipcRenderer.removeListener('shell-export:progress', listener);
     },
   },
+  // 桌面端在线更新：默认请求内置官方域名；设置页可改成 IP:端口/URI。
+  updater: {
+    getState: () => ipcRenderer.invoke('desktop-updater:get-state'),
+    check: () => ipcRenderer.invoke('desktop-updater:check'),
+    download: () => ipcRenderer.invoke('desktop-updater:download'),
+    install: () => ipcRenderer.invoke('desktop-updater:install'),
+    setServerUrl: (url) => ipcRenderer.invoke('desktop-updater:set-server-url', String(url || '')),
+    resetServerUrl: () => ipcRenderer.invoke('desktop-updater:reset-server-url'),
+    onState: (cb) => {
+      const handler = (_event, state) => {
+        try { cb(state || {}); } catch { /* 回调异常不阻断主进程事件 */ }
+      };
+      ipcRenderer.on('desktop-updater:state', handler);
+      return () => ipcRenderer.removeListener('desktop-updater:state', handler);
+    },
+  },
   // 轻量壳本机能力服务：远控 host 必须使用壳所在机器的 origin/token
   localCapabilityInfo: () => ipcRenderer.invoke('local-capabilities:info'),
   localCapabilityRotateCode: () => ipcRenderer.invoke('local-capabilities:rotate-code'),
@@ -633,7 +649,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     load: (tabId, url) => ipcRenderer.invoke('browserView:load', tabId, url),
     back: (tabId) => ipcRenderer.invoke('browserView:back', tabId),
     forward: (tabId) => ipcRenderer.invoke('browserView:forward', tabId),
-    reload: (tabId) => ipcRenderer.invoke('browserView:reload', tabId),
+    reload: (tabId, ignoreCache) => ipcRenderer.invoke('browserView:reload', tabId, ignoreCache),
+    // 停止加载（刷新键在加载中变「✕」）
+    stop: (tabId) => ipcRenderer.invoke('browserView:stop', tabId),
+    // 清理缓存（只清 HTTP 缓存，登录态不动；语义边界见 main.cjs browser:clearCache）
+    clearCache: (partition) => ipcRenderer.invoke('browser:clearCache', { partition }),
+    // 页内查找（Chrome 同款 findInPage）：返回命中数与当前第几个
+    findInPage: (tabId, text, opts) => ipcRenderer.invoke('browser:findInPage', tabId, text, opts),
+    stopFind: (tabId) => ipcRenderer.invoke('browser:stopFind', tabId),
+    // 右键菜单的剪贴板/全选（主进程 webContents 级实现，见 main.cjs browser:guestEdit）
+    guestEdit: (tabId, op) => ipcRenderer.invoke('browser:guestEdit', tabId, op),
     resize: (tabId, x, y, width, height) => ipcRenderer.invoke('browserView:resize', tabId, x, y, width, height),
     hide: (tabId) => ipcRenderer.invoke('browserView:hide', tabId),
     getUrl: (tabId) => ipcRenderer.invoke('browserView:getUrl', tabId),
@@ -675,6 +700,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
       const h = (_e, tabId) => callback(tabId);
       ipcRenderer.on('browserView:hostEsc', h);
       return () => ipcRenderer.removeListener('browserView:hostEsc', h);
+    },
+    // Chrome 化快捷键（2026-12-20）：主进程在 guest 上拦到按键后把**命令**转发过来，
+    // 由 BrowserPanel 落到自己的标签表/scope（tabId 决定是哪个面板该响应，两实例不互抢）。
+    onChromeShortcut: (callback) => {
+      const h = (_e, tabId, cmd, detail) => callback(tabId, cmd, detail);
+      ipcRenderer.on('browser:chromeShortcut', h);
+      return () => ipcRenderer.removeListener('browser:chromeShortcut', h);
+    },
+    // 页内右键：主进程把 guest 的 context-menu 上下文（链接/图片/选区/可编辑态/坐标）转过来，
+    // 由 BrowserPanel 用全局 .ctx-menu 基座渲染应用自己的右键菜单（对齐 Chrome + AI 入口）。
+    onContextMenu: (callback) => {
+      const h = (_e, tabId, ctx) => callback(tabId, ctx);
+      ipcRenderer.on('browser:contextMenu', h);
+      return () => ipcRenderer.removeListener('browser:contextMenu', h);
     },
     onLoaded: (callback) => {
       const h = (_e, tabId, url) => callback(tabId, url);

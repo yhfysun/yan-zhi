@@ -87,7 +87,7 @@ export * from './design-ontology/design-geocode';
 export * from './design-ontology/design-room-graph';
 export * from './design-ontology/design-floorplan-library';
 export * from './design-ontology/design-floorplan-matching';
-export * from './design-ontology/design-floorplan-remote';
+export * from './design-ontology/design-floorplan-template';
 export * from './design-ontology/design-floorplan-svg';
 export * from './design-ontology/design-asset-sites';
 export * from './design-ontology/design-plan-solver';

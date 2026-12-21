@@ -40,6 +40,19 @@ export interface DesignSvgParseResult {
   issues: string[];
 }
 
+/** 栅格平面图 → 2D 线稿结构化结果（服务端预览与应用共用）。 */
+export interface DesignRasterVectorizeResult {
+  svg: string;
+  rooms: DesignSvgRoomRect[];
+  graph: DesignRoomGraph;
+  widthMm: number;
+  depthMm: number;
+  floors: number;
+  scaleMmPerUnit: number;
+  warnings: string[];
+  issues: string[];
+}
+
 const KIND_ALIASES: Record<string, JiangxiRoomKind> = {
   living: 'living', 客厅: 'living', 起居: 'living', 堂屋: 'living',
   bedroom: 'bedroom', 卧室: 'bedroom', 次卧: 'bedroom', 主卧: 'bedroom',

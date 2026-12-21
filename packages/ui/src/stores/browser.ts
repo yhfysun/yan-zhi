@@ -43,6 +43,11 @@ export interface BrowserTab {
    * 渲染层据此不挂 <webview>；切回该 tab 或收到 tabResume 时按 url 重新加载。
    */
   suspended?: boolean;
+  /**
+   * 站点图标（2026-12-20 Chrome 化）：来自 <webview> 的 page-favicon-updated。
+   * 此前标签页只有手画的 ●/○ 点，多标签时根本认不出是哪一页。空则回退首字母色块。
+   */
+  favicon?: string;
 }
 
 export interface BrowserLoadError {

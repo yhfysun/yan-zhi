@@ -170,7 +170,6 @@
         <button class="top-search-button" type="button" aria-label="搜索工作区" @click="onGlobalSearch">
           <el-icon :size="15"><Search /></el-icon>
           <span>搜索工作区</span>
-          <kbd>Ctrl K</kbd>
         </button>
         <el-popover
           v-model:visible="notificationOpen"
@@ -410,7 +409,7 @@ import {
   Minus, FullScreen, CopyDocument, Close, Moon, Sunny, ChatDotRound, Monitor, Setting, Collection,
   More, Cpu, Tools, Files, User, Link, Platform, MagicStick, Memo, Box, DataLine, Operation, Share, Refresh, Key,
   Search, SwitchButton, Notebook, Bell, CircleCheck, WarningFilled, Tickets, Postcard, Message, Timer,
-  ChatLineSquare, Promotion,
+  ChatLineSquare, Promotion, Picture,
 } from '@element-plus/icons-vue';
 import { Gamepad2 } from 'lucide-vue-next';
 import { useSettingsStore } from '../stores/settings';
@@ -712,6 +711,7 @@ const moreItems = computed<HoverMenuItem[]>(() => [
             { key: 'admin-orgs', label: '平台组织', icon: Collection, path: '/admin/orgs', desc: '平台组织树' },
             { key: 'admin-roles', label: '平台角色', icon: Key, path: '/admin/roles', desc: '系统角色与授权' },
             { key: 'admin-enterprise', label: '平台工作台', icon: Cpu, path: '/admin/enterprise', desc: '平台资源、额度、节点与审计' },
+            { key: 'admin-design-image-requests', label: '生图请求记录', icon: Picture, path: '/admin/design-image-requests', desc: '智造设计文生图与图生图请求日志' },
           ],
         },
       ]
@@ -1115,7 +1115,7 @@ onUnmounted(() => {
   position: relative;
   display: flex;
   align-items: center;
-  height: 56px;
+  height: 42px;
   width: 100%;
   background:
     linear-gradient(180deg, color-mix(in srgb, var(--glass-bg) 96%, white), var(--glass-bg));
@@ -1164,15 +1164,15 @@ onUnmounted(() => {
 .brand {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   height: 100%;
-  padding: 0 16px 0 18px;
+  padding: 0 12px 0 14px;
   border-right: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
 }
 
 .brand-logo {
-  width: 28px;
-  height: 28px;
+  width: 22px;
+  height: 22px;
   display: block;
   object-fit: contain;
   user-select: none;
@@ -1194,8 +1194,8 @@ onUnmounted(() => {
 .title-nav {
   display: flex;
   align-items: center;
-  gap: 3px;
-  margin-left: 10px;
+  gap: 2px;
+  margin-left: 8px;
   min-width: 0;
   max-width: min(58vw, 760px);
   overflow-x: auto;
@@ -1239,13 +1239,13 @@ onUnmounted(() => {
 .title-nav-item {
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 34px;
-  padding: 0 11px;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
   border: none;
-  border-radius: 10px;
+  border-radius: 8px;
   background: transparent;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--color-text-secondary);
   cursor: pointer;
   pointer-events: auto;
@@ -1494,12 +1494,12 @@ onUnmounted(() => {
 .top-search-button {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   width: clamp(156px, 14vw, 220px);
-  height: 34px;
-  padding: 0 10px;
+  height: 28px;
+  padding: 0 9px;
   border: 1px solid color-mix(in srgb, var(--color-border) 72%, transparent);
-  border-radius: 10px;
+  border-radius: 8px;
   background: color-mix(in srgb, var(--color-surface) 74%, transparent);
   color: var(--color-text-secondary);
   cursor: pointer;
@@ -1515,17 +1515,17 @@ onUnmounted(() => {
   min-width: 0;
   overflow: hidden;
   flex: 1;
-  font-size: 12px;
+  font-size: 11.5px;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .top-search-button kbd {
-  padding: 2px 5px;
+  padding: 1px 4px;
   border: 1px solid color-mix(in srgb, var(--color-border) 75%, transparent);
   border-radius: 5px;
   background: color-mix(in srgb, var(--color-bg) 72%, transparent);
-  font: 10px/1.2 var(--font-mono, Consolas, monospace);
+  font: 9.5px/1.2 var(--font-mono, Consolas, monospace);
   color: var(--color-text-tertiary);
 }
 
@@ -1535,8 +1535,8 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
   background: color-mix(in srgb, var(--color-primary) 14%, transparent);
   color: var(--color-primary);
@@ -1572,10 +1572,10 @@ onUnmounted(() => {
 }
 
 .title-login-btn {
-  height: 30px;
-  padding: 0 14px;
+  height: 26px;
+  padding: 0 12px;
   border: none;
-  border-radius: 12px;
+  border-radius: 9px;
   background: var(--color-primary);
   color: #fff;
   font-size: 12px;
@@ -1599,8 +1599,8 @@ onUnmounted(() => {
 }
 
 .title-theme-btn {
-  width: 42px;
-  height: 56px;
+  width: 40px;
+  height: 42px;
   color: var(--color-text-secondary);
 }
 
@@ -1613,8 +1613,8 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 46px;
-  height: 56px;
+  width: 44px;
+  height: 42px;
   border: none;
   outline: none;
   background: transparent;

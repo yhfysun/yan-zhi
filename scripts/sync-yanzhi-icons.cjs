@@ -116,11 +116,18 @@ async function writeBmpIco(target, frames) {
   header.writeUInt16LE(1, 2);
   header.writeUInt16LE(entries.length, 4);
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, Buffer.concat([
+  const output = Buffer.concat([
     header,
     ...entries.map((entry) => entry.header),
     ...entries.map((entry) => entry.data),
-  ]));
+  ]);
+  // Windows 杀软有时会短暂占用刚同步的图标；内容一致时不再重写，避免连续打包失败。
+  try {
+    if (fs.readFileSync(target).equals(output)) return;
+  } catch {
+    // 文件不存在时正常写入。
+  }
+  fs.writeFileSync(target, output);
 }
 
 async function main() {

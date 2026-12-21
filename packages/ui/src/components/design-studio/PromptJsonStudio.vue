@@ -1,5 +1,5 @@
 <template>
-  <section class="prompt-studio" aria-label="固定模板 JSON 提示词工作台">
+  <section class="prompt-studio" :class="{ 'is-simple': simple }" aria-label="固定模板 JSON 提示词工作台">
     <div class="ps-topbar">
       <nav class="ps-group-tabs" aria-label="提示词领域">
         <button
@@ -18,6 +18,14 @@
       <button type="button" class="ps-reset" title="重置当前预设" aria-label="重置当前预设" @click="resetValues">
         <RotateCcw :size="13" />重置预设
       </button>
+      <button
+        type="button"
+        class="ps-mobile-options"
+        aria-label="打开提示词选项"
+        @click="mobileConfigOpen = true"
+      >
+        <SlidersHorizontal :size="14" />选项
+      </button>
     </div>
 
     <div class="ps-preset-bar" role="tablist" aria-label="场景预设">
@@ -35,8 +43,37 @@
     </div>
 
     <div class="ps-workspace">
-      <div class="ps-config">
-        <section v-if="previewItem" class="ps-preview-card">
+      <button
+        v-if="mobileConfigOpen"
+        type="button"
+        class="ps-config-backdrop"
+        aria-label="关闭提示词选项"
+        @click="mobileConfigOpen = false"
+      />
+      <div class="ps-config" :class="{ 'is-mobile-open': mobileConfigOpen }">
+        <header class="ps-mobile-config-head">
+          <div>
+            <span>PROMPT OPTIONS</span>
+            <strong>提示词选项</strong>
+          </div>
+          <div>
+            <button type="button" title="重置当前预设" aria-label="重置当前预设" @click="resetValues">
+              <RotateCcw :size="14" />
+            </button>
+            <button type="button" title="关闭选项" aria-label="关闭提示词选项" @click="mobileConfigOpen = false">
+              <X :size="16" />
+            </button>
+          </div>
+        </header>
+        <section v-if="referenceImageDataUrl" class="ps-reference-card">
+          <img :src="referenceImageDataUrl" :alt="referenceLabel" />
+          <div>
+            <span>当前参考图</span>
+            <strong>{{ referenceLabel }}</strong>
+            <small>生成时会随 JSON 提示词一起发送</small>
+          </div>
+        </section>
+        <section v-else-if="previewItem && !simple" class="ps-preview-card">
           <div class="ps-preview-images">
             <figure v-if="previewItem.originalImage">
               <img :src="studioAsset(previewItem.originalImage)" :alt="`${activePreset.name}参考场景`" />
@@ -50,7 +87,7 @@
         </section>
 
         <section
-          v-for="(section, sectionKey) in schema"
+          v-for="(section, sectionKey) in displaySchema"
           :key="sectionKey"
           class="ps-section"
           :data-section="sectionKey"
@@ -154,16 +191,84 @@
             <span>JSON PROMPT</span>
             <strong>JSON 提示词</strong>
           </div>
-          <small>{{ jsonPreview.length }} 字符</small>
+          <div class="ps-result-switch" role="tablist" aria-label="提示词输出视图">
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="resultView === 'json'"
+              :class="{ active: resultView === 'json' }"
+              @click="resultView = 'json'"
+            >
+              JSON
+            </button>
+            <button
+              v-if="imageResult"
+              type="button"
+              role="tab"
+              :aria-selected="resultView === 'image'"
+              :class="{ active: resultView === 'image' }"
+              @click="resultView = 'image'"
+            >
+              生图结果
+            </button>
+          </div>
         </header>
-        <pre class="ps-json-preview">{{ jsonPreview }}</pre>
+        <div v-if="imageResult && resultView === 'image'" class="ps-image-result">
+          <img :src="imageResult.image.url" alt="提示词生成结果" />
+          <div>
+            <span>{{ imageResult.option.label }}</span>
+            <small>{{ renderRatio }} · {{ generatedPromptLength }} 字符</small>
+          </div>
+        </div>
+        <pre v-else class="ps-json-preview">{{ jsonPreview }}</pre>
         <footer>
-          <button type="button" class="primary" @click="copyJson">
-            <Copy :size="14" />复制 JSON
+          <div class="ps-image-settings">
+            <label>
+              <span>生图模型</span>
+              <select v-model="selectedImageOptionId" :disabled="imageBusy || !availableImageModels.length">
+                <option v-if="!availableImageModels.length" value="">未配置</option>
+                <option v-for="item in availableImageModels" :key="item.id" :value="item.id">
+                  {{ item.label }}
+                </option>
+              </select>
+            </label>
+            <label class="ps-image-ratio">
+              <span>画幅</span>
+              <select v-model="renderRatio" :disabled="imageBusy">
+                <option value="1:1">1:1</option>
+                <option value="4:3">4:3</option>
+                <option value="3:4">3:4</option>
+              </select>
+            </label>
+          </div>
+          <button
+            type="button"
+            class="primary ps-generate-button"
+            :disabled="imageBusy || imageOptionsLoading"
+            @click="generateImageOneClick"
+          >
+            <Loader2 v-if="imageBusy || imageOptionsLoading" :size="15" class="ps-spin" />
+            <Sparkles v-else :size="15" />
+            {{ imageBusy ? '正在生成…' : referenceImageDataUrl ? '用当前线稿生成效果图' : '一键生图' }}
           </button>
-          <button type="button" @click="saveJob">
-            <History :size="14" />保存到历史
-          </button>
+          <p v-if="imageErrorText" class="ps-image-error" role="alert">{{ imageErrorText }}</p>
+          <div class="ps-json-actions">
+            <button type="button" @click="copyJson">
+              <Copy :size="14" />复制 JSON
+            </button>
+            <button type="button" @click="saveJob">
+              <History :size="14" />保存到历史
+            </button>
+            <a
+              v-if="imageResult"
+              class="ps-image-download"
+              :href="imageResult.image.url"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <Download :size="14" />打开 / 下载图片
+            </a>
+          </div>
         </footer>
       </aside>
     </div>
@@ -171,11 +276,20 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue';
-import { Copy, History, RotateCcw } from 'lucide-vue-next';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
+import {
+  Copy, Download, History, Loader2, RotateCcw, SlidersHorizontal, Sparkles, X,
+} from 'lucide-vue-next';
+import { ElMessageBox } from 'element-plus';
 import { createDesignExpressionJob } from '@yan-zhi/shared';
 import promptStudioConfig from './promptStudioConfig.json';
 import { loadDesignExpressionJobs, upsertDesignExpressionJob } from './designStudioExpressionStore';
+import {
+  generateDesignPromptImage,
+  listDesignPromptImageOptions,
+  type DesignPromptImageOption,
+  type DesignPromptImageResult,
+} from './designPromptImageApi';
 
 type RawOption = string | { value?: unknown; label?: unknown };
 type FieldType = 'switch' | 'boolean' | 'text' | 'select' | 'multi-select' | 'button-select';
@@ -242,9 +356,15 @@ const props = withDefaults(defineProps<{
   revision: number;
   sourceView?: string;
   initialGroupKey?: string;
+  simple?: boolean;
+  referenceImageDataUrl?: string;
+  referenceLabel?: string;
 }>(), {
   sourceView: '',
   initialGroupKey: 'interior',
+  simple: false,
+  referenceImageDataUrl: '',
+  referenceLabel: '当前线稿',
 });
 
 const emit = defineEmits<{
@@ -259,7 +379,19 @@ const activeGroupKey = ref(
     : config.groups[0]?.key || '',
 );
 const activePresetKey = ref('');
+const mobileConfigOpen = ref(false);
 const values = reactive<Record<string, FieldValue>>({});
+const imageModels = ref<DesignPromptImageOption[]>([]);
+const selectedImageOptionId = ref('');
+const imageOptionsLoading = ref(false);
+const imageOptionsLoaded = ref(false);
+const imageBusy = ref(false);
+const imageResult = ref<DesignPromptImageResult | null>(null);
+const resultView = ref<'json' | 'image'>('json');
+const renderRatio = ref<'1:1' | '4:3' | '3:4'>('1:1');
+const imageErrorText = ref('');
+const imageUnavailableReason = ref('');
+const generatedPromptLength = ref(0);
 
 const activeGroup = computed<PromptGroup>(() => (
   config.groups.find((group) => group.key === activeGroupKey.value) || config.groups[0]
@@ -272,6 +404,30 @@ const schema = computed<Record<string, PromptSection>>(() => {
   const presetSections = activePreset.value?.sections;
   return presetSections && Object.keys(presetSections).length ? presetSections : activeGroup.value.sections;
 });
+const displaySchema = computed<Record<string, PromptSection>>(() => {
+  const full = schema.value;
+  if (!props.simple) return full;
+  const preferredSections = ['图生图任务指令', '场景类型', '光影氛围类型', '核心约束', '摄影参数', '出图参数'];
+  const selected: Record<string, PromptSection> = {};
+  for (const key of preferredSections) {
+    const section = full[key];
+    if (!section) continue;
+    const firstField = Object.entries(section.fields || {})[0];
+    if (!firstField) continue;
+    selected[key] = {
+      ...section,
+      title: key === '图生图任务指令' ? '生成任务' : key === '场景类型' ? '空间类型' : section.title.replace(/（.*?）/g, ''),
+      fields: { [firstField[0]]: firstField[1] },
+    };
+    if (Object.keys(selected).length >= 4) break;
+  }
+  return selected;
+});
+const availableImageModels = computed(() => (
+  props.referenceImageDataUrl
+    ? imageModels.value.filter((item) => item.supportsReferenceImage)
+    : imageModels.value
+));
 const previewItem = computed<PromptPreviewItem | null>(() => {
   const preview = activePreset.value?.preview;
   if (!preview?.items.length) return null;
@@ -327,13 +483,28 @@ function selectGroup(groupKey: string): void {
   activeGroupKey.value = groupKey;
   const group = config.groups.find((item) => item.key === groupKey) || config.groups[0];
   activePresetKey.value = group.presets[0]?.key || '';
+  mobileConfigOpen.value = false;
 }
 
 function selectPreset(presetKey: string): void {
   activePresetKey.value = presetKey;
+  mobileConfigOpen.value = false;
 }
 
 watch([activeGroupKey, activePresetKey], resetValues, { immediate: true });
+watch([activeGroupKey, activePresetKey], () => {
+  imageResult.value = null;
+  resultView.value = 'json';
+  imageErrorText.value = '';
+});
+watch(() => props.referenceImageDataUrl, () => {
+  imageResult.value = null;
+  resultView.value = 'json';
+  imageErrorText.value = '';
+  if (availableImageModels.value.length && !availableImageModels.value.some((item) => item.id === selectedImageOptionId.value)) {
+    selectedImageOptionId.value = availableImageModels.value[0]?.id || '';
+  }
+});
 
 function fieldCount(section: PromptSection): number {
   return Object.keys(section.fields || {}).length;
@@ -474,10 +645,146 @@ async function copyJson(): Promise<void> {
   const copied = await copyText(jsonPreview.value);
   emit('notice', copied ? 'JSON 提示词已复制，可直接粘贴给外部模型' : '浏览器限制自动复制，请从右侧文本框手动复制');
 }
+
+async function refreshImageOptions(force = false): Promise<void> {
+  if (imageOptionsLoading.value || (imageOptionsLoaded.value && !force)) return;
+  imageOptionsLoading.value = true;
+  try {
+    const result = await listDesignPromptImageOptions(
+      props.referenceImageDataUrl ? 'image-to-image' : 'text-to-image',
+    );
+    if (result.ok && Array.isArray(result.data.models)) {
+      imageModels.value = result.data.models;
+      const compatible = props.referenceImageDataUrl
+        ? imageModels.value.filter((item) => item.supportsReferenceImage)
+        : imageModels.value;
+      if (!compatible.some((item) => item.id === selectedImageOptionId.value)) {
+        selectedImageOptionId.value = compatible[0]?.id || '';
+      }
+      imageUnavailableReason.value = props.referenceImageDataUrl && !compatible.length
+        ? '当前没有支持图生图的模型。请在天材 AI 中使用 nano-banana / nano-banana-pro，或配置其他支持参考图的模型。'
+        : result.data.needsToken
+        ? result.data.reason
+        : '';
+      if (compatible.length) imageErrorText.value = '';
+    } else {
+      imageModels.value = [];
+      selectedImageOptionId.value = '';
+      imageUnavailableReason.value = !result.ok && (result.status === 401 || result.status === 403)
+        ? '一键生图需要登录言智账号。请登录后在「模型平台」填写生图模型的 API Token，或登录 Codex 订阅账号。'
+        : !result.ok
+          ? result.message
+          : '生图模型列表格式异常，请刷新页面或检查服务端版本';
+    }
+    imageOptionsLoaded.value = true;
+  } finally {
+    imageOptionsLoading.value = false;
+  }
+}
+
+function alertImageSetup(message: string): void {
+  void ElMessageBox.alert(message, '需要配置生图模型', {
+    confirmButtonText: '知道了',
+    type: 'warning',
+  }).catch(() => {});
+}
+
+function imageSizeForRatio(): '1024x1024' | '1024x1536' | '1536x1024' {
+  if (renderRatio.value === '4:3') return '1536x1024';
+  if (renderRatio.value === '3:4') return '1024x1536';
+  return '1024x1024';
+}
+
+function saveGeneratedImageJob(data: DesignPromptImageResult): void {
+  const job = createDesignExpressionJob({
+    projectId: props.projectId,
+    sourceRevision: props.revision,
+    kind: 'render-3d',
+    title: `${activePreset.value.name} · 提示词生图`,
+    sourceView: props.sourceView || activeGroup.value.name,
+    promptTask: 'render-3d',
+    promptConfig: {
+      presetId: activePreset.value.key,
+      task: 'render-3d',
+      language: 'json',
+      targetModel: 'gpt-image-2',
+      requirement: '',
+    },
+    compiledPrompt: data.prompt || jsonPreview.value,
+    provider: data.option.provider,
+    status: 'done',
+    artifacts: [{
+      name: `${activePreset.value.name}.png`,
+      url: data.image.url,
+      mimeType: data.image.mediaType,
+    }],
+  });
+  upsertDesignExpressionJob(props.projectId, loadDesignExpressionJobs(props.projectId), job);
+  emit('saved');
+}
+
+async function generateImageOneClick(): Promise<void> {
+  if (imageBusy.value) return;
+  imageErrorText.value = '';
+  if (!imageOptionsLoaded.value) await refreshImageOptions();
+  if (!availableImageModels.value.length) {
+    const message = imageUnavailableReason.value
+      || (props.referenceImageDataUrl
+        ? '当前没有支持图生图的模型，请换用支持参考图的模型。'
+        : '当前账号没有可用的生图模型。请在「模型平台」添加生图模型并填写 API Token，或登录 Codex 订阅账号后再试。');
+    imageErrorText.value = message;
+    alertImageSetup(message);
+    return;
+  }
+  const option = availableImageModels.value.find((item) => item.id === selectedImageOptionId.value)
+    || availableImageModels.value[0];
+  selectedImageOptionId.value = option.id;
+  imageBusy.value = true;
+  try {
+    const result = await generateDesignPromptImage({
+      prompt: jsonPreview.value,
+      optionId: option.id,
+      size: imageSizeForRatio(),
+      ...(props.referenceImageDataUrl ? { referenceImageDataUrl: props.referenceImageDataUrl } : {}),
+      projectId: props.projectId,
+      projectTitle: props.projectTitle,
+    });
+    if (!result.ok) {
+      const needsSetup = result.status === 401
+        || result.status === 403
+        || result.status === 412
+        || /生图模型|API Token|token|没有可用/i.test(result.message);
+      const message = result.status === 401 || result.status === 403
+        ? '一键生图需要登录言智账号。请登录后在「模型平台」填写生图模型的 API Token，或登录 Codex 订阅账号。'
+        : result.message;
+      imageErrorText.value = message;
+      if (needsSetup) alertImageSetup(message);
+      else void ElMessageBox.alert(message, '生图失败', { confirmButtonText: '知道了', type: 'error' }).catch(() => {});
+      emit('notice', message);
+      return;
+    }
+    imageResult.value = result.data;
+    resultView.value = 'image';
+    generatedPromptLength.value = (result.data.prompt || jsonPreview.value).length;
+    saveGeneratedImageJob(result.data);
+    emit('notice', `已使用 ${result.data.option.label} 生成图片`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '一键生图失败';
+    imageErrorText.value = message;
+    emit('notice', message);
+  } finally {
+    imageBusy.value = false;
+  }
+}
+
+onMounted(() => {
+  void refreshImageOptions();
+});
 </script>
 
 <style scoped>
 .prompt-studio {
+  position: relative;
   grid-column: auto;
   width: 100%;
   height: 100%;
@@ -543,6 +850,12 @@ async function copyJson(): Promise<void> {
 .ps-reset:hover {
   color: var(--color-primary);
   border-color: var(--color-primary);
+}
+
+.ps-mobile-options,
+.ps-config-backdrop,
+.ps-mobile-config-head {
+  display: none;
 }
 
 .ps-group-tabs,
@@ -642,6 +955,82 @@ async function copyJson(): Promise<void> {
   border: 1px solid var(--color-border);
   border-radius: 8px;
   background: var(--color-bg);
+}
+
+.ps-reference-card {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 10px;
+  padding: 10px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 24%, var(--color-border));
+  border-radius: 9px;
+  background: var(--color-surface);
+}
+
+.ps-reference-card img {
+  width: 160px;
+  height: 108px;
+  display: block;
+  object-fit: contain;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.ps-reference-card div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ps-reference-card span,
+.ps-reference-card small {
+  color: var(--color-text-tertiary);
+  font-size: 11px;
+}
+
+.ps-reference-card strong {
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prompt-studio.is-simple .ps-workspace {
+  grid-template-columns: minmax(0, 1fr) minmax(330px, 390px);
+  gap: 10px;
+  padding: 10px;
+}
+
+.prompt-studio.is-simple .ps-config {
+  padding: 12px;
+}
+
+.prompt-studio.is-simple .ps-field-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.prompt-studio.is-simple .ps-section {
+  margin-top: 0;
+  margin-bottom: 12px;
+}
+
+.prompt-studio.is-simple .ps-field-card {
+  padding: 12px;
+}
+
+.prompt-studio.is-simple .ps-field-head strong {
+  font-size: 13px;
+}
+
+.prompt-studio.is-simple .ps-text-input,
+.prompt-studio.is-simple .ps-select {
+  min-height: 36px;
+  font-size: 13px;
 }
 
 .ps-preview-images {
@@ -870,6 +1259,31 @@ async function copyJson(): Promise<void> {
   font: 11px/1 var(--font-mono);
 }
 
+.ps-result-switch {
+  display: inline-flex;
+  gap: 3px;
+  padding: 2px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 6px;
+  background: rgb(255 255 255 / 5%);
+}
+
+.ps-result-switch button {
+  min-height: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 4px;
+  color: #94a3b8;
+  background: transparent;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.ps-result-switch button.active {
+  color: #fff;
+  background: #2563eb;
+}
+
 .ps-json-preview {
   min-height: 0;
   flex: 1;
@@ -882,11 +1296,43 @@ async function copyJson(): Promise<void> {
   word-break: break-word;
 }
 
+.ps-image-result {
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  overflow: auto;
+}
+
+.ps-image-result img {
+  width: 100%;
+  max-height: 48vh;
+  object-fit: contain;
+  border-radius: 6px;
+  background: #0b1017;
+}
+
+.ps-image-result > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #cbd5e1;
+  font-size: 10px;
+}
+
+.ps-image-result small {
+  color: #94a3b8;
+  font-family: var(--font-mono);
+}
+
 .ps-json-panel footer {
   flex: none;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   padding: 10px;
   border-top: 1px solid rgb(255 255 255 / 12%);
 }
@@ -904,6 +1350,86 @@ async function copyJson(): Promise<void> {
   font-weight: 700;
 }
 
+.ps-image-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 86px;
+  gap: 6px;
+}
+
+.ps-image-settings label {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #94a3b8;
+  font-size: 9px;
+}
+
+.ps-image-settings select {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 7px;
+  border: 1px solid rgb(255 255 255 / 16%);
+  border-radius: 6px;
+  color: #e6edf5;
+  background: #1a222d;
+  font-size: 10px;
+  outline: none;
+}
+
+.ps-image-settings select:focus {
+  border-color: #60a5fa;
+}
+
+.ps-json-panel footer .ps-generate-button {
+  width: 100%;
+  min-height: 38px;
+  font-size: 12px;
+}
+
+.ps-image-error {
+  margin: 0;
+  color: #fca5a5;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.ps-json-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.ps-image-download {
+  grid-column: 1 / -1;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid rgb(255 255 255 / 16%);
+  border-radius: 7px;
+  color: #d9e3ef;
+  background: rgb(255 255 255 / 8%);
+  font-size: 10px;
+  text-decoration: none;
+}
+
+.ps-image-download:hover {
+  color: #fff;
+  border-color: #60a5fa;
+}
+
+.ps-spin {
+  animation: ps-spin 0.9s linear infinite;
+}
+
+@keyframes ps-spin {
+  to { transform: rotate(360deg); }
+}
+
 @media (max-width: 1120px) {
   .ps-workspace {
     grid-template-columns: minmax(0, 1fr) 300px;
@@ -911,22 +1437,160 @@ async function copyJson(): Promise<void> {
 }
 
 @media (max-width: 900px) {
-  .ps-workspace {
-    grid-template-columns: 1fr;
-    overflow: auto;
+  .prompt-studio {
+    overflow: hidden;
   }
 
-  .ps-config,
-  .ps-json-panel {
-    overflow: visible;
+  .ps-topbar {
+    gap: 6px;
+    padding: 6px 8px;
   }
 
-  .ps-json-panel {
-    min-height: 420px;
+  .ps-reset {
+    display: none;
+  }
+
+  .ps-mobile-options {
+    flex: none;
+    min-height: 34px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 0 11px;
+    border: 1px solid var(--color-primary);
+    border-radius: 8px;
+    color: #fff;
+    background: var(--color-primary);
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .ps-preset-bar {
+    padding: 6px 8px;
+  }
+
+  .prompt-studio.is-simple .ps-workspace,
+  .prompt-studio .ps-workspace {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    padding: 8px;
+    overflow: hidden;
+  }
+
+  .ps-config-backdrop {
+    position: fixed;
+    z-index: 9090;
+    inset: 0;
+    display: block;
+    padding: 0;
+    border: 0;
+    background: rgb(15 23 42 / 38%);
+    backdrop-filter: blur(2px);
+  }
+
+  .prompt-studio.is-simple .ps-config,
+  .prompt-studio .ps-config {
+    position: fixed;
+    z-index: 9100;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(88vw, 380px);
+    height: auto;
+    min-height: 0;
+    padding: 0 12px calc(env(safe-area-inset-bottom, 0px) + 18px);
+    overflow-x: hidden;
+    overflow-y: auto;
+    border: 0;
+    border-left: 1px solid var(--color-border);
+    border-radius: 0;
+    background: var(--color-surface);
+    box-shadow: var(--shadow-3);
+    transform: translateX(102%);
+    transition: transform 180ms var(--ease-standard);
+    pointer-events: none;
+  }
+
+  .prompt-studio .ps-config.is-mobile-open {
+    transform: translateX(0);
+    pointer-events: auto;
+  }
+
+  .ps-mobile-config-head {
+    position: sticky;
+    z-index: 2;
+    top: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 0 -12px 12px;
+    padding: calc(env(safe-area-inset-top, 0px) + 12px) 12px 10px;
+    border-bottom: 1px solid var(--color-border);
+    background: color-mix(in srgb, var(--color-surface) 96%, transparent);
+    backdrop-filter: blur(10px);
+  }
+
+  .ps-mobile-config-head span,
+  .ps-mobile-config-head strong {
+    display: block;
+  }
+
+  .ps-mobile-config-head span {
+    color: var(--color-primary);
+    font: 9px/1.2 var(--font-mono);
+  }
+
+  .ps-mobile-config-head strong {
+    margin-top: 3px;
+    font-size: 14px;
+  }
+
+  .ps-mobile-config-head > div:last-child {
+    display: flex;
+    gap: 6px;
+  }
+
+  .ps-mobile-config-head button {
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    color: var(--color-text-secondary);
+    background: var(--color-surface);
+    cursor: pointer;
+  }
+
+  .prompt-studio.is-simple .ps-config .ps-field-grid,
+  .prompt-studio .ps-config .ps-field-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .prompt-studio .ps-json-panel {
+    order: 0;
+    width: 100%;
+    min-height: 0;
+    height: 100%;
+    flex: 1;
+    overflow: hidden;
+    border-radius: 8px;
   }
 
   .ps-json-preview {
-    max-height: 52vh;
+    max-height: none;
+    flex: 1;
+  }
+
+  .ps-image-result img {
+    max-height: 34vh;
   }
 
   .ps-preview-card {

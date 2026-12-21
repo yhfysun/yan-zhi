@@ -43,10 +43,11 @@ describe('① 解析游戏分析：结构化 + 不臆造', () => {
     expect(parseGameAnalysis('```json\n{}\n```', 'h')).toBeNull();
   });
 
-  it('提示词只喂页面可见文本，且明令禁止臆造', () => {
-    const prompt = buildGameAnalysisPrompt('欢迎回来 每日签到', 'https://x.com/g');
+  it('提示词喂页面可见文本，且明令禁止臆造（2026-12-20 改为分层证据入参）', () => {
+    const prompt = buildGameAnalysisPrompt({ pageText: '欢迎回来 每日签到', url: 'https://x.com/g' });
     expect(prompt).toContain('每日签到');
-    expect(prompt).toContain('不要臆造');
+    // 旧文案是"不要臆造"，新版按证据分层重写为"禁止：编造…"，约束强度不降
+    expect(prompt).toContain('禁止：编造');
     expect(prompt).toContain('严格 JSON');
   });
 });

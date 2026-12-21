@@ -156,6 +156,13 @@
               />
             </article>
           </div>
+          <div class="ws-feature-gate">
+            <div>
+              <strong>智造设计 · 专业模式</strong>
+              <p>默认关闭。开启后，本企业成员才能在智造设计里切换到专业模式。</p>
+            </div>
+            <el-switch v-model="form.designStudioProEnabled" />
+          </div>
         </section>
       </template>
 
@@ -350,6 +357,7 @@ const form = ref({
   supportContact: '',
   enabledModules: [] as string[],
   officialMarketplaceEnabled: true,
+  designStudioProEnabled: false,
 });
 const marketChannels = ref<MarketChannel[]>([]);
 const channelBusy = ref(false);
@@ -415,6 +423,7 @@ function applyWorkspace(ws: WorkspaceBranding | null): void {
     supportContact: ws.supportContact || '',
     enabledModules: [...(ws.enabledModules || [])],
     officialMarketplaceEnabled: ws.settings?.officialMarketplaceEnabled !== false,
+    designStudioProEnabled: ws.settings?.designStudioProEnabled === true,
   };
 }
 
@@ -548,6 +557,7 @@ async function saveSettings(): Promise<void> {
       settings: {
         ...(workspace.value.settings || {}),
         officialMarketplaceEnabled: form.value.officialMarketplaceEnabled,
+        designStudioProEnabled: form.value.designStudioProEnabled,
       },
     });
     if ('error' in result) {
@@ -832,6 +842,19 @@ watch(activeTab, (tab) => {
 .lp-button { height: 34px; margin-top: 12px; display: grid; place-items: center; border-radius: 8px; background: var(--tenant-color); color: #fff; font-size: 12px; font-weight: 700; }
 .lp-card small { display: block; margin-top: 12px; color: var(--color-text-tertiary); font-size: 10px; }
 .ws-module-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.ws-feature-gate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  margin-top: 16px;
+  padding: 15px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-bg);
+}
+.ws-feature-gate strong { font-size: 13px; }
+.ws-feature-gate p { margin: 4px 0 0; color: var(--color-text-tertiary); font-size: 12px; }
 .ws-module-card {
   display: flex;
   align-items: flex-start;

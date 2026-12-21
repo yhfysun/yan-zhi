@@ -1,32 +1,23 @@
 // 智造设计 · AI 效果图路由。
-//   POST /api/design/ai-render  纯线稿/视口/上传图 → 3D 效果图或风格化 2D（gpt-image-2 图生图）
+//   POST /api/design/ai-render  纯线稿/视口/上传图 → 3D 效果图或风格化 2D（图生图）
 //
-// 为什么不走 /api/tools/builtin/execute：那个端点硬上限 60s，生图要 1-5 分钟会被掐断。
-// 这里直接调 service 层（generateCodexSubscriptionImage），无超时上限，落盘后返回 URL。
+// 生图后端：复用 design-prompt-image 的多模型通道（agnes / 平台 OpenAI / 内置网页会话 / Codex 订阅），
+// 不再写死 Codex——只要「模型平台」里有任一可用生图模型即可出图。
 //
 // 复用：
-//   · 新链路提示词 = shared/design-prompt-compiler（界面预览与后端发送同源）
+//   · 提示词 = shared/design-prompt-compiler（界面预览与后端发送同源）
 //   · 旧 stylePreset + prompt 参数保留兼容
-//   · 落盘 = mcp/api-tool-executor 的 mediaTarget（产物目录唯一口径）
-//   · 账号池 = subscription-codex-tools 的订阅账号池（429/5xx 自动切号）
 
 import { Router, type Request, type Response } from 'express';
 import { authMiddleware } from '../auth.js';
-import { generateCodexSubscriptionImage } from '../services/subscription-codex-tools.js';
-import { mediaTarget } from '../mcp/api-tool-executor.js';
+import { generatePromptImage, listPromptImageOptions } from '../services/design-prompt-image.js';
+import { recordDesignImageRequest } from '../services/design-image-request-log.js';
 import {
   buildDesignPromptPack,
   buildDesignRenderPrompt,
   getDesignPromptPreset,
   type DesignPromptConfig,
 } from '@yan-zhi/shared';
-import { currentDeviceExecution } from '../services/device-execution.js';
-import {
-  ensureArtifactDirOnExecutionSurface,
-  mkdirAdapter,
-  writeAdapterBase64,
-} from '../services/platform-files.js';
-import { joinAnyPath } from '../services/path-any.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -37,6 +28,15 @@ const ALLOWED_EXPRESSION_KINDS = new Set(['render-3d', 'stylized-2d']);
 
 router.post('/', async (req: Request, res: Response) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
+  const startedAt = Date.now();
+  const userId = req.user!.userId;
+  let provider = '';
+  let model = '';
+  let optionId = '';
+  let resultUrl = '';
+  let errorCode = '';
+  let errorMessage = '';
+  let loggedPrompt = '';
   const imageDataUrl = typeof body.imageDataUrl === 'string' ? body.imageDataUrl.trim() : '';
   const presetId = typeof body.stylePreset === 'string' ? body.stylePreset.trim() : '';
   const extraPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
@@ -46,33 +46,70 @@ router.post('/', async (req: Request, res: Response) => {
     ? body.promptConfig as Partial<DesignPromptConfig>
     : null;
   const promptOverride = typeof body.promptOverride === 'string' ? body.promptOverride.trim() : '';
+  res.on('finish', () => {
+    const ok = res.statusCode < 400;
+    const base64Bytes = imageDataUrl.includes(',')
+      ? Math.floor(imageDataUrl.slice(imageDataUrl.indexOf(',') + 1).replace(/\s+/g, '').length * 0.75)
+      : 0;
+    recordDesignImageRequest({
+      userId,
+      projectId: typeof body.projectId === 'string' ? body.projectId : undefined,
+      projectTitle: typeof body.projectTitle === 'string' ? body.projectTitle : undefined,
+      route: '/api/design/ai-render',
+      taskType: 'image-to-image',
+      prompt: loggedPrompt || promptOverride || extraPrompt,
+      optionId,
+      provider,
+      model,
+      status: ok ? 'success' : 'failed',
+      httpStatus: res.statusCode,
+      errorCode,
+      errorMessage,
+      referenceCount: imageDataUrl ? 1 : 0,
+      referenceBytes: base64Bytes,
+      durationMs: Date.now() - startedAt,
+      resultUrl,
+    });
+  });
 
-  // 只接受 dataURL 图片（前端 capturePng → canvas.toDataURL），避免 SSRF 和本机路径外泄
+  // 只接受 dataURL 图片（前端 capturePng / 线稿导出 → canvas.toDataURL），避免 SSRF 和本机路径外泄
   const dataUrlMatch = /^data:(image\/(?:png|jpeg|webp));base64,([\s\S]+)$/.exec(imageDataUrl);
   if (!dataUrlMatch) {
+    errorCode = 'AI_RENDER_IMAGE_INVALID';
+    errorMessage = 'imageDataUrl 必填，且只接受 PNG/JPEG/WebP 的 data URL';
     res.status(400).json({ error: 'imageDataUrl 必填，且只接受 PNG/JPEG/WebP 的 data URL', code: 'AI_RENDER_IMAGE_INVALID' });
     return;
   }
   const rawBytes = Buffer.from(dataUrlMatch[2].replace(/\s+/g, ''), 'base64');
   if (!rawBytes.length || rawBytes.length > MAX_IMAGE_BYTES) {
+    errorCode = 'AI_RENDER_IMAGE_TOO_LARGE';
+    errorMessage = '参考图为空或超过 12MB';
     res.status(400).json({ error: '参考图为空或超过 12MB', code: 'AI_RENDER_IMAGE_TOO_LARGE' });
     return;
   }
   if (expressionKind && !ALLOWED_EXPRESSION_KINDS.has(expressionKind)) {
+    errorCode = 'AI_RENDER_KIND_INVALID';
+    errorMessage = `未知 expressionKind：${expressionKind}`;
     res.status(400).json({ error: `未知 expressionKind：${expressionKind}`, code: 'AI_RENDER_KIND_INVALID' });
     return;
   }
   if (promptOverride.length > 12000) {
+    errorCode = 'AI_RENDER_PROMPT_TOO_LONG';
+    errorMessage = 'promptOverride 不能超过 12000 字符';
     res.status(400).json({ error: 'promptOverride 不能超过 12000 字符', code: 'AI_RENDER_PROMPT_TOO_LONG' });
     return;
   }
   if (rawPromptConfig) {
     const configuredPreset = typeof rawPromptConfig.presetId === 'string' ? rawPromptConfig.presetId.trim() : '';
     if (!configuredPreset || !getDesignPromptPreset(configuredPreset)) {
+      errorCode = 'AI_RENDER_PRESET_INVALID';
+      errorMessage = `未知 promptConfig.presetId：${configuredPreset || '(empty)'}`;
       res.status(400).json({ error: `未知 promptConfig.presetId：${configuredPreset || '(empty)'}`, code: 'AI_RENDER_PRESET_INVALID' });
       return;
     }
   } else if (presetId && !ALLOWED_PRESETS.has(presetId)) {
+    errorCode = 'AI_RENDER_PRESET_INVALID';
+    errorMessage = `未知 stylePreset：${presetId}`;
     res.status(400).json({ error: `未知 stylePreset：${presetId}`, code: 'AI_RENDER_PRESET_INVALID' });
     return;
   }
@@ -95,56 +132,65 @@ router.post('/', async (req: Request, res: Response) => {
     prompt = presetId ? buildDesignRenderPrompt(presetId, extraPrompt) : extraPrompt;
   }
   if (!prompt) {
+    errorCode = 'AI_RENDER_PROMPT_REQUIRED';
+    errorMessage = 'prompt 或 stylePreset 至少填一个';
     res.status(400).json({ error: 'prompt 或 stylePreset 至少填一个', code: 'AI_RENDER_PROMPT_REQUIRED' });
     return;
   }
-  if (size && !['1024x1024', '1024x1536', '1536x1024', 'auto'].includes(size)) {
-    res.status(400).json({ error: 'size 只支持 1024x1024 / 1024x1536 / 1536x1024 / auto', code: 'AI_RENDER_SIZE_INVALID' });
+  loggedPrompt = prompt;
+  // 尺寸交给生图模型自己决定：只有调用方显式传了受支持的值才透传，否则不限制。
+  const genSize = ['1024x1024', '1024x1536', '1536x1024'].includes(size) ? size : '';
+
+  // 这是图生图任务：先按能力筛选，只在支持参考图的模型间降级。
+  // 纯文生图模型不能拿来冒充“按线稿生成”，否则房间、门窗和布局约束会全部丢失。
+  const options = listPromptImageOptions(req.user!.userId, 'image-to-image');
+  if (!options.models.length) {
+    errorCode = 'IMAGE_MODEL_NOT_CONFIGURED';
+    errorMessage = options.reason || '没有可用的生图模型，请在「模型平台」添加生图模型或登录 Codex 订阅';
+    res.status(412).json({ error: options.reason || '没有可用的生图模型，请在「模型平台」添加生图模型或登录 Codex 订阅', code: 'IMAGE_MODEL_NOT_CONFIGURED' });
     return;
   }
-
-  try {
-    const result = await generateCodexSubscriptionImage({
-      userId: req.user!.userId,
-      prompt,
-      images: [imageDataUrl],
-      ...(size ? { size: size as '1024x1024' | '1024x1536' | '1536x1024' | 'auto' } : {}),
+  const compatibleModels = options.models.filter((option) => option.supportsReferenceImage);
+  if (!compatibleModels.length) {
+    errorCode = 'IMAGE_TO_IMAGE_MODEL_NOT_CONFIGURED';
+    errorMessage = '当前账号只有文生图模型，没有支持参考图的图生图模型。请在天材 AI 中使用 nano-banana / nano-banana-pro，或配置其他支持图生图的模型。';
+    res.status(412).json({
+      error: '当前账号只有文生图模型，没有支持参考图的图生图模型。请在天材 AI 中使用 nano-banana / nano-banana-pro，或配置其他支持图生图的模型。',
+      code: 'IMAGE_TO_IMAGE_MODEL_NOT_CONFIGURED',
     });
-    const device = currentDeviceExecution();
-    const target = device?.capabilities.filesystem
-      ? await ensureArtifactDirOnExecutionSurface({ category: 'deliverable' }).then((info) => ({
-          dir: joinAnyPath(info.dir, 'ai-render'),
-          urlBase: '',
-        }))
-      : mediaTarget({ kind: 'images' });
-    await mkdirAdapter(target.dir);
-    const created: Array<{ url: string; file: string; mediaType: string }> = [];
-    for (const [index, image] of result.images.entries()) {
-      const ext = image.mediaType === 'image/jpeg' ? 'jpg' : image.mediaType === 'image/webp' ? 'webp' : 'png';
-      const fileName = `design-ai-render-${Date.now()}-${index}.${ext}`;
-      const file = joinAnyPath(target.dir, fileName);
-      await writeAdapterBase64(file, Buffer.from(image.data).toString('base64'));
-      const url = device?.capabilities.filesystem
-        ? `/api/workspace/file-stream?path=${encodeURIComponent(file)}`
-        : `${target.urlBase}/${fileName}`;
-      created.push({ url, file, mediaType: image.mediaType });
-    }
-    res.json({
-      data: {
-        images: created,
-        model: result.model,
-        prompt,
-        ...(expressionKind ? { expressionKind } : {}),
-        ...(compiledPrompt ? { promptConfig: compiledPrompt } : {}),
-      },
-    });
-  } catch (error: any) {
-    const status = Number(error?.status) === 429 ? 429 : 502;
-    res.status(status).json({
-      error: `AI 效果图生成失败：${error?.message || error}`,
-      code: error?.code || 'AI_RENDER_FAILED',
-    });
+    return;
   }
+  let lastError = { status: 502, code: 'IMAGE_GENERATION_FAILED', error: 'AI 效果图生成失败' };
+  for (const option of compatibleModels) {
+    const gen = await generatePromptImage({
+      userId,
+      prompt,
+      optionId: option.id,
+      ...(genSize ? { size: genSize } : {}),
+      referenceImageDataUrl: imageDataUrl,
+    });
+    if (gen.ok) {
+      provider = gen.option.provider;
+      model = gen.option.modelId;
+      optionId = gen.option.id;
+      resultUrl = gen.image.url;
+      res.json({
+        data: {
+          images: [{ url: gen.image.url, file: gen.image.file ?? '', mediaType: gen.image.mediaType }],
+          model: gen.image.model,
+          prompt,
+          option: gen.option.label,
+          ...(expressionKind ? { expressionKind } : {}),
+          ...(compiledPrompt ? { promptConfig: compiledPrompt } : {}),
+        },
+      });
+      return;
+    }
+    lastError = { status: gen.status, code: gen.code, error: gen.error };
+  }
+  errorCode = lastError.code;
+  errorMessage = lastError.error;
+  res.status(lastError.status).json({ error: lastError.error, code: lastError.code });
 });
 
 export default router;

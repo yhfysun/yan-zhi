@@ -7,6 +7,17 @@ function read(relative: string): string {
 }
 
 describe('智造设计独立模式', () => {
+  it('简单模式楼层与对象操作处理函数齐全，空楼层不会被隐藏', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+
+    expect(source).toContain('function addSimpleFloor');
+    expect(source).toContain('function removeSimpleFloor');
+    expect(source).toContain('function nudgeSimpleSelection');
+    expect(source).toContain('const canDeleteSimpleSelection');
+    expect(source).toContain('function deleteSimpleSelection');
+    expect(source).not.toContain('planWalls(floor.id).length > 0 || floor.id === state.floor');
+  });
+
   it('在模式、插件、授权、路由和工作方式切换中同时登记', () => {
     const modes = read('../../../../build/modes.catalog.json');
     const plugins = read('../../../../build/plugins.catalog.json');
@@ -137,8 +148,8 @@ describe('智造设计独立模式', () => {
     expect(matcher).toContain('推荐图纸');
     expect(matcher).toContain('网红案例');
     expect(matcher).toContain('匹配结果');
-    expect(matcher).toContain('在线图库');
-    expect(matcher).toContain('remoteFloorplanImageUrl');
+    expect(matcher).toContain('本地模板');
+    expect(matcher).toContain('localTemplateImageUrl');
     expect(matcher).toContain('matchDesignFloorplans');
     expect(matcher).toContain('套用并出外观');
     expect(source).toContain('showRemoteExterior');
@@ -319,7 +330,8 @@ describe('智造设计独立模式', () => {
   it('楼层切换同步选中当前层房间，动态房间选择与 2D 使用同一 ID', () => {
     const source = read('./DesignStudioWorkbench.vue');
 
-    expect(source).toContain('planWalls(floor.id).length > 0 || floor.id === state.floor');
+    expect(source).toContain('const FLOOR_OPTIONS = computed(() => floorModels().map((floor)');
+    expect(source).not.toContain('planWalls(floor.id).length > 0 || floor.id === state.floor');
     expect(source).toContain('function applyFloorContext');
     expect(source).toContain('planRoomPolygons(floor)[0]');
     expect(source).toContain('state.selectedObjectId = planRoom.roomId');
@@ -340,6 +352,113 @@ describe('智造设计独立模式', () => {
     expect(source).toContain('position: relative;');
     expect(source).toContain('ds-empty-inspector');
     expect(source).toContain('未选择对象');
+  });
+
+  it('移动端 2D 拖动不弹侧栏：点选只高亮，编辑入口显式打开底部抽屉', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+    const plan = read('../components/design-studio/DesignStudioPlan.vue');
+
+    expect(plan).toContain('if (wallDrag)');
+    expect(plan).toContain("emit('pick', 'wall', wallDrag.id)");
+    expect(plan).toContain('plan-hit-wall');
+    expect(plan).not.toContain('@click.stop="selectWall');
+    expect(plan).toContain('if (suppressClick)');
+    expect(source).toContain('isMobileWorkspace');
+    expect(source).toContain('if (!isMobileWorkspace.value) rightOpen.value = true');
+    expect(source).toContain('ds-selection-chip-edit');
+    expect(source).toContain('openSelectionInspector');
+    expect(source).toContain('ds-mobile-backdrop');
+    expect(source).toContain('transform: translateY(102%)');
+  });
+
+  it('浏览 / 编辑分层：双击进入、Esc 退出、框选墙体与移动端双指手势', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+    const plan = read('../components/design-studio/DesignStudioPlan.vue');
+
+    expect(plan).toContain('editMode?: boolean');
+    expect(plan).toContain("emit('exit-edit')");
+    expect(plan).toContain('function requestEditAt');
+    expect(plan).toContain('function startMarquee');
+    expect(plan).toContain('function segmentIntersectsWorldRect');
+    expect(plan).toContain('data-testid="plan-marquee"');
+    expect(plan).toContain('function onGesturePointerDown');
+    expect(plan).toContain('function updatePinchGesture');
+    expect(plan).toContain('function onWindowSpaceDown');
+    expect(plan).toContain('function nudgeSelection');
+    expect(plan).toContain('is-browse-mode');
+    expect(plan).toContain("emit('selection-change'");
+    expect(source).toContain('function enterPlanEditMode');
+    expect(source).toContain('function exitPlanEditMode');
+    expect(source).toContain('const mobileEditFocus');
+    expect(source).toContain('function detectMobileWorkspace');
+    expect(source).toContain('/Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i');
+    expect(source).toContain("'is-mobile-runtime': isMobileWorkspace");
+    expect(source).toContain('class="ds-mobile-ai-top"');
+    expect(source).toContain("simpleWorkspace === 'lineart'");
+    expect(source).toContain('@click="toggleRightPanel"');
+    expect(source).not.toContain('属性 / AI');
+    expect(source).toContain(':edit-mode="planEditing"');
+    expect(source).toContain('@exit-edit="exitPlanEditMode"');
+    expect(source).toContain('@selection-change="onPlanSelectionChange"');
+    expect(source).toContain('ds-mobile-edit-done');
+    expect(source).toContain('title="退出编辑，返回图纸"');
+    expect(source).toContain('ds-mobile-edit-tools');
+    expect(source).toContain('nudgePlanSelection');
+    expect(source).toContain("event.key === 'Escape' && planEditMode.value");
+  });
+
+  it('2D 工具栏提供图片转线稿：先预览再确认应用，不直接覆盖当前项目', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+    const dialog = read('../components/design-studio/DesignStudioRasterLineArt.vue');
+    const lineArt = read('../components/design-studio/designStudioRasterLineArt.ts');
+
+    expect(source).toContain('图片转线稿');
+    expect(source).toContain('ds-image-to-line-mobile');
+    expect(source).toContain('ds-mobile-planbar');
+    expect(source).toContain('mobile-lineart-cta');
+    expect(source).toContain('setPlanToolFromMobile');
+    expect(source).toContain('handleMobilePlanMore');
+    expect(source).toContain('<DesignStudioRasterLineArt');
+    expect(source).toContain('applyRasterLineArt');
+    expect(dialog).toContain('上传整栋房屋的平面图片');
+    expect(dialog).toContain('align-center');
+    expect(dialog).toContain(':global(.el-overlay-dialog:has(.ds-raster-dialog))');
+    expect(dialog).toContain('vectorizeRasterFloorplan');
+    expect(dialog).toContain('createLocalFloorplanLineArt');
+    expect(dialog).toContain('2D 线稿预览');
+    expect(dialog).toContain('下载 SVG');
+    expect(dialog).toContain('应用到 2D 平面');
+    expect(dialog).toContain('设为 2D 描图底图');
+    expect(dialog).toContain('apply-underlay');
+    expect(lineArt).toContain('rasterRectsToSolvedRooms');
+    expect(lineArt).toContain('buildRasterLineArtFloors');
+    expect(source).toContain('trace-underlay');
+    expect(source).toContain('applyRasterLineArtUnderlay');
+    expect(source).toContain('clearRasterTraceUnderlay');
+  });
+
+  it('提示词工作台移动端使用选项侧栏，主区域保留提示词与生图操作', () => {
+    const prompt = read('../components/design-studio/PromptJsonStudio.vue');
+
+    expect(prompt).toContain('class="ps-mobile-options"');
+    expect(prompt).toContain('class="ps-config-backdrop"');
+    expect(prompt).toContain(":class=\"{ 'is-mobile-open': mobileConfigOpen }\"");
+    expect(prompt).toContain('class="ps-mobile-config-head"');
+    expect(prompt).toContain('.ps-config.is-mobile-open');
+    expect(prompt).toContain('.ps-config .ps-field-grid');
+    expect(prompt).toContain('grid-template-columns: minmax(0, 1fr)');
+    expect(prompt).toContain('transform: translateX(102%)');
+    expect(prompt).not.toContain('order: -1;');
+    expect(prompt).toContain('order: 0;');
+  });
+
+  it('设计 AI 优先复用天材一问一答连接器，缺少配置时回退普通模型', () => {
+    const assistant = read('../components/design-studio/DesignStudioAssistant.vue');
+    expect(assistant).toContain("preset_key === 'tiancai-web'");
+    expect(assistant).toContain("model_id === 'gpt-5-mini'");
+    expect(assistant).toContain('a_builtin_web_connector_agent');
+    expect(assistant).toContain('一问一答');
+    expect(assistant).toContain('继续使用当前普通模型');
   });
 
   it('P0 提示词收口：表达阶段只保留提示词 JSON，不再摆放三个空壳入口', () => {
@@ -379,6 +498,20 @@ describe('智造设计独立模式', () => {
     expect(lineArt).toContain('elevationForFace');
   });
 
+  it('提示词 JSON 接入一键生图，缺模型时引导用户填写 Token 或登录订阅', () => {
+    const promptStudio = read('../components/design-studio/PromptJsonStudio.vue');
+    const api = read('../components/design-studio/designPromptImageApi.ts');
+
+    expect(promptStudio).toContain('一键生图');
+    expect(promptStudio).toContain('generateImageOneClick');
+    expect(promptStudio).toContain('API Token');
+    expect(promptStudio).toContain('需要配置生图模型');
+    expect(promptStudio).toContain('生图结果');
+    expect(promptStudio).toContain('order: 0');
+    expect(api).toContain('/design/prompt-image/options');
+    expect(api).toContain('/design/prompt-image/generate');
+  });
+
   it('P1 素材库：读取资产清单、展示真实缩略图与许可，并把参考图检索降为辅助入口', () => {
     const assets = read('../components/design-studio/DesignStudioAssets.vue');
     const manifest = read('../../../../apps/web/public/design-studio/asset-manifest.json');
@@ -392,5 +525,44 @@ describe('智造设计独立模式', () => {
     expect(manifest).toContain('"models": 30');
     expect(manifest).toContain('"materials": 40');
     expect(manifest).toContain('"hdris": 6');
+  });
+
+  it('简单模式只保留线稿与提示词 JSON，专业模式由管理员开关控制', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+    const quickStart = read('../components/design-studio/DesignStudioQuickStart.vue');
+    expect(source).toContain('ds-simple-switch');
+    expect(source).toContain("simpleWorkspace = ref<'lineart' | 'prompt'>('lineart')");
+    expect(source).toContain('designStudioProEnabled');
+    expect(source).toContain('专业模式需管理员在后台开启');
+    expect(source).toContain('getLocalTemplateEditable');
+    expect(source).toContain('buildRemoteEditableSnapshot');
+    expect(source).not.toContain('去生成效果图');
+    expect(quickStart).toContain('本地模板');
+    expect(quickStart).not.toContain('qs-source-switch');
+    expect(quickStart).not.toContain('小筑图库');
+  });
+
+  it('线稿页在自己的面板生成两步图片，并自动导出当前线稿', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+    expect(source).toContain('generateSimpleLineartImage(\'stylized-2d\')');
+    expect(source).toContain('generateSimpleLineartImage(\'render-3d\')');
+    expect(source).toContain('simplePlanEffect');
+    expect(source).toContain('请先生成平面效果图，完整房屋图会基于它继续生成');
+    expect(source).toContain('rasterizeLineArtSvg');
+    expect(source).toContain('已按当前线稿自动生成 PNG');
+  });
+
+  it('线稿工程支持自有格式导出与原样导入', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+    const format = read('../components/design-studio/designStudioLineArtFormat.ts');
+
+    expect(source).toContain('command="lineart"');
+    expect(source).toContain('downloadDesignLineArt');
+    expect(source).toContain('onLineArtImportChange');
+    expect(source).toContain('restoreFloorModels(document.floors)');
+    expect(source).toContain('restorePlan(document.plan)');
+    expect(source).toContain('restoreFurniture(document.furniture)');
+    expect(format).toContain('yanzhi.design.lineart');
+    expect(format).toContain('parseDesignLineArt');
   });
 });

@@ -21,6 +21,7 @@ const path = require('path');
 const { readCatalog, parseModesArg, resolveModes } = require('../../../scripts/lib/mode-build.cjs');
 const { resolveModePackagePlan } = require('../../../scripts/lib/mode-package.cjs');
 const { artifactSuffixFor, resolvePresetLicenseEdition } = require('./lib/pack-helpers.cjs');
+const { isValidReleaseChannel } = require('../desktop-update-config.cjs');
 const {
   loadCatalog: loadPluginCatalog,
   loadModesCatalog,
@@ -57,6 +58,18 @@ const edition = process.argv[2];
 if (!EDITIONS.includes(edition)) {
   console.error(`[set-edition] 用法: node scripts/set-edition.cjs <${EDITIONS.join('|')}>`);
   console.error(`[set-edition] 收到: ${edition === undefined ? '(空)' : edition}`);
+  process.exit(1);
+}
+
+const LOCAL_FLAVOR = String(process.env.YZ_LOCAL_FLAVOR || '').trim().toLowerCase();
+const RELEASE_CHANNEL = String(
+  process.env.YZ_RELEASE_CHANNEL
+  || (LOCAL_FLAVOR === 'personal' ? 'local-personal'
+    : LOCAL_FLAVOR === 'enterprise' ? 'local-enterprise'
+      : `desktop-${edition}`),
+).trim().toLowerCase();
+if (!isValidReleaseChannel(RELEASE_CHANNEL)) {
+  console.error(`[set-edition] 升级渠道非法: ${RELEASE_CHANNEL}（只允许小写字母、数字和连字符）`);
   process.exit(1);
 }
 
@@ -198,6 +211,8 @@ const payload = {
   authMode: AUTH_MODE,
   /** 产品形态：enterprise=企业版（多用户/租户）；personal=个人版（无登录、独立 personal.db）。 */
   productMode: PRODUCT_MODE,
+  /** 在线升级渠道：客户端据此请求 /api/desktop-updates/<channel>。 */
+  releaseChannel: RELEASE_CHANNEL,
   /** 模式专包的应用身份；主进程、electron-builder 与安装器都消费这一份。 */
   ...(packageIdentity ? { identity: packageIdentity } : {}),
 };
@@ -217,6 +232,7 @@ console.log(
 console.log(`[set-edition] 预置码档: ${defaultEdition}`);
 console.log(`[set-edition] 默认鉴权模式: ${AUTH_MODE}`);
 console.log(`[set-edition] 产品形态: ${PRODUCT_MODE}`);
+console.log(`[set-edition] 升级渠道: ${RELEASE_CHANNEL}`);
 console.log(`[set-edition] 产物后缀: ${customSuffix}`);
 if (packageIdentity) {
   console.log(

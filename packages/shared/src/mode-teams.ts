@@ -141,7 +141,7 @@ const SHARED_REVIEW_ROLE = role(
 );
 
 /**
- * 覆盖当前构建清单中的全部 17 个模式。
+ * 覆盖 19 个内置模式；带货视频等插件模式由插件自行提供主智能体与团队。
  * 模式新增时只允许补主智能体而不补团队——这里统一兜底到共享调研能力。
  */
 export const BUILTIN_MODE_TEAMS: Readonly<Record<string, ModeTeamDefinition>> = {

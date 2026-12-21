@@ -72,6 +72,7 @@
     "sakurada"
   ],
   "artifactSuffix": "-shell",
+  "releaseChannel": "network",
   "authMode": "multi",
   "productMode": "enterprise",
   "identity": {

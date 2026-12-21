@@ -21,6 +21,7 @@ import {
   type JiangxiPlanReview,
 } from '@yan-zhi/shared';
 import { loadModelRow } from './model-row.js';
+import { resolveDesignModelOwnerId } from './design-model-config.js';
 import { chatViaRow } from './llm-call.js';
 import { getFloorplan } from './design-floorplan-library.js';
 
@@ -154,7 +155,7 @@ export async function generateRoomGraph(request: DesignRoomGraphRequest): Promis
     throw new Error(`需求长度不能超过 ${MAX_REQUIREMENT_LENGTH} 个字符`);
   }
 
-  const model = loadModelRow(request.userId);
+  const model = loadModelRow(resolveDesignModelOwnerId(request.userId));
   if (!model) throw new Error('没有可用的 LLM（请先在「模型平台」配置并启用一个对话模型）');
 
   const { system, user, contextFindings } = buildRoomGraphPrompts(request);

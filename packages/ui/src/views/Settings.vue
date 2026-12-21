@@ -212,6 +212,13 @@
             </div>
           </SettingRow>
           <SettingRow
+            label="智造设计模型"
+            tip="分别指定文生图、图生图、文生视频、图生视频、分析、识图模型；留空自动选择（生图默认天材 nano-banana，分析默认天材 GPT / 免费问答）"
+            tip-after
+          >
+            <DesignStudioModelSettings />
+          </SettingRow>
+          <SettingRow
             label="记忆抽取模型"
             tip="留空则自动跟随全局默认模型（如 agnes 3.0 Flash，支持视觉），不可用时才回退本地小模型"
             tip-after
@@ -1058,6 +1065,76 @@
           <p class="about-tip">许可协议：YAN-ZHI 商业授权协议（专有软件，非开源）</p>
         </div>
 
+        <div v-if="isElectronDesktop" class="about-section" style="margin-top: 18px">
+          <h3>软件更新</h3>
+          <p class="about-tip">
+            当前渠道：{{ updaterState?.channelLabel || updaterState?.channel || '读取中' }}
+            <span v-if="updaterState?.feedUrl"> · 接口：<code class="about-code">{{ updaterState.feedUrl }}</code></span>
+          </p>
+          <div class="updater-server-row">
+            <el-input
+              v-model="updaterServerDraft"
+              placeholder="https://vigorduovex.xyz 或 http://192.168.1.10:8080/update"
+              clearable
+              @input="updaterDraftTouched = true"
+            />
+            <el-button size="small" type="primary" :loading="updaterSaving" @click="saveUpdaterServer">
+              保存并检查
+            </el-button>
+            <el-button v-if="updaterState?.isCustomServer" size="small" :loading="updaterSaving" @click="resetUpdaterServer">
+              恢复默认
+            </el-button>
+          </div>
+          <p class="about-tip">
+            默认使用官方升级服务；支持域名、IP、端口和 URI 前缀。保存后元数据与安装包都会从该地址请求。
+          </p>
+          <div class="updater-status-row">
+            <el-tag :type="updaterStatusType" size="small" effect="plain">{{ updaterStatusText }}</el-tag>
+            <span v-if="updaterState?.update && updaterState.status !== 'not-available'" class="updater-version">
+              v{{ updaterState.update.version }}
+            </span>
+            <span v-if="updaterState?.update?.releaseNotes" class="updater-notes">
+              {{ updaterState.update.releaseNotes }}
+            </span>
+          </div>
+          <el-progress
+            v-if="updaterState?.status === 'downloading'"
+            :percentage="Math.max(0, Math.min(100, Number(updaterState.progress?.percent || 0)))"
+            :stroke-width="8"
+            style="margin-top: 10px"
+          />
+          <div class="updater-actions">
+            <el-button
+              v-if="updaterState?.canDownload"
+              size="small"
+              type="primary"
+              :loading="updaterDownloading"
+              @click="downloadUpdaterUpdate"
+            >
+              下载更新
+            </el-button>
+            <el-button
+              v-if="updaterState?.canInstall"
+              size="small"
+              type="success"
+              @click="installUpdaterUpdate"
+            >
+              立即重启安装
+            </el-button>
+            <el-button
+              size="small"
+              :loading="updaterState?.status === 'checking'"
+              :disabled="!updaterState?.canCheck"
+              @click="checkForUpdater()"
+            >
+              检查更新
+            </el-button>
+          </div>
+          <p v-if="updaterState?.installPendingOnQuit" class="about-tip">
+            更新已下载，退出应用时自动安装。
+          </p>
+        </div>
+
         <!-- 当前数据目录（2026-10-09）
              ★ 为什么放这里：dev 与安装版各自用**独立的数据目录**（有意设计，避免调试污染
                真实数据），但此前「跑在哪套数据上」完全不可见 —— 用户切运行方式后看到另一套库，
@@ -1190,6 +1267,7 @@ import { useToolsStore } from '../stores/tools';
 import { useVerificationStore } from '../stores/verification';
 import MobilePageShell from '../components/common/MobilePageShell.vue';
 import SettingRow from '../components/common/SettingRow.vue';
+import DesignStudioModelSettings from '../components/design-studio/DesignStudioModelSettings.vue';
 import { useMobileShell } from '../composables/useMobileShell';
 import { pluginWindowHotkeyRows, syncPluginWindowHotkeys, type PluginWindowHotkeyRow } from '../composables/pluginWindowHotkeys';
 
@@ -1233,6 +1311,146 @@ const ToolMarketPanel = defineSettingsFeaturePanel(() => import('./ToolMarket.vu
 
 const settingsStore = useSettingsStore();
 const isElectronDesktop = isElectron;
+const updaterState = ref<any>(null);
+const updaterServerDraft = ref('');
+const updaterDraftTouched = ref(false);
+const updaterSaving = ref(false);
+const updaterDownloading = ref(false);
+let offUpdaterState: (() => void) | null = null;
+
+function updaterApi() {
+  return (window as any).electronAPI?.updater;
+}
+
+function applyUpdaterResult(result: any) {
+  const state = result && result.state ? result.state : result;
+  if (!state || typeof state !== 'object') return null;
+  updaterState.value = state;
+  if (!updaterDraftTouched.value && typeof state.serverUrl === 'string') {
+    updaterServerDraft.value = state.serverUrl;
+  }
+  return state;
+}
+
+const updaterStatusText = computed(() => {
+  const state = updaterState.value;
+  if (!state) return '读取中';
+  switch (state.status) {
+    case 'idle': return '等待检查';
+    case 'checking': return '正在检查更新';
+    case 'available': return '发现新版本';
+    case 'downloading': return '正在下载更新';
+    case 'downloaded': return '更新已下载';
+    case 'not-available': return '当前已是最新版本';
+    case 'error': return state.error || '检查更新失败';
+    case 'disabled': return state.error || '当前环境不支持自动更新';
+    default: return state.status || '未知状态';
+  }
+});
+
+const updaterStatusType = computed<'success' | 'warning' | 'info' | 'danger'>(() => {
+  const status = updaterState.value?.status;
+  if (status === 'error') return 'danger';
+  if (status === 'available' || status === 'downloading') return 'warning';
+  if (status === 'downloaded' || status === 'not-available') return 'success';
+  return 'info';
+});
+
+async function loadUpdaterState() {
+  const api = updaterApi();
+  if (!api?.getState) return;
+  try {
+    applyUpdaterResult(await api.getState());
+  } catch { /* 旧版 preload 无此 IPC 时保持隐藏状态 */ }
+}
+
+async function checkForUpdater(showMessage = true) {
+  const api = updaterApi();
+  if (!api?.check) return;
+  const result = await api.check();
+  const state = applyUpdaterResult(result);
+  if (!showMessage) return;
+  if (result?.ok && state?.status === 'not-available') ElMessage.success('当前已是最新版本');
+  else if (result?.ok && state?.status === 'available') ElMessage.info(`发现新版本 v${state.update?.version || ''}`);
+  else if (!result?.ok) ElMessage.error(result?.error || state?.error || '检查更新失败');
+}
+
+async function saveUpdaterServer() {
+  const api = updaterApi();
+  if (!api?.setServerUrl) {
+    ElMessage.warning('当前版本不支持配置升级地址');
+    return;
+  }
+  updaterSaving.value = true;
+  try {
+    const result = await api.setServerUrl(updaterServerDraft.value);
+    const state = applyUpdaterResult(result);
+    if (!result?.ok) {
+      ElMessage.error(result?.error || state?.error || '升级地址格式不正确');
+      return;
+    }
+    updaterDraftTouched.value = false;
+    updaterServerDraft.value = state?.serverUrl || result?.normalized || updaterServerDraft.value;
+    ElMessage.success('升级地址已保存');
+    await checkForUpdater(false);
+  } catch (e: any) {
+    ElMessage.error(e?.message || '保存升级地址失败');
+  } finally {
+    updaterSaving.value = false;
+  }
+}
+
+async function resetUpdaterServer() {
+  const api = updaterApi();
+  if (!api?.resetServerUrl) return;
+  updaterSaving.value = true;
+  try {
+    const result = await api.resetServerUrl();
+    const state = applyUpdaterResult(result);
+    if (!result?.ok) {
+      ElMessage.error(result?.error || state?.error || '恢复默认地址失败');
+      return;
+    }
+    updaterDraftTouched.value = false;
+    ElMessage.success('已恢复官方升级地址');
+  } finally {
+    updaterSaving.value = false;
+  }
+}
+
+async function downloadUpdaterUpdate() {
+  const api = updaterApi();
+  if (!api?.download) return;
+  updaterDownloading.value = true;
+  try {
+    const result = await api.download();
+    const state = applyUpdaterResult(result);
+    if (!result?.ok && state?.status !== 'downloaded') {
+      ElMessage.error(result?.error || state?.error || '下载更新失败');
+    }
+  } finally {
+    updaterDownloading.value = false;
+  }
+}
+
+async function installUpdaterUpdate() {
+  const api = updaterApi();
+  if (!api?.install) return;
+  try {
+    await ElMessageBox.confirm(
+      '安装更新会关闭当前窗口并重启应用，正在运行的任务会先收到退出信号。确认现在安装？',
+      '安装更新',
+      { type: 'warning', confirmButtonText: '立即安装', cancelButtonText: '稍后' },
+    );
+  } catch {
+    return;
+  }
+  const result = await api.install();
+  if (!result?.ok) {
+    ElMessage.error(result?.error || result?.state?.error || '启动更新安装器失败');
+  }
+}
+
 const browserDownloadDir = ref('');
 const browserDownloadDirBusy = ref(false);
 let offBrowserDownloadDirChanged: (() => void) | null = null;
@@ -1341,6 +1559,9 @@ async function clearBrowserDownloadDir() {
   }
 }
 onMounted(() => {
+  void loadUpdaterState();
+  const ua = updaterApi();
+  if (ua?.onState) offUpdaterState = ua.onState((state: any) => applyUpdaterResult(state));
   void loadBrowserDownloadDir();
   void wellbeingStore.ensureLoaded();
   const bv = (window as any).electronAPI?.browserView;
@@ -1352,6 +1573,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  try { offUpdaterState?.(); } catch { /* ignore */ }
+  offUpdaterState = null;
   try { offBrowserDownloadDirChanged?.(); } catch { /* ignore */ }
   offBrowserDownloadDirChanged = null;
 });
@@ -3313,6 +3536,12 @@ onMounted(async () => {
   border-radius: 4px;
   background: var(--color-background-secondary, rgba(127, 127, 127, 0.08));
 }
+.updater-server-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 6px; }
+.updater-server-row .el-input { width: min(100%, 480px); }
+.updater-status-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.updater-version { font-family: var(--font-mono, monospace); font-size: 13px; color: var(--color-text); }
+.updater-notes { flex-basis: 100%; font-size: 12px; line-height: 1.55; color: var(--color-text-secondary); white-space: pre-wrap; word-break: break-word; }
+.updater-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 .connect-url-box { display: flex; align-items: center; gap: 8px; background: color-mix(in srgb, var(--color-text) 4%, transparent); border-radius: 6px; padding: 6px 10px; }
 .connect-url-box code { font-family: monospace; font-size: 13px; color: var(--color-primary); }
 

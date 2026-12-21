@@ -37,6 +37,29 @@ export interface AdminOrg {
 export interface AdminRole { id: string; name: string; parent_id: string | null; is_system: number; remark: string | null; permission_count?: number }
 export interface RoleBinding { role_id: string; permission_id: string }
 export interface PermissionDef { id: string; name: string; parent: string | null }
+export interface AdminDesignImageRequest {
+  id: string;
+  user_id: string;
+  username?: string | null;
+  display_name?: string | null;
+  project_id?: string | null;
+  project_title?: string | null;
+  route: string;
+  task_type: 'text-to-image' | 'image-to-image';
+  prompt?: string | null;
+  option_id?: string | null;
+  provider?: string | null;
+  model?: string | null;
+  status: 'success' | 'failed';
+  http_status?: number | null;
+  error_code?: string | null;
+  error_message?: string | null;
+  reference_count: number;
+  reference_bytes: number;
+  duration_ms: number;
+  result_url?: string | null;
+  created_at: number;
+}
 
 export const adminApi = {
   async users() {
@@ -90,5 +113,24 @@ export const adminApi = {
   async permissions() {
     const r = await api.get<{ permissions: PermissionDef[] }>('/admin/permissions');
     return 'data' in r ? r.data.permissions : null;
+  },
+
+  async designImageRequests(params: {
+    taskType?: string;
+    status?: string;
+    keyword?: string;
+    limit?: number;
+    offset?: number;
+  } = {}) {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== '') query.set(key, String(value));
+    }
+    const r = await api.get<{
+      items: AdminDesignImageRequest[];
+      total: number;
+      stats: { total: number; success: number; failed: number; imageToImage: number; textToImage: number };
+    }>(`/admin/design-image-requests${query.toString() ? `?${query}` : ''}`);
+    return 'data' in r ? r.data : null;
   },
 };

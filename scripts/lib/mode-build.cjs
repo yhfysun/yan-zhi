@@ -275,13 +275,29 @@ function writeGenerated({ catalog, modes, excludedPluginViews = [], pluginSelect
   const pluginViews = collectPluginViewFiles(fs, uiSrc, { catalog, modes, excludedPluginViews });
   const content = renderGenerated({ catalog, modes, pluginViews, pluginSelectionIds });
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  fs.writeFileSync(outPath, content, 'utf8');
+  writeTextWithRetry(fs, outPath, content);
   return { content, pluginViews };
+}
+
+function writeTextWithRetry(fs, file, content) {
+  let lastError;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      fs.writeFileSync(file, content, 'utf8');
+      return;
+    } catch (error) {
+      lastError = error;
+      if (!['UNKNOWN', 'EBUSY', 'EPERM', 'EACCES'].includes(String(error && error.code || ''))) throw error;
+      // Windows 杀软扫描刚生成的源码时会瞬时占用文件；短暂等待后重试。
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 80 * (attempt + 1));
+    }
+  }
+  throw lastError;
 }
 
 function writeManifest(manifest, { fs = fsDefault, outPath = MANIFEST_PATH } = {}) {
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  fs.writeFileSync(outPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  writeTextWithRetry(fs, outPath, JSON.stringify(manifest, null, 2) + '\n');
 }
 
 function readManifest({ fs = fsDefault, manifestPath = MANIFEST_PATH } = {}) {

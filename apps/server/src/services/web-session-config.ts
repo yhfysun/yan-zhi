@@ -1,6 +1,7 @@
 import type { Message, WebSessionConfig, WebSessionPreset, WebSessionSelectors } from '@yan-zhi/shared';
 import {
   DEFAULT_WEB_SESSION_SELECTORS,
+  TIANCAI_WEB_SESSION_SELECTORS,
   assertHttpsWebSessionUrl,
   findWebSessionTemplate,
   normalizeWebSessionSelectors,
@@ -20,6 +21,30 @@ export interface WebSessionConfigInput {
 }
 
 const DEFAULT_GENERIC_SELECTORS: WebSessionSelectors = { ...DEFAULT_WEB_SESSION_SELECTORS };
+const HOSTED_TIANCAI_URLS = {
+  siteUrl: 'https://vip.tiancaiai.cn',
+  loginUrl: 'https://vip.tiancaiai.cn/login',
+  chatUrl: 'https://vip.tiancaiai.cn',
+} as const;
+
+/**
+ * 云端网页会话只放行经过验证、地址和选择器都与内置模板一致的「天材 AI」。
+ * 通用网页会话可指向任意站点，仍只能在绑定本机执行，不能借云端 Chromium 当任意代理。
+ */
+export function isHostedVerifiedTiancaiConfig(
+  config: WebSessionConfig | null | undefined,
+): boolean {
+  if (!config || config.preset !== 'tiancai') return false;
+  if (
+    config.siteUrl.replace(/\/+$/, '') !== HOSTED_TIANCAI_URLS.siteUrl
+    || config.loginUrl.replace(/\/+$/, '') !== HOSTED_TIANCAI_URLS.loginUrl
+    || config.chatUrl.replace(/\/+$/, '') !== HOSTED_TIANCAI_URLS.chatUrl
+  ) {
+    return false;
+  }
+  return (Object.keys(TIANCAI_WEB_SESSION_SELECTORS) as Array<keyof WebSessionSelectors>)
+    .every((key) => config.selectors[key] === TIANCAI_WEB_SESSION_SELECTORS[key]);
+}
 
 export function normalizeWebSessionConfig(input: WebSessionConfigInput): WebSessionConfig {
   const requested = String(input.preset || 'generic') as WebSessionPreset;

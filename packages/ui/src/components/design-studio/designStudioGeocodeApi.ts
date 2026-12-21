@@ -16,14 +16,14 @@ export type DesignGeocodeResolveOutcome =
   | { ok: false; message: string; code?: string };
 
 export async function fetchGeocodeProviders(): Promise<DesignGeocodeProviderStatus[]> {
-  const res = await api.get<{ providers: DesignGeocodeProviderStatus[] }>('/api/design/geocode/providers');
+  const res = await api.get<{ providers: DesignGeocodeProviderStatus[] }>('/design/geocode/providers');
   if ('data' in res && res.data?.providers) return res.data.providers;
   return [];
 }
 
 export async function resolveAddressGeocode(address: string): Promise<DesignGeocodeResolveOutcome> {
   const res = await api.post<{ result: DesignGeocodeResult; fromCache: boolean }>(
-    '/api/design/geocode/resolve',
+    '/design/geocode/resolve',
     { address },
   );
   if ('data' in res && res.data?.result) {

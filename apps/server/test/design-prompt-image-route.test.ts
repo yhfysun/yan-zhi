@@ -1,0 +1,119 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import express from 'express';
+import type { Server } from 'node:http';
+
+vi.mock('../src/auth.js', () => ({
+  authMiddleware: (req: any, _res: any, next: any) => {
+    req.user = { userId: 'user-1' };
+    next();
+  },
+}));
+
+const listOptionsMock = vi.fn();
+const generateMock = vi.fn();
+vi.mock('../src/services/design-prompt-image.js', () => ({
+  listPromptImageOptions: (...args: any[]) => listOptionsMock(...args),
+  generatePromptImage: (...args: any[]) => generateMock(...args),
+}));
+vi.mock('../src/services/design-image-request-log.js', () => ({
+  recordDesignImageRequest: vi.fn(),
+}));
+
+import designPromptImageRoutes from '../src/routes/design-prompt-image.js';
+
+let server: Server;
+let baseUrl = '';
+
+beforeAll(async () => {
+  const app = express();
+  app.use(express.json({ limit: '20mb' }));
+  app.use('/api/design/prompt-image', designPromptImageRoutes);
+  await new Promise<void>((resolve) => {
+    server = app.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      baseUrl = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
+      resolve();
+    });
+  });
+});
+
+beforeEach(() => {
+  listOptionsMock.mockReset();
+  generateMock.mockReset();
+});
+
+afterAll(async () => {
+  if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
+});
+
+describe('/api/design/prompt-image', () => {
+  it('返回当前用户可用模型；没有可用模型时明确 needsToken', async () => {
+    listOptionsMock.mockReturnValueOnce({
+      models: [{ id: 'p1::img', platformId: 'p1', modelId: 'img', label: 'Image', provider: 'P', protocol: 'openai', source: 'platform', supportsReferenceImage: true }],
+      needsToken: false,
+      reason: '',
+    });
+    const ok = await fetch(`${baseUrl}/api/design/prompt-image/options`);
+    const okBody = await ok.json();
+    expect(ok.status).toBe(200);
+    expect(okBody.data.models[0].id).toBe('p1::img');
+    expect(listOptionsMock).toHaveBeenCalledWith('user-1', 'text-to-image');
+
+    listOptionsMock.mockReturnValueOnce({ models: [], needsToken: true, reason: '请填写 API Token' });
+    const empty = await fetch(`${baseUrl}/api/design/prompt-image/options`);
+    const emptyBody = await empty.json();
+    expect(empty.status).toBe(200);
+    expect(emptyBody.data.needsToken).toBe(true);
+    expect(emptyBody.data.reason).toContain('Token');
+  });
+
+  it('空提示词拒绝；成功时返回图片、模型与最终提示词', async () => {
+    const empty = await fetch(`${baseUrl}/api/design/prompt-image/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: '   ' }),
+    });
+    expect(empty.status).toBe(400);
+    expect((await empty.json()).code).toBe('PROMPT_REQUIRED');
+    expect(generateMock).not.toHaveBeenCalled();
+
+    generateMock.mockResolvedValue({
+      ok: true,
+      image: { url: '/api/generated/images/x.png', mediaType: 'image/png', model: 'img' },
+      prompt: '建筑效果图',
+      option: { id: 'p1::img', platformId: 'p1', modelId: 'img' },
+    });
+    const res = await fetch(`${baseUrl}/api/design/prompt-image/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: '建筑效果图', optionId: 'p1::img', size: '1024x1024' }),
+    });
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.data.image.url).toBe('/api/generated/images/x.png');
+    expect(body.data.option.id).toBe('p1::img');
+    expect(generateMock).toHaveBeenCalledWith(expect.objectContaining({
+      userId: 'user-1',
+      prompt: '建筑效果图',
+      optionId: 'p1::img',
+    }));
+  });
+
+  it('没有 Token / 无模型时透传 412 与可操作错误', async () => {
+    generateMock.mockResolvedValue({
+      ok: false,
+      status: 412,
+      code: 'IMAGE_MODEL_NOT_CONFIGURED',
+      error: '当前账号没有可用的生图模型，请填写 API Token',
+    });
+    const res = await fetch(`${baseUrl}/api/design/prompt-image/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: '画一张图' }),
+    });
+    const body = await res.json();
+    expect(res.status).toBe(412);
+    expect(body.code).toBe('IMAGE_MODEL_NOT_CONFIGURED');
+    expect(body.error).toContain('API Token');
+  });
+});

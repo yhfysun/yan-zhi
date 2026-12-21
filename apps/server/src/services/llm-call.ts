@@ -61,6 +61,7 @@ export function buildClientFromRow(row: PlatformModelRow): LlmClient {
 
 export interface ChatViaRowOptions {
   maxTokens?: number;
+  temperature?: number;
   signal?: AbortSignal;
 }
 
@@ -83,7 +84,11 @@ export async function chatViaRow(
       id: '', conversationId: '', role: m.role as Message['role'], content: m.content, createdAt: 0,
       ...(m.imageParts?.length ? { imageParts: m.imageParts } : {}),
     })) as unknown as Message[],
-    { maxTokens: options?.maxTokens, signal: options?.signal },
+    {
+      ...(options?.maxTokens != null ? { maxTokens: options.maxTokens } : {}),
+      ...(options?.temperature != null ? { temperature: options.temperature } : {}),
+      ...(options?.signal ? { signal: options.signal } : {}),
+    },
   );
   const content = chunk.delta?.content || '';
   const tokens = (chunk.usage?.promptTokens || 0) + (chunk.usage?.completionTokens || 0);

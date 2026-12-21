@@ -5,7 +5,7 @@ import {
   furnitureOverlapsWall,
   type PlanFurniture,
 } from './designStudioGeometry';
-import { activePresetName, planWalls, type PlanFloor } from './designStudioPlanStore';
+import { activePresetName, planWalls, planOutlineBounds, type PlanFloor } from './designStudioPlanStore';
 import { allFloorIds } from './designStudioFloors';
 
 /**
@@ -50,10 +50,19 @@ function floorOf(id: string): PlanFloor | undefined {
 }
 
 function clampAnchor(item: FurnitureItem): void {
-  // 旋转态下锚点可在室外（占地在内即可）：按占地边界反推锚点位移
+  // 旋转态下锚点可在室外（占地在内即可）：按占地边界反推锚点位移。
+  // 夹取盒用「当前楼层实际墙网外轮廓」，这样拖动墙体扩大房间后，家具能跟着进新区域；
+  // 无墙（空户型）时回退到默认 INTERIOR 盒。
+  let box: { minX: number; minY: number; maxX: number; maxY: number } = { ...INTERIOR };
+  if (planWalls(item.floor).length) {
+    const b = planOutlineBounds(item.floor);
+    if (b.maxX - b.minX > 600 && b.maxY - b.minY > 600) {
+      box = { minX: b.minX + 120, minY: b.minY + 120, maxX: b.maxX - 120, maxY: b.maxY - 120 };
+    }
+  }
   const fp = furnitureFootprint(item);
-  const dx = Math.min(Math.max(fp.x, INTERIOR.minX), INTERIOR.maxX - fp.w) - fp.x;
-  const dy = Math.min(Math.max(fp.y, INTERIOR.minY), INTERIOR.maxY - fp.h) - fp.y;
+  const dx = Math.min(Math.max(fp.x, box.minX), Math.max(box.minX, box.maxX - fp.w)) - fp.x;
+  const dy = Math.min(Math.max(fp.y, box.minY), Math.max(box.minY, box.maxY - fp.h)) - fp.y;
   if (dx) item.x += dx;
   if (dy) item.y += dy;
 }

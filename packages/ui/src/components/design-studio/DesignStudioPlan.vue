@@ -6,7 +6,7 @@
         <strong>{{ title }}</strong>
         <small>{{ rooms.length }} 个空间 · 1:100 · 单位 mm</small>
       </div>
-      <div class="plan-outline" aria-label="轮廓尺寸自适应">
+      <div v-if="!simple" class="plan-outline" aria-label="轮廓尺寸自适应">
         <label>
           <span>面宽</span>
           <input
@@ -34,6 +34,21 @@
           拉伸
         </button>
       </div>
+      <span
+        v-if="selectedWallIds.length > 1"
+        class="plan-multi-count"
+        title="拖动任意一段可整组移动，Delete 批量删除"
+      >已选 {{ selectedWallIds.length }} 段墙体</span>
+      <span v-if="editMode" class="plan-edit-hint">空白框选墙体 / 拖物体 · 空格拖动平移</span>
+      <button
+        v-if="editMode"
+        type="button"
+        class="plan-edit-done"
+        title="退出编辑模式（Esc）"
+        @click="emit('exit-edit')"
+      >
+        <Check :size="13" />完成
+      </button>
       <div class="plan-zoom" role="group" aria-label="平面图缩放">
         <button type="button" title="缩小平面图" aria-label="缩小平面图" @click="zoomBy(-0.25)">
           <ZoomOut :size="15" />
@@ -46,7 +61,7 @@
           <Maximize2 :size="14" />
         </button>
       </div>
-      <div class="plan-drawmode" role="group" aria-label="线稿模式">
+      <div v-if="!simple" class="plan-drawmode" role="group" aria-label="线稿模式">
         <button
           v-for="mode in DRAW_MODES"
           :key="mode.key"
@@ -69,8 +84,19 @@
       ref="viewportRef"
       class="plan-viewport"
       tabindex="0"
-      :class="{ 'is-zoomed': zoom > 1, 'is-dragging': dragging }"
+      :class="{
+        'is-zoomed': zoom > 1,
+        'is-dragging': dragging,
+        'is-marquee': !!marquee,
+        'is-browse-mode': !editMode,
+        'is-edit-mode': editMode,
+        'is-space-pan': spacePressed,
+      }"
       @wheel.prevent="onWheel"
+      @pointerdown.capture="onGesturePointerDown"
+      @pointermove.capture="onGesturePointerMove"
+      @pointerup.capture="onGesturePointerUp"
+      @pointercancel.capture="onGesturePointerCancel"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
       @pointerup="onPointerUp"
@@ -83,10 +109,10 @@
           v-if="drawMode === 'plan'"
           ref="sheetRef"
           class="plan-sheet"
+          :class="{ 'is-editing': tool !== 'select', 'has-underlay': !!underlayUrl }"
           :viewBox="viewBox"
           role="img"
           :aria-labelledby="`plan-title-${floor}`"
-          :class="{ 'is-editing': tool !== 'select' }"
           @click="onPlanClick"
           @dblclick.stop.prevent="onPlanDblClick"
           @mousemove="onPlanMove"
@@ -94,6 +120,17 @@
         >
           <title :id="`plan-title-${floor}`">{{ title }}</title>
           <rect ref="paperRef" class="plan-paper" :x="view.minX" :y="view.minY" :width="view.width" :height="view.height" />
+          <image
+            v-if="underlayUrl"
+            class="plan-underlay"
+            :href="underlayUrl"
+            :x="view.minX + view.width * 0.04"
+            :y="view.minY + view.height * 0.04"
+            :width="view.width * 0.92"
+            :height="view.height * 0.92"
+            preserveAspectRatio="xMidYMid meet"
+            opacity="0.54"
+          />
 
           <!-- 房间（可点选） -->
           <g
@@ -108,7 +145,7 @@
             @keydown.enter.prevent="chooseRoom(room.roomId)"
             @keydown.space.prevent="chooseRoom(room.roomId)"
           >
-            <polygon class="plan-room-bg" :points="screenPoints(room.polygon)" />
+            <polygon class="plan-room-bg" :points="screenPoints(room.polygon)" :fill="roomFill(room)" />
             <text
               class="plan-room-name"
               :class="{ 'is-editable': tool === 'select' }"
@@ -146,7 +183,7 @@
                   :y="screenY(item.fp.y + item.fp.h)"
                   :width="item.fp.w"
                   :height="item.fp.h"
-                  @pointerdown.stop="startFurnitureDrag($event, item.id)"
+                  @pointerdown="startFurnitureDrag($event, item.id)"
                   @pointermove="moveFurnitureDrag"
                   @pointerup="endFurnitureDrag"
                   @pointercancel="endFurnitureDrag"
@@ -159,12 +196,43 @@
                   :cx="item.fp.x"
                   :cy="screenY(item.fp.y)"
                   :r="item.fp.w / 2"
-                  @pointerdown.stop="startFurnitureDrag($event, item.id)"
+                  @pointerdown="startFurnitureDrag($event, item.id)"
                   @pointermove="moveFurnitureDrag"
                   @pointerup="endFurnitureDrag"
                   @pointercancel="endFurnitureDrag"
                   @click.stop="selectFurniture(item.id)"
                 />
+                <g v-if="item.kind === 'bed' && item.shape === 'rect'" class="plan-furn-detail-group">
+                  <rect class="plan-furn-soft" :x="furnX(item, 0.12)" :y="furnY(item, 0.94)" :width="item.fp.w * 0.34" :height="item.fp.h * 0.14" rx="30" />
+                  <rect class="plan-furn-soft" :x="furnX(item, 0.54)" :y="furnY(item, 0.94)" :width="item.fp.w * 0.34" :height="item.fp.h * 0.14" rx="30" />
+                  <line class="plan-furn-detail" :x1="furnX(item, 0.08)" :y1="furnY(item, 0.74)" :x2="furnX(item, 0.92)" :y2="furnY(item, 0.74)" />
+                </g>
+                <g v-else-if="item.kind === 'seating' && item.shape === 'rect'" class="plan-furn-detail-group">
+                  <rect class="plan-furn-detail" :x="furnX(item, 0.1)" :y="furnY(item, 0.78)" :width="item.fp.w * 0.8" :height="item.fp.h * 0.56" rx="24" />
+                  <line class="plan-furn-detail" :x1="furnX(item, 0.37)" :y1="furnY(item, 0.78)" :x2="furnX(item, 0.37)" :y2="furnY(item, 0.22)" />
+                  <line class="plan-furn-detail" :x1="furnX(item, 0.64)" :y1="furnY(item, 0.78)" :x2="furnX(item, 0.64)" :y2="furnY(item, 0.22)" />
+                </g>
+                <g v-else-if="item.kind === 'table' && item.shape === 'circle'" class="plan-furn-detail-group">
+                  <circle class="plan-furn-detail" :cx="item.fp.x" :cy="screenY(item.fp.y)" :r="item.fp.w * 0.34" />
+                  <line class="plan-furn-detail" :x1="item.fp.x - item.fp.w * 0.34" :y1="screenY(item.fp.y)" :x2="item.fp.x + item.fp.w * 0.34" :y2="screenY(item.fp.y)" />
+                  <line class="plan-furn-detail" :x1="item.fp.x" :y1="screenY(item.fp.y) - item.fp.w * 0.34" :x2="item.fp.x" :y2="screenY(item.fp.y) + item.fp.w * 0.34" />
+                </g>
+                <g v-else-if="item.kind === 'table' && item.shape === 'rect'" class="plan-furn-detail-group">
+                  <rect class="plan-furn-detail" :x="furnX(item, 0.12)" :y="furnY(item, 0.88)" :width="item.fp.w * 0.76" :height="item.fp.h * 0.76" />
+                </g>
+                <g v-else-if="item.kind === 'cabinet' && item.shape === 'rect'" class="plan-furn-detail-group">
+                  <line class="plan-furn-detail" :x1="furnX(item, 0.18)" :y1="furnY(item, 0.82)" :x2="furnX(item, 0.82)" :y2="furnY(item, 0.18)" />
+                  <line class="plan-furn-detail" :x1="furnX(item, 0.5)" :y1="furnY(item, 0.9)" :x2="furnX(item, 0.5)" :y2="furnY(item, 0.1)" />
+                </g>
+                <g v-else-if="item.kind === 'tv' && item.shape === 'rect'" class="plan-furn-detail-group">
+                  <rect class="plan-furn-soft" :x="furnX(item, 0.22)" :y="furnY(item, 0.82)" :width="item.fp.w * 0.56" :height="item.fp.h * 0.64" rx="18" />
+                </g>
+                <g v-else-if="item.kind === 'appliance' && item.shape === 'rect'" class="plan-furn-detail-group">
+                  <circle class="plan-furn-detail" :cx="furnX(item, 0.5)" :cy="furnY(item, 0.5)" :r="Math.min(item.fp.w, item.fp.h) * 0.24" />
+                </g>
+                <g v-else-if="item.kind === 'sanitary' && item.shape === 'rect'" class="plan-furn-detail-group">
+                  <rect class="plan-furn-detail" :x="furnX(item, 0.15)" :y="furnY(item, 0.84)" :width="item.fp.w * 0.7" :height="item.fp.h * 0.68" rx="60" />
+                </g>
                 <text
                   class="plan-furniture-name"
                   :x="item.fp.x + item.fp.w / 2"
@@ -190,11 +258,11 @@
             <line
               v-for="wall in walls"
               :key="`wall-hit-${wall.id}`"
-              class="plan-hit"
+              class="plan-hit plan-hit-wall"
               :data-wall-id="wall.id"
               :x1="wall.x1" :y1="screenY(wall.y1)" :x2="wall.x2" :y2="screenY(wall.y2)"
-              @pointerdown.stop="startWallDrag($event, wall.id)"
-              @click.stop="selectWall(wall.id)"
+              @pointerdown="startWallDrag($event, wall.id)"
+              @click.stop
             />
           </g>
           <g class="plan-jambs" aria-hidden="true">
@@ -226,10 +294,10 @@
             <line
               v-for="hit in openingHits"
               :key="`opening-hit-${hit.id}`"
-              class="plan-hit"
+              class="plan-hit plan-hit-opening"
               :data-opening-id="hit.id"
               :x1="hit.x1" :y1="hit.y1" :x2="hit.x2" :y2="hit.y2"
-              @pointerdown.stop="startOpeningDrag($event, hit.id)"
+              @pointerdown="startOpeningDrag($event, hit.id)"
               @click.stop="selectOpening(hit.id)"
             />
           </g>
@@ -404,6 +472,22 @@
           </g>
 
           <!-- 选中高亮 -->
+          <rect
+            v-if="marqueeRect"
+            class="plan-marquee"
+            data-testid="plan-marquee"
+            :x="marqueeRect.x"
+            :y="marqueeRect.y"
+            :width="marqueeRect.width"
+            :height="marqueeRect.height"
+          />
+          <g v-if="selectedWallGeoms.length > 1" class="plan-selection" aria-hidden="true">
+            <line
+              v-for="geom in selectedWallGeoms"
+              :key="`multi-selected-wall-${geom.id}`"
+              :x1="geom.x1" :y1="geom.y1" :x2="geom.x2" :y2="geom.y2"
+            />
+          </g>
           <g v-if="selected" class="plan-selection" aria-hidden="true">
             <line
               v-if="selected.kind === 'wall' && selectedWallGeom"
@@ -415,8 +499,14 @@
               :cy="selectedOpeningGeom.cys"
               :r="selectedOpeningGeom.r"
             />
+            <circle
+              v-else-if="selected.kind === 'furniture' && selectedFurnitureGeom?.shape === 'circle'"
+              :cx="selectedFurnitureGeom.cx"
+              :cy="selectedFurnitureGeom.cy"
+              :r="selectedFurnitureGeom.r"
+            />
             <rect
-              v-else-if="selected.kind === 'furniture' && selectedFurnitureGeom"
+              v-else-if="selected.kind === 'furniture' && selectedFurnitureGeom?.shape === 'rect'"
               :x="selectedFurnitureGeom.x"
               :y="selectedFurnitureGeom.y"
               :width="selectedFurnitureGeom.w"
@@ -484,8 +574,9 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { Maximize2, Ruler, ZoomIn, ZoomOut } from 'lucide-vue-next';
+import { Check, Maximize2, Ruler, ZoomIn, ZoomOut } from 'lucide-vue-next';
 import type { DesignFloor } from './designStudioModel';
+import type { PlanWall } from './designStudioGeometry';
 import { floorLevel, floorPlanName } from './designStudioFloors';
 import {
   FLIP_TOP,
@@ -507,6 +598,7 @@ import {
   wallSegments,
   wallUnit,
   windowLines,
+  type PlanRoom,
 } from './designStudioGeometry';
 import { furnitureItems, moveFurnitureCenter, nudgeFurniture, removeFurniture as removeFurnitureItem } from './designStudioFurnitureStore';
 import {
@@ -529,6 +621,7 @@ import {
   roomDisplayName,
   setWallGeometry,
   stretchPlanToOutline,
+  translateWallGroup,
 } from './designStudioPlanStore';
 import {
   axonometric,
@@ -538,6 +631,7 @@ import {
   type ElevationFace,
 } from './designStudioLineDrawings';
 import EditableLineArt from './EditableLineArt.vue';
+import type { RasterLineArtUnderlayPayload } from './designStudioRasterLineArt';
 
 /** 线稿模式：平面为参数编辑，立面/剖面/轴测为可编辑矢量线稿。 */
 type DrawMode = 'plan' | 'elevation' | 'section' | 'axon';
@@ -666,11 +760,19 @@ const props = withDefaults(defineProps<{
   tool?: string;
   showAxis?: boolean;
   showDim?: boolean;
+  traceUnderlay?: RasterLineArtUnderlayPayload | null;
+  /** 简单模式：隐藏立面/剖面/轴测等进阶视图切换，只保留平面线稿 */
+  simple?: boolean;
+  /** 编辑态：左键编辑/框选；非编辑态左键负责平移整图。 */
+  editMode?: boolean;
 }>(), {
   selectedRoomId: 'living',
   tool: 'select',
   showAxis: true,
   showDim: true,
+  traceUnderlay: null,
+  simple: false,
+  editMode: false,
 });
 
 const emit = defineEmits<{
@@ -679,7 +781,18 @@ const emit = defineEmits<{
   (event: 'edited', message: string): void;
   (event: 'pick', kind: 'wall' | 'opening' | 'furniture' | 'room', id: string): void;
   (event: 'edit-request', kind: 'wall' | 'opening' | 'furniture' | 'room' | 'plan'): void;
+  (event: 'exit-edit'): void;
+  (event: 'selection-change', payload: { count: number; kind: string | null }): void;
 }>();
+
+// 简单模式只保留平面线稿；进入简单模式时把视图切回平面，避免停在渲染异常的立面/剖面。
+watch(
+  () => props.simple,
+  (isSimple) => {
+    if (isSimple && drawMode.value !== 'plan') drawMode.value = 'plan';
+  },
+  { immediate: true },
+);
 
 watch(
   () => [lineSheetKey.value, lineSheetFingerprint.value, lineSheetSvg.value],
@@ -701,7 +814,17 @@ const paperRef = ref<SVGRectElement | null>(null);
 const zoom = ref(1);
 const pan = reactive({ x: 0, y: 0 });
 const dragging = ref(false);
+const spacePressed = ref(false);
 let dragStart: { x: number; y: number; panX: number; panY: number; moved: boolean } | null = null;
+const marquee = ref<{
+  pointerId: number;
+  start: { x: number; y: number };
+  current: { x: number; y: number };
+  additive: boolean;
+  screenStartX: number;
+  screenStartY: number;
+  moved: boolean;
+} | null>(null);
 let outlineResizeDrag: {
   axis: 'width' | 'depth';
   start: { x: number; y: number };
@@ -709,10 +832,63 @@ let outlineResizeDrag: {
   depthMm: number;
 } | null = null;
 let suppressClick = false;
+let suppressClickTimer: number | null = null;
+const activeTouches = new Map<number, {
+  x: number;
+  y: number;
+  startX: number;
+  startY: number;
+  target: Element | null;
+  moved: boolean;
+  canceledByGesture: boolean;
+}>();
+let pinchGesture: {
+  pointerA: number;
+  pointerB: number;
+  startDistance: number;
+  startMidX: number;
+  startMidY: number;
+  startZoom: number;
+  startPanX: number;
+  startPanY: number;
+} | null = null;
+let lastTouchTap: { time: number; x: number; y: number } | null = null;
+let lastTouchEditAt = 0;
+let touchGestureLocked = false;
+
+const marqueeRect = computed(() => {
+  const box = marquee.value;
+  if (!box) return null;
+  const minX = Math.min(box.start.x, box.current.x);
+  const maxX = Math.max(box.start.x, box.current.x);
+  const minY = Math.min(box.start.y, box.current.y);
+  const maxY = Math.max(box.start.y, box.current.y);
+  return {
+    x: minX,
+    y: screenY(maxY),
+    width: maxX - minX,
+    height: maxY - minY,
+  };
+});
+
+function suppressNextClick(): void {
+  suppressClick = true;
+  if (suppressClickTimer != null) window.clearTimeout(suppressClickTimer);
+  // 指针拖动后的兼容 click 在 pointerup 同一轮派发；下一宏任务清掉，避免误吞后续点击。
+  suppressClickTimer = window.setTimeout(() => {
+    suppressClick = false;
+    suppressClickTimer = null;
+  }, 0);
+}
 
 /** 视图范围：默认 PLAN_VIEW，挂载后按实际内容 bbox 收紧（四周只留少量边距）→ 图纸铺满视口 */
 const view = reactive<{ minX: number; minY: number; width: number; height: number }>({ ...PLAN_VIEW });
 const sheetRef = ref<SVGSVGElement | null>(null);
+const underlayUrl = computed(() => (
+  props.traceUnderlay?.svg?.includes('<svg')
+    ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(props.traceUnderlay.svg)}`
+    : ''
+));
 const titleRect = TITLE_BLOCK_RECT;
 const viewBox = computed(() => `${view.minX} ${view.minY} ${view.width} ${view.height}`);
 
@@ -726,7 +902,7 @@ function measureContentBounds(): void {
   let maxY = Number.NEGATIVE_INFINITY;
   for (const child of Array.from(sheet.children)) {
     if (!(child instanceof SVGGraphicsElement)) continue;
-    if (child.classList.contains('plan-paper')) continue;
+    if (child.classList.contains('plan-paper') || child.classList.contains('plan-underlay')) continue;
     const box = child.getBBox();
     if (box.width <= 0 && box.height <= 0) continue;
     minX = Math.min(minX, box.x);
@@ -778,11 +954,33 @@ const furniture = computed(() => {
   return furnitureItems(props.floor).map((item) => ({
     id: item.id,
     name: item.name,
+    kind: item.kind,
     shape: item.shape,
     invalid: item.invalid,
     fp: furnitureFootprint(item),
   }));
 });
+
+function roomFill(room: PlanRoom): string {
+  const text = `${room.name} ${room.roomId}`.toLowerCase();
+  if (/客厅|living/.test(text)) return '#dfe3ed';
+  if (/卧室|老人房|主卧|次卧|bedroom/.test(text)) return '#e8dfd6';
+  if (/厨房|餐厨|kitchen/.test(text)) return '#f0f1ef';
+  if (/卫生间|卫浴|厕所|bathroom/.test(text)) return '#dce8ee';
+  if (/餐厅|dining/.test(text)) return '#e4e3ea';
+  if (/楼梯|走廊|玄关|过道|stair|corridor/.test(text)) return '#e7e5e1';
+  if (/露台|阳台|庭院|院子|terrace|balcony/.test(text)) return '#e5eee5';
+  if (/储藏|衣帽|书房|娱乐|storage/.test(text)) return '#ece7df';
+  return '#eceef2';
+}
+
+function furnX(item: (typeof furniture.value)[number], ratio: number): number {
+  return item.fp.x + item.fp.w * ratio;
+}
+
+function furnY(item: (typeof furniture.value)[number], ratio: number): number {
+  return screenY(item.fp.y + item.fp.h * ratio);
+}
 
 // ---------- 2D 编辑：画墙 / 点墙放门窗 ----------
 const drawing = ref<{ x: number; y: number } | null>(null);
@@ -840,7 +1038,7 @@ function onWindowOutlineResizeUp(): void {
   window.removeEventListener('pointermove', onWindowOutlineResizeMove);
   if (!outlineResizeDrag) return;
   outlineResizeDrag = null;
-  suppressClick = true;
+  suppressNextClick();
   const size = planOutlineSize(props.floor);
   emit('edited', `轮廓已拖动为 ${size.widthMm} × ${size.depthMm} mm，墙线保持轴对齐`);
 }
@@ -911,15 +1109,21 @@ function cancelDrawing(): void {
 
 // ---------- 2D 选中与删除（墙 / 门窗 / 家具）与家具拖拽 ----------
 const selected = ref<{ kind: 'wall' | 'opening' | 'furniture' | 'room'; id: string } | null>(null);
+const selectedWallIds = ref<string[]>([]);
 let furnitureDrag2D: { id: string; grabDX: number; grabDY: number; screenStartX: number; screenStartY: number; moved: boolean } | null = null;
 let wallDrag2D: {
   id: string;
+  ids: string[];
   start: { x: number; y: number };
   screenStartX: number;
   screenStartY: number;
   original: { x1: number; y1: number; x2: number; y2: number };
+  snapshot: PlanWall[];
+  rooms: Array<{ id: string; polygon: Array<[number, number]> }>;
   moved: boolean;
   shiftLocked: boolean;
+  collapseOnClick: boolean;
+  deselectOnClick: boolean;
 } | null = null;
 let openingDrag2D: {
   id: string;
@@ -928,80 +1132,110 @@ let openingDrag2D: {
   moved: boolean;
 } | null = null;
 
-function selectWall(wallId: string): void {
-  if (props.tool !== 'select') return;
-  if (suppressClick) {
-    suppressClick = false;
-    return;
-  }
-  selected.value = { kind: 'wall', id: wallId };
-  emit('pick', 'wall', wallId);
+function notifySelectionChange(): void {
+  const kind = selected.value?.kind ?? null;
+  const count = kind === 'wall'
+    ? selectedWallIds.value.length
+    : kind
+      ? 1
+      : 0;
+  emit('selection-change', { count, kind });
 }
 
 function selectOpening(openingId: string): void {
-  if (props.tool !== 'select') return;
+  if (!props.editMode || props.tool !== 'select') return;
   if (suppressClick) {
     suppressClick = false;
     return;
   }
   selected.value = { kind: 'opening', id: openingId };
+  selectedWallIds.value = [];
   emit('pick', 'opening', openingId);
+  notifySelectionChange();
 }
 
 function selectFurniture(furnitureId: string): void {
-  if (props.tool !== 'select') return;
+  if (!props.editMode || props.tool !== 'select') return;
   if (suppressClick) {
     suppressClick = false;
     return;
   }
   selected.value = { kind: 'furniture', id: furnitureId };
+  selectedWallIds.value = [];
   emit('pick', 'furniture', furnitureId);
+  notifySelectionChange();
 }
 
 /** 点击房间名 → 选中房间（检查器改名），不切换环游机位 */
 function pickRoom(room: { roomId: string }): void {
   if (props.tool !== 'select') return;
+  if (suppressClick) {
+    suppressClick = false;
+    return;
+  }
   selected.value = { kind: 'room', id: room.roomId };
+  selectedWallIds.value = [];
   emit('pick', 'room', room.roomId);
+  notifySelectionChange();
+}
+
+function requestEditAt(target: Element | null): void {
+  if (props.tool !== 'select') return;
+  const wallTarget = target?.closest('[data-wall-id]') as Element | null;
+  if (wallTarget) {
+    const id = wallTarget.getAttribute('data-wall-id')!;
+    selected.value = { kind: 'wall', id };
+    selectedWallIds.value = [id];
+    emit('pick', 'wall', id);
+    emit('edit-request', 'wall');
+    notifySelectionChange();
+    return;
+  }
+  const openingTarget = target?.closest('[data-opening-id]') as Element | null;
+  if (openingTarget) {
+    const id = openingTarget.getAttribute('data-opening-id')!;
+    selected.value = { kind: 'opening', id };
+    selectedWallIds.value = [];
+    emit('pick', 'opening', id);
+    emit('edit-request', 'opening');
+    notifySelectionChange();
+    return;
+  }
+  const furn = target?.closest('[data-furn-id]') as HTMLElement | null;
+  if (furn) {
+    const id = furn.getAttribute('data-furn-id')!;
+    selected.value = { kind: 'furniture', id };
+    selectedWallIds.value = [];
+    emit('pick', 'furniture', id);
+    emit('edit-request', 'furniture');
+    notifySelectionChange();
+    return;
+  }
+  const room = target?.closest('[data-room-id]') as HTMLElement | null;
+  if (room) {
+    const id = room.getAttribute('data-room-id')!;
+    selected.value = { kind: 'room', id };
+    selectedWallIds.value = [];
+    emit('pick', 'room', id);
+    emit('edit-request', 'room');
+    notifySelectionChange();
+    return;
+  }
+  selected.value = null;
+  selectedWallIds.value = [];
+  notifySelectionChange();
+  emit('edit-request', 'plan');
 }
 
 /** 双击进入编辑模式：墙体、门窗、家具、房间名都直接选中并打开检查器。 */
 function onPlanDblClick(event: MouseEvent): void {
-  if (props.tool !== 'select') return;
+  if (Date.now() - lastTouchEditAt < 650) return;
   const target = event.target as Element;
-  const wallTarget = target.closest('[data-wall-id]') as Element | null;
-  if (wallTarget) {
-    const id = wallTarget.getAttribute('data-wall-id')!;
-    selected.value = { kind: 'wall', id };
-    emit('pick', 'wall', id);
-    emit('edit-request', 'wall');
-    return;
-  }
-  const openingTarget = target.closest('[data-opening-id]') as Element | null;
-  if (openingTarget) {
-    const id = openingTarget.getAttribute('data-opening-id')!;
-    selected.value = { kind: 'opening', id };
-    emit('pick', 'opening', id);
-    emit('edit-request', 'opening');
-    return;
-  }
-  const furn = target.closest('[data-furn-id]') as HTMLElement | null;
-  if (furn) {
-    const id = furn.getAttribute('data-furn-id')!;
-    selected.value = { kind: 'furniture', id };
-    emit('pick', 'furniture', id);
-    emit('edit-request', 'furniture');
-    return;
-  }
-  const room = target.closest('[data-room-id]') as HTMLElement | null;
-  if (room) {
-    const id = room.getAttribute('data-room-id')!;
-    selected.value = { kind: 'room', id };
-    emit('pick', 'room', id);
-    emit('edit-request', 'room');
-    return;
-  }
-  emit('edit-request', 'plan');
+  if (
+    props.editMode
+    && !target?.closest('[data-wall-id],[data-opening-id],[data-furn-id],[data-room-id]')
+  ) return;
+  requestEditAt(target);
 }
 
 const selectedWallGeom = computed(() => {
@@ -1010,7 +1244,22 @@ const selectedWallGeom = computed(() => {
   return wall ? { x1: wall.x1, y1: screenY(wall.y1), x2: wall.x2, y2: screenY(wall.y2) } : null;
 });
 
+const selectedWallGeoms = computed(() => {
+  const walls = planWalls(props.floor);
+  return selectedWallIds.value
+    .map((id) => walls.find((wall) => wall.id === id))
+    .filter((wall): wall is PlanWall => !!wall)
+    .map((wall) => ({
+      id: wall.id,
+      x1: wall.x1,
+      y1: screenY(wall.y1),
+      x2: wall.x2,
+      y2: screenY(wall.y2),
+    }));
+});
+
 const selectedOpeningGeom = computed(() => {
+  // （多选墙体高亮见 selectedWallGeoms，单墙仍走 selectedWallGeom）
   if (selected.value?.kind !== 'opening') return null;
   const opening = planOpenings(props.floor).find((item) => item.id === selected.value?.id);
   if (!opening) return null;
@@ -1027,7 +1276,28 @@ const selectedFurnitureGeom = computed(() => {
   const item = furnitureItems(props.floor).find((entry) => entry.id === selected.value?.id);
   if (!item) return null;
   const fp = furnitureFootprint(item);
-  return { x: fp.x, y: screenY(fp.y + fp.h), w: fp.w, h: fp.h };
+  if (item.shape === 'circle') {
+    return {
+      shape: 'circle' as const,
+      cx: fp.x,
+      cy: screenY(fp.y),
+      r: fp.w / 2,
+      x: fp.x,
+      y: screenY(fp.y),
+      w: fp.w,
+      h: fp.h,
+    };
+  }
+  return {
+    shape: 'rect' as const,
+    cx: fp.x + fp.w / 2,
+    cy: screenY(fp.y + fp.h / 2),
+    r: fp.w / 2,
+    x: fp.x,
+    y: screenY(fp.y + fp.h),
+    w: fp.w,
+    h: fp.h,
+  };
 });
 
 const openingHits = computed(() => {
@@ -1049,29 +1319,55 @@ const openingHits = computed(() => {
 });
 
 function startWallDrag(event: PointerEvent, wallId: string): void {
-  if (props.tool !== 'select' || event.button !== 0) return;
+  if (!props.editMode || props.tool !== 'select' || event.button !== 0 || pinchGesture || activeTouches.size >= 2) return;
   const wall = planWalls(props.floor).find((item) => item.id === wallId);
   if (!wall) return;
   event.stopPropagation();
   event.preventDefault();
+  cancelPanDrag();
   const start = planPoint(event);
+  const additive = event.shiftKey || event.ctrlKey || event.metaKey;
+  const wasSelected = selectedWallIds.value.includes(wallId);
+  let ids: string[];
+  let deselectOnClick = false;
+  let collapseOnClick = false;
+  if (additive) {
+    // 修饰键点击在松手且未拖动时才切换；按住修饰键直接拖时仍按整组移动。
+    ids = wasSelected ? [...selectedWallIds.value] : [...selectedWallIds.value, wallId];
+    deselectOnClick = wasSelected;
+  } else if (wasSelected) {
+    ids = [...selectedWallIds.value];
+    collapseOnClick = selectedWallIds.value.length > 1;
+  } else {
+    ids = [wallId];
+  }
+  selectedWallIds.value = ids;
+  selected.value = { kind: 'wall', id: wallId };
+  notifySelectionChange();
   wallDrag2D = {
     id: wallId,
+    ids,
     start,
     screenStartX: event.clientX,
     screenStartY: event.clientY,
     original: { x1: wall.x1, y1: wall.y1, x2: wall.x2, y2: wall.y2 },
+    snapshot: planWalls(props.floor).map((item) => ({ ...item })),
+    rooms: planRoomPolygons(props.floor).map((room) => ({
+      id: room.id,
+      polygon: room.polygon.map(([x, y]) => [x, y]),
+    })),
     moved: false,
     shiftLocked: false,
+    collapseOnClick,
+    deselectOnClick,
   };
-  selected.value = { kind: 'wall', id: wallId };
-  emit('pick', 'wall', wallId);
+  (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
   window.addEventListener('pointermove', onPlanObjectDragMove);
   window.addEventListener('pointerup', onPlanObjectDragEnd, { once: true });
 }
 
 function startOpeningDrag(event: PointerEvent, openingId: string): void {
-  if (props.tool !== 'select' || event.button !== 0) return;
+  if (!props.editMode || props.tool !== 'select' || event.button !== 0 || pinchGesture || activeTouches.size >= 2) return;
   const opening = planOpenings(props.floor).find((item) => item.id === openingId);
   if (!opening) return;
   event.stopPropagation();
@@ -1083,13 +1379,15 @@ function startOpeningDrag(event: PointerEvent, openingId: string): void {
     moved: false,
   };
   selected.value = { kind: 'opening', id: openingId };
-  emit('pick', 'opening', openingId);
+  selectedWallIds.value = [];
+  notifySelectionChange();
   window.addEventListener('pointermove', onPlanObjectDragMove);
   window.addEventListener('pointerup', onPlanObjectDragEnd, { once: true });
 }
 
 function onPlanObjectDragMove(event: PointerEvent): void {
   if (!wallDrag2D && !openingDrag2D) return;
+  event.preventDefault();
   const drag = wallDrag2D || openingDrag2D!;
   if (!drag.moved && Math.abs(event.clientX - drag.screenStartX) + Math.abs(event.clientY - drag.screenStartY) < 4) {
     return;
@@ -1102,6 +1400,10 @@ function onPlanObjectDragMove(event: PointerEvent): void {
     ({ dx, dy } = constrainWallDelta(wallDrag2D.original, dx, dy, event.shiftKey));
     if (dx === 0 && dy === 0) return;
     wallDrag2D.moved = true;
+    if (wallDrag2D.ids.length > 1) {
+      translateWallGroup(props.floor, wallDrag2D.snapshot, wallDrag2D.ids, dx, dy, wallDrag2D.rooms);
+      return;
+    }
     setWallGeometry(props.floor, wallDrag2D.id, {
       x1: wallDrag2D.original.x1 + dx,
       y1: wallDrag2D.original.y1 + dy,
@@ -1124,23 +1426,50 @@ function onPlanObjectDragMove(event: PointerEvent): void {
 
 function onPlanObjectDragEnd(): void {
   window.removeEventListener('pointermove', onPlanObjectDragMove);
-  const wallMoved = wallDrag2D?.moved;
-  const shiftLocked = wallDrag2D?.shiftLocked;
+  const wallDrag = wallDrag2D;
+  const openingId = openingDrag2D?.id;
   const openingMoved = openingDrag2D?.moved;
   wallDrag2D = null;
   openingDrag2D = null;
-  if (!wallMoved && !openingMoved) return;
-  suppressClick = true;
+  if (wallDrag) {
+    if (!wallDrag.moved) {
+      if (wallDrag.deselectOnClick) {
+        const remaining = selectedWallIds.value.filter((id) => id !== wallDrag.id);
+        selectedWallIds.value = remaining;
+        selected.value = remaining.length ? { kind: 'wall', id: remaining[0] } : null;
+        if (remaining.length) emit('pick', 'wall', remaining[0]);
+        notifySelectionChange();
+        return;
+      }
+      if (wallDrag.collapseOnClick) selectedWallIds.value = [wallDrag.id];
+      selected.value = { kind: 'wall', id: wallDrag.id };
+      emit('pick', 'wall', wallDrag.id);
+      notifySelectionChange();
+      return;
+    }
+    emit('pick', 'wall', wallDrag.id);
+    emit(
+      'edited',
+      wallDrag.ids.length > 1
+        ? `已移动 ${wallDrag.ids.length} 段墙体${wallDrag.shiftLocked ? '（Shift 轴向锁定）' : ''}，连接墙段与房间边界已补齐`
+        : `墙体已移动${wallDrag.shiftLocked ? '（Shift 轴向锁定）' : ''}，连接墙段与房间边界已补齐`,
+    );
+    return;
+  }
+  if (!openingId) return;
+  suppressNextClick();
+  if (!openingMoved) {
+    emit('pick', 'opening', openingId);
+    return;
+  }
   emit(
     'edited',
-    wallMoved
-      ? `墙体已移动${shiftLocked ? '（Shift 轴向锁定）' : ''}，连接墙段与房间边界已补齐`
-      : '门窗已沿墙移动，3D 与 DXF 已同步',
+    '门窗已沿墙移动，3D 与 DXF 已同步',
   );
 }
 
 function startFurnitureDrag(event: PointerEvent, furnitureId: string): void {
-  if (props.tool !== 'select' || event.button !== 0) return;
+  if (!props.editMode || props.tool !== 'select' || event.button !== 0 || pinchGesture || activeTouches.size >= 2) return;
   event.stopPropagation();
   const point = planPoint(event);
   const item = furnitureItems(props.floor).find((entry) => entry.id === furnitureId);
@@ -1155,7 +1484,9 @@ function startFurnitureDrag(event: PointerEvent, furnitureId: string): void {
     moved: false,
   };
   selected.value = { kind: 'furniture', id: furnitureId };
-  (event.target as Element).setPointerCapture?.(event.pointerId);
+  selectedWallIds.value = [];
+  notifySelectionChange();
+  (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
 }
 
 function moveFurnitureDrag(event: PointerEvent): void {
@@ -1178,8 +1509,60 @@ function endFurnitureDrag(): void {
   const drag = furnitureDrag2D;
   furnitureDrag2D = null;
   if (!drag?.moved) return;
-  suppressClick = true;
+  suppressNextClick();
   emit('edited', '家具已移动，2D / 3D / DXF 已同步');
+}
+
+function nudgeSelection(dx: number, dy: number): boolean {
+  const sel = selected.value;
+  if (!sel || (dx === 0 && dy === 0)) return false;
+  if (sel.kind === 'furniture') {
+    const moved = Boolean(nudgeFurniture(sel.id, dx, dy));
+    if (moved) emit('edited', `家具已微调 ${Math.abs(dx || dy)} mm`);
+    return moved;
+  }
+  if (sel.kind === 'opening') {
+    const opening = planOpenings(props.floor).find((item) => item.id === sel.id);
+    const wall = opening ? planWalls(props.floor).find((item) => item.id === opening.wallId) : undefined;
+    if (!opening || !wall) return false;
+    const [ux, uy] = wallUnit(wall);
+    const delta = dx * ux + dy * uy;
+    if (!delta) return false;
+    const moved = Boolean(moveOpeningTo(props.floor, opening.id, opening.center + delta));
+    if (moved) emit('edited', `门窗已沿墙微调 ${Math.abs(delta)} mm`);
+    return moved;
+  }
+  if (sel.kind === 'wall') {
+    const walls = planWalls(props.floor);
+    const ids = selectedWallIds.value.length && selectedWallIds.value.includes(sel.id)
+      ? [...selectedWallIds.value]
+      : [sel.id];
+    const target = walls.find((wall) => wall.id === sel.id);
+    if (!target) return false;
+    let moved = false;
+    if (ids.length > 1) {
+      const snapshot = walls.map((wall) => ({ ...wall }));
+      const rooms = planRoomPolygons(props.floor).map((room) => ({
+        id: room.id,
+        polygon: room.polygon.map(([x, y]) => [x, y] as [number, number]),
+      }));
+      moved = translateWallGroup(props.floor, snapshot, ids, dx, dy, rooms);
+    } else {
+      moved = Boolean(setWallGeometry(props.floor, target.id, {
+        x1: target.x1 + dx,
+        y1: target.y1 + dy,
+        x2: target.x2 + dx,
+        y2: target.y2 + dy,
+      }));
+    }
+    if (moved) {
+      emit('edited', ids.length > 1
+        ? `${ids.length} 段墙体已整组微调 ${Math.abs(dx || dy)} mm`
+        : `墙体已微调 ${Math.abs(dx || dy)} mm`);
+    }
+    return moved;
+  }
+  return false;
 }
 
 function deleteSelection(): void {
@@ -1189,8 +1572,14 @@ function deleteSelection(): void {
     removeOpeningItem(props.floor, sel.id);
     emit('edited', '已删除门窗（3D / DXF 已同步）');
   } else if (sel.kind === 'wall') {
-    removeWallItem(props.floor, sel.id);
-    emit('edited', '已删除墙体及其门窗（3D / 碰撞 / DXF 已同步）');
+    const ids = selectedWallIds.value.length > 1 && selectedWallIds.value.includes(sel.id)
+      ? [...selectedWallIds.value]
+      : [sel.id];
+    for (const id of ids) removeWallItem(props.floor, id);
+    selectedWallIds.value = [];
+    emit('edited', ids.length > 1
+      ? `已删除 ${ids.length} 段墙体及其门窗（3D / 碰撞 / DXF 已同步）`
+      : '已删除墙体及其门窗（3D / 碰撞 / DXF 已同步）');
   } else if (sel.kind === 'furniture') {
     removeFurnitureItem(sel.id);
     emit('edited', '已删除家具');
@@ -1199,6 +1588,8 @@ function deleteSelection(): void {
     return;
   }
   selected.value = null;
+  selectedWallIds.value = [];
+  notifySelectionChange();
 }
 const title = computed(() => `${floorPlanName(props.floor)}图`);
 
@@ -1206,6 +1597,9 @@ const title = computed(() => `${floorPlanName(props.floor)}图`);
 onMounted(() => {
   syncOutlineInputs();
   nextTick(measureContentBounds);
+  window.addEventListener('keydown', onWindowSpaceDown);
+  window.addEventListener('keyup', onWindowSpaceUp);
+  window.addEventListener('blur', resetSpacePan);
 });
 watch(
   [
@@ -1401,8 +1795,12 @@ function clampPan(): void {
   pan.y = Math.max(-limitY, Math.min(limitY, pan.y));
 }
 
+function clampZoomValue(nextZoom: number): number {
+  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
+}
+
 function setZoom(nextZoom: number): void {
-  zoom.value = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
+  zoom.value = clampZoomValue(nextZoom);
   clampPan();
 }
 
@@ -1432,10 +1830,7 @@ function onWheel(event: WheelEvent): void {
   clampPan();
 }
 
-function onPointerDown(event: PointerEvent): void {
-  // 任何工具档都允许拖拽平移；点击（未移动）仍走画墙/放门窗/选中，suppressClick 过滤拖拽后的误点击
-  if (event.button !== 0) return;
-  // 任意缩放档都允许拖拽平移；无溢出时 clampPan 会弹回 0
+function startPan(event: PointerEvent): void {
   dragging.value = true;
   dragStart = {
     x: event.clientX,
@@ -1449,6 +1844,100 @@ function onPointerDown(event: PointerEvent): void {
   window.addEventListener('pointerup', onWindowPanUp, { once: true });
 }
 
+function startMarquee(event: PointerEvent): void {
+  const point = planPoint(event);
+  marquee.value = {
+    pointerId: event.pointerId,
+    start: { ...point },
+    current: { ...point },
+    additive: event.shiftKey || event.ctrlKey || event.metaKey,
+    screenStartX: event.clientX,
+    screenStartY: event.clientY,
+    moved: false,
+  };
+  dragStart = null;
+  dragging.value = false;
+  (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+  window.addEventListener('pointermove', onWindowPanMove);
+  window.addEventListener('pointerup', onWindowPanUp, { once: true });
+  event.preventDefault();
+}
+
+function onPointerDown(event: PointerEvent): void {
+  viewportRef.value?.focus({ preventScroll: true });
+  if (pinchGesture || touchGestureLocked) return;
+  const panRequested = event.button === 1 || (event.button === 0 && spacePressed.value);
+  if (panRequested) {
+    startPan(event);
+    event.preventDefault();
+    return;
+  }
+  if (event.button !== 0) return;
+  if (props.editMode && props.tool === 'select') {
+    startMarquee(event);
+    return;
+  }
+  if (!props.editMode) startPan(event);
+}
+
+function segmentIntersectsWorldRect(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+): boolean {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const checks: Array<[number, number]> = [
+    [-dx, x1 - minX],
+    [dx, maxX - x1],
+    [-dy, y1 - minY],
+    [dy, maxY - y1],
+  ];
+  for (const [p, q] of checks) {
+    if (p === 0) {
+      if (q < 0) return false;
+      continue;
+    }
+    const ratio = q / p;
+    if (p < 0) t0 = Math.max(t0, ratio);
+    else t1 = Math.min(t1, ratio);
+    if (t0 > t1) return false;
+  }
+  return true;
+}
+
+function finishMarquee(box: NonNullable<typeof marquee.value>): void {
+  const minX = Math.min(box.start.x, box.current.x);
+  const maxX = Math.max(box.start.x, box.current.x);
+  const minY = Math.min(box.start.y, box.current.y);
+  const maxY = Math.max(box.start.y, box.current.y);
+  const hits = planWalls(props.floor)
+    .filter((wall) => segmentIntersectsWorldRect(
+      wall.x1, wall.y1, wall.x2, wall.y2,
+      minX, minY, maxX, maxY,
+    ))
+    .map((wall) => wall.id);
+  const ids = box.additive
+    ? [...new Set([...selectedWallIds.value, ...hits])]
+    : hits;
+  selectedWallIds.value = ids;
+  if (ids.length) {
+    selected.value = { kind: 'wall', id: ids[0] };
+    emit('pick', 'wall', ids[0]);
+  } else if (!box.additive) {
+    selected.value = null;
+  }
+  notifySelectionChange();
+  suppressNextClick();
+}
+
 function onWindowPanMove(event: PointerEvent): void {
   onPointerMove(event);
 }
@@ -1459,6 +1948,14 @@ function onWindowPanUp(event: PointerEvent): void {
 }
 
 function onPointerMove(event: PointerEvent): void {
+  if (marquee.value) {
+    if (event.pointerId !== marquee.value.pointerId) return;
+    const point = planPoint(event);
+    marquee.value.current = point;
+    marquee.value.moved = marquee.value.moved
+      || Math.abs(event.clientX - marquee.value.screenStartX) + Math.abs(event.clientY - marquee.value.screenStartY) > 4;
+    return;
+  }
   if (!dragStart) return;
   const dx = event.clientX - dragStart.x;
   const dy = event.clientY - dragStart.y;
@@ -1469,16 +1966,200 @@ function onPointerMove(event: PointerEvent): void {
 }
 
 function onPointerUp(event: PointerEvent): void {
+  if (marquee.value) {
+    const box = marquee.value;
+    if (event.pointerId !== box.pointerId) return;
+    marquee.value = null;
+    dragging.value = false;
+    window.removeEventListener('pointermove', onWindowPanMove);
+    if (box.moved) finishMarquee(box);
+    else {
+      selectedWallIds.value = [];
+      selected.value = null;
+      notifySelectionChange();
+    }
+    return;
+  }
   if (!dragStart) return;
-  suppressClick = dragStart.moved;
+  if (dragStart.moved) suppressNextClick();
+  else suppressClick = false;
   dragStart = null;
   dragging.value = false;
 }
 
+function cancelPanDrag(): void {
+  if (!dragStart && !marquee.value) return;
+  dragStart = null;
+  marquee.value = null;
+  dragging.value = false;
+  window.removeEventListener('pointermove', onWindowPanMove);
+  window.removeEventListener('pointerup', onWindowPanUp);
+}
+
+function cancelSinglePointerDragForGesture(): void {
+  cancelPanDrag();
+  window.removeEventListener('pointermove', onPlanObjectDragMove);
+  window.removeEventListener('pointerup', onPlanObjectDragEnd);
+  const wallMoved = wallDrag2D?.moved;
+  const openingMoved = openingDrag2D?.moved;
+  const furnitureMoved = furnitureDrag2D?.moved;
+  wallDrag2D = null;
+  openingDrag2D = null;
+  furnitureDrag2D = null;
+  if (wallMoved) emit('edited', '墙体拖动已结束，已切换为双指缩放');
+  else if (openingMoved || furnitureMoved) emit('edited', '对象拖动已结束，已切换为双指缩放');
+}
+
+function beginPinchGesture(pointerA: number, pointerB: number): void {
+  const a = activeTouches.get(pointerA);
+  const b = activeTouches.get(pointerB);
+  const viewport = viewportRef.value;
+  if (!a || !b || !viewport) return;
+  const rect = viewport.getBoundingClientRect();
+  pinchGesture = {
+    pointerA,
+    pointerB,
+    startDistance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+    startMidX: (a.x + b.x) / 2 - rect.left - viewport.clientWidth / 2,
+    startMidY: (a.y + b.y) / 2 - rect.top - viewport.clientHeight / 2,
+    startZoom: zoom.value,
+    startPanX: pan.x,
+    startPanY: pan.y,
+  };
+}
+
+function updatePinchGesture(): void {
+  const gesture = pinchGesture;
+  const viewport = viewportRef.value;
+  const a = gesture ? activeTouches.get(gesture.pointerA) : null;
+  const b = gesture ? activeTouches.get(gesture.pointerB) : null;
+  if (!gesture || !viewport || !a || !b) return;
+  const rect = viewport.getBoundingClientRect();
+  const distance = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+  const midX = (a.x + b.x) / 2 - rect.left - viewport.clientWidth / 2;
+  const midY = (a.y + b.y) / 2 - rect.top - viewport.clientHeight / 2;
+  const nextZoom = clampZoomValue(gesture.startZoom * (distance / gesture.startDistance));
+  const ratio = nextZoom / gesture.startZoom;
+  zoom.value = nextZoom;
+  pan.x = midX - (gesture.startMidX - gesture.startPanX) * ratio;
+  pan.y = midY - (gesture.startMidY - gesture.startPanY) * ratio;
+  clampPan();
+}
+
+function onGesturePointerDown(event: PointerEvent): void {
+  if (event.pointerType !== 'touch') return;
+  activeTouches.set(event.pointerId, {
+    x: event.clientX,
+    y: event.clientY,
+    startX: event.clientX,
+    startY: event.clientY,
+    target: event.target instanceof Element ? event.target : null,
+    moved: false,
+    canceledByGesture: touchGestureLocked,
+  });
+  if (activeTouches.size < 2) return;
+  touchGestureLocked = true;
+  for (const pointer of activeTouches.values()) pointer.canceledByGesture = true;
+  cancelSinglePointerDragForGesture();
+  const ids = [...activeTouches.keys()].slice(0, 2);
+  const viewport = viewportRef.value;
+  for (const id of ids) {
+    try { viewport?.setPointerCapture(id); } catch { /* 某些 WebView 对多指 capture 抛错，窗口监听仍可工作。 */ }
+  }
+  beginPinchGesture(ids[0], ids[1]);
+  event.preventDefault();
+}
+
+function onGesturePointerMove(event: PointerEvent): void {
+  if (event.pointerType !== 'touch') return;
+  const pointer = activeTouches.get(event.pointerId);
+  if (!pointer) return;
+  pointer.x = event.clientX;
+  pointer.y = event.clientY;
+  if (Math.hypot(pointer.x - pointer.startX, pointer.y - pointer.startY) > 5) pointer.moved = true;
+  if (touchGestureLocked && pinchGesture) {
+    event.preventDefault();
+    updatePinchGesture();
+  }
+}
+
+function onGesturePointerUp(event: PointerEvent): void {
+  if (event.pointerType !== 'touch') return;
+  const pointer = activeTouches.get(event.pointerId);
+  if (!pointer) return;
+  const wasMultiTouch = touchGestureLocked || pointer.canceledByGesture;
+  activeTouches.delete(event.pointerId);
+  if (wasMultiTouch) {
+    pinchGesture = null;
+    if (activeTouches.size >= 2) {
+      const ids = [...activeTouches.keys()].slice(0, 2);
+      beginPinchGesture(ids[0], ids[1]);
+    } else if (activeTouches.size === 0) {
+      touchGestureLocked = false;
+    }
+    return;
+  }
+  if (!pointer.moved && pointer.target) {
+    const now = Date.now();
+    if (
+      lastTouchTap
+      && now - lastTouchTap.time <= 360
+      && Math.hypot(pointer.x - lastTouchTap.x, pointer.y - lastTouchTap.y) <= 28
+    ) {
+      lastTouchTap = null;
+      const target = pointer.target || document.elementFromPoint(pointer.x, pointer.y);
+      suppressNextClick();
+      lastTouchEditAt = Date.now();
+      requestEditAt(target);
+    } else {
+      lastTouchTap = { time: now, x: pointer.x, y: pointer.y };
+    }
+  }
+}
+
+function onGesturePointerCancel(event: PointerEvent): void {
+  if (event.pointerType !== 'touch') return;
+  activeTouches.delete(event.pointerId);
+  pinchGesture = null;
+  if (activeTouches.size === 0) touchGestureLocked = false;
+}
+
+function onWindowSpaceDown(event: KeyboardEvent): void {
+  if (event.code !== 'Space') return;
+  const target = event.target instanceof Element ? event.target : null;
+  if (target?.closest('input,textarea,select,button,[contenteditable="true"]')) return;
+  spacePressed.value = true;
+}
+
+function onWindowSpaceUp(event: KeyboardEvent): void {
+  if (event.code === 'Space') spacePressed.value = false;
+}
+
+function resetSpacePan(): void {
+  spacePressed.value = false;
+}
+
 function onKeyDown(event: KeyboardEvent): void {
+  if (event.code === 'Space') {
+    spacePressed.value = true;
+    event.preventDefault();
+    return;
+  }
   if (event.key === 'Escape') {
-    cancelDrawing();
-    selected.value = null;
+    if (marquee.value || drawing.value) {
+      cancelDrawing();
+      cancelPanDrag();
+    } else if (props.editMode) {
+      selected.value = null;
+      selectedWallIds.value = [];
+      notifySelectionChange();
+      emit('exit-edit');
+    } else {
+      selected.value = null;
+      selectedWallIds.value = [];
+      notifySelectionChange();
+    }
+    event.preventDefault();
     return;
   }
   if (event.key === 'Delete' || event.key === 'Backspace') {
@@ -1491,18 +2172,14 @@ function onKeyDown(event: KeyboardEvent): void {
   else if (event.key === '-') zoomBy(-0.25);
   else if (event.key === '0') resetView();
   else if (
-    selected.value?.kind === 'furniture'
+    props.editMode
+    && selected.value
     && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)
   ) {
-    // 选中家具：方向键微移（默认 50mm 步进，Shift 10mm 精调）
-    const item = furnitureItems(props.floor).find((entry) => entry.id === selected.value?.id);
-    if (item) {
-      const step = event.shiftKey ? 10 : 50;
-      const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
-      const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
-      nudgeFurniture(item.id, dx, dy);
-      event.preventDefault();
-    }
+    const step = event.shiftKey ? 10 : 50;
+    const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
+    const dy = event.key === 'ArrowUp' ? step : event.key === 'ArrowDown' ? -step : 0;
+    if (nudgeSelection(dx, dy)) event.preventDefault();
   }
   else if (zoom.value > 1 && event.key === 'ArrowLeft') pan.x += panStep;
   else if (zoom.value > 1 && event.key === 'ArrowRight') pan.x -= panStep;
@@ -1523,18 +2200,48 @@ function chooseRoom(roomId: string): void {
   emit('select-room', roomId);
 }
 
-watch(() => props.floor, resetView);
+watch(() => props.floor, () => {
+  cancelPanDrag();
+  cancelDrawing();
+  selected.value = null;
+  selectedWallIds.value = [];
+  notifySelectionChange();
+  resetView();
+});
+
+watch(
+  () => props.editMode,
+  (editing) => {
+    if (editing) return;
+    cancelPanDrag();
+    window.removeEventListener('pointermove', onPlanObjectDragMove);
+    window.removeEventListener('pointerup', onPlanObjectDragEnd);
+    wallDrag2D = null;
+    openingDrag2D = null;
+    furnitureDrag2D = null;
+    activeTouches.clear();
+    pinchGesture = null;
+    touchGestureLocked = false;
+    selected.value = null;
+    selectedWallIds.value = [];
+    notifySelectionChange();
+  },
+);
 
 /**
  * 外部定位（质量复核 → 编辑器跳转）：选中某面墙 / 某个门窗并高亮。
  * 视图已 fit 整层，高亮叠加层不依赖 tool，故直接设置 selected 即可。
  */
-function focusTarget(kind: 'wall' | 'opening', id: string): void {
+function focusTarget(kind: 'wall' | 'opening' | 'furniture', id: string): void {
   const exists = kind === 'wall'
     ? planWalls(props.floor).some((item) => item.id === id)
-    : planOpenings(props.floor).some((item) => item.id === id);
+    : kind === 'opening'
+      ? planOpenings(props.floor).some((item) => item.id === id)
+      : furnitureItems(props.floor).some((item) => item.id === id);
   if (!exists) return;
   selected.value = { kind, id };
+  selectedWallIds.value = kind === 'wall' ? [id] : [];
+  notifySelectionChange();
 }
 
 onBeforeUnmount(() => {
@@ -1544,9 +2251,16 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerup', onPlanObjectDragEnd);
   window.removeEventListener('pointermove', onWindowPanMove);
   window.removeEventListener('pointerup', onWindowPanUp);
+  window.removeEventListener('keydown', onWindowSpaceDown);
+  window.removeEventListener('keyup', onWindowSpaceUp);
+  window.removeEventListener('blur', resetSpacePan);
+  activeTouches.clear();
+  pinchGesture = null;
+  touchGestureLocked = false;
+  if (suppressClickTimer != null) window.clearTimeout(suppressClickTimer);
 });
 
-defineExpose({ resetView, focusTarget });
+defineExpose({ resetView, focusTarget, deleteSelection, nudgeSelection });
 </script>
 
 <style scoped>
@@ -1570,13 +2284,13 @@ defineExpose({ resetView, focusTarget });
   gap: 6px var(--space-3);
   padding: var(--space-2) var(--space-3);
   background: color-mix(in srgb, var(--color-surface) 94%, transparent);
-  justify-content: space-between;
+  justify-content: flex-start;
   border-bottom: 1px solid var(--color-border);
 }
 
 .plan-head > div:first-child {
-  flex: 1 1 140px;
-  min-width: 140px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .plan-head > div:first-child span,
@@ -1661,6 +2375,47 @@ defineExpose({ resetView, focusTarget });
 .plan-outline button:disabled {
   cursor: not-allowed;
   opacity: .48;
+}
+
+.plan-multi-count {
+  flex: none;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 34%, var(--color-border));
+  border-radius: var(--radius-xs);
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.plan-edit-hint {
+  flex: none;
+  color: var(--color-text-tertiary);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.plan-edit-done {
+  flex: none;
+  height: 29px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 9px;
+  border: 1px solid var(--color-primary-ring);
+  border-radius: var(--radius-xs);
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.plan-edit-done:hover,
+.plan-edit-done:focus-visible {
+  border-color: var(--color-primary);
+  outline: none;
 }
 
 .plan-outline input:focus-visible,
@@ -1761,6 +2516,17 @@ defineExpose({ resetView, focusTarget });
   outline: none;
 }
 
+/* 立面 / 剖面 / 轴测线稿：给可编辑画布铺白底，避免 meet 留白处透出深色看起来像黑块 */
+.plan-editable-line {
+  width: 100%;
+  height: 100%;
+  background: #ffffff;
+}
+
+.plan-editable-line :deep(.ela-canvas) {
+  background: #ffffff;
+}
+
 .plan-viewport:focus-visible {
   box-shadow: inset 0 0 0 2px var(--color-primary-ring);
 }
@@ -1801,10 +2567,38 @@ defineExpose({ resetView, focusTarget });
   fill: var(--color-surface);
 }
 
+.plan-underlay {
+  pointer-events: none;
+  user-select: none;
+}
+
+.plan-sheet.has-underlay .plan-paper {
+  fill: #ffffff;
+}
+
 .plan-room-bg {
-  fill: color-mix(in srgb, var(--color-surface) 88%, var(--color-primary-soft));
   stroke: none;
   transition: fill 120ms var(--ease-standard);
+}
+
+.plan-sheet.has-underlay .plan-room-bg {
+  fill-opacity: 0.12;
+}
+
+.plan-walls,
+.plan-jambs,
+.plan-windows,
+.plan-doors,
+.plan-opening-codes,
+.plan-stair,
+.plan-axis,
+.plan-dimensions,
+.plan-schedule,
+.plan-selection,
+.plan-marquee,
+.plan-titleblock,
+.plan-draw-preview {
+  pointer-events: none;
 }
 
 .plan-room {
@@ -1876,19 +2670,43 @@ defineExpose({ resetView, focusTarget });
 .plan-hits .plan-hit {
   fill: none;
   stroke: transparent;
-  stroke-width: 320;
   cursor: pointer;
   pointer-events: stroke;
+}
+
+.plan-hits .plan-hit-wall {
+  stroke-width: 420;
+  cursor: move;
+}
+
+.plan-hits .plan-hit-opening {
+  stroke-width: 300;
 }
 
 .plan-selection {
   fill: color-mix(in srgb, var(--color-primary) 14%, transparent);
   stroke: var(--color-primary);
   stroke-width: 18;
+  pointer-events: none;
 }
 
 .plan-selection rect {
   fill: none;
+}
+
+.plan-marquee {
+  fill: color-mix(in srgb, var(--color-primary) 12%, transparent);
+  stroke: var(--color-primary);
+  stroke-width: 18;
+  stroke-dasharray: 90 50;
+  vector-effect: non-scaling-stroke;
+  animation: plan-marquee-dash 900ms linear infinite;
+}
+
+@keyframes plan-marquee-dash {
+  to {
+    stroke-dashoffset: -28;
+  }
 }
 
 .plan-outline-handle {
@@ -1971,11 +2789,36 @@ defineExpose({ resetView, focusTarget });
 }
 
 /* 空心描边导致点击只命中边线：填充透明 + pointer-events:all，点家具内部即可选中/拖拽 */
-.plan-furniture rect,
-.plan-furniture circle {
+.plan-furniture [data-furn-id] {
   fill: rgba(0, 0, 0, 0.001);
   pointer-events: all;
   cursor: move;
+}
+
+.plan-furn-detail-group {
+  pointer-events: none;
+}
+
+.plan-furniture .plan-furn-detail {
+  fill: none;
+  stroke: #667085;
+  stroke-width: 9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.plan-furniture .plan-furn-soft {
+  fill: rgba(255, 255, 255, 0.62);
+  stroke: #667085;
+  stroke-width: 8;
+  pointer-events: none;
+}
+
+.plan-furn-item.is-selected [data-furn-id] {
+  fill: rgba(59, 130, 246, 0.08);
+  stroke: var(--color-primary);
+  stroke-width: 16;
 }
 
 .plan-furniture .is-invalid {
@@ -2046,12 +2889,34 @@ defineExpose({ resetView, focusTarget });
   border-radius: var(--radius-sm);
 }
 
-.plan-viewport.is-zoomed {
+.plan-viewport.is-browse-mode,
+.plan-viewport.is-space-pan {
   cursor: grab;
 }
 
 .plan-viewport.is-dragging {
   cursor: grabbing;
+}
+
+.plan-viewport.is-browse-mode .plan-hit,
+.plan-viewport.is-browse-mode .plan-room,
+.plan-viewport.is-browse-mode .plan-room-name,
+.plan-viewport.is-browse-mode .plan-furniture [data-furn-id] {
+  cursor: grab;
+}
+
+.plan-viewport.is-browse-mode.is-dragging,
+.plan-viewport.is-browse-mode.is-dragging * {
+  cursor: grabbing;
+}
+
+.plan-viewport.is-edit-mode {
+  cursor: crosshair;
+}
+
+.plan-viewport.is-marquee,
+.plan-viewport.is-marquee * {
+  cursor: crosshair;
 }
 
 @media (max-width: 820px) {

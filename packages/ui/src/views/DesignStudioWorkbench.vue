@@ -1,5 +1,12 @@
 <template>
-  <div class="ds-page" :class="`is-lead-${lead}`">
+  <div class="ds-page" :class="[`is-lead-${lead}`, { 'is-mobile-runtime': isMobileWorkspace }]">
+    <input
+      ref="lineArtImportInput"
+      type="file"
+      accept=".yzline,.json,application/json"
+      hidden
+      @change="onLineArtImportChange"
+    />
     <header class="ds-appbar">
       <div class="ds-project-id">
         <span class="ds-mark" aria-hidden="true">
@@ -15,7 +22,27 @@
       </div>
 
       <div class="ds-appbar-center">
-        <nav v-if="lead === 'human'" class="ds-stage-tabs" role="tablist" aria-label="设计阶段">
+        <nav v-if="lead === 'human' && !proMode" class="ds-simple-switch" role="tablist" aria-label="简单模式工作区">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="simpleWorkspace === 'lineart'"
+            :class="{ active: simpleWorkspace === 'lineart' }"
+            @click="switchSimpleWorkspace('lineart')"
+          >
+            <Map :size="14" />线稿
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="simpleWorkspace === 'prompt'"
+            :class="{ active: simpleWorkspace === 'prompt' }"
+            @click="switchSimpleWorkspace('prompt')"
+          >
+            <MessageSquareText :size="14" />提示词
+          </button>
+        </nav>
+        <nav v-else-if="lead === 'human'" class="ds-stage-tabs" role="tablist" aria-label="设计阶段">
           <button
             type="button"
             role="tab"
@@ -27,6 +54,7 @@
             <Box v-else :size="13" />{{ props.standalone2d ? '2D' : '方案' }}
           </button>
           <button
+            v-if="proMode"
             type="button"
             role="tab"
             :aria-selected="stage === 'express'"
@@ -37,7 +65,7 @@
             <MessageSquareText :size="13" />提示词
           </button>
           <button
-            v-if="!props.standalone2d"
+            v-if="!props.standalone2d && proMode"
             type="button"
             role="tab"
             :aria-selected="stage === 'deliver'"
@@ -47,6 +75,17 @@
             <Download :size="13" />交付
           </button>
         </nav>
+        <button
+          v-if="isMobileWorkspace && stage === 'plan' && (proMode || simpleWorkspace === 'lineart')"
+          type="button"
+          class="ds-mobile-ai-top"
+          :class="{ active: rightOpen }"
+          :aria-expanded="rightOpen"
+          title="打开属性与 AI"
+          @click="toggleRightPanel"
+        >
+          <Sparkles :size="14" />AI
+        </button>
       </div>
 
       <div class="ds-app-actions">
@@ -54,22 +93,35 @@
           <span />
           {{ saveState }}
         </span>
-        <button type="button" class="ds-icon-button" title="撤销" aria-label="撤销" :disabled="!canUndo" @click="undo">
-          <Undo2 :size="15" />
+        <button
+          v-if="proMode"
+          type="button"
+          class="ds-pro-toggle"
+          :class="{ 'is-pro': proMode }"
+          :title="proMode ? '退出专业模式' : '进入专业模式：模型树 / 画墙 / 高级面板'"
+          @click="toggleProMode"
+        >
+          <Sparkles :size="14" />
+          <span class="ds-btn-label">{{ proMode ? '退出专业' : '专业' }}</span>
         </button>
-        <button type="button" class="ds-icon-button" title="重做" aria-label="重做" :disabled="!canRedo" @click="redo">
-          <Redo2 :size="15" />
+        <button
+          v-if="isDraft"
+          type="button"
+          class="ds-export-button"
+          title="把当前草稿存为项目"
+          @click="openSaveAs"
+        >
+          <Save :size="15" />
+          <span class="ds-btn-label">存为项目</span>
         </button>
-        <button type="button" class="ds-icon-button" title="项目总览" aria-label="项目总览" @click="overviewOpen = true">
-          <LayoutDashboard :size="15" />
-        </button>
-        <button type="button" class="ds-icon-button" title="离线渲染" aria-label="离线渲染" @click="renderOpen = true">
+        <button v-if="proMode" type="button" class="ds-pro-toggle" title="一键出图：自动切 3D 渲染外观+室内高清图" @click="quickRender">
           <Aperture :size="15" />
+          <span class="ds-btn-label">一键出图</span>
         </button>
         <el-dropdown trigger="click" @command="handleExport">
           <button type="button" class="ds-export-button">
             <Download :size="15" />
-            导出
+            <span class="ds-btn-label">导出</span>
             <ChevronDown :size="12" />
           </button>
           <template #dropdown>
@@ -89,14 +141,17 @@
               <el-dropdown-item command="drawing-package">
                 <FileText :size="14" />整套图集（打印就绪 → PDF）
               </el-dropdown-item>
-               <el-dropdown-item command="drawing-print">
-                 <FileText :size="14" />整套图集（直接打印）
-               </el-dropdown-item>
-               <el-dropdown-item command="drawing-pdf">
-                 <FileText :size="14" />整套图集（服务端直出 PDF）
-               </el-dropdown-item>
+              <el-dropdown-item command="drawing-print">
+                <FileText :size="14" />整套图集（直接打印）
+              </el-dropdown-item>
+              <el-dropdown-item command="drawing-pdf">
+                <FileText :size="14" />整套图集（服务端直出 PDF）
+              </el-dropdown-item>
               <el-dropdown-item command="png">
                 <Camera :size="14" />当前视口 4K PNG
+              </el-dropdown-item>
+              <el-dropdown-item command="lineart">
+                <FileJson :size="14" />线稿工程文件（.yzline）
               </el-dropdown-item>
               <el-dropdown-item command="snapshot">
                 <FileJson :size="14" />项目快照 JSON
@@ -104,18 +159,186 @@
             </el-dropdown-menu>
           </template>
         </el-dropdown>
+        <el-dropdown trigger="click" @command="handleMore">
+          <button type="button" class="ds-icon-button" title="更多操作" aria-label="更多操作">
+            <MoreHorizontal :size="16" />
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="undo" :disabled="!canUndo">
+                <Undo2 :size="14" />撤销
+              </el-dropdown-item>
+              <el-dropdown-item command="redo" :disabled="!canRedo">
+                <Redo2 :size="14" />重做
+              </el-dropdown-item>
+              <el-dropdown-item command="import-lineart" divided>
+                <Upload :size="14" />导入线稿（.yzline）
+              </el-dropdown-item>
+              <el-dropdown-item command="overview" divided>
+                <LayoutDashboard :size="14" />项目总览
+              </el-dropdown-item>
+              <el-dropdown-item v-if="professionalAllowed" command="pro" divided>
+                <Sparkles :size="14" />{{ proMode ? '退出专业模式' : '进入专业模式' }}
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
     </header>
 
-    <div v-if="stage === 'plan'" class="ds-commandbar" aria-label="住宅建筑设计">
-      <div class="ds-mobile-panel-actions">
+    <div
+      v-if="stage === 'plan' && (proMode || simpleWorkspace === 'lineart')"
+      class="ds-commandbar"
+      :class="{ 'is-compact-mobile-2d': state.viewMode === '2d' || props.standalone2d, 'is-simple': !proMode }"
+      aria-label="住宅建筑设计"
+    >
+      <div v-if="state.viewMode === '2d' || props.standalone2d" class="ds-mobile-planbar" aria-label="2D 快捷工具栏">
+        <button
+          v-if="!proMode"
+          type="button"
+          class="ds-mobile-template-filter"
+          data-testid="mobile-template-filter"
+          :class="{ active: leftOpen }"
+          :title="leftOpen ? '收起模板筛选' : '筛选本地模板'"
+          :aria-label="leftOpen ? '收起模板筛选' : '筛选本地模板'"
+          @click="toggleLeftPanel"
+        >
+          <SlidersHorizontal :size="14" />
+          <span>{{ leftOpen ? '收起' : '筛选模板' }}</span>
+        </button>
+        <el-dropdown
+          v-if="proMode"
+          class="ds-mobile-dropdown ds-mobile-tool-dropdown"
+          trigger="click"
+          @command="setPlanToolFromMobile"
+        >
+          <button
+            type="button"
+            class="ds-mobile-tool-select"
+            data-testid="mobile-plan-tool"
+            :title="`绘图工具（当前：${mobilePlanTool.label}）`"
+            aria-label="选择绘图工具"
+          >
+            <component :is="mobilePlanToolIcon" :size="15" />
+            <span>{{ mobilePlanToolLabel }}</span>
+            <ChevronDown :size="11" />
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item
+                v-for="tool in visiblePlanTools"
+                :key="tool.key"
+                :command="tool.key"
+                :class="{ 'is-active': activeTool === tool.key }"
+              >
+                <component :is="tool.icon" :size="14" />
+                {{ tool.key === 'select' ? '选择 / 查看构件' : tool.label }}
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+
+        <el-dropdown
+          class="ds-mobile-dropdown ds-mobile-floor-dropdown"
+          trigger="click"
+          @command="selectFloorFromMobile"
+        >
+          <button
+            type="button"
+            class="ds-mobile-floor-select"
+            data-testid="mobile-floor-select"
+            :title="`当前楼层：${currentFloorShortLabel}`"
+            aria-label="切换楼层"
+          >
+            <Building2 :size="14" />
+            <span>{{ currentFloorShortLabel }}</span>
+            <ChevronDown :size="11" />
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item
+                v-for="floor in FLOOR_OPTIONS"
+                :key="floor.key"
+                :command="floor.key"
+                :class="{ 'is-active': state.floor === floor.key }"
+              >
+                {{ floor.label }}
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+
+        <button
+          type="button"
+          class="ds-mobile-lineart-cta"
+          data-testid="mobile-lineart-cta"
+          title="上传整栋房屋平面图片，直接生成 2D 线稿"
+          @click="openRasterLineArt"
+        >
+          <ScanLine :size="15" />
+          <span class="ds-mobile-lineart-wide">图片转线稿</span>
+          <span class="ds-mobile-lineart-compact">线稿</span>
+        </button>
+
+        <el-dropdown
+          class="ds-mobile-dropdown ds-mobile-more-dropdown"
+          trigger="click"
+          @command="handleMobilePlanMore"
+        >
+          <button
+            type="button"
+            class="ds-mobile-more"
+            data-testid="mobile-plan-more"
+            title="更多 2D 工具"
+            aria-label="更多 2D 工具"
+          >
+            <SlidersHorizontal :size="14" />
+            <span>更多</span>
+            <ChevronDown :size="11" />
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="tree">
+                <PanelLeft :size="14" />{{ proMode ? (leftOpen ? '收起模型树' : '模型树') : (leftOpen ? '收起模板筛选' : '模板筛选') }}
+              </el-dropdown-item>
+              <el-dropdown-item command="grid" divided>
+                <Grid3X3 :size="14" />{{ showGrid ? '隐藏轴网' : '显示轴网' }}
+              </el-dropdown-item>
+              <el-dropdown-item command="dim">
+                <Ruler :size="14" />{{ showDim ? '隐藏尺寸' : '显示尺寸' }}
+              </el-dropdown-item>
+              <el-dropdown-item v-if="rasterTraceUnderlay" command="underlay">
+                <ScanLine :size="14" />{{ showTraceUnderlay ? '隐藏描图底图' : '显示描图底图' }}
+              </el-dropdown-item>
+              <el-dropdown-item v-if="rasterTraceUnderlay" command="clear-underlay">
+                <X :size="14" />清除描图底图
+              </el-dropdown-item>
+              <el-dropdown-item command="fit" divided>
+                <RotateCcw :size="14" />适合窗口
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+
+        <button
+          type="button"
+          class="ds-mobile-reset"
+          title="适合窗口"
+          aria-label="适合窗口"
+          @click="resetView"
+        >
+          <RotateCcw :size="15" />
+        </button>
+      </div>
+
+      <div v-if="proMode" class="ds-mobile-panel-actions">
         <button
           type="button"
           :class="{ active: leftOpen }"
           :title="leftOpen ? '收起模型树' : '展开模型树'"
           :aria-label="leftOpen ? '收起模型树' : '展开模型树'"
           :aria-expanded="leftOpen"
-          @click="leftOpen = !leftOpen"
+          @click="toggleLeftPanel"
         >
           <PanelLeft :size="15" />
         </button>
@@ -125,21 +348,21 @@
           :title="rightOpen ? '收起属性与工具' : '展开属性与工具'"
           :aria-label="rightOpen ? '收起属性与工具' : '展开属性与工具'"
           :aria-expanded="rightOpen"
-          @click="rightOpen = !rightOpen"
+          @click="toggleRightPanel"
         >
           <PanelRight :size="15" />
         </button>
       </div>
 
-      <div v-if="state.viewMode === '2d'" class="ds-toolgroup" aria-label="平面编辑工具">
+      <div v-if="proMode && state.viewMode === '2d'" class="ds-toolgroup" aria-label="平面编辑工具">
         <button
-          v-for="tool in PLAN_TOOLS"
+          v-for="tool in visiblePlanTools"
           :key="tool.key"
           type="button"
           :class="{ active: activeTool === tool.key }"
           :aria-pressed="activeTool === tool.key"
           :title="tool.key === 'select' ? '选择：点击查看构件' : tool.key === 'wall' ? '画墙：两点画墙，右键/Esc 取消' : '点墙放门窗：自动编号'"
-          @click="activeTool = tool.key"
+          @click="setPlanTool(tool.key)"
         >
           <component :is="tool.icon" :size="14" />
           {{ tool.label }}
@@ -164,10 +387,49 @@
           <Ruler :size="14" />
           尺寸
         </button>
+        <button
+          v-if="proMode"
+          type="button"
+          class="ds-image-to-line ds-image-to-line-inline"
+          title="上传房屋平面图片，直接生成 2D 线稿"
+          @click="openRasterLineArt"
+        >
+          <ScanLine :size="14" />
+          图片转线稿
+        </button>
+        <button
+          v-if="rasterTraceUnderlay"
+          type="button"
+          :class="{ active: showTraceUnderlay }"
+          title="显示或隐藏图片线稿描图底图"
+          @click="showTraceUnderlay = !showTraceUnderlay"
+        >
+          <ScanLine :size="14" />
+          底图
+        </button>
+        <button
+          v-if="rasterTraceUnderlay"
+          type="button"
+          title="移除图片线稿底图"
+          @click="clearRasterTraceUnderlay"
+        >
+          <X :size="14" />
+          清除底图
+        </button>
       </div>
 
       <div class="ds-viewcontrols">
-        <div v-if="!props.standalone2d" class="ds-dimension-switch" role="group" aria-label="二维与三维视图">
+        <button
+          v-if="state.viewMode === '2d' && proMode"
+          type="button"
+          class="ds-reset ds-image-to-line-mobile"
+          title="上传房屋平面图片，直接生成 2D 线稿"
+          @click="openRasterLineArt"
+        >
+          <ScanLine :size="14" />
+          转线稿
+        </button>
+        <div v-if="proMode && !props.standalone2d" class="ds-dimension-switch" role="group" aria-label="二维与三维视图">
           <button
             type="button"
             title="二维平面视图"
@@ -247,11 +509,32 @@
     </div>
 
     <div
-      v-show="lead === 'human' && stage === 'plan'"
+      v-show="lead === 'human' && stage === 'plan' && (proMode || simpleWorkspace === 'lineart')"
       class="ds-workspace"
-      :class="{ 'is-tree-collapsed': !leftOpen, 'is-inspector-collapsed': !rightOpen }"
+      :class="proMode ? { 'is-tree-collapsed': !leftOpen, 'is-inspector-collapsed': !rightOpen } : { 'is-simple': true }"
+      :style="proMode
+        ? { '--ds-tree-width': treeColWidth + 'px', '--ds-right-width': rightColWidth + 'px' }
+        : { '--ds-tree-width': simpleColSizes.tree + 'px', '--ds-right-width': simpleColSizes.right + 'px' }"
     >
-      <aside class="ds-tree-panel" :class="{ 'is-mobile-open': leftOpen }" aria-label="模型树">
+      <aside v-if="!proMode && pickerOpen" class="ds-tree-panel ds-picker-panel" :class="{ 'is-mobile-open': leftOpen }" aria-label="选户型">
+        <div class="ds-picker-scroll">
+          <DesignStudioQuickStart
+            :busy="galleryBusy"
+            @use-template="onQuickUseTemplate"
+          />
+        </div>
+      </aside>
+      <button
+        v-else-if="!proMode && !pickerOpen"
+        type="button"
+        class="ds-picker-reopen"
+        title="展开选户型"
+        @click="pickerOpen = true"
+      >
+        <LayoutGrid :size="15" />
+        选户型
+      </button>
+      <aside v-else-if="proMode" class="ds-tree-panel" :class="{ 'is-mobile-open': leftOpen }" aria-label="模型树">
         <div class="ds-panel-head">
           <div>
             <strong>模型树</strong>
@@ -296,19 +579,36 @@
 
       <main class="ds-stage-column">
         <div class="ds-stage">
+          <div
+            v-if="!proMode && galleryLineArt"
+            class="ds-gallery-lineart"
+            aria-label="图库线稿"
+          >
+            <img
+              v-if="galleryLineArt.imageDataUrl"
+              :src="galleryLineArt.imageDataUrl"
+              :alt="galleryLineArt.label"
+            />
+            <div v-else class="ds-gallery-lineart-svg" v-html="galleryLineArt.svg" />
+          </div>
           <DesignStudioPlan
-            v-if="state.viewMode === '2d' || props.standalone2d"
+            v-else-if="state.viewMode === '2d' || props.standalone2d"
             ref="planRef"
             :floor="state.floor"
             :selected-room-id="state.roomId"
             :tool="activeTool"
             :show-axis="showGrid"
             :show-dim="showDim"
+            :simple="!proMode"
+            :edit-mode="planEditing"
+            :trace-underlay="showTraceUnderlay ? rasterTraceUnderlay : null"
             @select-room="selectPlanRoom"
             @create-model="createModelFromPlan"
             @edited="onPlanEdited"
             @pick="onPicked"
             @edit-request="onEditRequest"
+            @exit-edit="exitPlanEditMode"
+            @selection-change="onPlanSelectionChange"
           />
           <DesignStudioScene
             v-else-if="!props.standalone2d"
@@ -335,13 +635,35 @@
             alt="当前视口真实渲染结果"
           />
           <div v-if="photoRendering" class="ds-photo-progress">真实渲染中 · {{ photoProgress }}%</div>
-          <div v-if="selectionChip" class="ds-selection-chip">
+          <div v-if="selectionChip && !(!proMode && galleryLineArt)" class="ds-selection-chip">
             <span>{{ selectionChip.type }}</span>
             <strong>{{ selectionChip.name }}</strong>
             <small>{{ selectionChip.detail }}</small>
+            <button v-if="proMode" type="button" class="ds-selection-chip-edit" @click.stop="openSelectionInspector">
+              <SlidersHorizontal :size="12" />编辑
+            </button>
+            <div v-else class="ds-simple-object-actions">
+              <template v-if="selectedFurniture">
+                <button type="button" title="向左移动 50mm" aria-label="向左移动" @click.stop="nudgeSimpleSelection(-50, 0)"><ArrowLeft :size="13" /></button>
+                <button type="button" title="向上移动 50mm" aria-label="向上移动" @click.stop="nudgeSimpleSelection(0, 50)"><ArrowUp :size="13" /></button>
+                <button type="button" title="向下移动 50mm" aria-label="向下移动" @click.stop="nudgeSimpleSelection(0, -50)"><ArrowDown :size="13" /></button>
+                <button type="button" title="向右移动 50mm" aria-label="向右移动" @click.stop="nudgeSimpleSelection(50, 0)"><ArrowRight :size="13" /></button>
+              </template>
+              <button
+                v-if="canDeleteSimpleSelection"
+                type="button"
+                class="is-delete"
+                title="删除当前对象"
+                aria-label="删除当前对象"
+                @click.stop="deleteSimpleSelection"
+              >
+                <Trash2 :size="13" />
+              </button>
+            </div>
           </div>
 
           <button
+            v-if="!(!proMode && galleryLineArt)"
             type="button"
             class="ds-camera-button"
             title="当前视口全屏查看"
@@ -382,7 +704,9 @@
 
         <footer class="ds-statusbar">
           <span class="ds-status-primary"><i />{{ state.viewMode === '2d' ? 'READY · 2D 平面' : 'READY · 本地演示模型' }}</span>
-          <span v-if="state.viewMode === '2d'">Shift 锁轴 · 拖动墙体自动补齐</span>
+          <span v-if="state.viewMode === '2d'">
+            {{ planEditMode ? '编辑：左键框选/拖物体 · 空格拖动平移 · Esc 退出' : '拖动平移 · 双击线稿进入编辑' }}
+          </span>
           <span v-else>结构检查 8/8</span>
           <span>单位 {{ state.viewMode === '2d' ? 'mm · 1:100' : 'mm · 1:50' }}</span>
           <strong>非施工依据</strong>
@@ -390,6 +714,121 @@
       </main>
 
       <aside class="ds-right-panel" :class="{ 'is-mobile-open': rightOpen }" aria-label="住宅设计属性与工具">
+        <div v-if="!proMode" class="ds-simple-plan-panel">
+          <div class="ds-simple-summary">
+            <div v-for="item in simpleSummaryItems" :key="item.label">
+              <span>{{ item.label }}</span>
+              <strong :title="item.value">{{ item.value }}</strong>
+            </div>
+          </div>
+          <div v-if="!galleryLineArt" class="ds-simple-floor-row">
+            <span>当前楼层</span>
+            <div role="group" aria-label="切换楼层">
+              <button
+                v-for="floor in FLOOR_OPTIONS"
+                :key="floor.key"
+                type="button"
+                :class="{ active: state.floor === floor.key }"
+                @click="selectFloor(floor.key)"
+              >
+                {{ floor.shortLabel }}
+              </button>
+              <button
+                type="button"
+                class="ds-floor-tool"
+                title="新增楼层"
+                aria-label="新增楼层"
+                @click="addSimpleFloor"
+              >
+                <Plus :size="14" />
+              </button>
+              <button
+                type="button"
+                class="ds-floor-tool is-delete"
+                title="删除当前楼层"
+                aria-label="删除当前楼层"
+                :disabled="floorModels().length <= 1"
+                @click="removeSimpleFloor"
+              >
+                <Trash2 :size="13" />
+              </button>
+            </div>
+          </div>
+          <section class="ds-simple-ai-block" aria-label="线稿生成图片">
+            <div class="ds-simple-ai-head">
+              <strong>生成图片</strong>
+              <span>直接根据当前线稿生成</span>
+            </div>
+            <div class="ds-simple-ai-actions">
+              <button
+                type="button"
+                :disabled="simpleEffectBusy || simpleHouseBusy"
+                @click="generateSimpleLineartImage('stylized-2d')"
+              >
+                <Image :size="15" />
+                <span>{{ simpleEffectBusy ? '生成中…' : '平面效果图' }}</span>
+              </button>
+              <button
+                type="button"
+                class="is-primary"
+                :disabled="simpleEffectBusy || simpleHouseBusy || !simplePlanEffect"
+                :title="simplePlanEffect ? '基于已生成的平面效果图继续生成' : '先生成平面效果图'"
+                @click="generateSimpleLineartImage('render-3d')"
+              >
+                <Box :size="15" />
+                <span>{{ simpleHouseBusy ? '生成中…' : simplePlanEffect ? '完整房屋图' : '先完成平面图' }}</span>
+              </button>
+            </div>
+            <div v-if="generatedImages.length" class="ds-simple-results">
+              <div
+                v-for="img in generatedImages.slice(0, 6)"
+                :key="img.id"
+                class="ds-simple-result-card"
+              >
+                <button
+                  type="button"
+                  class="ds-simple-result-open"
+                  :class="{ 'is-history': img.sourceRevision !== project.revision }"
+                  :title="`查看${img.label}`"
+                  @click="galleryViewer = img"
+                >
+                  <img :src="img.src" :alt="img.label" loading="lazy" />
+                  <span>
+                    <em v-if="img.sourceRevision !== project.revision">历史</em>
+                    {{ img.label }}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  class="ds-simple-result-delete"
+                  :title="`删除${img.label}`"
+                  :aria-label="`删除${img.label}`"
+                  @click.stop="deleteGenImage(img)"
+                >
+                  <Trash2 :size="12" />
+                </button>
+              </div>
+            </div>
+          </section>
+          <div class="ds-simple-utility-actions">
+            <button type="button" class="ds-simple-upload" @click="openRasterLineArt">
+              <ScanLine :size="14" />
+              上传转线稿
+            </button>
+            <button type="button" class="ds-simple-upload" @click="openLineArtImport">
+              <Upload :size="14" />
+              导入线稿
+            </button>
+            <button type="button" class="ds-simple-upload" :class="{ active: fengShuiOpen }" @click="fengShuiOpen = !fengShuiOpen">
+              <Compass :size="14" />
+              风水参考
+            </button>
+          </div>
+          <div v-if="fengShuiOpen" class="ds-simple-fengshui-inline">
+            <DesignStudioSimpleFengShui :floor="state.floor" />
+          </div>
+        </div>
+        <template v-else>
         <div class="ds-panel-head ds-right-head">
           <div class="ds-right-tabs" role="tablist" aria-label="右侧面板">
             <button
@@ -411,6 +850,7 @@
               <Sofa :size="14" />布置
             </button>
             <button
+              v-if="proMode"
               type="button"
               role="tab"
               :aria-selected="rightTab === 'site'"
@@ -420,6 +860,7 @@
               <House :size="14" />场地
             </button>
             <button
+              v-if="proMode"
               type="button"
               role="tab"
               :aria-selected="rightTab === 'quality'"
@@ -429,6 +870,7 @@
               <ShieldCheck :size="14" />复核
             </button>
             <button
+              v-if="proMode"
               type="button"
               role="tab"
               :aria-selected="rightTab === 'assets'"
@@ -438,6 +880,7 @@
               <Images :size="14" />素材
             </button>
             <button
+              v-if="proMode"
               type="button"
               role="tab"
               :aria-selected="rightTab === 'assistant'"
@@ -493,6 +936,19 @@
                 >
                   {{ label }}
                 </button>
+              </div>
+              <div class="ds-material-picker ds-furniture-swap">
+                <span>换成其他家具</span>
+                <div class="ds-swap-chips">
+                  <button
+                    v-for="tpl in FURNITURE_TEMPLATES"
+                    :key="tpl.key"
+                    type="button"
+                    @click="swapSelectedFurniture(tpl)"
+                  >
+                    {{ tpl.name }}
+                  </button>
+                </div>
               </div>
             </div>
             <div v-if="selectedFurniture.invalid" class="ds-invalid-warning">
@@ -637,6 +1093,7 @@
           <DesignStudioSitePanel
             @floors-changed="onFloorsChanged"
             @site-changed="onSiteChanged"
+            @open-raster-line-art="openRasterLineArt"
           />
           <DesignStudioPlanMatcher
             @apply-plan="applyMatchedFloorplan"
@@ -730,8 +1187,79 @@
             :selected-object="selectedObject"
           />
         </div>
+        </template>
       </aside>
+      <div
+        v-if="canResizeCols && (proMode ? treeColWidth > 0 : pickerOpen)"
+        class="ds-col-resizer"
+        :style="{ left: (proMode ? treeColWidth : simpleColSizes.tree) + 'px' }"
+        role="separator"
+        aria-orientation="vertical"
+        title="拖动调整左栏宽度"
+        @mousedown="startColDrag('tree', $event)"
+      />
+      <div
+        v-if="canResizeCols && (proMode ? rightColWidth > 0 : true)"
+        class="ds-col-resizer ds-col-resizer-right"
+        :style="{ right: (proMode ? rightColWidth : simpleColSizes.right) + 'px' }"
+        role="separator"
+        aria-orientation="vertical"
+        title="拖动调整右栏宽度"
+        @mousedown="startColDrag('right', $event)"
+      />
+      <button
+        v-if="isMobileWorkspace && (leftOpen || rightOpen)"
+        type="button"
+        class="ds-mobile-backdrop"
+        aria-label="收起侧栏"
+        @click="closeMobilePanels"
+      />
     </div>
+
+    <section
+      v-if="lead === 'human' && stage === 'plan' && !proMode && simpleWorkspace === 'prompt'"
+      class="ds-simple-prompt-host"
+      aria-label="提示词 JSON 工作区"
+    >
+      <PromptJsonStudio
+        :project-id="project.id"
+        :project-title="project.title"
+        :revision="project.revision"
+        :source-view="`线稿 · ${simplePlanSize.widthMm}×${simplePlanSize.depthMm} mm`"
+        simple
+        :reference-image-data-url="simpleReferenceDataUrl"
+        :reference-label="simpleReferenceLabel"
+        @notice="showNotice"
+      />
+    </section>
+
+    <Teleport to="body">
+      <div v-if="galleryViewer" class="ds-gen-viewer" role="dialog" aria-modal="true" @click="galleryViewer = null">
+        <div class="ds-gen-viewer-body" @click.stop>
+          <header class="ds-gen-viewer-head">
+            <strong>{{ galleryViewer.sourceRevision === project.revision ? '当前' : '历史' }} · {{ galleryViewer.label }}</strong>
+            <div>
+              <button type="button" class="ds-gen-btn" @click="copyGenImage(galleryViewer)">
+                <Copy :size="14" />
+                复制图片
+              </button>
+              <button type="button" class="ds-gen-btn" @click="downloadGenImage(galleryViewer)">
+                <Download :size="14" />
+                保存
+              </button>
+              <button type="button" class="ds-gen-btn is-danger" @click="deleteGenImage(galleryViewer)">
+                <Trash2 :size="14" />
+                删除
+              </button>
+              <button type="button" class="ds-icon-button" aria-label="关闭" @click="galleryViewer = null">
+                <X :size="16" />
+              </button>
+            </div>
+          </header>
+          <img :src="galleryViewer.src" :alt="galleryViewer.label" />
+        </div>
+      </div>
+    </Teleport>
 
     <DesignStudioExpressionCenter
       v-if="lead === 'human' && stage === 'express'"
@@ -743,6 +1271,13 @@
       :source-view="expressionSourceView"
       :initial-kind="expressionInitialKind"
       :capture-viewport="captureExpressionViewport"
+      @notice="showNotice"
+    />
+
+    <DesignStudioRasterLineArt
+      v-model="rasterLineArtOpen"
+      @apply="applyRasterLineArt"
+      @apply-underlay="applyRasterLineArtUnderlay"
       @notice="showNotice"
     />
 
@@ -812,6 +1347,8 @@
             :tool="'select'"
             :show-axis="showGrid"
             :show-dim="showDim"
+            :simple="!proMode"
+            :trace-underlay="showTraceUnderlay ? rasterTraceUnderlay : null"
             @select-room="selectPlanRoom"
             @create-model="createModelFromPlan"
           />
@@ -839,10 +1376,17 @@
       </aside>
     </div>
 
-    <div v-if="stageExpanded" class="ds-lightbox" role="dialog" aria-modal="true" aria-label="全屏设计视口">
-      <header>
+    <div
+      v-if="stageExpanded"
+      class="ds-lightbox"
+      :class="{ 'is-mobile-edit': mobileEditFocus }"
+      role="dialog"
+      aria-modal="true"
+      aria-label="全屏设计视口"
+    >
+      <header v-if="!mobileEditFocus">
         <strong>{{ project.title }}</strong>
-        <button type="button" aria-label="关闭全屏视口" @click="stageExpanded = false">
+        <button type="button" aria-label="关闭全屏视口" @click="closeStageLightbox">
           <X :size="17" />
         </button>
       </header>
@@ -854,11 +1398,16 @@
         :tool="activeTool"
         :show-axis="showGrid"
         :show-dim="showDim"
+        :simple="!proMode"
+        :edit-mode="planEditing"
+        :trace-underlay="showTraceUnderlay ? rasterTraceUnderlay : null"
         @select-room="selectPlanRoom"
         @create-model="createModelFromPlan"
         @edited="onPlanEdited"
         @pick="onPicked"
         @edit-request="onEditRequest"
+        @exit-edit="exitPlanEditMode"
+        @selection-change="onPlanSelectionChange"
       />
       <DesignStudioScene
         v-else-if="!props.standalone2d"
@@ -875,6 +1424,38 @@
         @enter-room="enterRoom"
         @floor-change="onSceneFloorChange"
       />
+      <template v-if="mobileEditFocus">
+        <button
+          type="button"
+          class="ds-mobile-edit-done"
+          title="退出编辑，返回图纸"
+          aria-label="退出编辑"
+          @click="exitPlanEditMode"
+        >
+          <ArrowLeft :size="18" />
+        </button>
+        <div v-if="planSelectionState.count > 0" class="ds-mobile-edit-tools" aria-label="移动端微调工具">
+          <div
+            v-if="planSelectionState.kind && ['furniture', 'wall', 'opening'].includes(planSelectionState.kind)"
+            class="ds-mobile-nudge"
+            aria-label="每次微调 50 毫米"
+          >
+            <button type="button" title="向上 50mm" aria-label="向上微调" @click="nudgePlanSelection(0, 50)"><ArrowUp :size="15" /></button>
+            <button type="button" title="向左 50mm" aria-label="向左微调" @click="nudgePlanSelection(-50, 0)"><ArrowLeft :size="15" /></button>
+            <button type="button" title="向下 50mm" aria-label="向下微调" @click="nudgePlanSelection(0, -50)"><ArrowDown :size="15" /></button>
+            <button type="button" title="向右 50mm" aria-label="向右微调" @click="nudgePlanSelection(50, 0)"><ArrowRight :size="15" /></button>
+          </div>
+          <button
+            type="button"
+            class="ds-mobile-edit-delete"
+            title="删除选中对象"
+            aria-label="删除选中对象"
+            @click="deletePlanSelection"
+          >
+            <Trash2 :size="16" />
+          </button>
+        </div>
+      </template>
     </div>
 
     <!-- 渲染完成后的效果图：直接全屏展示，不让用户去对话框里找 -->
@@ -904,6 +1485,24 @@
         </button>
       </footer>
     </div>
+
+    <el-dialog v-model="saveAsOpen" title="存为项目" width="440px" append-to-body>
+      <div class="ds-save-as">
+        <p class="ds-save-as-hint">基础参数（尺寸、层数、户型）已自动带上，填个名字就能保存。</p>
+        <label class="ds-save-as-field">
+          <span>项目名称</span>
+          <el-input v-model="saveAsName" placeholder="如：我家三层别墅" @keyup.enter="saveDraftAsProject" />
+        </label>
+        <label class="ds-save-as-field">
+          <span>保存路径（可选）</span>
+          <el-input v-model="saveAsPath" placeholder="留空则存到默认位置" />
+        </label>
+      </div>
+      <template #footer>
+        <el-button @click="saveAsOpen = false">取消</el-button>
+        <el-button type="primary" @click="saveDraftAsProject">存为项目</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="overviewOpen" title="智造设计 · 项目总览" width="760px" append-to-body>
       <div class="ds-overview">
@@ -1023,14 +1622,24 @@
         <img v-if="latestDoneJob" :src="latestDoneJob.url" class="ds-render-preview" alt="最近一次渲染结果" />
       </div>
       <template #footer>
-        <el-button @click="renderOpen = false">关闭</el-button>
-        <el-button
-          type="primary"
-          :disabled="renderBusy || state.viewMode !== '3d'"
-          @click="startOfflineRender"
-        >
-          {{ renderBusy ? '渲染中…' : '开始渲染' }}
-        </el-button>
+        <div class="ds-render-footer">
+          <el-button @click="renderOpen = false">关闭</el-button>
+          <div class="ds-render-actions">
+            <el-button :disabled="aiRendering || renderBusy" @click="runAiRender('stylized-2d')">
+              {{ aiRendering ? 'AI 出图中…' : 'AI 风格化 2D' }}
+            </el-button>
+            <el-button :disabled="aiRendering || renderBusy" @click="runAiRender('render-3d')">
+              {{ aiRendering ? 'AI 出图中…' : 'AI 真实效果图' }}
+            </el-button>
+            <el-button
+              type="primary"
+              :disabled="renderBusy || aiRendering"
+              @click="startOfflineRender"
+            >
+              {{ renderBusy ? '渲染中…' : '本地高清渲染' }}
+            </el-button>
+          </div>
+        </div>
       </template>
     </el-dialog>
 
@@ -1042,6 +1651,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import {
   Aperture,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   Box,
   Boxes,
   Building2,
@@ -1049,6 +1662,8 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Compass,
+  Copy,
   DoorOpen,
   Download,
   FileImage,
@@ -1059,18 +1674,24 @@ import {
   Grid3X3,
   House,
   LayoutDashboard,
+  LayoutGrid,
   Map,
   Maximize2,
   MessageSquareText,
   Images,
+  Image,
   MousePointer2,
+  MoreHorizontal,
   PanelLeft,
   PanelLeftClose,
   PanelRight,
   PanelRightClose,
+  Plus,
   Redo2,
   RotateCcw,
   Ruler,
+  ScanLine,
+  Save,
   Search,
   ShieldCheck,
   SlidersHorizontal,
@@ -1078,11 +1699,15 @@ import {
   Sparkles,
   Square,
   TriangleAlert,
+  Trash2,
   Undo2,
+  Upload,
   X,
 } from 'lucide-vue-next';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { leadOf, type LeadMode } from '../stores/mode';
+import { useAuthStore } from '../stores/auth';
+import { API_BASE, buildRequestHeaders } from '../api/client';
 import { validateJiangxiRuralPlan, type DesignExpressionKind } from '@yan-zhi/shared';
 import {
   DESIGN_PROPOSALS,
@@ -1115,6 +1740,7 @@ import {
   floorLabel,
   floorLevel,
   floorModels,
+  removeFloor,
   restoreFloorModels,
   snapshotFloorModels,
   type FloorModel,
@@ -1127,6 +1753,7 @@ import {
   FURNITURE_TEMPLATES,
   furnitureItems,
   moveFurnitureCenter,
+  nudgeFurniture,
   removeFurniture,
   renameFurniture,
   resetFurniture,
@@ -1187,10 +1814,32 @@ import DesignStudioPlan from '../components/design-studio/DesignStudioPlan.vue';
 import DesignStudioScene from '../components/design-studio/DesignStudioScene.vue';
 import DesignStudioSitePanel from '../components/design-studio/DesignStudioSitePanel.vue';
 import DesignStudioPlanMatcher from '../components/design-studio/DesignStudioPlanMatcher.vue';
+import DesignStudioQuickStart from '../components/design-studio/DesignStudioQuickStart.vue';
+import {
+  fetchLocalTemplateImage,
+  getLocalTemplateEditable,
+} from '../components/design-studio/designStudioFloorplanApi';
+import { renderDesignImage } from '../components/design-studio/designAiRenderApi';
 import DesignStudioQuality from '../components/design-studio/DesignStudioQuality.vue';
 import DesignStudioAssets from '../components/design-studio/DesignStudioAssets.vue';
 import DesignStudioExpressionCenter from '../components/design-studio/DesignStudioExpressionCenter.vue';
-import type { DesignFloorplanRecord } from '@yan-zhi/shared';
+import PromptJsonStudio from '../components/design-studio/PromptJsonStudio.vue';
+import DesignStudioSimpleFengShui from '../components/design-studio/DesignStudioSimpleFengShui.vue';
+import DesignStudioRasterLineArt from '../components/design-studio/DesignStudioRasterLineArt.vue';
+import { rasterizeLineArtSvg } from '../components/design-studio/designStudioLineArtExport';
+import {
+  DESIGN_LINEART_EXTENSION,
+  DESIGN_LINEART_MAX_BYTES,
+  createDesignLineArtDocument,
+  parseDesignLineArt,
+  serializeDesignLineArt,
+} from '../components/design-studio/designStudioLineArtFormat';
+import { buildRemoteEditableSnapshot } from '../components/design-studio/designStudioRemoteEditable';
+import type {
+  RasterLineArtApplyPayload,
+  RasterLineArtUnderlayPayload,
+} from '../components/design-studio/designStudioRasterLineArt';
+import type { DesignFloorplanRecord, DesignTemplateFloorplan } from '@yan-zhi/shared';
 import { RESOLUTION_PRESETS } from '../components/design-studio/offlineRender';
 
 const props = withDefaults(defineProps<{
@@ -1220,7 +1869,9 @@ type SceneExpose = {
 
 type PlanExpose = {
   resetView: () => void;
-  focusTarget: (kind: 'wall' | 'opening', id: string) => void;
+  focusTarget: (kind: 'wall' | 'opening' | 'furniture', id: string) => void;
+  deleteSelection: () => void;
+  nudgeSelection: (dx: number, dy: number) => boolean;
 };
 
 type WorkspaceState = {
@@ -1254,13 +1905,15 @@ const STORAGE_KEY = 'yz.design-studio.workspace.v1';
 const PROJECTS_KEY = 'yz.design-studio.projects.v1';
 const PROJECT_DATA_PREFIX = 'yz.design-studio.project.';
 const HISTORY_LIMIT = 20;
-const FLOOR_OPTIONS = computed(() => floorModels()
-  .filter((floor) => planWalls(floor.id).length > 0 || floor.id === state.floor)
-  .map((floor) => ({
-    key: floor.id as DesignFloor,
-    label: floorLabel(floor.id),
-    shortLabel: `${floor.level}F`,
-  })));
+// 所有已注册楼层都保留入口：新增的空楼层切走后仍可返回继续画墙布置。
+const FLOOR_OPTIONS = computed(() => floorModels().map((floor) => ({
+  key: floor.id as DesignFloor,
+  label: floorLabel(floor.id),
+  shortLabel: `${floor.level}F`,
+})));
+const currentFloorShortLabel = computed(() => (
+  FLOOR_OPTIONS.value.find((floor) => floor.key === state.floor)?.shortLabel || '1F'
+));
 const QUALITY_OPTIONS = [
   { key: 'realtime' as const, label: '实时' },
   { key: 'realistic' as const, label: '拟真' },
@@ -1285,8 +1938,90 @@ function onPicked(kind: 'wall' | 'opening' | 'furniture' | 'room', id: string): 
     if (item) state.floor = item.floor;
   }
   rightTab.value = 'inspector';
-  rightOpen.value = true;
+  if (!isMobileWorkspace.value) rightOpen.value = true;
+  else leftOpen.value = false;
   persist();
+}
+
+function openSelectionInspector(): void {
+  rightTab.value = 'inspector';
+  leftOpen.value = false;
+  rightOpen.value = true;
+}
+
+function toggleLeftPanel(): void {
+  leftOpen.value = !leftOpen.value;
+  if (leftOpen.value) rightOpen.value = false;
+}
+
+function toggleRightPanel(): void {
+  rightOpen.value = !rightOpen.value;
+  if (rightOpen.value) leftOpen.value = false;
+}
+
+function closeMobilePanels(): void {
+  leftOpen.value = false;
+  rightOpen.value = false;
+}
+
+function enterPlanEditMode(openInspector = true): void {
+  planEditMode.value = true;
+  if (isMobileWorkspace.value) {
+    leftOpen.value = false;
+    rightOpen.value = false;
+    if (!stageExpanded.value) {
+      stageExpanded.value = true;
+      mobileEditAutoExpanded.value = true;
+    }
+    void nextTick(() => {
+      const id = state.selectedObjectId;
+      const plan = expandedPlanRef.value;
+      if (!id || !plan) return;
+      if (planWalls(state.floor).some((wall) => wall.id === id)) plan.focusTarget('wall', id);
+      else if (planOpenings(state.floor).some((opening) => opening.id === id)) plan.focusTarget('opening', id);
+      else if (findFurnitureItem(id)) plan.focusTarget('furniture', id);
+    });
+    return;
+  }
+  if (openInspector) {
+    rightTab.value = 'inspector';
+    rightOpen.value = true;
+  }
+}
+
+function exitPlanEditMode(): void {
+  planEditMode.value = false;
+  activeTool.value = 'select';
+  planSelectionState.value = { count: 0, kind: null };
+  state.selectedObjectId = '';
+  if (mobileEditAutoExpanded.value) {
+    stageExpanded.value = false;
+    mobileEditAutoExpanded.value = false;
+  }
+  persist();
+}
+
+function closeStageLightbox(): void {
+  if (mobileEditAutoExpanded.value) {
+    exitPlanEditMode();
+    return;
+  }
+  stageExpanded.value = false;
+}
+
+function onPlanSelectionChange(payload: { count: number; kind: string | null }): void {
+  planSelectionState.value = payload;
+}
+
+function deletePlanSelection(): void {
+  const plan = stageExpanded.value ? expandedPlanRef.value : planRef.value;
+  plan?.deleteSelection();
+  state.selectedObjectId = '';
+}
+
+function nudgePlanSelection(dx: number, dy: number): void {
+  const plan = stageExpanded.value ? expandedPlanRef.value : planRef.value;
+  plan?.nudgeSelection(dx, dy);
 }
 
 /** 质量复核「定位」→ 切到对应楼层、选中对象、跳回编辑器高亮那面墙 / 那个门窗 */
@@ -1307,8 +2042,14 @@ async function onQualityFocus(payload: { floor: string; target: { type: 'wall' |
 
 /** 双击进入编辑模式：先切到检查器，再提示当前对象可编辑的参数。 */
 function onEditRequest(kind: 'wall' | 'opening' | 'furniture' | 'room' | 'plan'): void {
-  rightTab.value = 'inspector';
-  rightOpen.value = true;
+  const planSurface = state.viewMode === '2d' || props.standalone2d;
+  if (planSurface) {
+    if (kind === 'plan') state.selectedObjectId = '';
+    enterPlanEditMode();
+  } else {
+    rightTab.value = 'inspector';
+    rightOpen.value = true;
+  }
   const message = kind === 'furniture'
     ? '已进入家具编辑：检查器可改名称 / 尺寸 / 坐标 / 材质，视口内可直接拖动'
     : kind === 'room'
@@ -1317,7 +2058,7 @@ function onEditRequest(kind: 'wall' | 'opening' | 'furniture' | 'room' | 'plan')
         ? '已选中墙体：可直接拖动，或在检查器改中心坐标 / 删除'
         : kind === 'opening'
           ? '已选中门窗：可直接沿墙拖动，或在检查器改宽度 / 位置'
-          : '编辑模式：用工具栏「画墙 / 门 / 窗」绘制，选中对象后拖动或 Delete 删除';
+          : '编辑模式：左键拖物体或框选，空格+拖动平移，Esc 退出';
   showNotice(message);
 }
 
@@ -1431,6 +2172,82 @@ function onStartFromScratch(): void {
   pushHistory();
   persist();
   showNotice('已进入从零模式：用「画墙」绘制户型，再放门窗和家具');
+}
+
+function openRasterLineArt(): void {
+  closeMobilePanels();
+  rasterLineArtOpen.value = true;
+}
+
+function applyRasterLineArt(payload: RasterLineArtApplyPayload): void {
+  if (!payload.rooms.length) {
+    showNotice('图片里没有可应用的空间轮廓');
+    return;
+  }
+  const before = snapshotState();
+  clearPlan();
+  clearFurniture();
+  state.selectedObjectId = '';
+
+  const maxLevel = Math.max(0, ...floorModels().map((floor) => floor.level));
+  let failed = false;
+  for (let level = maxLevel + 1; level <= payload.floorCount; level += 1) {
+    const added = addFloor({ level });
+    if (!added.ok) {
+      showNotice(added.message);
+      failed = true;
+      break;
+    }
+  }
+  syncFloors();
+  syncFurnitureFloors();
+
+  if (!failed) {
+    const applied = applySolvedRoomsToPlan(payload.rooms);
+    if (!applied.ok) {
+      showNotice(applied.message);
+      failed = true;
+    } else {
+      const firstFloor = Math.min(...payload.rooms.map((room) => room.floor));
+      state.floor = `floor${firstFloor}`;
+      state.roomId = payload.rooms[0].id;
+      state.selectedObjectId = payload.rooms[0].id;
+      state.viewMode = '2d';
+      rasterTraceUnderlay.value = null;
+      galleryLineArt.value = null;
+      project.revision = nextRevision(project.revision);
+      state.revision = project.revision;
+      pushHistory();
+      persist();
+      rasterLineArtOpen.value = false;
+      closeMobilePanels();
+      showNotice(`已应用图片线稿：${applied.message}，可直接拖动墙体、门窗和调整房间名`);
+    }
+  }
+
+  if (failed) {
+    restoreState(before);
+    persist();
+  }
+}
+
+function applyRasterLineArtUnderlay(payload: RasterLineArtUnderlayPayload): void {
+  if (!payload.svg?.includes('<svg')) {
+    showNotice('线稿内容为空，无法设为底图');
+    return;
+  }
+  rasterTraceUnderlay.value = { ...payload };
+  showTraceUnderlay.value = true;
+  state.viewMode = '2d';
+  rasterLineArtOpen.value = false;
+  closeMobilePanels();
+  showNotice('已设为 2D 描图底图，可直接画墙、放门窗；底图仅作参考，不进入工程几何');
+}
+
+function clearRasterTraceUnderlay(): void {
+  rasterTraceUnderlay.value = null;
+  showTraceUnderlay.value = false;
+  showNotice('已移除图片线稿底图');
 }
 
 /** 样例切换：墙网、门窗与分层陈设一起切换到对应住宅方案。 */
@@ -1643,6 +2460,62 @@ function removeSelectedFurniture(): void {
   showNotice(`已删除 ${item.name}`);
 }
 
+const canDeleteSimpleSelection = computed(() => Boolean(
+  selectedFurniture.value || selectedOpening.value || selectedWall.value,
+));
+
+function nudgeSimpleSelection(dx: number, dy: number): void {
+  const item = selectedFurniture.value;
+  if (item && nudgeFurniture(item.id, dx, dy)) commitEdit();
+}
+
+function deleteSimpleSelection(): void {
+  if (selectedFurniture.value) {
+    removeSelectedFurniture();
+    return;
+  }
+  if (selectedOpening.value) {
+    deleteSelectedOpening();
+    return;
+  }
+  if (selectedWall.value) {
+    deleteSelectedWall();
+  }
+}
+
+function addSimpleFloor(): void {
+  const level = Math.max(0, ...floorModels().map((floor) => floor.level)) + 1;
+  const added = addFloor({ level });
+  if (!added.ok || !added.floor) {
+    showNotice(added.message);
+    return;
+  }
+  syncFloors();
+  syncFurnitureFloors();
+  applyFloorContext(added.floor.id, true);
+  commitEdit();
+  showNotice(`已新增 ${floorLabel(added.floor.id)}，可继续画墙或套用本地模板`);
+}
+
+function removeSimpleFloor(): void {
+  const target = state.floor;
+  const removed = removeFloor(target);
+  if (!removed.ok) {
+    showNotice(removed.message);
+    return;
+  }
+  syncFloors();
+  syncFurnitureFloors();
+  const remaining = allPlanFloors();
+  const fallback = [...remaining].sort((a, b) => floorLevel(b) - floorLevel(a))[0] ?? 'floor1';
+  if (state.presentation === target) {
+    state.presentation = (['floor1', 'floor2', 'floor3'].includes(fallback) ? fallback : 'exterior') as DesignPresentation;
+  }
+  applyFloorContext(fallback, true);
+  commitEdit();
+  showNotice(removed.message);
+}
+
 function addFromTemplate(template: FurnitureTemplate): void {
   const floor = state.floor;
   const rooms = planRooms(floor);
@@ -1650,7 +2523,7 @@ function addFromTemplate(template: FurnitureTemplate): void {
   const [cx, cy] = roomCenter(room);
   const item = addFurniture(template, floor, [Math.round(cx), Math.round(cy)]);
   state.selectedObjectId = item.id;
-  rightOpen.value = true;
+  if (!isMobileWorkspace.value) rightOpen.value = true;
   commitEdit();
   showNotice(`已放置 ${item.name}（自动避开墙与家具），可拖拽摆位`);
 }
@@ -1673,6 +2546,22 @@ const FURNITURE_MATERIALS: ReadonlyArray<readonly ['oak' | 'walnut' | 'white' | 
 
 function changeFurnitureMaterial(material: 'oak' | 'walnut' | 'white' | 'gray'): void {
   if (selectedFurniture.value && setFurnitureMaterial(selectedFurniture.value.id, material)) commitEdit();
+}
+
+/** 换家具：把选中家具换成另一款模板，保持位置（就近找空位），尺寸随之更新 */
+function swapSelectedFurniture(template: FurnitureTemplate): void {
+  const item = selectedFurniture.value;
+  if (!item) return;
+  const fp = furnitureFootprint(item);
+  const centerX = item.x + fp.w / 2;
+  const centerY = item.y + fp.h / 2;
+  const oldId = item.id;
+  const next = addFurniture(template, item.floor, [centerX, centerY]);
+  if (item.material) setFurnitureMaterial(next.id, item.material);
+  removeFurniture(oldId);
+  state.selectedObjectId = next.id;
+  commitEdit();
+  showNotice(`已换成「${template.name}」，可继续移动 / 改大小 / 换材质`);
 }
 
 /** AI 智能布局：应用设计师预设（对称舒适），之后可拖拽微调 */
@@ -1705,12 +2594,12 @@ const roomsForFloor = computed(() => {
 });
 
 const defaultState: WorkspaceState = {
-  projectId: 'design-yunlu-villa',
-  title: '云庐 · 现代别墅',
-  revision: 8,
+  projectId: 'design-draft',
+  title: '未命名草稿',
+  revision: 1,
   preset: 'villa3f' as DesignPreset,
   domain: 'architecture' as DesignDomain,
-  viewMode: '3d' as '2d' | '3d',
+  viewMode: '2d' as '2d' | '3d',
   presentation: 'exterior' as DesignPresentation,
   floor: 'floor1' as DesignFloor,
   selectedObjectId: '',
@@ -1760,8 +2649,15 @@ watch(
 );
 const expressionInitialKind = ref<DesignExpressionKind>('prompt-pack');
 const expressionSourceView = computed(() => `${domainMeta.value.label} · ${state.presentation}`);
+const rasterLineArtOpen = ref(false);
+const rasterTraceUnderlay = ref<RasterLineArtUnderlayPayload | null>(null);
+const showTraceUnderlay = ref(true);
+watch(() => project.id, () => {
+  rasterTraceUnderlay.value = null;
+  showTraceUnderlay.value = true;
+});
 
-type ProjectMeta = { id: string; title: string; revision: number; preset: DesignPreset; updatedAt: number; updatedAtLabel: string };
+type ProjectMeta = { id: string; title: string; revision: number; preset: DesignPreset; updatedAt: number; updatedAtLabel: string; path?: string };
 function loadProjects(): ProjectMeta[] {
   try {
     const saved = JSON.parse(localStorage.getItem(PROJECTS_KEY) || 'null');
@@ -1771,18 +2667,16 @@ function loadProjects(): ProjectMeta[] {
         updatedAtLabel: new Date(item.updatedAt).toLocaleDateString('zh-CN'),
       }));
     }
-  } catch { /* 坏数据回退默认项目 */ }
-  return [{
-    id: defaultState.projectId,
-    title: defaultState.title,
-    revision: state.revision,
-    preset: 'villa3f',
-    updatedAt: Date.now(),
-    updatedAtLabel: '刚刚',
-  }];
+  } catch { /* 坏数据回退空列表（草稿不入项目库，存为项目时才登记） */ }
+  return [];
 }
 const projects = ref<ProjectMeta[]>(loadProjects());
 const newProjectName = ref('');
+const DRAFT_ID = 'design-draft';
+const isDraft = computed(() => project.id === DRAFT_ID);
+const saveAsOpen = ref(false);
+const saveAsName = ref('');
+const saveAsPath = ref('');
 
 const history = ref<WorkspaceState[]>([]);
 const future = ref<WorkspaceState[]>([]);
@@ -1848,10 +2742,26 @@ async function renderCurrentView(): Promise<void> {
   }
 }
 
+/** 渲染需要 3D 场景实例；若当前在 2D 则自动切到 3D 并等待场景挂载就绪。 */
+async function ensureSceneReady(timeoutMs = 5000): Promise<SceneExpose | null> {
+  const pick = () => (stageExpanded.value ? expandedSceneRef.value : sceneRef.value);
+  if (pick()) return pick();
+  if (state.viewMode !== '3d') setViewMode('3d');
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    await nextTick();
+    const scene = pick();
+    if (scene) return scene;
+    await new Promise((resolve) => setTimeout(resolve, 120));
+  }
+  return null;
+}
+
 async function startOfflineRender(): Promise<void> {
-  const scene = stageExpanded.value ? expandedSceneRef.value : sceneRef.value;
+  const scene = await ensureSceneReady();
   if (!scene) {
-    showNotice('请先切到 3D 视图再渲染');
+    renderOpen.value = false;
+    showNotice('三维视口未能就绪，请切到 3D 视图后再渲染');
     return;
   }
   const preset = RESOLUTION_PRESETS[OFFLINE_RENDER_SETTINGS.resolution];
@@ -1895,6 +2805,42 @@ async function startOfflineRender(): Promise<void> {
   showNotice(failed ? `渲染失败：${failed}` : '渲染完成：外观 + 室内两张图已就绪');
 }
 
+/** 一键出图：打开进度面板并立即开始（自动切 3D、外观+室内两张高清图）。 */
+function quickRender(): void {
+  renderOpen.value = true;
+  void startOfflineRender();
+}
+
+const aiRendering = ref(false);
+/** AI 真实效果图：抓当前 3D 视口 → gpt-image 图生图（render-3d 真实 / stylized-2d 风格化）。 */
+async function runAiRender(kind: 'render-3d' | 'stylized-2d'): Promise<void> {
+  const scene = await ensureSceneReady();
+  if (!scene) {
+    showNotice('请先切到 3D 视图再出 AI 图');
+    return;
+  }
+  aiRendering.value = true;
+  try {
+    const dataUrl = captureExpressionViewport(1280, 720);
+    const result = await renderDesignImage({
+      imageDataUrl: dataUrl,
+      stylePreset: 'modern-villa',
+      expressionKind: kind,
+    });
+    if (result.ok && result.data.images[0]) {
+      photoOverlay.value = result.data.images[0].url;
+      renderOpen.value = false;
+      showNotice(kind === 'stylized-2d' ? 'AI 风格化 2D 图已生成，点左上角 ↺ 返回实时' : 'AI 真实效果图已生成，点左上角 ↺ 返回实时');
+    } else {
+      showNotice(result.ok ? 'AI 未返回图片，请重试' : result.message);
+    }
+  } catch (error) {
+    showNotice(error instanceof Error ? error.message : 'AI 出图失败');
+  } finally {
+    aiRendering.value = false;
+  }
+}
+
 function downloadRender(job: RenderJob): void {
   const anchor = document.createElement('a');
   anchor.href = job.url;
@@ -1902,23 +2848,58 @@ function downloadRender(job: RenderJob): void {
   anchor.click();
 }
 const initialViewportWidth = typeof window === 'undefined' ? 1440 : window.innerWidth;
-const leftOpen = ref(initialViewportWidth > 820);
-const rightOpen = ref(initialViewportWidth > 1020);
+function detectMobileWorkspace(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.innerWidth <= 820) return true;
+  const ua = navigator.userAgent || '';
+  const mobileUa = /Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(ua);
+  const shortestScreenSide = typeof window.screen === 'undefined'
+    ? window.innerWidth
+    : Math.min(window.screen.width, window.screen.height);
+  return mobileUa && shortestScreenSide <= 1024;
+}
+const initialMobileWorkspace = detectMobileWorkspace();
+const isMobileWorkspace = ref(initialMobileWorkspace);
+const leftOpen = ref(!initialMobileWorkspace);
+const rightOpen = ref(!initialMobileWorkspace && initialViewportWidth > 1020);
 let lastViewportWidth = initialViewportWidth;
 
 function onViewportResize(): void {
   const width = window.innerWidth;
-  if (lastViewportWidth > 1020 && width <= 1020) rightOpen.value = false;
-  else if (lastViewportWidth <= 1020 && width > 1020) rightOpen.value = true;
-  if (lastViewportWidth > 820 && width <= 820) leftOpen.value = false;
-  else if (lastViewportWidth <= 820 && width > 820) leftOpen.value = true;
+  const wasMobile = isMobileWorkspace.value;
+  const nextMobile = detectMobileWorkspace();
+  isMobileWorkspace.value = nextMobile;
+  if (wasMobile !== nextMobile) {
+    if (nextMobile) {
+      leftOpen.value = false;
+      rightOpen.value = false;
+    } else {
+      leftOpen.value = true;
+      rightOpen.value = width > 1020;
+    }
+  } else {
+    if (lastViewportWidth > 1020 && width <= 1020) rightOpen.value = false;
+    else if (lastViewportWidth <= 1020 && width > 1020 && !nextMobile) rightOpen.value = true;
+    if (lastViewportWidth > 820 && width <= 820) leftOpen.value = false;
+    else if (lastViewportWidth <= 820 && width > 820 && !nextMobile) leftOpen.value = true;
+  }
+  if (nextMobile && planEditMode.value && !stageExpanded.value) {
+    stageExpanded.value = true;
+    mobileEditAutoExpanded.value = true;
+  } else if (!nextMobile && mobileEditAutoExpanded.value) {
+    stageExpanded.value = false;
+    mobileEditAutoExpanded.value = false;
+  }
   lastViewportWidth = width;
 }
-const rightTab = ref<'inspector' | 'layout' | 'site' | 'quality' | 'assets' | 'assistant'>('inspector');
+const rightTab = ref<'browse' | 'inspector' | 'layout' | 'site' | 'quality' | 'assets' | 'assistant'>('browse');
 const treeSearch = ref('');
 const collapsedSections = ref(new Set<string>());
 const proposalDismissed = ref(false);
 const stageExpanded = ref(false);
+const planEditMode = ref(false);
+const mobileEditAutoExpanded = ref(false);
+const planSelectionState = ref<{ count: number; kind: string | null }>({ count: 0, kind: null });
 const saveState = ref('已自动保存');
 const notice = ref('');
 const sceneRef = ref<SceneExpose | null>(null);
@@ -1930,7 +2911,10 @@ const expandedPlanRef = ref<PlanExpose | null>(null);
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 
 // ---------- 2D 编辑工具（真实功能：画墙 / 点墙放门窗 / 轴网与尺寸显隐） ----------
-const activeTool = ref<'select' | 'wall' | 'door' | 'window'>('select');
+type PlanToolKey = 'select' | 'wall' | 'door' | 'window';
+const activeTool = ref<PlanToolKey>('select');
+const planEditing = computed(() => planEditMode.value || activeTool.value !== 'select');
+const mobileEditFocus = computed(() => isMobileWorkspace.value && planEditMode.value && stageExpanded.value);
 const showGrid = ref(true);
 const showDim = ref(true);
 const PLAN_TOOLS = [
@@ -1939,6 +2923,550 @@ const PLAN_TOOLS = [
   { key: 'door', label: '门', icon: DoorOpen },
   { key: 'window', label: '窗', icon: Square },
 ] as const;
+const mobilePlanTool = computed(() => (
+  PLAN_TOOLS.find((tool) => tool.key === activeTool.value) || PLAN_TOOLS[0]
+));
+const mobilePlanToolLabel = computed(() => (
+  activeTool.value === 'select' ? '绘图' : mobilePlanTool.value.label
+));
+const mobilePlanToolIcon = computed(() => (
+  activeTool.value === 'select' ? Frame : mobilePlanTool.value.icon
+));
+
+function setPlanToolFromMobile(command: string): void {
+  const tool = PLAN_TOOLS.find((item) => item.key === command);
+  if (tool) setPlanTool(tool.key);
+}
+
+function setPlanTool(tool: PlanToolKey): void {
+  activeTool.value = tool;
+  if (tool !== 'select') enterPlanEditMode(false);
+}
+
+// ---------- 浏览 / 普通编辑 / 专业模式 ----------
+// 浏览（默认）：右侧「选户型」挑模板，顶栏极简，无线稿外的东西。
+// 普通编辑：出图 / 存项目 / 移动改大小 / 换家具材质；仍无模型树。
+// 专业模式：再加模型树、画墙改门窗、场地 / 复核 / 素材 / AI 高级面板。
+const proMode = ref<boolean>(false);
+const authStore = useAuthStore();
+const professionalAllowed = computed(() => authStore.workspace?.settings?.designStudioProEnabled === true);
+const simpleWorkspace = ref<'lineart' | 'prompt'>('lineart');
+const simpleReferenceDataUrl = ref('');
+const simpleReferenceLabel = ref('当前线稿');
+const galleryLineArt = ref<{
+  svg: string;
+  imageDataUrl?: string;
+  label: string;
+  record: DesignTemplateFloorplan;
+} | null>(null);
+const galleryBusy = ref(false);
+const simpleEffectBusy = ref(false);
+const simpleHouseBusy = ref(false);
+const simplePlanEffect = ref<{ src: string; label: string } | null>(null);
+const fengShuiOpen = ref(false);
+const simplePlanSize = computed(() => {
+  const size = planOutlineSize(state.floor);
+  return {
+    widthMm: size.widthMm,
+    depthMm: size.depthMm,
+    floors: floorModels().length,
+    rooms: planRoomPolygons(state.floor).length,
+  };
+});
+const simpleSummaryItems = computed(() => {
+  const gallery = galleryLineArt.value?.record;
+  if (gallery) {
+    return [
+      { label: '图库户型', value: gallery.name },
+      { label: '尺寸', value: `${gallery.widthMm / 1000} × ${gallery.depthMm / 1000} 米` },
+      { label: '楼层', value: `${gallery.floors} 层` },
+      { label: '风格', value: gallery.style || '未标注' },
+    ];
+  }
+  return [
+    { label: '面宽', value: `${simplePlanSize.value.widthMm} mm` },
+    { label: '进深', value: `${simplePlanSize.value.depthMm} mm` },
+    { label: '楼层', value: `${simplePlanSize.value.floors} 层` },
+    { label: '房间', value: `${simplePlanSize.value.rooms} 间` },
+  ];
+});
+const simpleRoomInventory = computed(() => (
+  planRoomPolygons(state.floor)
+    .map((room) => {
+      const area = Math.round(roomArea(room) * 10) / 10;
+      return `${room.name || room.roomId} ${area}㎡`;
+    })
+    .filter(Boolean)
+));
+// 简单模式左栏「选户型」常驻，只有用户自己点关闭才收起。
+const pickerOpen = ref<boolean>(true);
+const visiblePlanTools = computed(() => (
+  proMode.value ? PLAN_TOOLS : PLAN_TOOLS.filter((tool) => tool.key === 'select')
+));
+
+watch(proMode, (isPro) => {
+  if (!isPro) {
+    simpleWorkspace.value = 'lineart';
+    activeTool.value = 'select';
+    state.viewMode = '2d';
+    leftOpen.value = false;
+    if (rightTab.value === 'site' || rightTab.value === 'quality' || rightTab.value === 'assets' || rightTab.value === 'assistant') {
+      rightTab.value = 'inspector';
+    }
+  } else {
+    leftOpen.value = !isMobileWorkspace.value;
+  }
+}, { immediate: true });
+
+watch(professionalAllowed, (allowed) => {
+  if (!allowed && proMode.value) {
+    proMode.value = false;
+    showNotice('专业模式已由管理员关闭');
+  }
+});
+
+watch(() => project.revision, () => {
+  simplePlanEffect.value = null;
+});
+
+/** 专业模式：叠加模型树 / 画墙 / 高级面板。 */
+function toggleProMode(): void {
+  if (!proMode.value && !professionalAllowed.value) {
+    showNotice('专业模式需管理员在后台开启');
+    return;
+  }
+  proMode.value = !proMode.value;
+  showNotice(proMode.value ? '已进入专业模式：模型树 / 画墙 / 高级面板' : '已退出专业模式');
+}
+
+async function switchSimpleWorkspace(next: 'lineart' | 'prompt'): Promise<void> {
+  if (next === 'prompt') {
+    state.viewMode = '2d';
+    simpleReferenceDataUrl.value = '';
+    simpleReferenceLabel.value = '';
+  }
+  simpleWorkspace.value = next;
+}
+
+async function onQuickUseTemplate(record: DesignTemplateFloorplan): Promise<void> {
+  galleryBusy.value = true;
+  showNotice('正在读取本地模板…');
+  try {
+    const editable = await getLocalTemplateEditable({ sourceKey: record.sourceKey });
+    if (editable.ok) {
+      const built = buildRemoteEditableSnapshot(editable.data);
+      // 模板楼层必须严格等于模板层数：先补齐缺失层，再裁掉上一次模板残留的多余楼层，
+      // 否则多余层会用默认样例墙网和旧房间多边形拼在一起（出现“露天卧室”）。
+      const keptFloors = floorModels()
+        .filter((floor) => floor.level <= built.floorCount)
+        .map((floor) => ({ ...floor }));
+      for (let level = 1; level <= built.floorCount; level += 1) {
+        if (keptFloors.some((floor) => floor.level === level)) continue;
+        const added = addFloor({ level });
+        if (!added.ok || !added.floor) {
+          showNotice(added.message);
+          return;
+        }
+        keptFloors.push({ ...added.floor });
+      }
+      const floorReset = restoreFloorModels(keptFloors.sort((a, b) => a.level - b.level));
+      if (!floorReset.ok) {
+        showNotice(floorReset.message);
+        return;
+      }
+      syncFloors();
+      restorePlan(built.snapshot);
+      for (const floor of allPlanFloors()) healPlanConnections(floor);
+      restoreFurniture(built.furnitureSnapshot);
+      syncFurnitureFloors();
+      galleryLineArt.value = null;
+      rasterTraceUnderlay.value = null;
+      state.floor = 'floor1';
+      state.viewMode = '2d';
+      state.presentation = 'exterior';
+      state.selectedObjectId = '';
+      state.roomId = built.snapshot.customRooms?.floor1?.[0]?.roomId || '';
+      project.revision = nextRevision(project.revision);
+      state.revision = project.revision;
+      pushHistory();
+      persist();
+      closeMobilePanels();
+      simpleWorkspace.value = 'lineart';
+      const wallCount = Object.values(built.snapshot.floors || {})
+        .reduce((count, floor) => count + floor.walls.length, 0);
+      showNotice(`已载入「${record.name}」可编辑线稿：${wallCount} 段墙体，${built.floorCount} 层`);
+      return;
+    }
+    // 静态包未随附原始可编辑构件时，直接展示本地平面图作为线稿预览，不请求外部地址。
+    const asset = record.planImageUrls[0];
+    if (!asset) {
+      showNotice('该本地模板没有平面图图片');
+      return;
+    }
+    const image = await fetchLocalTemplateImage(asset);
+    if (!image.ok) {
+      showNotice(`读取本地模板图片失败：${image.message}`);
+      return;
+    }
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1" preserveAspectRatio="xMidYMid meet"><image href="${image.dataUrl}" x="0" y="0" width="1" height="1" preserveAspectRatio="xMidYMid meet"/></svg>`;
+    galleryLineArt.value = {
+      svg,
+      imageDataUrl: image.dataUrl,
+      label: record.name,
+      record,
+    };
+    rasterTraceUnderlay.value = null;
+    state.viewMode = '2d';
+    closeMobilePanels();
+    simpleWorkspace.value = 'lineart';
+    showNotice(`已载入本地模板「${record.name}」线稿预览；导出 .yzline 可保留完整编辑数据`);
+  } catch (error) {
+    showNotice(error instanceof Error ? error.message : '读取本地模板失败');
+  } finally {
+    galleryBusy.value = false;
+  }
+}
+
+async function currentSimpleLineArtDataUrl(): Promise<string> {
+  if (galleryLineArt.value) {
+    if (galleryLineArt.value.imageDataUrl) return galleryLineArt.value.imageDataUrl;
+    return rasterizeLineArtSvg(galleryLineArt.value.svg, { longSide: 2400 });
+  }
+  return planPngDataUrl();
+}
+
+async function imageUrlToDataUrl(src: string): Promise<string> {
+  const apiOrigin = API_BASE.replace(/\/api\/?$/, '');
+  const requestUrl = src.startsWith('/api/') ? `${apiOrigin}${src}` : src;
+  const useAuth = src.startsWith('/api/') || requestUrl.startsWith(apiOrigin);
+  const response = await fetch(requestUrl, {
+    headers: useAuth ? buildRequestHeaders() : undefined,
+  });
+  if (!response.ok) throw new Error(`读取上一步生成结果失败（${response.status}）`);
+  const blob = await response.blob();
+  if (!blob.type.startsWith('image/')) throw new Error('上一步生成结果不是有效图片');
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('上一步生成结果读取失败'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function generateSimpleLineartImage(kind: 'stylized-2d' | 'render-3d'): Promise<void> {
+  const busy = kind === 'render-3d' ? simpleHouseBusy : simpleEffectBusy;
+  if (busy.value) return;
+  const label = kind === 'render-3d' ? '完整房屋图' : '平面效果图';
+  if (kind === 'render-3d' && !simplePlanEffect.value) {
+    showNotice('请先生成平面效果图，完整房屋图会基于它继续生成');
+    return;
+  }
+  busy.value = true;
+  try {
+    const dataUrl = kind === 'render-3d'
+      ? await imageUrlToDataUrl(simplePlanEffect.value!.src)
+      : await currentSimpleLineArtDataUrl();
+    const roomFact = simpleRoomInventory.value.length
+      ? `当前平面真实空间清单（必须逐间保留，不得减少、合并或改名）：${simpleRoomInventory.value.join('、')}；共 ${simpleRoomInventory.value.length} 个空间。`
+      : '';
+    const prompt = kind === 'render-3d'
+      ? [
+          '参考这张已经生成的住宅俯视平面效果图，将同一套住宅升维成整栋自建房外观效果图。',
+          `硬约束：住宅为 ${simplePlanSize.value.floors} 层，占地约 ${simplePlanSize.value.widthMm}×${simplePlanSize.value.depthMm} mm；`,
+          '延续平面中的房间数量、空间分配、入口位置、整体尺度和现代原木暖白材质风格，不重新设计成无关建筑。',
+          roomFact,
+          '镜头约束：建筑正立面略带透视，相机水平，所有竖向线条保持垂直，使用 24mm 移轴镜头，低畸变，建筑居中，不歪斜，不使用夸张广角。',
+          '风格与表现：参考“把住宅照片变成可视化风格的商业摄影图像”的表现方式，照片级超写实顶级表现，明亮的 MIR 建筑可视化风格；真实阳光，绚丽而戏剧性的光影，强调材料的视觉冲击力和可塑性，建筑表面真实反射并带克制局部高光。',
+          '场景细节：补齐周边环境和庭院，完善玻璃窗框与玻璃栏杆立柱，真实植物，允许少量自然人群；中性偏冷色调，竞赛级建筑可视化，大师级构图与色彩，8K 分辨率质感、光线追踪质感和精确物理反射。',
+          '避免机械复制相同阳台、相同窗格和悬浮玻璃盒子；各楼层窗墙关系与阳台位置应按真实住宅功能有克制变化。',
+          '画面仍须是完整建筑体块、屋顶、外立面门窗、入口台阶与克制庭院绿化，不改变前一步平面图确定的住宅本体。',
+        ].join('')
+      : [
+          '将输入的二维住宅线稿转成写实俯视室内平面效果图，作为下一步完整房屋图的唯一基准。',
+          '硬约束：保持原图的房间数量、相对位置、外轮廓、隔墙、门和窗的位置与比例，禁止重新排版，禁止改变建筑边界。',
+          roomFact,
+          '镜头约束：90° 正交俯视，不出现立面、天空或透视倾斜，整层平面完整入画；家具只能放在对应房间内，不得遮住墙体和门窗。',
+          '表现：现代原木与暖白材质、真实地面与软装、柔和自然光影，信息清楚，写实但不过度装饰。',
+        ].join('');
+    const result = await renderDesignImage({
+      imageDataUrl: dataUrl,
+      stylePreset: 'modern-villa',
+      expressionKind: kind,
+      prompt,
+      projectId: project.id,
+      projectTitle: project.title,
+    });
+    if (result.ok && result.data.images[0]) {
+      const url = result.data.images[0].url;
+      addGenImage(label, url);
+      if (kind === 'stylized-2d') {
+        simplePlanEffect.value = { src: url, label };
+        showNotice('平面效果图已完成，现在可以生成完整房屋图');
+      } else {
+        showNotice('已基于平面效果图生成完整房屋图，可在右侧查看或保存');
+      }
+    } else {
+      showNotice(result.ok ? '生图模型没有返回图片' : result.message);
+    }
+  } catch (error) {
+    showNotice(error instanceof Error ? error.message : `${label}生成失败`);
+  } finally {
+    busy.value = false;
+  }
+}
+
+// ---------- 浏览态：右侧一键生成 + 持久结果图库 ----------
+const GALLERY_KEY = 'yz.design-studio.gallery.v1';
+type GenImage = { id: string; label: string; src: string; ts: number; sourceRevision?: number };
+function loadGallery(): GenImage[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(GALLERY_KEY) || '[]');
+    return Array.isArray(saved) ? saved.filter((item: GenImage) => item && item.src) : [];
+  } catch {
+    return [];
+  }
+}
+const generatedImages = ref<GenImage[]>(loadGallery());
+const genBusy = ref(false);
+const galleryViewer = ref<GenImage | null>(null);
+
+function persistGallery(): void {
+  try {
+    localStorage.setItem(GALLERY_KEY, JSON.stringify(generatedImages.value.slice(0, 12)));
+  } catch {
+    /* 超出配额则保留内存态 */
+  }
+}
+
+function addGenImage(label: string, src: string): void {
+  generatedImages.value.unshift({
+    id: `g-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    label,
+    src,
+    ts: Date.now(),
+    sourceRevision: project.revision,
+  });
+  generatedImages.value = generatedImages.value.slice(0, 12);
+  persistGallery();
+}
+
+function deleteGenImage(img: GenImage): void {
+  generatedImages.value = generatedImages.value.filter((item) => item.id !== img.id);
+  if (galleryViewer.value?.id === img.id) galleryViewer.value = null;
+  persistGallery();
+  showNotice(`已删除${img.label}`);
+}
+
+function downloadGenImage(img: GenImage): void {
+  const anchor = document.createElement('a');
+  anchor.href = img.src;
+  anchor.download = `design-${img.label}-${img.id}.png`;
+  anchor.click();
+}
+
+async function copyGenImage(img: GenImage): Promise<void> {
+  try {
+    if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+      throw new Error('当前环境不支持复制图片');
+    }
+    const response = await fetch(img.src);
+    if (!response.ok) throw new Error(`图片读取失败（${response.status}）`);
+    const source = await response.blob();
+    let png = source;
+    if (source.type !== 'image/png') {
+      const objectUrl = URL.createObjectURL(source);
+      try {
+        const element = document.createElement('img');
+        await new Promise<void>((resolve, reject) => {
+          element.onload = () => resolve();
+          element.onerror = () => reject(new Error('图片解码失败'));
+          element.src = objectUrl;
+        });
+        const canvas = document.createElement('canvas');
+        canvas.width = element.naturalWidth || element.width;
+        canvas.height = element.naturalHeight || element.height;
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('无法创建复制图片画布');
+        context.drawImage(element, 0, 0);
+        png = await new Promise<Blob>((resolve, reject) => {
+          canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('图片转换失败')), 'image/png');
+        });
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    }
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+    showNotice('已复制图片到剪贴板');
+  } catch (error) {
+    showNotice(`复制图片失败：${error instanceof Error ? error.message : '未知错误'}`);
+  }
+}
+
+/** 生成完整房子图（本地高清：外观 + 室内），逐张进图库，不依赖登录/Token。 */
+/** 把当前 2D 线稿导出成 PNG dataURL（不切 3D），作为生图大模型的输入。 */
+async function planPngDataUrl(): Promise<string> {
+  const svg = createPlanSvg(state.floor);
+  const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, rejectFn) => {
+      const im = document.createElement('img');
+      im.onload = () => resolve(im);
+      im.onerror = () => rejectFn(new Error('线稿转图失败'));
+      im.src = url;
+    });
+    const scale = 2;
+    const w = Math.max(640, (img.naturalWidth || 1200) * scale);
+    const h = Math.max(480, (img.naturalHeight || 900) * scale);
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+    }
+    return canvas.toDataURL('image/png');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** 用线稿请求生图大模型出图（render-3d=完整房子图 / stylized-2d=平面实景），不进入 3D。 */
+async function aiGenerateFromLineArt(kind: 'render-3d' | 'stylized-2d', label: string): Promise<void> {
+  genBusy.value = true;
+  try {
+    const dataUrl = await planPngDataUrl();
+    const requirement = kind === 'render-3d'
+      ? '生成整栋自建房的真实外观效果图：完整体块、屋顶、外立面门窗与材质、院落与周边环境，白天自然光，写实建筑摄影质感，透视准确、比例真实。'
+      : '把这张平面线稿渲染成带家具、地面与墙面材质、自然光影的写实俯视室内效果图，严格保持房间布局、隔断与门窗位置尺寸不变。';
+    const result = await renderDesignImage({
+      imageDataUrl: dataUrl,
+      stylePreset: 'modern-villa',
+      expressionKind: kind,
+      prompt: requirement,
+    });
+    if (result.ok && result.data.images[0]) {
+      addGenImage(label, result.data.images[0].url);
+      showNotice(`已用线稿请求生图模型出「${label}」，右侧可查看 / 放大 / 保存`);
+    } else {
+      showNotice(result.ok ? 'AI 未返回图片，请重试' : result.message);
+    }
+  } catch (error) {
+    showNotice(error instanceof Error ? error.message : 'AI 出图失败');
+  } finally {
+    genBusy.value = false;
+  }
+}
+
+/** 生成完整房子图：线稿 → 生图大模型（render-3d）。 */
+function generateHouse3d(): Promise<void> {
+  return aiGenerateFromLineArt('render-3d', '完整房子图');
+}
+
+/** 生成平面实景图：线稿 → 生图大模型（stylized-2d）。 */
+function generatePlanRealistic(): Promise<void> {
+  return aiGenerateFromLineArt('stylized-2d', '平面实景图');
+}
+
+
+// ---------- 三栏可拖拽分隔条 ----------
+const COLS_KEY = 'yz.design-studio.colwidths.v1';
+const SIMPLE_COLS_KEY = 'yz.design-studio.simple-colwidths.v1';
+function loadSimpleColSizes(): { tree: number; right: number } {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SIMPLE_COLS_KEY) || 'null');
+    if (saved && Number.isFinite(saved.tree) && Number.isFinite(saved.right)) {
+      return {
+        tree: Math.max(220, Math.min(360, saved.tree)),
+        right: Math.max(250, Math.min(380, saved.right)),
+      };
+    }
+  } catch { /* 回退默认 */ }
+  return { tree: 240, right: 290 };
+}
+function loadColSizes(): { tree: number; right: number } {
+  try {
+    const saved = JSON.parse(localStorage.getItem(COLS_KEY) || 'null');
+    if (saved && Number.isFinite(saved.tree) && Number.isFinite(saved.right)) {
+      return { tree: Math.max(200, Math.min(560, saved.tree)), right: Math.max(220, Math.min(600, saved.right)) };
+    }
+  } catch { /* 回退默认 */ }
+  return { tree: 232, right: 372 };
+}
+const colSizes = reactive(loadColSizes());
+const simpleColSizes = reactive(loadSimpleColSizes());
+const leftPanelShown = computed(() => proMode.value || pickerOpen.value);
+const treeColWidth = computed(() => (leftPanelShown.value && leftOpen.value ? colSizes.tree : 0));
+const rightColWidth = computed(() => (rightOpen.value ? colSizes.right : 0));
+const canResizeCols = computed(() => !isMobileWorkspace.value);
+let colDrag: { side: 'tree' | 'right'; startX: number; startW: number; simple: boolean } | null = null;
+
+function startColDrag(side: 'tree' | 'right', event: MouseEvent): void {
+  event.preventDefault();
+  const simple = !proMode.value;
+  const sizes = simple ? simpleColSizes : colSizes;
+  colDrag = { side, startX: event.clientX, startW: side === 'tree' ? sizes.tree : sizes.right, simple };
+  window.addEventListener('mousemove', onColDragMove);
+  window.addEventListener('mouseup', endColDrag);
+}
+
+function onColDragMove(event: MouseEvent): void {
+  if (!colDrag) return;
+  const dx = event.clientX - colDrag.startX;
+  const sizes = colDrag.simple ? simpleColSizes : colSizes;
+  if (colDrag.side === 'tree') {
+    const min = colDrag.simple ? 220 : 200;
+    const max = colDrag.simple ? 360 : 560;
+    sizes.tree = Math.max(min, Math.min(max, colDrag.startW + dx));
+  } else {
+    const min = colDrag.simple ? 250 : 220;
+    const max = colDrag.simple ? 380 : 600;
+    sizes.right = Math.max(min, Math.min(max, colDrag.startW - dx));
+  }
+}
+
+function endColDrag(): void {
+  const simple = !!colDrag?.simple;
+  colDrag = null;
+  window.removeEventListener('mousemove', onColDragMove);
+  window.removeEventListener('mouseup', endColDrag);
+  try {
+    localStorage.setItem(
+      simple ? SIMPLE_COLS_KEY : COLS_KEY,
+      JSON.stringify(simple
+        ? { tree: simpleColSizes.tree, right: simpleColSizes.right }
+        : { tree: colSizes.tree, right: colSizes.right }),
+    );
+  } catch { /* 忽略写入失败 */ }
+}
+
+
+
+
+function selectFloorFromMobile(command: string): void {
+  const floor = FLOOR_OPTIONS.value.find((item) => item.key === command);
+  if (floor) selectFloor(floor.key);
+}
+
+function handleMobilePlanMore(command: string): void {
+  if (command === 'tree') {
+    toggleLeftPanel();
+  } else if (command === 'inspector') {
+    toggleRightPanel();
+  } else if (command === 'grid') {
+    showGrid.value = !showGrid.value;
+  } else if (command === 'dim') {
+    showDim.value = !showDim.value;
+  } else if (command === 'underlay') {
+    showTraceUnderlay.value = !showTraceUnderlay.value;
+  } else if (command === 'clear-underlay') {
+    clearRasterTraceUnderlay();
+  } else if (command === 'fit') {
+    resetView();
+  }
+}
 
 const presentationOptions = computed<Array<{ key: DesignPresentation; label: string }>>(() => {
   const options: Array<{ key: DesignPresentation; label: string }> = [
@@ -2110,12 +3638,28 @@ function onFloorsChanged(change: FloorChangeEvent): void {
   showNotice(change.message);
 }
 
-async function applyMatchedFloorplan(record: DesignFloorplanRecord): Promise<void> {
-  const solved = await solveRoomGraph({
+async function applyMatchedFloorplan(
+  record: DesignFloorplanRecord,
+  targetWidthMm?: number,
+  targetDepthMm?: number,
+  targetView: '2d' | '3d' = '3d',
+): Promise<void> {
+  const wantWidth = Number.isFinite(targetWidthMm) ? targetWidthMm! : record.widthMm;
+  const wantDepth = Number.isFinite(targetDepthMm) ? targetDepthMm! : record.depthMm;
+  let solved = await solveRoomGraph({
     graph: record.graph,
-    footprintWidthMm: record.widthMm,
-    footprintDepthMm: record.depthMm,
+    footprintWidthMm: wantWidth,
+    footprintDepthMm: wantDepth,
   });
+  // 目标尺寸不可解（房间图放不下）时回退模板原尺寸，仍让用户看到结果再微调。
+  if (!solved.ok && (wantWidth !== record.widthMm || wantDepth !== record.depthMm)) {
+    solved = await solveRoomGraph({
+      graph: record.graph,
+      footprintWidthMm: record.widthMm,
+      footprintDepthMm: record.depthMm,
+    });
+    if (solved.ok) showNotice('目标尺寸放不下，已按模板原尺寸生成，可手动微调');
+  }
   if (!solved.ok) {
     showNotice(solved.message);
     return;
@@ -2150,15 +3694,16 @@ async function applyMatchedFloorplan(record: DesignFloorplanRecord): Promise<voi
   }
 
   state.floor = 'floor1';
-  state.viewMode = '3d';
+  state.viewMode = targetView;
   state.presentation = 'exterior';
   state.selectedObjectId = '';
   state.roomId = 'living';
+  galleryLineArt.value = null;
   project.revision = nextRevision(project.revision);
   state.revision = project.revision;
   pushHistory();
   persist();
-  showNotice(`已套用「${record.name}」，已切到建筑外观`);
+  showNotice(targetView === '2d' ? `已套用「${record.name}」线稿，可移动 / 改大小微调` : `已套用「${record.name}」，已切到建筑外观`);
 }
 
 function showRemoteExterior(imageUrl: string): void {
@@ -2166,7 +3711,7 @@ function showRemoteExterior(imageUrl: string): void {
   state.viewMode = '3d';
   state.presentation = 'exterior';
   persist();
-  showNotice('已显示在线图纸外观，来源与授权以图库标注为准');
+  showNotice('已显示本地模板外观图');
 }
 
 function historyStateKey(value: WorkspaceState): string {
@@ -2331,6 +3876,45 @@ function createProject(): void {
   showNotice(`已新建项目「${title}」`);
 }
 
+/** 打开「存为项目」对话框：草稿默认名沿用当前标题或尺寸线索 */
+function openSaveAs(): void {
+  if (!isDraft.value) {
+    showNotice('当前已是项目，继续编辑会自动保存');
+    return;
+  }
+  const size = planOutlineSize('floor1');
+  saveAsName.value = project.title === '未命名草稿'
+    ? `${(size.widthMm / 1000).toFixed(1)}×${(size.depthMm / 1000).toFixed(1)}米 自建房`
+    : project.title;
+  saveAsPath.value = '';
+  saveAsOpen.value = true;
+}
+
+/** 先干后存：把当前草稿正式登记为项目（自动带尺寸/层数等基础参数，用户只补名称与可选路径） */
+function saveDraftAsProject(): void {
+  const title = saveAsName.value.trim() || '未命名项目';
+  const id = `design-${Date.now()}`;
+  state.projectId = id;
+  state.title = title;
+  project.id = id;
+  project.title = title;
+  projects.value.unshift({
+    id,
+    title,
+    revision: project.revision,
+    preset: activePresetName(),
+    updatedAt: Date.now(),
+    updatedAtLabel: '刚刚',
+    path: saveAsPath.value.trim() || undefined,
+  });
+  saveAsOpen.value = false;
+  persist();
+  showNotice(`已存为项目「${title}」，之后编辑自动保存`);
+  const cmd = pendingExport;
+  pendingExport = null;
+  if (cmd) runExport(cmd);
+}
+
 /** 打开项目：保存当前 → 载入目标项目的完整快照（墙网/家具/楼层/预设） */
 function openProject(id: string): void {
   if (id === project.id) {
@@ -2411,7 +3995,8 @@ function selectObject(objectId: string): void {
   if (wallFloor) state.floor = wallFloor;
   if (openingFloor) state.floor = openingFloor;
   rightTab.value = 'inspector';
-  rightOpen.value = true;
+  if (!isMobileWorkspace.value) rightOpen.value = true;
+  else leftOpen.value = false;
   persist();
 }
 
@@ -2441,7 +4026,8 @@ function selectPlanRoom(roomId: string): void {
   state.floor = room ? room.floor : dynamic!.floor;
   state.selectedObjectId = state.roomId;
   rightTab.value = 'inspector';
-  rightOpen.value = true;
+  if (!isMobileWorkspace.value) rightOpen.value = true;
+  else leftOpen.value = false;
   persist();
 }
 
@@ -2550,6 +4136,14 @@ function floorFileTag(floor: string): string {
 }
 
 function downloadPlanSvg(): void {
+  if (!proMode && galleryLineArt.value) {
+    downloadBlob(
+      new Blob([galleryLineArt.value.svg], { type: 'image/svg+xml;charset=utf-8' }),
+      `云栖-图库线稿-${fileStamp()}.svg`,
+    );
+    showNotice('已按当前图库线稿自动导出 SVG');
+    return;
+  }
   const floor = floorFileTag(state.floor);
   downloadBlob(new Blob([createPlanSvg(state.floor)], { type: 'image/svg+xml;charset=utf-8' }), `云栖-${floor}平面-${fileStamp()}.svg`);
   showNotice(`已导出 ${floor}平面 SVG`);
@@ -2630,7 +4224,26 @@ async function exportDrawingPdf(): Promise<void> {
   showNotice(`已导出 PDF（${pkg.sheets.length} 张图纸，A3 横向）`);
 }
 
-function downloadPng(): void {
+async function downloadPng(): Promise<void> {
+  if (!proMode) {
+    try {
+      const gallery = galleryLineArt.value;
+      const dataUrl = await rasterizeLineArtSvg(gallery?.svg || createPlanSvg(state.floor), { longSide: 3000 });
+      const [meta, base64] = dataUrl.split(',');
+      const mime = meta.match(/data:([^;]+)/)?.[1] || 'image/png';
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+      downloadBlob(
+        new Blob([bytes], { type: mime }),
+        gallery ? `云栖-图库线稿-${fileStamp()}.png` : `云栖-${floorLabel(state.floor)}-平面线稿-${fileStamp()}.png`,
+      );
+      showNotice('已按当前线稿自动生成 PNG');
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : '线稿 PNG 导出失败');
+    }
+    return;
+  }
   const scene = stageExpanded.value ? expandedSceneRef.value : sceneRef.value;
   try {
     const dataUrl = scene?.capturePng(3840, 2160);
@@ -2660,7 +4273,87 @@ function downloadProjectSnapshot(): void {
   showNotice('已导出项目快照 JSON');
 }
 
-function handleExport(command: string): void {
+const lineArtImportInput = ref<HTMLInputElement | null>(null);
+
+function openLineArtImport(): void {
+  lineArtImportInput.value?.click();
+}
+
+function downloadDesignLineArt(): void {
+  const document = createDesignLineArtDocument({
+    name: project.title,
+    preset: activePresetName(),
+    floors: snapshotFloorModels(),
+    plan: snapshotPlan(),
+    furniture: snapshotFurniture(),
+    site: snapshotDesignSite(),
+    sitePlan: snapshotSitePlanOverrides(),
+    siteContext: snapshotDesignSiteContext(),
+  });
+  const safeName = (project.title || '设计线稿').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 60);
+  downloadBlob(
+    new Blob([serializeDesignLineArt(document)], { type: 'application/json;charset=utf-8' }),
+    `${safeName}-线稿-${fileStamp()}${DESIGN_LINEART_EXTENSION}`,
+  );
+  const wallCount = Object.values(document.plan.floors ?? {})
+    .reduce((count, floor) => count + floor.walls.length, 0);
+  showNotice(`已导出 .yzline 线稿工程文件：${document.floors.length} 层 · ${wallCount} 段墙体，可原样导入恢复`);
+}
+
+async function onLineArtImportChange(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  if (file.size > DESIGN_LINEART_MAX_BYTES) {
+    showNotice('线稿文件超过 30MB，无法导入');
+    return;
+  }
+  try {
+    const parsed = parseDesignLineArt(await file.text());
+    if (!parsed.ok) {
+      showNotice(`线稿导入失败：${parsed.message}`);
+      return;
+    }
+    const document = parsed.document;
+    restoreFloorModels(document.floors);
+    syncFloors();
+    setPreset(document.preset ?? activePresetName());
+    restorePlan(document.plan);
+    for (const floor of allPlanFloors()) healPlanConnections(floor);
+    restoreFurniture(document.furniture);
+    syncFurnitureFloors();
+    if (document.site) restoreDesignSite(document.site);
+    if (document.sitePlan) restoreSitePlanOverrides(document.sitePlan);
+    if (document.siteContext) restoreDesignSiteContext(document.siteContext);
+    galleryLineArt.value = null;
+    rasterTraceUnderlay.value = null;
+    const firstFloor = [...allPlanFloors()].sort((a, b) => floorLevel(a) - floorLevel(b))[0] ?? 'floor1';
+    state.floor = firstFloor;
+    state.viewMode = '2d';
+    state.presentation = 'exterior';
+    state.selectedObjectId = '';
+    state.roomId = planRoomPolygons(firstFloor)[0]?.roomId || '';
+    project.title = document.name || project.title;
+    project.revision = nextRevision(project.revision);
+    state.revision = project.revision;
+    pushHistory();
+    persist();
+    closeMobilePanels();
+    simpleWorkspace.value = 'lineart';
+    const wallCount = Object.values(document.plan.floors ?? {})
+      .reduce((count, floor) => count + floor.walls.length, 0);
+    const furnitureCount = Object.values(document.furniture.floors ?? {})
+      .reduce((count, list) => count + (Array.isArray(list) ? list.length : 0), 0);
+    showNotice(`已原样导入线稿「${document.name}」：${document.floors.length} 层 · ${wallCount} 段墙体 · ${furnitureCount} 件家具`);
+  } catch (error) {
+    showNotice(`线稿导入失败：${error instanceof Error ? error.message : '文件无法解析'}`);
+  }
+}
+
+let pendingExport: string | null = null;
+
+function runExport(command: string): void {
   if (command === 'plan') downloadPlanSvg();
   else if (command === 'dxf-plan') downloadPlanDxf();
   else if (command === 'site-svg') downloadSitePlanSvg();
@@ -2668,8 +4361,39 @@ function handleExport(command: string): void {
   else if (command === 'drawing-package') void downloadDrawingPackage();
   else if (command === 'drawing-print') void printDrawingPackage();
   else if (command === 'drawing-pdf') void exportDrawingPdf();
-  else if (command === 'png') downloadPng();
+  else if (command === 'png') void downloadPng();
+  else if (command === 'lineart') downloadDesignLineArt();
   else if (command === 'snapshot') downloadProjectSnapshot();
+}
+
+/** 「更多」下拉：把不常用的动作收起来，避免顶栏堆太多按钮。 */
+function handleMore(command: string): void {
+  if (command === 'pro') toggleProMode();
+  else if (command === 'save') openSaveAs();
+  else if (command === 'undo') undo();
+  else if (command === 'redo') redo();
+  else if (command === 'import-lineart') openLineArtImport();
+  else if (command === 'overview') overviewOpen.value = true;
+}
+
+/** 先干后存：草稿态下导出/保存时，提示先存为项目（可取消直接导出）。 */
+function handleExport(command: string): void {
+  if (!isDraft.value) {
+    runExport(command);
+    return;
+  }
+  pendingExport = command;
+  ElMessageBox.confirm(
+    '当前是未命名草稿。存为项目后下次可继续编辑；也可以先直接导出。',
+    '存为项目',
+    { confirmButtonText: '存为项目', cancelButtonText: '直接导出', type: 'warning' },
+  ).then(() => {
+    openSaveAs();
+  }).catch(() => {
+    const cmd = pendingExport;
+    pendingExport = null;
+    if (cmd) runExport(cmd);
+  });
 }
 
 function onSceneError(message: string): void {
@@ -2707,6 +4431,8 @@ watch(
 
 onBeforeUnmount(() => {
   if (noticeTimer) clearTimeout(noticeTimer);
+  window.removeEventListener('mousemove', onColDragMove);
+  window.removeEventListener('mouseup', endColDrag);
   window.removeEventListener('resize', onViewportResize);
   window.removeEventListener('keydown', onLightboxKeydown);
   window.removeEventListener('keydown', onWorkspaceKeydown);
@@ -2714,13 +4440,23 @@ onBeforeUnmount(() => {
 
 /** 全屏视口：Esc 退出（窗口级监听；行走视角的 Esc 由场景画布自己消化，此处兜底关灯箱） */
 function onLightboxKeydown(event: KeyboardEvent): void {
-  if (event.key !== 'Escape' || !stageExpanded.value) return;
-  stageExpanded.value = false;
+  if (event.key !== 'Escape') return;
+  if (planEditMode.value) {
+    event.preventDefault();
+    exitPlanEditMode();
+    return;
+  }
+  if (stageExpanded.value) stageExpanded.value = false;
 }
 window.addEventListener('keydown', onLightboxKeydown);
 
 /** 方案阶段全局撤销 / 重做；输入框与线稿编辑器保留各自的原生撤销。 */
 function onWorkspaceKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && planEditMode.value && stage.value === 'plan') {
+    event.preventDefault();
+    exitPlanEditMode();
+    return;
+  }
   if (stage.value !== 'plan' || !(event.ctrlKey || event.metaKey)) return;
   const target = event.target instanceof Element ? event.target : null;
   if (target?.closest('input,textarea,select,[contenteditable="true"],[data-editable-line-art]')) return;
@@ -2755,7 +4491,7 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   flex: none;
   min-height: 52px;
   display: grid;
-  grid-template-columns: minmax(250px, 1fr) auto minmax(250px, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-1) var(--space-3);
@@ -2859,7 +4595,20 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 5px;
+  gap: 6px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ds-app-actions::-webkit-scrollbar {
+  display: none;
+}
+
+.ds-app-actions .ds-export-button,
+.ds-app-actions .ds-pro-toggle {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .ds-save-state {
@@ -2935,6 +4684,386 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   border-color: var(--color-primary-dark);
 }
 
+.ds-pro-toggle {
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm, 6px);
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ds-pro-toggle:hover,
+.ds-pro-toggle:focus-visible {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  outline: none;
+}
+
+.ds-pro-toggle.is-primary {
+  color: var(--el-color-white);
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+}
+
+.ds-pro-toggle.is-primary:hover,
+.ds-pro-toggle.is-primary:focus-visible {
+  color: var(--el-color-white);
+  border-color: var(--color-primary-dark);
+}
+
+/* 顶栏挤不下时：只留图标，不显示文字（避免折行） */
+@media (max-width: 1080px) {
+  .ds-app-actions .ds-btn-label {
+    display: none;
+  }
+
+  .ds-app-actions .ds-export-button {
+    min-width: 0;
+  }
+}
+
+.ds-pro-toggle.is-pro {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft, transparent);
+}
+
+.ds-save-as {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ds-save-as-hint {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.ds-save-as-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--color-text-tertiary);
+  font-size: 12px;
+}
+
+.ds-render-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ds-render-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ds-picker-panel {
+  position: relative;
+  overflow: visible;
+}
+
+.ds-picker-panel .ds-picker-scroll {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.ds-picker-scroll :deep(.qs-library-grid) {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 8px;
+}
+
+.ds-picker-scroll :deep(.qs-library-item) {
+  min-width: 0;
+  display: block !important;
+  padding: 4px;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+
+.ds-picker-scroll :deep(.qs-library-item img),
+.ds-picker-scroll :deep(.qs-library-placeholder) {
+  width: 100% !important;
+  height: 86px !important;
+  max-width: none !important;
+  max-height: none !important;
+  display: grid;
+  place-items: center;
+  object-fit: contain;
+  border-radius: 5px;
+}
+
+.ds-picker-scroll :deep(.qs-library-item > span:last-child) {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ds-picker-scroll :deep(.qs-library-item strong),
+.ds-picker-scroll :deep(.qs-library-item small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-picker-scroll :deep(.qs-load-more) {
+  width: 100%;
+  min-height: 34px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+:global(.qs-hover-preview) {
+  position: fixed;
+  z-index: 9000;
+  padding: 10px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 12px;
+  color: #e5edf6;
+  background: #111827;
+  box-shadow: 0 18px 50px rgb(0 0 0 / 38%);
+  pointer-events: none;
+}
+
+:global(.qs-hover-preview img) {
+  width: 100%;
+  max-height: 410px;
+  display: block;
+  object-fit: contain;
+  border-radius: 7px;
+  background: #fff;
+}
+
+:global(.qs-hover-preview footer) {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 3px 2px;
+}
+
+.ds-picker-collapse {
+  position: absolute;
+  z-index: 12;
+  top: 10px;
+  right: -13px;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  color: var(--color-text-tertiary);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-2, 0 2px 6px rgba(0, 0, 0, .12));
+  cursor: pointer;
+}
+
+.ds-picker-collapse:hover,
+.ds-picker-collapse:focus-visible {
+  color: var(--color-primary);
+  border-color: var(--color-border);
+  background: var(--color-bg-secondary);
+  outline: none;
+}
+
+.ds-picker-reopen {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-2, 0 2px 8px rgba(0, 0, 0, 0.12));
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ds-picker-reopen:hover,
+.ds-picker-reopen:focus-visible {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  outline: none;
+}
+
+.ds-gen-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  height: 100%;
+  overflow-y: auto;
+  padding: var(--space-2);
+}
+
+.ds-gen-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ds-gen-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ds-gen-btn:hover:not(:disabled),
+.ds-gen-btn:focus-visible {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  outline: none;
+}
+
+.ds-gen-btn.is-primary {
+  color: #fff;
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+}
+
+.ds-gen-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ds-gen-empty {
+  margin: 4px 0 0;
+  color: var(--color-text-tertiary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ds-gen-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.ds-gen-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface);
+  cursor: pointer;
+}
+
+.ds-gen-card img {
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+  border-radius: 5px;
+  background: var(--color-bg-secondary);
+}
+
+.ds-gen-card span {
+  color: var(--color-text-tertiary);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-gen-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.ds-gen-viewer-body {
+  max-width: min(960px, 96vw);
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 14px;
+  background: #111827;
+  box-shadow: 0 24px 70px rgb(0 0 0 / 45%);
+}
+
+.ds-gen-viewer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: #fff;
+  padding: 2px 4px 0;
+}
+
+.ds-gen-viewer-head > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ds-gen-viewer-head .ds-gen-btn,
+.ds-gen-viewer-head .ds-icon-button {
+  color: #e5edf6;
+  border-color: rgb(255 255 255 / 18%);
+  background: rgb(255 255 255 / 8%);
+}
+
+.ds-gen-viewer-head .ds-gen-btn:hover,
+.ds-gen-viewer-head .ds-icon-button:hover {
+  color: #fff;
+  border-color: rgb(255 255 255 / 36%);
+  background: rgb(255 255 255 / 14%);
+}
+
+.ds-gen-viewer-body img {
+  max-width: 100%;
+  max-height: calc(92vh - 84px);
+  object-fit: contain;
+  border-radius: 8px;
+  background: #0b1017;
+}
+
 .ds-commandbar {
   flex: none;
   min-height: 46px;
@@ -2945,6 +5074,181 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   padding: var(--space-1) var(--space-3);
   border-bottom: 1px solid var(--color-border);
   background: var(--color-surface);
+}
+
+.ds-mobile-planbar {
+  display: none;
+}
+
+.ds-mobile-planbar button {
+  min-width: 0;
+  height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: 7px;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ds-mobile-tool-select,
+.ds-mobile-floor-select,
+.ds-mobile-template-filter,
+.ds-mobile-more,
+.ds-mobile-reset {
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.ds-mobile-tool-select:hover,
+.ds-mobile-tool-select:focus-visible,
+.ds-mobile-floor-select:hover,
+.ds-mobile-floor-select:focus-visible,
+.ds-mobile-template-filter:hover,
+.ds-mobile-template-filter:focus-visible,
+.ds-mobile-more:hover,
+.ds-mobile-more:focus-visible,
+.ds-mobile-reset:hover,
+.ds-mobile-reset:focus-visible {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  outline: none;
+}
+
+.ds-mobile-tool-select {
+  width: 80px;
+  padding: 0 8px;
+  color: var(--color-text);
+  font-weight: 650;
+}
+
+.ds-mobile-floor-select {
+  width: 52px;
+  padding: 0 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.ds-mobile-template-filter {
+  flex: none;
+  padding: 0 8px;
+  font-weight: 650;
+}
+
+.ds-mobile-template-filter.active {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.ds-mobile-lineart-cta {
+  min-width: 84px;
+  flex: 1 1 auto;
+  padding: 0 11px;
+  color: #fff;
+  border: 1px solid var(--color-primary);
+  background: var(--color-primary);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--color-primary) 24%, transparent);
+  font-weight: 700;
+}
+
+.ds-mobile-lineart-cta:hover,
+.ds-mobile-lineart-cta:focus-visible {
+  border-color: var(--color-primary-dark);
+  background: var(--color-primary-dark);
+  outline: none;
+}
+
+.ds-simple-quick-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ds-simple-quick-actions button {
+  min-width: 0;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ds-simple-quick-actions button:hover,
+.ds-simple-quick-actions button:focus-visible {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  outline: none;
+}
+
+.ds-simple-prompt-host {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+  background: var(--surface-canvas);
+}
+
+.ds-gallery-lineart {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 22px;
+  overflow: auto;
+  background: #fff;
+}
+
+.ds-gallery-lineart :deep(svg) {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  display: block;
+}
+
+.ds-gallery-lineart img {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  display: block;
+  object-fit: contain;
+}
+
+.ds-gallery-lineart-svg {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+}
+
+.ds-mobile-lineart-compact {
+  display: none;
+}
+
+.ds-mobile-more {
+  width: 58px;
+  padding: 0 7px;
+}
+
+.ds-mobile-reset {
+  width: 34px;
+  padding: 0;
 }
 
 .ds-mobile-panel-actions {
@@ -3006,6 +5310,26 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   color: var(--color-primary);
   border-color: var(--color-primary-ring);
   background: var(--color-primary-soft);
+}
+
+.ds-toolgroup .ds-image-to-line {
+  color: var(--color-primary);
+  border-color: color-mix(in srgb, var(--color-primary) 35%, var(--color-border));
+  background: var(--color-primary-soft);
+  font-weight: 600;
+}
+
+.ds-image-to-line-mobile {
+  display: none;
+  width: auto;
+  min-width: 74px;
+  padding: 0 8px;
+  gap: 4px;
+  color: var(--color-primary);
+  border-color: color-mix(in srgb, var(--color-primary) 35%, var(--color-border));
+  background: var(--color-primary-soft);
+  font-size: 10px;
+  font-weight: 600;
 }
 
 .ds-viewcontrols {
@@ -3106,6 +5430,329 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   transition: grid-template-columns var(--motion-panel) var(--ease-standard);
 }
 
+.ds-workspace.is-simple {
+  --ds-tree-width: clamp(230px, 19vw, 270px);
+  --ds-right-width: clamp(270px, 23vw, 304px);
+  grid-template-columns: var(--ds-tree-width) minmax(0, 1fr) var(--ds-right-width);
+}
+
+.ds-workspace.is-simple .ds-tree-panel,
+.ds-workspace.is-simple .ds-right-panel {
+  position: static;
+  width: auto;
+  max-height: none;
+  height: auto;
+  border-radius: 0;
+  box-shadow: none;
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+
+.ds-workspace.is-simple .ds-right-panel::before {
+  display: none;
+}
+
+.ds-simple-plan-panel {
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px;
+  overflow-y: auto;
+}
+
+.ds-simple-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ds-simple-summary div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg-secondary);
+}
+
+.ds-simple-summary span {
+  color: var(--color-text-tertiary);
+  font-size: 11px;
+}
+
+.ds-simple-summary strong {
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-simple-floor-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.ds-simple-floor-row > div {
+  display: inline-flex;
+  gap: 3px;
+  padding: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  background: var(--color-bg-secondary);
+}
+
+.ds-simple-floor-row button {
+  min-width: 38px;
+  height: 28px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--color-text-secondary);
+  background: transparent;
+  font: 11px/1 var(--font-mono);
+  cursor: pointer;
+}
+
+.ds-simple-floor-row button.active {
+  color: var(--color-primary);
+  background: var(--color-surface);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--color-text) 12%, transparent);
+  font-weight: 700;
+}
+
+.ds-simple-next {
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--color-primary);
+  border-radius: 8px;
+  color: #fff;
+  background: var(--color-primary);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ds-simple-next:hover,
+.ds-simple-next:focus-visible {
+  border-color: var(--color-primary-dark);
+  background: var(--color-primary-dark);
+  outline: none;
+}
+
+.ds-simple-ai-block {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border);
+}
+
+.ds-simple-ai-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ds-simple-ai-head strong {
+  font-size: 13px;
+}
+
+.ds-simple-ai-head span {
+  color: var(--color-text-tertiary);
+  font-size: 11px;
+}
+
+.ds-simple-ai-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.ds-simple-ai-actions button {
+  min-width: 0;
+  min-height: 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.ds-simple-ai-actions button.is-primary {
+  color: #fff;
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+}
+
+.ds-simple-ai-actions button:hover:not(:disabled),
+.ds-simple-ai-actions button:focus-visible {
+  border-color: var(--color-primary);
+  outline: none;
+}
+
+.ds-simple-ai-actions button:disabled {
+  cursor: wait;
+  opacity: .62;
+}
+
+.ds-simple-upload {
+  width: 100%;
+  min-height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ds-simple-utility-actions {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr 1fr;
+  gap: 6px;
+}
+
+.ds-simple-upload.active {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+  font-weight: 700;
+}
+
+.ds-simple-fengshui-inline {
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border);
+}
+
+.ds-simple-upload:hover,
+.ds-simple-upload:focus-visible {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  outline: none;
+}
+
+.ds-simple-results {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.ds-simple-result-card {
+  position: relative;
+  min-width: 0;
+}
+
+.ds-simple-results .ds-simple-result-open {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  color: var(--color-text-secondary);
+  background: var(--color-bg-secondary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ds-simple-result-delete {
+  position: absolute;
+  z-index: 2;
+  top: 4px;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, .36);
+  border-radius: 6px;
+  color: #fff;
+  background: rgba(17, 24, 39, .72);
+  cursor: pointer;
+}
+
+.ds-simple-result-delete:hover,
+.ds-simple-result-delete:focus-visible {
+  background: #b91c1c;
+  outline: none;
+}
+
+.ds-simple-results .ds-simple-result-open img {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  display: block;
+  object-fit: cover;
+  background: #fff;
+}
+
+.ds-simple-results .ds-simple-result-open span {
+  display: block;
+  padding: 5px 6px;
+  overflow: hidden;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-simple-results .ds-simple-result-open em {
+  margin-right: 4px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  color: var(--color-text-tertiary);
+  background: var(--color-border);
+  font-size: 9px;
+  font-style: normal;
+}
+
+.ds-simple-results .ds-simple-result-open.is-history {
+  opacity: .72;
+}
+
+.ds-gen-btn.is-danger {
+  color: #b91c1c;
+}
+
+/* 显式列位：左侧面板（选户型/模型树）缺席时，中间主舞台与右栏不会被自动排布挤错位 */
+.ds-workspace > .ds-tree-panel {
+  grid-column: 1;
+}
+
+.ds-workspace > main {
+  grid-column: 2;
+}
+
+.ds-workspace > .ds-right-panel {
+  grid-column: 3;
+}
+
 .ds-workspace.is-tree-collapsed {
   --ds-tree-width: 0px;
 }
@@ -3119,6 +5766,40 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   border-color: transparent;
   opacity: 0;
   pointer-events: none;
+}
+
+.ds-col-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  margin-left: -3px;
+  z-index: 7;
+  cursor: col-resize;
+  background: transparent;
+}
+
+.ds-col-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 1px;
+  background: var(--color-border);
+  transition: background var(--motion-fast, 120ms) ease;
+}
+
+.ds-col-resizer:hover::after,
+.ds-col-resizer:active::after {
+  width: 2px;
+  left: 2px;
+  background: var(--color-primary);
+}
+
+.ds-col-resizer-right {
+  margin-left: 0;
+  margin-right: -3px;
 }
 
 .ds-tree-panel,
@@ -3400,6 +6081,10 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   font-size: 10px;
 }
 
+.ds-selection-chip > span {
+  flex: none;
+}
+
 .ds-selection-chip strong {
   overflow: hidden;
   color: var(--color-text);
@@ -3413,6 +6098,25 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   font-family: var(--font-mono);
   font-size: 10px;
   white-space: nowrap;
+}
+
+.ds-selection-chip-edit {
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 0 8px;
+  border: 1px solid var(--color-primary-ring);
+  border-radius: var(--radius-xs);
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.ds-mobile-backdrop {
+  display: none;
 }
 
 .ds-camera-button {
@@ -3784,6 +6488,38 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   color: var(--color-primary);
   border-color: var(--color-primary);
   background: color-mix(in srgb, var(--color-primary-soft) 40%, transparent);
+}
+
+.ds-furniture-swap {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.ds-swap-chips {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ds-swap-chips button {
+  flex: none;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  color: var(--color-text-secondary);
+  background: var(--color-bg);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ds-swap-chips button:hover,
+.ds-swap-chips button:focus-visible {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  outline: none;
 }
 
 .ds-invalid-warning {
@@ -4386,6 +7122,114 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   cursor: pointer;
 }
 
+.ds-lightbox.is-mobile-edit {
+  top: 0;
+  z-index: 9000;
+  padding: 0;
+  background: var(--color-surface);
+  backdrop-filter: none;
+}
+
+.ds-lightbox.is-mobile-edit > :deep(.design-plan) {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+}
+
+.ds-lightbox.is-mobile-edit :deep(.plan-grid) {
+  opacity: 0.28;
+}
+
+.ds-mobile-edit-done {
+  position: absolute;
+  z-index: 7;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  right: 12px;
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 42%, var(--color-border));
+  border-radius: 8px;
+  color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-surface) 94%, transparent);
+  box-shadow: var(--shadow-2);
+  backdrop-filter: blur(10px);
+  cursor: pointer;
+}
+
+.ds-mobile-edit-tools {
+  position: absolute;
+  z-index: 7;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-surface) 94%, transparent);
+  box-shadow: var(--shadow-3);
+  backdrop-filter: blur(12px);
+  transform: translateX(-50%);
+}
+
+.ds-mobile-nudge {
+  display: grid;
+  grid-template-columns: repeat(3, 36px);
+  grid-template-rows: repeat(2, 36px);
+  gap: 3px;
+}
+
+.ds-mobile-nudge button,
+.ds-mobile-edit-delete {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  cursor: pointer;
+}
+
+.ds-mobile-nudge button:active,
+.ds-mobile-edit-delete:active {
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+  transform: scale(0.96);
+}
+
+.ds-mobile-nudge button:first-child {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.ds-mobile-nudge button:nth-child(2) {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.ds-mobile-nudge button:nth-child(3) {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.ds-mobile-nudge button:nth-child(4) {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+.ds-mobile-edit-delete {
+  width: 40px;
+  height: 40px;
+  color: var(--color-danger, #c2413b);
+}
+
 .ds-lightbox > :deep(.design-scene),
 .ds-lightbox > :deep(.design-plan) {
   flex: 1;
@@ -4953,6 +7797,69 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   opacity: 0.42;
 }
 
+.ds-simple-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  background: var(--color-bg-secondary);
+}
+
+.ds-simple-switch button {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 15px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--color-text-secondary);
+  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ds-simple-switch button:hover {
+  color: var(--color-text);
+}
+
+.ds-simple-switch button.active {
+  color: var(--color-primary);
+  background: var(--color-surface);
+  box-shadow: 0 1px 5px color-mix(in srgb, var(--color-text) 12%, transparent);
+}
+
+.ds-mobile-ai-top {
+  flex: none;
+  min-width: 58px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 0 12px;
+  border: 1px solid var(--color-primary);
+  border-radius: 8px;
+  color: #fff;
+  background: var(--color-primary);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--color-primary) 28%, transparent);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ds-mobile-ai-top.active {
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+  box-shadow: none;
+}
+
 .ds-delivery-center {
   flex: 1;
   min-height: 0;
@@ -5184,7 +8091,8 @@ window.addEventListener('keydown', onWorkspaceKeydown);
 
 @media (max-width: 820px) {
   .ds-page {
-    overflow: auto;
+    height: 100dvh;
+    overflow: hidden;
   }
 
   .ds-appbar {
@@ -5201,6 +8109,27 @@ window.addEventListener('keydown', onWorkspaceKeydown);
     display: none;
   }
 
+  .ds-app-actions {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    max-width: 66vw;
+    gap: 6px;
+  }
+
+  .ds-app-actions::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ds-app-actions .ds-pro-toggle,
+  .ds-app-actions .ds-export-button {
+    flex: none;
+    height: 30px;
+    padding: 0 8px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
   .ds-project-copy strong {
     max-width: 42vw;
   }
@@ -5212,6 +8141,32 @@ window.addEventListener('keydown', onWorkspaceKeydown);
     min-height: auto;
     flex-wrap: wrap;
     padding: var(--space-1);
+  }
+
+  .ds-commandbar.is-compact-mobile-2d {
+    min-height: 46px;
+    flex-wrap: nowrap;
+    padding: 4px;
+  }
+
+  .ds-commandbar.is-compact-mobile-2d > :not(.ds-mobile-planbar) {
+    display: none;
+  }
+
+  .ds-mobile-planbar {
+    width: 100%;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .ds-mobile-planbar > :deep(.el-dropdown) {
+    flex: none;
+  }
+
+  .ds-mobile-planbar .ds-mobile-lineart-cta {
+    flex: 1 1 auto;
   }
 
   .ds-toolgroup {
@@ -5227,6 +8182,19 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   .ds-toolgroup button {
     flex: none;
     min-height: 34px;
+  }
+
+  .ds-toolgroup .ds-image-to-line-inline {
+    display: none;
+  }
+
+  .ds-image-to-line-mobile {
+    min-height: 32px;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
   }
 
   .ds-viewcontrols {
@@ -5268,9 +8236,10 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   }
 
   .ds-workspace {
+    flex: 1;
     min-height: 0;
     display: flex;
-    overflow: visible;
+    overflow: hidden;
   }
 
   .ds-tree-panel {
@@ -5290,22 +8259,73 @@ window.addEventListener('keydown', onWorkspaceKeydown);
     transform: translateX(0);
   }
 
+  .ds-right-panel {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 20;
+    width: 100%;
+    max-height: min(82dvh, 720px);
+    height: auto;
+    border-top: 1px solid var(--color-border);
+    border-left: 0;
+    border-radius: 14px 14px 0 0;
+    transform: translateY(102%);
+  }
+
+  .ds-right-panel::before {
+    content: '';
+    position: absolute;
+    z-index: 2;
+    top: 6px;
+    left: 50%;
+    width: 38px;
+    height: 4px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--color-text-tertiary) 50%, transparent);
+    transform: translateX(-50%);
+  }
+
+  .ds-right-panel.is-mobile-open {
+    transform: translateY(0);
+  }
+
+  .ds-right-head {
+    padding-top: 15px;
+  }
+
+  .ds-mobile-backdrop {
+    position: absolute;
+    z-index: 18;
+    inset: 0;
+    display: block;
+    border: 0;
+    background: rgb(0 0 0 / 42%);
+  }
+
   .ds-stage-column {
     width: 100%;
-    min-height: 68vh;
+    min-height: 0;
     padding: var(--space-2);
   }
 
   .ds-stage {
-    min-height: 56vh;
+    min-height: 0;
   }
 
   .ds-selection-chip {
     max-width: calc(100% - 56px);
+    padding: 5px 6px;
   }
 
   .ds-selection-chip small {
     display: none;
+  }
+
+  .ds-selection-chip-edit {
+    min-height: 36px;
+    padding: 0 10px;
   }
 
   .ds-plan-strip {
@@ -5386,7 +8406,7 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   }
 
   .ds-stage {
-    min-height: 52vh;
+    min-height: 0;
   }
 
   .ds-plan-preview {
@@ -5403,6 +8423,65 @@ window.addEventListener('keydown', onWorkspaceKeydown);
 
   .ds-proposal-diff > div + div {
     border-left: 0;
+  }
+}
+
+@media (max-width: 360px) {
+  .ds-mobile-lineart-wide {
+    display: none;
+  }
+
+  .ds-mobile-lineart-compact {
+    display: inline;
+  }
+}
+
+@media (min-width: 821px) {
+  .ds-commandbar.is-simple {
+    display: none;
+  }
+}
+
+@media (max-width: 820px) {
+  .ds-workspace.is-simple {
+    display: flex;
+  }
+
+  .ds-workspace.is-simple .ds-tree-panel {
+    position: absolute;
+    z-index: 19;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(280px, 86vw);
+    border-right: 1px solid var(--color-border);
+    box-shadow: var(--shadow-3);
+    transform: translateX(-101%);
+  }
+
+  .ds-workspace.is-simple .ds-tree-panel.is-mobile-open {
+    transform: translateX(0);
+  }
+
+  .ds-workspace.is-simple .ds-right-panel {
+    position: absolute;
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 20;
+    width: 100%;
+    max-height: min(82dvh, 720px);
+    height: auto;
+    border-top: 1px solid var(--color-border);
+    border-left: 0;
+    border-radius: 14px 14px 0 0;
+    box-shadow: var(--shadow-3);
+    transform: translateY(102%);
+  }
+
+  .ds-workspace.is-simple .ds-right-panel.is-mobile-open {
+    transform: translateY(0);
   }
 }
 </style>

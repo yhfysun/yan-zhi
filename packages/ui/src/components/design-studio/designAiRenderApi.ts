@@ -38,7 +38,9 @@ export async function renderDesignImage(payload: {
   promptConfig?: DesignPromptConfig;
   /** 用户在最终提示词框手工修改后的完整文本；传入时后端原样发送。 */
   promptOverride?: string;
+  projectId?: string;
+  projectTitle?: string;
 }): Promise<{ ok: true; data: DesignAiRenderResult } | { ok: false; message: string }> {
-  const res = await api.post<DesignAiRenderResult>('/api/design/ai-render', payload);
+  const res = await api.post<DesignAiRenderResult>('/design/ai-render', payload);
   return unwrap<DesignAiRenderResult>(res, 'AI 效果图生成失败');
 }

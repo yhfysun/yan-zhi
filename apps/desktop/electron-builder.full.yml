@@ -50,6 +50,9 @@ files:
   - splash-preload.cjs
   - splash-progress.cjs
   - keyring-crypto.cjs
+  # 在线更新配置/控制器（main.cjs 顶层 require；漏登记会让安装版启动即崩）
+  - desktop-update-config.cjs
+  - desktop-updater.cjs
   # ★★ 实例配置单一真相源（端口 / userData / 共享目录）：main.cjs 第 10 行 require('./instance.cjs')。
   #   漏登记 = 打包版启动即崩（Error: Cannot find module './instance.cjs'）——
   #   与 keyring-crypto.cjs 同一类坑：新增 .cjs 模块必须同步登记进本 files: 段。

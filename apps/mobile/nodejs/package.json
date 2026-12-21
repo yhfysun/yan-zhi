@@ -1,6 +1,6 @@
 {
   "name": "@yan-zhi/mobile-server",
-  "version": "0.1.0",
+  "version": "0.1.3",
   "private": true,
   "type": "module",
   "description": "言智移动端内嵌 Node.js 后端（apps/server 的移动端适配版）",

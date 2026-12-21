@@ -417,4 +417,71 @@ router.get('/permissions', requirePerm('admin.role.manage'), (_req: Request, res
   res.json({ permissions: PERMISSION_TREE });
 });
 
+// ==================== 智造设计 · 生图请求记录（仅平台管理员） ====================
+
+router.get('/design-image-requests', requirePerm('admin'), (req: Request, res: Response) => {
+  try {
+    const where: string[] = [];
+    const params: unknown[] = [];
+    const taskType = String(req.query.taskType || '').trim();
+    const status = String(req.query.status || '').trim();
+    const keyword = String(req.query.keyword || '').trim();
+    if (taskType === 'text-to-image' || taskType === 'image-to-image') {
+      where.push('l.task_type = ?');
+      params.push(taskType);
+    }
+    if (status === 'success' || status === 'failed') {
+      where.push('l.status = ?');
+      params.push(status);
+    }
+    if (keyword) {
+      where.push(`(COALESCE(l.project_title, '') LIKE ? OR COALESCE(l.prompt, '') LIKE ?
+        OR COALESCE(l.model, '') LIKE ? OR COALESCE(u.username, '') LIKE ?)`);
+      const like = `%${keyword}%`;
+      params.push(like, like, like, like);
+    }
+    const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 100));
+    const offset = Math.max(0, Number(req.query.offset) || 0);
+    const items = db.prepare(
+      `SELECT l.*, u.username, u.display_name
+       FROM design_image_request_log l
+       LEFT JOIN user u ON u.id = l.user_id
+       ${clause}
+       ORDER BY l.created_at DESC
+       LIMIT ? OFFSET ?`,
+    ).all(...params, limit, offset);
+    const total = Number((db.prepare(
+      `SELECT COUNT(*) AS n
+       FROM design_image_request_log l
+       LEFT JOIN user u ON u.id = l.user_id
+       ${clause}`,
+    ).get(...params) as any)?.n || 0);
+    const stats = db.prepare(
+      `SELECT
+         COUNT(*) AS total,
+         SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS success,
+         SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
+         SUM(CASE WHEN task_type = 'image-to-image' THEN 1 ELSE 0 END) AS imageToImage,
+         SUM(CASE WHEN task_type = 'text-to-image' THEN 1 ELSE 0 END) AS textToImage
+       FROM design_image_request_log`,
+    ).get() as any;
+    res.json({
+      data: {
+        items,
+        total,
+        stats: {
+          total: Number(stats?.total || 0),
+          success: Number(stats?.success || 0),
+          failed: Number(stats?.failed || 0),
+          imageToImage: Number(stats?.imageToImage || 0),
+          textToImage: Number(stats?.textToImage || 0),
+        },
+      },
+    });
+  } catch (error) {
+    bad(res, error instanceof Error ? error.message : String(error), 500);
+  }
+});
+
 export default router;

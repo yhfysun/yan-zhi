@@ -14,7 +14,11 @@ const GAME_BAR = readFileSync(
   'utf8'
 );
 const GAME_ANALYSIS = readFileSync(
-  resolve(REPO, 'packages/ui/src/components/browser/GameAnalysisPanel.vue'),
+  resolve(REPO, 'packages/ui/src/composables/useGameAnalysis.ts'),
+  'utf8'
+);
+const STATUS_BAR = readFileSync(
+  resolve(REPO, 'packages/ui/src/components/AppStatusBar.vue'),
   'utf8'
 );
 const BROWSER_PANEL = readFileSync(
@@ -74,9 +78,20 @@ describe('游戏窗 scope', () => {
     expect(GAME_BAR).toContain("reason: 'panic'");
   });
 
-  it('分析结果可一键交给 AI 代玩，不要求用户再回主窗', () => {
-    expect(GAME_BAR).toContain('@handoff="onAnalysisHandoff"');
-    expect(GAME_ANALYSIS).toContain("$emit('handoff')");
-    expect(GAME_ANALYSIS).toContain('让 AI 按分析代玩');
+  it('★★★ 分析结果落进「页面对话」，不再开浮窗（2026-12-20 用户口径）', () => {
+    // 结果作为一条 assistant 消息进对话，用户能就地追问，画面不被遮挡
+    expect(GAME_BAR).toContain('pageChat.note(id, formatAnalysisMarkdown(out))');
+    expect(GAME_ANALYSIS).toContain('export function formatAnalysisMarkdown');
+    expect(GAME_ANALYSIS).toContain('开始代玩');   // 消息里给下一步入口
+    // 浮窗层彻底移除（曾经与对话栏抢位置、盖住游戏画面）
+    expect(GAME_BAR).not.toContain('gc-analysis-layer');
+    expect(GAME_BAR).not.toContain('GameAnalysisPanel');
+  });
+
+  it('★★★ 游戏控件收进状态栏，不再浮在画面上', () => {
+    expect(GAME_BAR).toContain('<Teleport to="#st-game-slot"');
+    expect(GAME_BAR).toContain('const slotReady = ref(false)');
+    expect(STATUS_BAR, '★ 状态栏没有挂载点，Teleport 会永远退化成浮层').toContain('id="st-game-slot"');
+    expect(STATUS_BAR).toContain('isGameWindow()');
   });
 });

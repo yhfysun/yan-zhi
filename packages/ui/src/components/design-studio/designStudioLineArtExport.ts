@@ -165,3 +165,41 @@ export function lineArtFileStem(options: Pick<DesignLineArtOptions, 'mode' | 'fl
   const label = DESIGN_LINE_ART_MODES.find((item) => item.key === options.mode)?.label || '工程线稿';
   return `${floorLabel(options.floor)}-${label}`;
 }
+
+/**
+ * 把确定性线稿 SVG 栅格化为白底 PNG。全程在本地画布完成，不截当前窗口，
+ * 所以导出尺寸和内容不受侧栏、缩放或屏幕大小影响。
+ */
+export async function rasterizeLineArtSvg(
+  svg: string,
+  options: { longSide?: number } = {},
+): Promise<string> {
+  const viewBox = /viewBox=["']([^"']+)["']/i.exec(svg)?.[1] || '';
+  const [, , rawWidth, rawHeight] = viewBox.trim().split(/\s+/).map(Number);
+  const viewWidth = Number.isFinite(rawWidth) && rawWidth > 0 ? rawWidth : 1600;
+  const viewHeight = Number.isFinite(rawHeight) && rawHeight > 0 ? rawHeight : 1000;
+  const longSide = Math.max(1200, Math.min(4096, options.longSide || 2400));
+  const scale = longSide / Math.max(viewWidth, viewHeight);
+  const width = Math.max(1, Math.round(viewWidth * scale));
+  const height = Math.max(1, Math.round(viewHeight * scale));
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
+  try {
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const element = new Image();
+      element.onload = () => resolve(element);
+      element.onerror = () => reject(new Error('线稿 SVG 渲染失败'));
+      element.src = url;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('浏览器无法创建 PNG 导出画布');
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, width, height);
+    context.drawImage(image, 0, 0, width, height);
+    return canvas.toDataURL('image/png');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}

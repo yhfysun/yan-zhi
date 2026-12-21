@@ -31,8 +31,16 @@ describe('内置应用使用说明', () => {
     ]) {
       expect(APP_GUIDE_DOCS.some((doc) => doc.name === name)).toBe(true);
     }
-    // v7（2026-12-19）：同步在线入口、体验账号、智能体权限、天气与时间管理
-    expect(APP_GUIDE_VERSION).toBe(7);
+    // v8（2026-12-21）：同步 20 个模式及新增的数控工作室、电子工坊、带货视频
+    expect(APP_GUIDE_VERSION).toBe(8);
+    expect(allContent).toContain('桌面端当前提供 20 个产品模式');
+    expect(allContent).toContain('pro 为全部 20 项模式');
+    expect(allContent).not.toContain('17 个产品模式');
+    expect(allContent).not.toContain('全部 17 项模式');
+    expect(allContent).toContain('数控工作室');
+    expect(allContent).toContain('电子工坊');
+    expect(allContent).toContain('带货视频');
+    expect(allContent).toContain('视觉学习：数学图像');
     expect(allContent).toContain('游戏工作室');
     expect(allContent).toContain('AI 导演');
     expect(allContent).toContain('多媒体制作人');

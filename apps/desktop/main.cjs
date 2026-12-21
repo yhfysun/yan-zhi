@@ -77,6 +77,9 @@ const { createRuntime: createDeviceCapabilityRuntime } = require('./device-capab
 // 导出轻量壳安装包（2026-11-08）：完整版设置页一键生成同事用的无后端壳包。
 // 纯逻辑模块（不依赖 electron），细节见 export-shell.cjs 顶部注释。
 const { collectLanIps, exportShell } = require('./export-shell.cjs');
+// 在线更新：默认官方域名 + 设置页可覆盖基址；渠道由 edition.json 固化。
+const { DEFAULT_UPDATE_SERVER_URL } = require('./desktop-update-config.cjs');
+const { createDesktopUpdaterController } = require('./desktop-updater.cjs');
 // ★ privileged scheme 注册必须在 app ready 之前（模块顶层即执行）。
 protocol.registerSchemesAsPrivileged([YZ_SCHEME_PRIVILEGES]);
 const WEB_DIST_DIR = resolveWebDistDir({
@@ -1295,6 +1298,145 @@ function resolveTabWebContents(tabId) {
   return entry?.view?.webContents || null;
 }
 
+// ============================================================
+// 浏览器 Chrome 化快捷键（2026-12-20，P0 普通浏览器基线）
+//
+// ★ 为什么必须在主进程拦：guest（<webview> / BrowserView）是**独立的 webContents**，
+//   焦点在网页里时按键根本不会到应用渲染层 —— 渲染层 window 上监听 keydown 永远收不到
+//   Ctrl+T / Ctrl+L / Ctrl+F（此前"浏览器没有快捷键"的真实原因，不是没写而是收不到）。
+//   ⇒ 唯一可行位置是 guest 的 `before-input-event`：命中 Chrome 语义就 preventDefault，
+//     再把**命令**（不是按键）转给渲染层执行 —— 标签表、地址栏、查找条、清缓存反馈
+//     都在渲染层，主进程只管"取 guest"这一层，避免又一套平行实现。
+// ★ 两引擎同源：这里一份映射 + 一个 attach 入口，webview（browser:wv:register）与
+//   BrowserView（registerBrowserViewEvents 处）都调它，不再各写一份。
+// ★ 不劫持页面自用键：Ctrl+C/V/X/A/Z、Ctrl+P、Ctrl+Shift+C 等一律放行；DevTools 组合键
+//   维持打包版禁用策略（此处不新增任何 DevTools 入口）。
+// ============================================================
+
+/** 已挂过快捷键监听的 guest（按 webContentsId 去重，guest 重建后自动重新挂） */
+const chromeScWcs = new Set();
+
+/** 输入事件 → Chrome 语义命令（不命中返回空串，交给页面自己处理） */
+function mapBrowserChromeShortcut(input) {
+  if (!input || input.type !== 'keyDown') return '';
+  const key = String(input.key || '').toLowerCase();
+  const mod = !!(input.control || input.meta);
+  const shift = !!input.shift;
+  // F5：普通=刷新，Ctrl+F5 / F5+Shift=绕过缓存强刷（对齐 Chrome）
+  if (key === 'f5') return mod || shift ? 'reload-bypass-cache' : 'reload';
+  if (key === 'escape') return 'host-escape';
+  if (!mod) {
+    if (input.alt && key === 'arrowleft') return 'back';
+    if (input.alt && key === 'arrowright') return 'forward';
+    return '';
+  }
+  if (key === 'r') return shift ? 'reload-bypass-cache' : 'reload';
+  if (key === 't') return shift ? 'restore-tab' : 'new-tab';
+  if (key === 'w') return 'close-tab';
+  // Ctrl+L 聚焦地址栏；Ctrl+K 同样（Chrome 里两者都是"跳到搜索/地址"）
+  if (key === 'l' || key === 'k') return 'focus-address';
+  if (key === 'd') return 'bookmark';
+  if (key === 'h' && !shift) return 'history';
+  if (key === 'f' && !shift) return 'find';
+  if (key === 'delete' && shift) return 'clear-cache';
+  if (key === 'tab') return shift ? 'prev-tab' : 'next-tab';
+  // Ctrl+1..8 切到第 N 个标签，Ctrl+9 永远最后一个（Chrome 语义）
+  if (key >= '1' && key <= '9') return `switch-tab:${key}`;
+  return '';
+}
+
+/** 把命令回送给承载该 guest 的渲染层（子游戏窗要回它自己的窗，不能都发给主窗） */
+function sendBrowserShortcut(host, tabId, cmd, detail) {
+  try {
+    if (!host || host.isDestroyed()) return false;
+    host.send('browser:chromeShortcut', tabId, cmd, detail || null);
+    return true;
+  } catch { return false; }
+}
+
+function attachBrowserChromeShortcuts(wc, tabId) {
+  if (!wc || wc.isDestroyed()) return;
+  if (chromeScWcs.has(wc.id)) return;
+  chromeScWcs.add(wc.id);
+  // 页内右键（2026-12-20）：guest 的 context-menu 事件带 Chromium 判好的上下文
+  // （linkURL / srcURL / mediaType / selectionText / isEditable / editFlags），
+  // 这是唯一可靠来源 —— 渲染层拿不到（右键发生在 guest 文档里）。
+  // 坐标 x/y 是**guest 视口内 CSS 像素**，渲染层要叠加 <webview> 元素自身的偏移。
+  // ★ 不 preventDefault：让 Chromium 继续走它自己的默认行为，我们只在其上叠一层应用菜单；
+  //   菜单项的剪贴板/全选动作再走 browser:guestEdit（见下），避免 execCommand 的兼容坑。
+  wc.on('context-menu', (_event, params) => {
+    const host = wc.hostWebContents
+      || (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null);
+    if (!host || host.isDestroyed()) return;
+    try {
+      host.send('browser:contextMenu', tabId, {
+        x: Number(params.x) || 0,
+        y: Number(params.y) || 0,
+        linkURL: String(params.linkURL || ''),
+        srcURL: String(params.srcURL || ''),
+        mediaType: String(params.mediaType || ''),
+        selectionText: String(params.selectionText || ''),
+        isEditable: !!params.isEditable,
+        editFlags: params.editFlags || {},
+        pageURL: String(params.frameURL || wc.getURL() || ''),
+        canGoBack: !!(wc.navigationHistory ? wc.navigationHistory.canGoBack() : wc.canGoBack?.()),
+        canGoForward: !!(wc.navigationHistory ? wc.navigationHistory.canGoForward() : wc.canGoForward?.()),
+      });
+    } catch { /* 窗口已关 */ }
+  });
+  wc.on('before-input-event', (event, input) => {
+    const cmd = mapBrowserChromeShortcut(input);
+    if (!cmd) return;
+    const host = wc.hostWebContents
+      || (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null);
+    // Esc 只做"转发给宿主"（全屏实况收起用），**不拦**：页面自己的 Esc 语义要保留。
+    if (cmd === 'host-escape') {
+      try {
+        if (host && !host.isDestroyed()) host.send('browserView:hostEsc', tabId);
+      } catch { /* 窗口已关 */ }
+      return;
+    }
+    event.preventDefault();
+    if (sendBrowserShortcut(host, tabId, cmd, { alt: !!input.alt, shift: !!input.shift })) return;
+    // 渲染层不在（面板未挂载 / 窗口已销毁）时兜底：导航类动作主进程直接对 guest 做，
+    // 与旧 BrowserView 那套 handler 的行为对齐，不退化成"按了没反应"。
+    try {
+      if (cmd === 'reload') wc.reload();
+      else if (cmd === 'reload-bypass-cache') wc.reloadIgnoringCache();
+      else if (cmd === 'back') {
+        if (wc.navigationHistory?.canGoBack?.() || wc.canGoBack?.()) wc.goBack();
+      } else if (cmd === 'forward') {
+        if (wc.navigationHistory?.canGoForward?.() || wc.canGoForward?.()) wc.goForward();
+      }
+    } catch { /* guest 正在销毁 */ }
+  });
+  wc.on('destroyed', () => { chromeScWcs.delete(wc.id); });
+}
+
+/** 页内查找（Chrome 同款）：命中数回给渲染层的查找条；两引擎共用 resolveTabWebContents。 */
+function findInGuest(tabId, text, opts) {
+  const wc = resolveTabWebContents(tabId);
+  if (!wc || wc.isDestroyed()) return { ok: false, error: '页面未就绪' };
+  const q = String(text == null ? '' : text);
+  if (!q.trim()) {
+    try { wc.stopFindInPage('clearSelection'); } catch { /* ignore */ }
+    return { ok: true, matches: 0, activeMatch: 0 };
+  }
+  try {
+    return wc.findInPage(q, {
+      forward: opts?.forward !== false,
+      matchCase: !!opts?.matchCase,
+      findNext: !!opts?.findNext,
+    }).then((r) => ({
+      ok: true,
+      matches: Number(r?.matches) || 0,
+      activeMatch: Number(r?.activeMatchCount) || 0,
+    })).catch((err) => ({ ok: false, error: String((err && err.message) || err) }));
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+}
+
 /**
  * 确保 webview tab 的 guest 存在；休眠态先请求渲染层重建 <webview>。
  *
@@ -1501,6 +1643,91 @@ function broadcastToAllWindows(channel, ...args) {
     try { w.webContents.send(channel, ...args); } catch { /* ignore */ }
   }
 }
+
+let desktopUpdaterController = null;
+
+function updaterUnavailableState() {
+  return {
+    supported: false,
+    status: 'disabled',
+    channel: '',
+    channelLabel: '',
+    currentVersion: app.getVersion(),
+    serverUrl: DEFAULT_UPDATE_SERVER_URL,
+    defaultServerUrl: DEFAULT_UPDATE_SERVER_URL,
+    isCustomServer: false,
+    feedUrl: '',
+    update: null,
+    progress: null,
+    error: '升级模块尚未初始化',
+    checkedAt: 0,
+    installPendingOnQuit: false,
+    canCheck: false,
+    canDownload: false,
+    canInstall: false,
+  };
+}
+
+function ensureDesktopUpdater() {
+  if (desktopUpdaterController) return desktopUpdaterController;
+  let autoUpdater = null;
+  try {
+    autoUpdater = require('electron-updater').autoUpdater;
+  } catch (err) {
+    console.warn('[updater] 加载 electron-updater 失败（在线更新不可用）:', err && err.message ? err.message : err);
+  }
+  try {
+    desktopUpdaterController = createDesktopUpdaterController({
+      autoUpdater,
+      app,
+      dialog,
+      configPath: path.join(app.getPath('userData'), 'desktop-update.json'),
+      editionConfig: PACKAGED_EDITION_CONFIG,
+      hasLocalBackend: !SHELL_MODE,
+      env: process.env,
+      platform: process.platform,
+      arch: process.arch,
+      broadcast: (channel, payload) => broadcastToAllWindows(channel, payload),
+      getMainWindow: () => mainWindow,
+      logger: console,
+    });
+    desktopUpdaterController.initialize();
+  } catch (err) {
+    console.warn('[updater] 初始化失败（在线更新不可用）:', err && err.message ? err.message : err);
+    desktopUpdaterController = null;
+  }
+  return desktopUpdaterController;
+}
+
+ipcMain.handle('desktop-updater:get-state', () => {
+  const ctl = desktopUpdaterController;
+  return { ok: !!ctl, state: ctl ? ctl.getState() : updaterUnavailableState() };
+});
+ipcMain.handle('desktop-updater:check', async () => {
+  const ctl = desktopUpdaterController;
+  if (!ctl) return { ok: false, state: updaterUnavailableState(), error: '升级模块尚未初始化' };
+  return ctl.checkUpdate({ manual: true });
+});
+ipcMain.handle('desktop-updater:download', async () => {
+  const ctl = desktopUpdaterController;
+  if (!ctl) return { ok: false, state: updaterUnavailableState(), error: '升级模块尚未初始化' };
+  return ctl.downloadUpdate({ promptOnDownloaded: false });
+});
+ipcMain.handle('desktop-updater:install', () => {
+  const ctl = desktopUpdaterController;
+  if (!ctl) return { ok: false, state: updaterUnavailableState(), error: '升级模块尚未初始化' };
+  return ctl.installUpdate();
+});
+ipcMain.handle('desktop-updater:set-server-url', (_event, rawUrl) => {
+  const ctl = desktopUpdaterController;
+  if (!ctl) return { ok: false, state: updaterUnavailableState(), error: '升级模块尚未初始化' };
+  return ctl.setServerUrl(String(rawUrl || ''));
+});
+ipcMain.handle('desktop-updater:reset-server-url', () => {
+  const ctl = desktopUpdaterController;
+  if (!ctl) return { ok: false, state: updaterUnavailableState(), error: '升级模块尚未初始化' };
+  return ctl.resetServerUrl();
+});
 
 /**
  * 登记"本流操作过某个 tab"（**不**改当前锚）。
@@ -3028,33 +3255,12 @@ function createBrowserViewFor(tabId, entry) {
     }
   });
 
-  // 拦截 BrowserView 内的快捷键：Ctrl+R/F5 刷新、Alt+Left/Right 导航
-  wc.on('before-input-event', (event, input) => {
-    const key = input.key.toLowerCase();
-    // Ctrl+R 或 F5 → 刷新
-    if ((input.control && key === 'r') || key === 'f5') {
-      event.preventDefault();
-      wc.reload();
-    }
-    // Alt+Left → 后退
-    if (input.alt && key === 'arrowleft') {
-      event.preventDefault();
-      if (wc.navigationHistory?.canGoBack?.() || wc.canGoBack?.()) wc.goBack();
-    }
-    // Alt+Right → 前进
-    if (input.alt && key === 'arrowright') {
-      event.preventDefault();
-      if (wc.navigationHistory?.canGoForward?.() || wc.canGoForward?.()) wc.goForward();
-    }
-    // Esc：guest 持有键盘焦点时主窗口渲染层收不到按键（BrowserView 是独立视图），
-    // 原样转发给渲染层 —— 「全屏实况」展开态靠它收起（页面自己用了 Esc 则由
-    // leave-html-full-screen 路径收起，渲染层对转发幂等处理）。不 preventDefault。
-    if (key === 'escape') {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('browserView:hostEsc', tabId);
-      }
-    }
-  });
+  // 拦截 BrowserView 内的快捷键：Chrome 语义（刷新/强刷/新标签/关标签/地址栏/查找/
+  // 清缓存/切标签 + Alt 前后退 + Esc 转发）。★ 与 webview 引擎共用同一份实现，
+  //   见 attachBrowserChromeShortcuts —— 以前这里只写了 Ctrl+R/F5 与 Alt 箭头，
+  //   其余快捷键在 guest 焦点下**永远收不到**（按键属于 guest 自己的 webContents）。
+  attachBrowserChromeShortcuts(wc, tabId);
+
 
   // 弹窗拦截：BrowserView 内页面请求 window.open / target=_blank / 中键新开时，
   // 在预览面板同空间新开一个 tab 承载新页面，而不是弹出独立 BrowserWindow。
@@ -3681,15 +3887,33 @@ ipcMain.handle('child-window:open', (event, opts = {}) => {
     // 否则每次点入口都只是 focus 那个白窗（表现为「点了没反应」）
     let crashed = false;
     try { crashed = existing.webContents.isCrashed(); } catch { crashed = true; }
-    if (crashed) {
+    // ★ 2026-12-20 补：光判 isCrashed 不够。实测「AI 代玩」点了没反应 ——
+    //   childWindow.open 回 reused:true，但 CDP 的 target 列表里**没有这扇窗**，
+    //   即窗口对象在 Map 里活着、渲染进程却从未起来（或从没导航成功）。
+    //   这种"幽灵复用"会永远只 focus 一个不存在的壳，用户视角=功能坏了。
+    //   判据：渲染进程未就绪（没有 document / URL 为空）或窗口被隐藏且非最小化 ⇒ 重建。
+    let ghost = false;
+    if (!crashed) {
+      try {
+        const wc = existing.webContents;
+        const url = String(wc.getURL() || '');
+        const neverLoaded = !url || url === 'about:blank';
+        const hiddenShell = !existing.isVisible() && !existing.isMinimized() && neverLoaded;
+        ghost = neverLoaded && (hiddenShell || wc.isDestroyed());
+      } catch { ghost = true; }
+    }
+    if (crashed || ghost) {
+      console.warn(`[child-window] key=${key} 复用判定失败（crashed=${crashed} ghost=${ghost}）→ 销毁重建`);
       try { existing.destroy(); } catch { /* ignore */ }
       childWindows.delete(key);
     } else {
       if (existing.isMinimized()) existing.restore();
+      existing.show();
       existing.focus();
       return { ok: true, reused: true };
     }
   }
+
   const url = childUrl(route);
   if (!url) return { ok: false, error: 'main window not ready' };
 
@@ -4314,6 +4538,10 @@ ipcMain.handle('browser:wv:register', (e, tabId, wcId, scope) => {
     const wc = webContents.fromId(wcId);
     if (wc) {
       attachBrowserDebugCollectors(tabId, wc);
+      // Chrome 化快捷键（与 BrowserView 引擎同源一份实现）：guest 焦点下的
+      // Ctrl+T/W/L/R/F、Ctrl+Shift+Del 全靠它，缺这行 = 网页里按键应用完全无感。
+      attachBrowserChromeShortcuts(wc, tabId);
+
       try { wc.setBackgroundThrottling(!keepAliveOfTab(tabId) && !isWindowOffView()); } catch { /* ignore */ }
     }
     setupGuestPopupRedirect(wc, t.scope);
@@ -5153,9 +5381,11 @@ ipcMain.handle('browserView:forward', (_e, tabId) => {
   }
 });
 
-ipcMain.handle('browserView:reload', (_e, tabId) => {
+ipcMain.handle('browserView:reload', (_e, tabId, ignoreCache) => {
   if (isWebviewEngine()) {
-    resolveTabWebContents(tabId)?.reload();
+    const wc = resolveTabWebContents(tabId);
+    if (ignoreCache) wc?.reloadIgnoringCache();
+    else wc?.reload();
     return;
   }
   const entry = tabId ? browserViews.get(tabId) : (activeTabId ? browserViews.get(activeTabId) : null);
@@ -5168,8 +5398,65 @@ ipcMain.handle('browserView:reload', (_e, tabId) => {
     }
     return;
   }
-  entry.view.webContents.reload();
+  if (ignoreCache) entry.view.webContents.reloadIgnoringCache();
+  else entry.view.webContents.reload();
 });
+
+// 停止加载（Chrome 的「加载中 → 刷新键变 ✕」）：渲染层 loading 态由 stopFired 事件收尾。
+ipcMain.handle('browserView:stop', (_e, tabId) => {
+  try { resolveTabWebContents(tabId)?.stop?.(); } catch { /* ignore */ }
+  return true;
+});
+
+/**
+ * 清理浏览器缓存（对齐 Chrome「清除浏览数据」里默认只勾缓存的那档）。
+ *
+ * ★★★ 语义边界（产品口径，别改成"顺手全清"）：只清 HTTP 磁盘/内存缓存，
+ *   **不动 cookie / localStorage / IndexedDB / service worker** ⇒ 扫码登录态（支付宝小游戏、
+ *   即梦、抖音…）不受影响。要连登录态一起清是另一件事（P4 会做成显式的"清除上网痕迹"，
+ *   带时间范围与二次确认），不要拿这个通道复用。
+ * ★ 为什么需要入口：persist:browser-view 的缓存损坏会导致页面渲染全黑/卡在加载
+ *   （见 entry.cacheClearPromise 处的历史注释），此前只能靠切身份被动清一次，
+ *   用户在浏览器里没有任何自救按钮。
+ */
+ipcMain.handle('browser:clearCache', async (_e, opts) => {
+  const partition = String((opts && opts.partition) || 'persist:browser-view');
+  if (!partition.startsWith('persist:')) return { ok: false, error: '无效的存储分区名' };
+  try {
+    await session.fromPartition(partition).clearCache();
+    return { ok: true, partition };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
+
+// 页内查找（Ctrl+F）：两引擎同一入口，命中数回渲染层显示「3 / 12」。
+ipcMain.handle('browser:findInPage', (_e, tabId, text, opts) => findInGuest(tabId, text, opts));
+
+/**
+ * 右键菜单的剪贴板 / 全选动作（2026-12-20）。
+ * ★ 为什么走主进程而不是渲染层 run_script：`document.execCommand('copy')` 需要用户手势，
+ *   从宿主 IPC 打进来的调用没有手势上下文，复制会静默失败；而 webContents 的
+ *   copy/cut/paste/selectAll 是浏览器级实现（与原生右键菜单同源），稳定且尊重 editFlags。
+ */
+ipcMain.handle('browser:guestEdit', (_e, tabId, op) => {
+  const wc = resolveTabWebContents(tabId);
+  if (!wc || wc.isDestroyed()) return { ok: false, error: '页面未就绪' };
+  const ALLOWED = ['copy', 'cut', 'paste', 'selectAll', 'undo', 'redo'];
+  if (!ALLOWED.includes(String(op))) return { ok: false, error: '不支持的操作' };
+  try {
+    if (op === 'selectAll') wc.selectAll();
+    else wc[op]();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
+ipcMain.handle('browser:stopFind', (_e, tabId) => {
+  try { resolveTabWebContents(tabId)?.stopFindInPage?.('clearSelection'); } catch { /* ignore */ }
+  return true;
+});
+
 
 // ============================================================
 // pageAgent 浏览器操作 IPC 直连（统一通道 browser:call）
@@ -19261,6 +19548,7 @@ app.whenReady().then(async () => {
     windowCreated = true;
     console.log('[启动] 后端与前端均已就绪，创建窗口');
     reportBootPhase('window');
+    ensureDesktopUpdater();
     createWindow();
   };
 
@@ -19425,6 +19713,7 @@ app.on('window-all-closed', () => {
 // 真正退出时清理后端 + MCP + 数据库
 app.on('before-quit', () => {
   isQuitting = true;
+  try { desktopUpdaterController?.dispose(); } catch { /* ignore */ }
   try { globalShortcut.unregisterAll(); } catch {}
   try { browserBridge.close(); } catch { /* 端口自动分配，异常退出也无需处理残留 */ }
   try { computerControlOverlay?.dispose(); } catch { /* overlay may already be gone */ }

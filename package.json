@@ -1,6 +1,6 @@
 {
   "name": "yan-zhi",
-  "version": "0.1.1",
+  "version": "0.1.3",
   "private": true,
   "license": "UNLICENSED",
   "description": "言智 - 跨端 AI 智能体平台（Electron 桌面 / Web PWA / Capacitor 移动三端）",
@@ -58,6 +58,9 @@
     "deploy:web": "node scripts/deploy-server.cjs --web-only",
     "deploy:promo": "node scripts/deploy-server.cjs --promo-only",
     "deploy:design": "node scripts/deploy-server.cjs --design-only",
+    "release:check": "node scripts/release-metadata.cjs check",
+    "release:bump": "node scripts/release-metadata.cjs bump",
+    "release:desktop:update": "node scripts/release-desktop-update.cjs",
     "package:android": "node scripts/package-android.cjs",
     "package:android:release": "node scripts/package-android.cjs",
     "package:android:transfer": "node scripts/create-mobile-transfer-bundle.cjs",

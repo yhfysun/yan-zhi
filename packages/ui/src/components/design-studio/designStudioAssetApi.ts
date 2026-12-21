@@ -28,7 +28,7 @@ export async function listDesignAssetSites(
   kind?: string,
 ): Promise<Result<{ sites: DesignAssetSite[] }>> {
   const suffix = kind && kind !== '全部' ? `?kind=${encodeURIComponent(kind)}` : '';
-  const res = await api.get<{ sites: DesignAssetSite[] }>(`/api/design/assets/sites${suffix}`);
+  const res = await api.get<{ sites: DesignAssetSite[] }>(`/design/assets/sites${suffix}`);
   return unwrap<{ sites: DesignAssetSite[] }>(res, '读取素材站点清单失败');
 }
 
@@ -37,6 +37,6 @@ export async function searchOpenverseAssets(
   limit = 20,
 ): Promise<Result<{ results: OpenverseAsset[] }>> {
   const params = new URLSearchParams({ q: query, limit: String(limit) });
-  const res = await api.get<{ results: OpenverseAsset[] }>(`/api/design/assets/openverse?${params.toString()}`);
+  const res = await api.get<{ results: OpenverseAsset[] }>(`/design/assets/openverse?${params.toString()}`);
   return unwrap<{ results: OpenverseAsset[] }>(res, 'Openverse 素材检索失败');
 }

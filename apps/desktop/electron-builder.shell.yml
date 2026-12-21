@@ -36,6 +36,8 @@ files:
   - splash-preload.cjs
   - splash-progress.cjs
   - keyring-crypto.cjs
+  - desktop-update-config.cjs
+  - desktop-updater.cjs
   - instance.cjs
   - url-guard.cjs
   - bookmarks-import.cjs

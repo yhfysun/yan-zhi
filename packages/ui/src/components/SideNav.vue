@@ -252,7 +252,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ChatDotRound, Setting, UserFilled, User, Avatar, SwitchButton, Fold, Expand, Monitor, Collection, Moon, Sunny, HomeFilled, Promotion, DataLine, Operation, Share, Key, Cpu, Document, OfficeBuilding, Files, Reading, Notebook, Tickets, TrendCharts, Message } from '@element-plus/icons-vue';
+import { ChatDotRound, Setting, UserFilled, User, Avatar, SwitchButton, Fold, Expand, Monitor, Collection, Moon, Sunny, HomeFilled, Promotion, DataLine, Operation, Share, Key, Cpu, Document, OfficeBuilding, Files, Reading, Notebook, Tickets, TrendCharts, Message, Picture } from '@element-plus/icons-vue';
 import { Code } from 'lucide-vue-next';
 import { useAuthStore } from '../stores/auth';
 import { useSettingsStore } from '../stores/settings';
@@ -412,6 +412,7 @@ const adminNavItems = computed<NavItem[]>(() => {
       { path: '/admin/orgs', label: '平台组织', tabLabel: '平台组织', icon: OfficeBuilding, kind: 'route' as const, group: '平台' },
       { path: '/admin/roles', label: '平台角色', tabLabel: '平台角色', icon: Key, kind: 'route' as const, group: '平台' },
       { path: '/admin/enterprise', label: '平台工作台', tabLabel: '平台工作台', icon: Cpu, kind: 'route' as const, group: '平台' },
+      { path: '/admin/design-image-requests', label: '生图请求记录', tabLabel: '生图记录', icon: Picture, kind: 'route' as const, group: '平台' },
     ];
   }
   if (authStore.isTenantAdmin) {

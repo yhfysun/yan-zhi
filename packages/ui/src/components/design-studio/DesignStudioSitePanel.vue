@@ -243,28 +243,20 @@
     </div>
 
     <div class="ds-site-raster">
-      <span>栅格户型图</span>
+      <span>图片转 2D 线稿</span>
       <div class="ds-raster-actions">
-        <button type="button" :disabled="rasterBusy" @click="rasterInput?.click()">
-          <Upload :size="12" />{{ rasterBusy ? '识别中…' : '上传并结构化' }}
+        <button type="button" @click="emit('open-raster-line-art')">
+          <ScanLine :size="12" />上传平面图片
         </button>
       </div>
-      <input
-        ref="rasterInput"
-        data-testid="raster-floorplan-input"
-        type="file"
-        accept="image/png,image/jpeg,image/webp"
-        hidden
-        @change="onRasterFile"
-      />
-      <small v-if="rasterMessage" :class="{ warning: rasterFailed }">{{ rasterMessage }}</small>
+      <small>先识别并预览 2D 线稿，确认后再写入当前平面。</small>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Plus, Trash2, Upload } from 'lucide-vue-next';
+import { Plus, ScanLine, Trash2 } from 'lucide-vue-next';
 import type { DesignCompass } from '@yan-zhi/shared';
 import { designSiteMetrics, designSiteState, updateCourtyardUse } from './designStudioSiteStore';
 import {
@@ -274,8 +266,7 @@ import {
   updateDesignSiteContext,
 } from './designStudioContextStore';
 import { resolveAddressGeocode } from './designStudioGeocodeApi';
-import { generateRoomGraph, reviewRoomGraph, solveRoomGraph } from './designStudioRoomGraphApi';
-import { importRasterFloorplan } from './designStudioFloorplanApi';
+import { generateRoomGraph, solveRoomGraph } from './designStudioRoomGraphApi';
 import { applySolvedRoomsToPlan } from './designStudioApplySolvedPlan';
 import { planOutlineSize } from './designStudioPlanStore';
 import {
@@ -312,6 +303,7 @@ const emit = defineEmits<{
   (event: 'floors-changed', change: FloorChange): void;
   (event: 'before-site-change'): void;
   (event: 'site-changed'): void;
+  (event: 'open-raster-line-art'): void;
 }>();
 
 const site = designSiteState();
@@ -551,94 +543,6 @@ async function generatePlan(): Promise<void> {
   }
 }
 
-const rasterBusy = ref(false);
-const rasterFailed = ref(false);
-const rasterMessage = ref('');
-const rasterInput = ref<HTMLInputElement | null>(null);
-
-function readImageBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result);
-      resolve(result.slice(result.indexOf(',') + 1));
-    };
-    reader.onerror = () => reject(new Error('读取图片失败'));
-    reader.readAsDataURL(file);
-  });
-}
-
-async function onRasterFile(event: Event): Promise<void> {
-  const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
-  input.value = '';
-  if (!file || rasterBusy.value) return;
-  if (file.size > 8 * 1024 * 1024) {
-    rasterFailed.value = true;
-    rasterMessage.value = '图片超过 8MB，请压缩后重试';
-    return;
-  }
-  rasterBusy.value = true;
-  rasterFailed.value = false;
-  rasterMessage.value = '';
-  try {
-    const imageBase64 = await readImageBase64(file);
-    const imported = await importRasterFloorplan({
-      name: `上传户型 ${new Date().toLocaleDateString('zh-CN')}`,
-      license: '用户上传 · 授权由用户负责',
-      imageBase64,
-      imageMime: file.type,
-      scaleMmPerUnit: 1,
-    });
-    if (!imported.ok) {
-      rasterFailed.value = true;
-      rasterMessage.value = imported.message;
-      return;
-    }
-    const record = imported.data.record;
-    const solved = await solveRoomGraph({
-      graph: record.graph,
-      footprintWidthMm: record.widthMm,
-      footprintDepthMm: record.depthMm,
-    });
-    if (!solved.ok) {
-      rasterFailed.value = true;
-      rasterMessage.value = `${imported.data.record.name} 已入库，但求解失败：${solved.message}`;
-      return;
-    }
-    const applied = applySolvedRoomsToPlan(solved.data.rooms);
-    if (!applied.ok) {
-      rasterFailed.value = true;
-      rasterMessage.value = `${record.name} 已入库，但写入平面失败：${applied.message}`;
-      return;
-    }
-
-    // 栅格识别结果同样要过江西规则确定性复核，AI 链路能拦住的问题这里也不能放过
-    const reviewed = await reviewRoomGraph({
-      graph: record.graph,
-      site: {
-        landType: site.landType,
-        plotAreaM2: metrics.value.plotAreaM2,
-        buildingAreaM2: metrics.value.buildingFootprintM2,
-        plotWidthMm: site.plotWidthMm,
-        plotDepthMm: site.plotDepthMm,
-      },
-    });
-    const reviewNote = reviewed.ok && reviewed.data.review
-      ? `；江西规则 ${reviewed.data.review.summary.errors} 项不合规、${reviewed.data.review.summary.warnings} 项提示`
-      : reviewed.ok
-        ? '；规则复核未产出结论'
-        : `；规则复核失败：${reviewed.message}`;
-    if (reviewed.ok && reviewed.data.review?.summary.errors) rasterFailed.value = true;
-
-    rasterMessage.value = `${applied.message}；识别结果已入库，请复核房间类型和尺寸。${imported.data.warnings.length ? ` 提示：${imported.data.warnings.join('；')}` : ''}${reviewNote}`;
-  } catch (error) {
-    rasterFailed.value = true;
-    rasterMessage.value = error instanceof Error ? error.message : '栅格图导入失败';
-  } finally {
-    rasterBusy.value = false;
-  }
-}
 </script>
 
 <style scoped>

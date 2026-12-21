@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Message } from '@yan-zhi/shared';
 import {
   buildWebSessionPrompt,
+  isHostedVerifiedTiancaiConfig,
   normalizeWebSessionConfig,
   parseStoredWebSessionConfig,
 } from '../src/services/web-session-config.js';
@@ -23,6 +24,26 @@ describe('网页会话配置与提示词', () => {
     expect(config.loginUrl).toBe('https://vip.tiancaiai.cn/login');
     expect(config.selectors.send).toBe('#composer-submit-button');
     expect(config.quota).toEqual({ dailyLimit: 30, hourlyLimit: 6 });
+    expect(isHostedVerifiedTiancaiConfig(config)).toBe(true);
+  });
+
+  it('云端只放行官方天材模板，改地址或选择器仍拒绝', () => {
+    const official = normalizeWebSessionConfig({ preset: 'tiancai' });
+    expect(isHostedVerifiedTiancaiConfig({
+      ...official,
+      siteUrl: 'https://example.com',
+      chatUrl: 'https://example.com',
+    })).toBe(false);
+    expect(isHostedVerifiedTiancaiConfig({
+      ...official,
+      selectors: { ...official.selectors, send: '#other-submit' },
+    })).toBe(false);
+    expect(isHostedVerifiedTiancaiConfig(normalizeWebSessionConfig({
+      preset: 'generic',
+      siteUrl: 'https://example.com',
+      loginUrl: 'https://example.com/login',
+      chatUrl: 'https://example.com/chat',
+    }))).toBe(false);
   });
 
   it('通用配置拒绝 HTTP 站点', () => {

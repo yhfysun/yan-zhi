@@ -15,7 +15,11 @@ import {
   listFloorplans,
   updateFloorplan,
 } from '../services/design-floorplan-library.js';
-import { floorplanInputFromSvg } from '@yan-zhi/shared';
+import {
+  floorplanInputFromSvg,
+  parseFloorplanSvg,
+  svgRoomsToRoomGraph,
+} from '@yan-zhi/shared';
 import type { DesignFloorplanQuery } from '@yan-zhi/shared';
 import { rasterFloorplanSvg } from '../services/design-raster-floorplan-ai.js';
 import { renderHtmlToPdf, type PdfPaperFormat } from '../services/design-drawing-pdf.js';
@@ -191,6 +195,64 @@ router.post('/import-raster', async (req: Request, res: Response) => {
     res.status(status).json({
       error: message,
       code: status === 412 ? 'LLM_NOT_CONFIGURED' : 'RASTER_IMPORT_FAILED',
+    });
+  }
+});
+
+/**
+ * 只做图片 → 2D 线稿的预览/结构化，不写户型库、不覆盖当前项目。
+ * 前端确认后再把 rooms 应用到平面，避免旧入口“上传即替换”的黑盒体验。
+ */
+router.post('/vectorize-raster', async (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64 : '';
+  const imageMime = typeof body.imageMime === 'string' ? body.imageMime.toLowerCase() : '';
+  const scale = Number(body.scaleMmPerUnit);
+
+  if (!imageBase64.trim() || !/^image\/(png|jpeg|webp)$/.test(imageMime)) {
+    res.status(400).json({
+      error: 'imageBase64 与 imageMime 不能为空，且只支持 PNG / JPEG / WebP',
+      code: 'RASTER_IMAGE_INVALID',
+    });
+    return;
+  }
+
+  try {
+    const scaleMmPerUnit = Number.isFinite(scale) && scale > 0 ? scale : 1;
+    const raster = await rasterFloorplanSvg({
+      userId: req.user!.userId,
+      imageBase64,
+      imageMime,
+      scaleMmPerUnit,
+    });
+    const parse = parseFloorplanSvg(raster.svg, { scaleMmPerUnit });
+    if (!parse.rooms.length) {
+      res.status(422).json({
+        error: '图片里没有识别出可用的房间轮廓，请换一张更清晰、正对拍摄的平面图',
+        code: 'RASTER_NOT_STRUCTURABLE',
+        data: { issues: [...raster.warnings, ...parse.issues] },
+      });
+      return;
+    }
+    res.json({
+      data: {
+        svg: raster.svg,
+        rooms: parse.rooms,
+        graph: svgRoomsToRoomGraph(parse),
+        widthMm: parse.widthMm,
+        depthMm: parse.depthMm,
+        floors: parse.floors,
+        scaleMmPerUnit: parse.scaleMmPerUnit,
+        warnings: raster.warnings,
+        issues: parse.issues,
+      },
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const status = message.includes('没有可用的视觉模型') ? 412 : 502;
+    res.status(status).json({
+      error: message,
+      code: status === 412 ? 'VISION_MODEL_NOT_CONFIGURED' : 'RASTER_VECTORIZE_FAILED',
     });
   }
 });

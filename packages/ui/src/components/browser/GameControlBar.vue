@@ -9,8 +9,12 @@
   读状态、关弹窗、按键序列与手动循环属于开发调试能力，不进入用户界面。
 -->
 <template>
-  <div v-if="isGame" class="game-control-root">
-    <div class="game-bar">
+  <template v-if="isGame">
+    <!-- ★ 2026-12-20 用户口径：「能放状态栏的按钮就放状态栏，浮在画面上很丑」。
+         控件 Teleport 进 AppStatusBar 的 #st-game-slot，与状态栏既有项同一行同一字号；
+         游戏画面从此没有任何浮层遮挡。状态栏不在时 :disabled 让它原地渲染，功能不丢。 -->
+    <Teleport to="#st-game-slot" :disabled="!slotReady">
+      <div class="game-bar" :class="{ 'in-statusbar': slotReady }">
       <div class="gc-status" :title="statusDetail">
         <span class="gc-status-icon" :class="statusTone">
           <Bot :size="16" />
@@ -59,14 +63,12 @@
           <button
             class="gc-btn gc-btn--analysis"
             type="button"
-            :class="{ active: analysisOpen }"
-            :disabled="handoffBusy"
-            :aria-expanded="analysisOpen"
-            title="分析当前游戏并生成玩法/挂机思路"
-            @click="toggleAnalysis"
+            :disabled="handoffBusy || analyzing"
+            title="分析当前游戏，结果直接落在右侧「页面对话」里（可继续追问）"
+            @click="runAnalysis"
           >
             <ScanSearch :size="15" />
-            <span>{{ analysisOpen ? '收起分析' : '分析游戏' }}</span>
+            <span>{{ analyzing ? '分析中…' : '分析游戏' }}</span>
           </button>
 
           <button
@@ -94,20 +96,9 @@
           <kbd>Esc</kbd>
         </button>
       </div>
-    </div>
-
-    <div v-if="analysisOpen" class="gc-analysis-layer">
-      <GameAnalysisPanel
-        :tab-id="currentTabId"
-        :url="currentUrl"
-        :title="currentTitle"
-        :scope="scope"
-        @close="analysisOpen = false"
-        @handoff="onAnalysisHandoff"
-      />
-
-    </div>
-  </div>
+      </div>
+    </Teleport>
+  </template>
 </template>
 
 <script setup lang="ts">
@@ -118,7 +109,8 @@ import {
 // ★ 命名区分：局部 api = electronAPI.browserView（IPC 桥）；apiClient = 服务端 HTTP 客户端
 import { api as apiClient } from '../../api/client';
 import { usePageChatStore } from '../../stores/page-chat';
-import GameAnalysisPanel from './GameAnalysisPanel.vue';
+import { analyzeGameInBrowser, formatAnalysisMarkdown } from '../../composables/useGameAnalysis';
+import { collectPageContext } from '../../utils/pageContext';
 
 /** 游戏窗传 'game'，主窗口 /browser 传 'page' —— 两边 tab 空间不能串 */
 const props = withDefaults(defineProps<{ scope?: string }>(), { scope: 'page' });
@@ -138,7 +130,23 @@ const handoffBusy = ref(false);
 const handoffTabId = ref('');
 let offHandoff: (() => void) | undefined;
 
-const analysisOpen = ref(false);
+/** 分析进行中（结果落进对话，不再开浮窗，所以没有"展开/收起"态） */
+const analyzing = ref(false);
+/**
+ * 状态栏挂载点是否就绪（2026-12-20）：就绪 ⇒ 控件 Teleport 进状态栏；
+ * 不就绪 ⇒ Teleport disabled，原地渲染，功能不丢。
+ */
+const slotReady = ref(false);
+let slotPoll: ReturnType<typeof setInterval> | null = null;
+function watchSlot() {
+  slotReady.value = !!document.querySelector('#st-game-slot');
+  if (slotReady.value) return;
+  let n = 0;
+  slotPoll = setInterval(() => {
+    if (document.querySelector('#st-game-slot')) { slotReady.value = true; clearInterval(slotPoll!); slotPoll = null; }
+    else if (++n > 24) { clearInterval(slotPoll!); slotPoll = null; }   // 约 6s 后放弃，保持原地渲染
+  }, 250);
+}
 const currentTabId = ref('');
 const currentUrl = ref('');
 const currentTitle = ref('');
@@ -166,7 +174,7 @@ const statusDetail = computed(() => {
     return streaming ? '正在执行你的指令，可在右侧对话查看进度' : '在右侧对话中描述下一步，或打开对话';
   }
   if (hasError.value) return readout.value || stateText.value;
-  if (analysisOpen.value) return '查看分析结果，或直接交给 AI 继续操作';
+  if (analyzing.value) return '正在分析，结果会直接出现在右侧对话里';
   return readout.value || '分析当前游戏，或直接让 AI 代玩';
 });
 
@@ -196,8 +204,12 @@ async function syncActiveContext(force = false): Promise<string | number | null>
   return id;
 }
 
-async function toggleAnalysis(): Promise<void> {
-  if (analysisOpen.value) { analysisOpen.value = false; return; }
+/**
+ * 分析游戏 → 结果作为一条消息落进右侧「页面对话」（不再开浮窗）。
+ * ★ 用户口径：「游戏分析不需要弹窗啊，就在对话里面显示就好了」——浮窗会挡画面、
+ *   与对话栏抢位置，而且看到结论后没法就地追问。落进对话后：可追问、可一键代玩。
+ */
+async function runAnalysis(): Promise<void> {
   const id = await syncActiveContext(true);
   if (id == null) {
     stateText.value = '还没有打开页面';
@@ -205,8 +217,44 @@ async function toggleAnalysis(): Promise<void> {
     hasError.value = true;
     return;
   }
+  if (analyzing.value) return;
+  const tabId = String(id);
+  analyzing.value = true;
   hasError.value = false;
-  analysisOpen.value = true;
+  stateText.value = '正在分析这个游戏…';
+  readout.value = '识别游戏 → 联网查资料 → 整理玩法';
+  // 让对话栏可见，用户能立刻看到结果落进来
+  pageChat.requestDockOpen?.(tabId);
+  try {
+    const pageText = await readPageText(tabId);
+    const out = await analyzeGameInBrowser({
+      tabId, url: currentUrl.value, title: currentTitle.value, pageText,
+    });
+    if (!out.ok) {
+      hasError.value = true;
+      stateText.value = '分析失败';
+      readout.value = out.error || '未知错误';
+      pageChat.note(tabId, `⚠️ ${out.error || '分析失败'}`);
+      return;
+    }
+    stateText.value = '分析完成';
+    readout.value = `${out.analysis?.genre || 'unknown'} · 可直接追问或让我代玩`;
+    pageChat.note(tabId, formatAnalysisMarkdown(out));
+  } catch (e: any) {
+    hasError.value = true;
+    stateText.value = '分析失败';
+    readout.value = String(e?.message || e);
+  } finally {
+    analyzing.value = false;
+  }
+}
+
+/** 读页面可见文本（canvas 小游戏通常为空，交给编排层去联网补） */
+async function readPageText(tabId: string): Promise<string> {
+  try {
+    const ctx = await collectPageContext(tabId, { url: currentUrl.value, title: currentTitle.value });
+    return ctx.visibleText || '';
+  } catch { return ''; }
 }
 
 /** 急停始终可用：同时中止右侧页面对话任务、发送 Esc，让 run_loop 在下一 guard 释放按键。 */
@@ -236,7 +284,6 @@ async function panic(): Promise<void> {
       handoffOn.value = false;
       handoffTabId.value = '';
     }
-    analysisOpen.value = false;
     stateText.value = '已急停';
     readout.value = '已停止页面对话任务、收回代玩，并发送 Esc 中止页面动作';
   } catch (e: any) {
@@ -258,7 +305,6 @@ async function openPageChat(): Promise<void> {
 }
 
 async function onAnalysisHandoff(): Promise<void> {
-  analysisOpen.value = false;
   if (handoffOn.value) await openPageChat();
   else await toggleHandoff();
 }
@@ -333,7 +379,6 @@ async function toggleHandoff(): Promise<void> {
     handoffOn.value = true;
     handoffTabId.value = key;
     currentTabId.value = key;
-    analysisOpen.value = false;
     stateText.value = '已交给智能体';
     readout.value = '在右侧页面对话中发出指令即可代玩；结束后点「收回」';
     // 反复收回/移交不重复往对话里塞同一段引导；只在当前会话还没有接管提示时写一次。
@@ -364,6 +409,7 @@ async function togglePin(): Promise<void> {
 }
 
 onMounted(async () => {
+  watchSlot();
   if (!api) {
     stateText.value = '仅桌面端可用';
     hasError.value = true;
@@ -393,28 +439,69 @@ onMounted(async () => {
   void syncActiveContext();
 });
 
-onBeforeUnmount(() => { try { offHandoff?.(); } catch { /* ignore */ } });
+onBeforeUnmount(() => {
+  try { offHandoff?.(); } catch { /* ignore */ }
+  if (slotPoll) { clearInterval(slotPoll); slotPoll = null; }
+});
 </script>
 
 <style scoped>
-.game-control-root {
-  position: relative;
-  flex: none;
-  min-height: 0;
-  container-type: inline-size;
-  container-name: game-control;
-}
+/* 控件本体（2026-12-20 收进状态栏）：
+   · .in-statusbar —— 正常态，随状态栏同一行同一字号，不加自己的底色/边框/阴影；
+   · 无 .in-statusbar —— 状态栏不在时的兜底，原地浮在画面底部，功能仍可见可用。
+   ★ 游戏画面不再被任何浮层遮挡（用户口径：浮在画面上很丑）。 */
 .game-bar {
-  min-height: 58px;
-  padding: 8px 12px;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+  min-width: 0;
+  color: inherit;
+}
+.game-bar:not(.in-statusbar) {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: 40px; z-index: 300;
+  min-height: 44px; padding: 7px 10px; gap: 12px;
+  border-radius: 999px;
   background: var(--skin-surface-raised, var(--color-surface, #fff));
-  border-top: 1px solid color-mix(in srgb, var(--color-text, #1a1d24) 11%, transparent);
-  box-shadow: 0 -4px 18px color-mix(in srgb, var(--color-text, #1a1d24) 7%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-text, #1a1d24) 12%, transparent);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.16);
   color: var(--color-text, #1a1d24);
 }
+/* ★ 状态栏原生尺度（2026-12-20 二次修正）。
+   第一版我把整条控制条 Teleport 进状态栏，但按钮是 32px 带边框的——
+   而 .app-statusbar 是 `height:26px; white-space:nowrap; overflow:hidden`，
+   于是控件撑出上沿、视觉上变成"状态栏上面又自造了一条栏"（用户截图实报）。
+   正确做法：进状态栏后就按状态栏的规格重画——20px 高、11px 字号、无边框无底色、
+   与相邻 st-item 同一基线，看起来本来就是状态栏的一部分。 */
+.game-bar.in-statusbar { gap: 4px; height: 20px; align-items: center; }
+.game-bar.in-statusbar .gc-status-copy,
+.game-bar.in-statusbar .gc-status-detail,
+.game-bar.in-statusbar .gc-status-title { display: none; }
+.game-bar.in-statusbar .gc-status { flex: none; gap: 0; }
+.game-bar.in-statusbar .gc-actions { gap: 4px; }
+.game-bar.in-statusbar .gc-primary,
+.game-bar.in-statusbar .gc-btn,
+.game-bar.in-statusbar .gc-stop,
+.game-bar.in-statusbar .gc-icon-btn {
+  height: 20px;
+  min-width: 20px;
+  padding: 0 7px;
+  gap: 4px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1;
+}
+.game-bar.in-statusbar .gc-icon-btn { width: 20px; padding: 0; }
+.game-bar.in-statusbar .gc-primary { color: var(--color-primary); }
+.game-bar.in-statusbar .gc-primary:hover { background: color-mix(in srgb, var(--color-primary) 12%, transparent); }
+.game-bar.in-statusbar .gc-btn:hover { background: color-mix(in srgb, var(--color-text, #1a1d24) 8%, transparent); }
+.game-bar.in-statusbar .gc-stop { color: var(--color-danger); }
+.game-bar.in-statusbar .gc-stop:hover { background: color-mix(in srgb, var(--color-danger) 12%, transparent); }
+.game-bar.in-statusbar .gc-stop kbd { display: none; }
+.game-bar.in-statusbar .gc-status-icon { width: 18px; height: 18px; }
 .gc-status {
   flex: 1;
   min-width: 0;
@@ -565,39 +652,27 @@ onBeforeUnmount(() => { try { offHandoff?.(); } catch { /* ignore */ } });
   outline-offset: 2px;
 }
 
-.gc-analysis-layer {
-  position: absolute;
-  right: 12px;
-  bottom: calc(100% + 8px);
-  z-index: 300;
-  width: min(470px, calc(100vw - 24px));
-  max-height: min(560px, calc(100vh - 84px));
-}
-.gc-analysis-layer > * {
-  min-height: 0;
-}
+/* 浮窗层已删（2026-12-20）：分析结果改为落进「页面对话」，不再遮挡游戏画面。
+   原先按 container-name: game-control 写的窄屏规则一并移除——控件现在随状态栏，
+   窄屏隐藏逻辑改由 .in-statusbar 的 copy/detail 隐藏 + 按钮图标化承担。 */
 @keyframes gc-pulse {
   50% { opacity: 0.42; }
 }
 
-@container game-control (max-width: 760px) {
-  .gc-status-detail { display: none; }
-  .gc-btn--analysis span { display: none; }
-  .gc-btn--analysis { width: 32px; padding: 0; }
+/* 窄屏收口：控件随状态栏后没有 container-name 了，改用视口媒体查询。
+   状态栏空间紧 ⇒ 只留图标，文字与 kbd 提示收进 title 悬停。 */
+@media (max-width: 900px) {
+  .game-bar.in-statusbar .gc-btn span,
+  .game-bar.in-statusbar .gc-primary span,
+  .game-bar.in-statusbar .gc-stop span,
+  .game-bar.in-statusbar .gc-stop kbd { display: none; }
+  .game-bar.in-statusbar .gc-btn,
+  .game-bar.in-statusbar .gc-primary,
+  .game-bar.in-statusbar .gc-stop { width: 30px; padding: 0; }
 }
-@container game-control (max-width: 600px) {
-  .game-bar { padding-inline: 9px; gap: 8px; }
-  .gc-status-icon { display: none; }
-  .gc-status-title { font-size: 12px; }
-  .gc-stop kbd { display: none; }
-}
-@container game-control (max-width: 480px) {
-  .gc-status-copy { display: none; }
-  .gc-primary { width: 34px; padding: 0; }
-  .gc-primary span { display: none; }
-  .gc-btn span { display: none; }
-  .gc-btn { width: 32px; padding: 0; }
-  .gc-stop span { display: none; }
-  .gc-stop { width: 32px; padding: 0; }
+/* 兜底浮条（状态栏不在时）仍按窄屏压缩 */
+@media (max-width: 600px) {
+  .game-bar:not(.in-statusbar) .gc-status-copy { display: none; }
+  .game-bar:not(.in-statusbar) .gc-stop kbd { display: none; }
 }
 </style>

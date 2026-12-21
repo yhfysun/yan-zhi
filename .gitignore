@@ -368,6 +368,11 @@ build/ai-motion/smoke-data*
 # 3. 运行时产物目录（artifacts/ 下除源码外的全部）
 /artifacts/
 
+# 智造设计本地验收截图与来源样例（仅作本机核对，不进入发布仓库）
+/智造设计-*.png
+/智造设计-快速开始验证-*/
+/智造设计-xiaozhu素材实样-*/
+
 # 4. 一次性验证截图与组件备份（git 本身就是备份，不要往仓库里放副本）
 /tasks/**/verify-shots/
 /tasks/**/backup-*/

@@ -24,6 +24,7 @@ import { isAllowedPathForUser } from './services/allowed-roots.js';
 import oidcRoutes from './routes/oidc.js';
 import feedbackRoutes from './routes/feedback.js';
 import promoRoutes from './routes/promo.js';
+import desktopUpdateRoutes from './routes/desktop-updates.js';
 import dramaMediaRoutes from './routes/drama-media.js';
 import { platformWorkspacesRouter, publicWorkspaceRouter, workspaceAdminRouter } from './routes/workspaces.js';
 import { ensureDefaultWorkspace } from './services/enterprise-workspace.js';
@@ -217,11 +218,14 @@ import { dedupeDuplicateModelRows, ensureModelDedupeIndex } from './services/mod
 // 智造设计后端：地理编码代理、户型资源库、AI 房间关系图（2026-12-08）
 import designGeocodeRoutes from './routes/design-geocode.js';
 import designFloorplanRoutes from './routes/design-floorplans.js';
-import designRemoteFloorplanRoutes from './routes/design-remote-floorplans.js';
+import designLocalFloorplanRoutes from './routes/design-local-floorplans.js';
+import designModelConfigRoutes from './routes/design-model-config.js';
 import designAssetsRoutes from './routes/design-assets.js';
 import designRoomGraphRoutes from './routes/design-room-graph.js';
+import designFengShuiRoutes from './routes/design-feng-shui.js';
 import designPartRoutes from './routes/design-part.js';
 import designAiRenderRoutes from './routes/design-ai-render.js';
+import designPromptImageRoutes from './routes/design-prompt-image.js';
 import { registerPythonSelfHeal } from './services/python-self-heal.js';
 import { checkAndQuarantine } from './services/db-integrity.js';
 import { logCredentialAudit } from './services/credential-audit.js';
@@ -526,6 +530,9 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+// 桌面端公开升级接口：安装前尚未登录、也可能没有业务授权码，必须在鉴权/授权门禁之前。
+app.use('/api/desktop-updates', desktopUpdateRoutes);
+
 // OIDC 回调由 IdP 重定向触发、带不了 license 头；路由必须先于 /api/auth 注册。
 app.use('/api/auth/oidc', oidcRoutes);
 app.use('/api/auth', authRoutes);
@@ -704,13 +711,18 @@ app.use('/api/sentiment', sentimentRoutes);
 // 智造设计后端（地理编码 / 户型库 / 房间关系图），前端不直接访问第三方服务
 app.use('/api/design/geocode', designGeocodeRoutes);
 app.use('/api/design/floorplans', designFloorplanRoutes);
-app.use('/api/design/remote-floorplans', designRemoteFloorplanRoutes);
+app.use('/api/design/local-floorplans', designLocalFloorplanRoutes);
+app.use('/api/design/model-config', designModelConfigRoutes);
 app.use('/api/design/assets', designAssetsRoutes);
 app.use('/api/design/room-graph', designRoomGraphRoutes);
+// 智造设计 · 简单模式风水参考：基于当前楼层真实布局 + 大门朝向的模型动态分析
+app.use('/api/design/feng-shui', designFengShuiRoutes);
 // 智造设计 · 零件：propose 只读提案，accept 才写 revision（用户明确确认）
 app.use('/api/design/part', designPartRoutes);
-app.use('/api/design/ai-render', authMiddleware, requireLocalOrDeviceSurface(['filesystem']));
+// 独立免登录设计入口也走图生图/效果图；这里只需要登录或访客身份，不访问宿主机文件系统。
+app.use('/api/design/ai-render', authMiddleware);
 app.use('/api/design/ai-render', designAiRenderRoutes);
+app.use('/api/design/prompt-image', designPromptImageRoutes);
 app.use('/api/research', researchRoutes);
 app.use('/api/scheduled-tasks', scheduledTaskRoutes);
 // 任务看板（议题层）：跨会话的项目层，鉴权在路由内（authMiddleware）。

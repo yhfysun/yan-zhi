@@ -11,7 +11,7 @@
     class="browser-shell"
     :class="{ 'shell-expanded': browserExpanded, 'shell-teleported': shellTeleport, 'fs-chrome-revealed': fsChromeRevealed, 'reader-mode': readerMode }"
     @keydown="onShellKeydown"
-    @click="hideTabCtx"
+    @click="dismissBrowserPopups"
   >
     <!-- E12: 移动端不支持内置浏览器——整面板占位提示 -->
     <div v-if="!supportsBrowser" class="browser-unsupported">
@@ -24,7 +24,11 @@
     <!-- 多标签页栏（Chrome 风格）
          ★ 省空间（2026-12-12）：单标签时整条 tabbar（36px）是纯冗余，隐藏它、把新建「+」并入工具栏；
            多标签或全屏展开态（browserExpanded，fs-chrome 动画按 36px 定位 toolbar，需保留 tabbar）时正常显示。 -->
-    <div v-if="tabs.length > 1 || browserExpanded" class="browser-tabbar" @mouseenter="fsChromeShow" @mouseleave="fsChromeScheduleHide">
+    <!-- 标签条（2026-12-20 Chrome 化：常驻，不再单标签时隐藏）
+         ★ 为什么改：单标签藏 tabbar 省的那 36px，代价是"浏览器看起来没有标签能力"、
+           新建/重排/关闭入口全部消失，且切标签的肌肉记忆（点标签条）断裂。
+           Chrome/Edge/Comet 都是常驻一条，这里对齐；窄面板由 @container 规则压缩宽度。 -->
+    <div v-if="tabs.length > 0" class="browser-tabbar" @mouseenter="fsChromeShow" @mouseleave="fsChromeScheduleHide">
       <div class="tab-list">
         <div
           v-for="tab in tabs" :key="tab.id"
@@ -36,16 +40,20 @@
           @drop.prevent="onTabDragEnd()"
           @dragend="onTabDragEnd()"
           @click="onTabClick(tab.id)"
+          @auxclick="onTabAuxClick(tab.id, $event)"
+          @dblclick="closeTab(tab.id)"
           @contextmenu.prevent="openTabContextMenu(tab.id, $event)"
         >
-          <span class="tab-favicon" v-if="tab.loading">○</span>
-          <span class="tab-favicon" v-else>●</span>
+          <!-- 站点图标：有真 favicon 用真的（多标签一眼认出），加载中仍给转圈语义占位 -->
+          <img v-if="tab.favicon" class="tab-favicon-img" :src="tab.favicon" alt="" @error="onFaviconError(tab)" />
+          <span v-else class="tab-favicon" :class="{ loading: tab.loading }">{{ tab.loading ? '○' : '●' }}</span>
+
           <span class="tab-title">{{ tab.title || tab.url || '新标签页' }}</span>
           <!-- 后台流的工作页打标：它是 agent 自己开的页，别让用户以为是自己开的（方案 §4.6） -->
           <span class="tab-bg-badge" v-if="tab.background" title="后台页面">后台</span>
           <!-- 休眠页（内存回收）：页面进程已释放，切到该 tab 会按 url 自动重载 -->
           <span class="tab-sleep-badge" v-if="tab.suspended" title="已休眠释放内存，点击切换即恢复">休眠</span>
-          <button class="tab-close" @click.stop="closeTab(tab.id)" v-if="tabs.length > 1" title="关闭标签页"><el-icon><Close /></el-icon></button>
+          <button class="tab-close" @click.stop="closeTab(tab.id)" title="关闭标签页 (Ctrl+W)"><el-icon><Close /></el-icon></button>
         </div>
         <button class="tab-new" @click="newTab()" title="新建标签页">
           <svg viewBox="0 0 24 24" width="15" height="15"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" fill="currentColor"/></svg>
@@ -53,7 +61,7 @@
       </div>
       <!-- Tab 右键批量关闭菜单 -->
       <Teleport to="body">
-<div v-if="tabCtx.visible" class="ctx-menu" :style="{ left: tabCtx.x + 'px', top: tabCtx.y + 'px' }"
+<div v-if="tabCtx.visible" ref="tabCtxEl" class="ctx-menu" :style="{ left: tabCtx.x + 'px', top: tabCtx.y + 'px' }"
         @click.stop @contextmenu.prevent>
         <div class="ctx-item" @click="ctxClose('tab')">关闭该标签页</div>
         <div class="ctx-item" @click="ctxClose('left')">关闭左侧标签页</div>
@@ -63,27 +71,69 @@
         <div class="ctx-item danger" @click="ctxClose('all')">关闭全部标签页</div>
       </div>
 </Teleport>
+      <!-- 页内右键菜单（2026-12-20）：沿用全局 .ctx-menu 基座，按上下文出项。
+           普通浏览器该有的（链接/图片/剪贴板/导航）+ AI 浏览器该有的（划词问 AI/总结/翻译/批注）。 -->
+      <Teleport to="body">
+        <div v-if="pageCtx.visible" ref="pageCtxEl" class="ctx-menu browser-page-ctx"
+          :style="{ left: pageCtx.x + 'px', top: pageCtx.y + 'px' }" @click.stop @contextmenu.prevent>
+          <template v-if="pageCtx.linkURL">
+            <div class="ctx-item" @click="pageCtxRun('open-link-tab')">在新标签页中打开链接</div>
+            <div class="ctx-item" @click="pageCtxRun('copy-link')">复制链接地址</div>
+            <div class="ctx-sep"></div>
+          </template>
+          <template v-if="pageCtx.mediaType === 'image' && pageCtx.srcURL">
+            <div class="ctx-item" @click="pageCtxRun('open-image')">打开图片</div>
+            <div class="ctx-item" @click="pageCtxRun('copy-image-url')">复制图片地址</div>
+            <div class="ctx-sep"></div>
+          </template>
+          <template v-if="pageCtx.isEditable">
+            <div class="ctx-item" @click="pageCtxRun('cut')">剪切</div>
+            <div class="ctx-item" @click="pageCtxRun('copy')">复制</div>
+            <div class="ctx-item" @click="pageCtxRun('paste')">粘贴</div>
+            <div class="ctx-sep"></div>
+          </template>
+          <template v-if="!pageCtx.isEditable && pageCtx.selectionText">
+            <div class="ctx-item" @click="pageCtxRun('copy')">复制</div>
+            <div class="ctx-item" @click="pageCtxRun('select-all')">全选</div>
+            <div class="ctx-sep"></div>
+            <!-- AI 组：选中内容直接进页面对话，不让用户复制粘贴（外部评测点名的失败模式） -->
+            <div class="ctx-item is-ai" @click="pageCtxRun('ask-ai')">问 AI：这段讲的是什么</div>
+            <div class="ctx-item is-ai" @click="pageCtxRun('summarize')">AI 总结选中内容</div>
+            <div class="ctx-item is-ai" @click="pageCtxRun('translate')">AI 翻译选中内容</div>
+            <div class="ctx-item is-ai" @click="pageCtxRun('annotate')">批注这一块</div>
+            <div class="ctx-sep"></div>
+          </template>
+          <div class="ctx-item" :class="{ 'is-disabled': !pageCtx.canGoBack }" @click="pageCtx.canGoBack && pageCtxRun('back')">后退</div>
+          <div class="ctx-item" :class="{ 'is-disabled': !pageCtx.canGoForward }" @click="pageCtx.canGoForward && pageCtxRun('forward')">前进</div>
+          <div class="ctx-item" @click="pageCtxRun('reload')">重新加载</div>
+          <div class="ctx-sep"></div>
+          <div class="ctx-item" @click="pageCtxRun('save-page')">截图当前页</div>
+          <div class="ctx-item" @click="pageCtxRun('external')">用系统浏览器打开</div>
+        </div>
+      </Teleport>
     </div>
 
     <!-- 一体化工具栏：导航组 | 外部/引用 | 地址栏(pill) | 缩放 | 收藏/历史/密码 | 交给 AI | 全屏 | 更多 -->
     <div class="browser-toolbar" @mouseenter="fsChromeShow" @mouseleave="fsChromeScheduleHide">
-      <!-- 单标签隐藏 tabbar 后，新建标签入口并入这里（多标签时仍用 tabbar 右侧的 +） -->
-      <button v-if="tabs.length <= 1" class="nav-btn tab-new-inline" @click="newTab()" title="新建标签页">
-        <svg viewBox="0 0 24 24" width="18" height="18"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" fill="currentColor"/></svg>
-      </button>
-      <!-- 导航组：主页/后退/前进/刷新 -->
+      <!-- 单标签时的「+」内联按钮已删（2026-12-20 布局收口）：标签条现在常驻，
+           新建入口统一在标签条右侧的 +，不再出现"同一个动作两个位置"。 -->
+
+      <!-- 导航组（2026-12-20 布局收口，对齐 Chrome）：只留 后退/前进/刷新(停止)。
+           ★ 「主页」从常驻位撤下：Chrome 默认也不显示主页键，我们这里收进 ⋮ 更多
+             （command=home），行为不变、少一个常年占位的图标。 -->
       <div class="nav-group">
-        <button class="nav-btn" @click="goHome" title="主页">
-          <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 3 2 12h3v8h6v-6h2v6h6v-8h3L12 3z"/></svg>
-        </button>
-        <button class="nav-btn" @click="goBack" :disabled="!canBack" title="后退">
+        <button class="nav-btn" @click="goBack" :disabled="!canBack" title="后退 (Alt+←)">
           <svg viewBox="0 0 24 24" width="18" height="18"><path d="M15.5 19l-7-7 7-7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
         <button class="nav-btn" @click="goForward" :disabled="!canForward" title="前进">
           <svg viewBox="0 0 24 24" width="18" height="18"><path d="M8.5 5l7 7-7 7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
-        <button class="nav-btn" @click="refresh" title="刷新">
+        <!-- 对齐 Chrome：加载中时刷新键变「✕ 停止」，不用另找按钮中断卡住的页面 -->
+        <button v-if="!loading" class="nav-btn" @click="refresh" title="刷新 (Ctrl+R)">
           <svg viewBox="0 0 24 24" width="18" height="18"><path d="M17.65 6.35A7.95 7.95 0 0012 4a8 8 0 108 8h-2a6 6 0 11-6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" fill="currentColor"/></svg>
+        </button>
+        <button v-else class="nav-btn" @click="stopLoad" title="停止加载">
+          <svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
         </button>
       </div>
 
@@ -94,8 +144,10 @@
 
       <!-- 地址栏 -->
       <div class="url-bar" :class="{ focused: urlFocused || omniboxOpen }">
-        <svg class="url-lock" viewBox="0 0 24 24" width="14" height="14" v-if="isSecure"><path fill="currentColor" d="M12 1a5 5 0 00-5 5v3H6a2 2 0 00-2 2v9a2 2 0 002 2h12a2 2 0 002-2v-9a2 2 0 00-2-2h-1V6a5 5 0 00-5-5zm3 8H9V6a3 3 0 016 0v3z"/></svg>
-        <input v-model="urlInput" class="url-input" placeholder="输入网址或搜索…" @input="onUrlInput" @keydown="onUrlKeydown" @focus="onUrlFocus" @blur="onUrlBlur" />
+        <!-- 地址栏站点图标（2026-12-20 Chrome 化）：有 favicon 显示站点图标，否则保留原来的锁形安全图标 -->
+        <img v-if="activeTab?.favicon" class="url-favicon" :src="activeTab.favicon" alt="" @error="onFaviconError(activeTab)" />
+        <svg class="url-lock" viewBox="0 0 24 24" width="14" height="14" v-else-if="isSecure"><path fill="currentColor" d="M12 1a5 5 0 00-5 5v3H6a2 2 0 00-2 2v9a2 2 0 002 2h12a2 2 0 002-2v-9a2 2 0 00-2-2h-1V6a5 5 0 00-5-5zm3 8H9V6a3 3 0 016 0v3z"/></svg>
+        <input ref="urlInputRef" v-model="urlInput" class="url-input" placeholder="输入网址或搜索…" @input="onUrlInput" @keydown="onUrlKeydown" @focus="onUrlFocus" @blur="onUrlBlur" />
         <button v-if="urlInput" class="url-clear" @click="urlInput = ''"><el-icon><Close /></el-icon></button>
         <!-- 地址栏联想（接入参考客户端的 OmniboxSuggest）：书签 / 历史 / 搜索，↑↓ 选择、回车直达 -->
         <div v-if="omniboxOpen" class="omnibox-panel" @mousedown.prevent>
@@ -152,10 +204,8 @@
         </template>
       </el-dropdown>
 
-      <!-- 沉浸浏览：隐藏应用顶栏、只留浏览器（仅独立 /browser 页；比 ⛶ 全屏更轻，工具栏/标签栏常显） -->
-      <button v-if="!isPreviewScope" class="nav-btn immersive-btn" :class="{ active: browserImmersive }" @click="toggleImmersive" :title="browserImmersive ? '退出沉浸（恢复应用顶栏）' : '沉浸：隐藏应用顶栏，只留浏览器'">
-        <svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 9h18" stroke="currentColor" stroke-width="2"/><path d="M15.5 6.5h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-      </button>
+      <!-- 沉浸浏览入口（2026-12-20 布局收口）：撤出工具栏，收进 ⋮（command=immersive）。
+           与「全屏实况」是两档强度：沉浸=只隐藏应用顶栏、工具栏常显；全屏=整个浏览器铺满。 -->
 
       <!-- 全屏实况开关：原地放大（DOM 不动，避免 webview 重载） -->
       <button class="nav-btn expand-btn" :class="{ active: browserExpanded }" @click="toggleExpanded" :title="browserExpanded ? '收起全屏' : '全屏实况'">
@@ -177,39 +227,47 @@
         <span v-if="action.badgeText" class="ext-action-badge" :style="{ background: action.badgeColor }">{{ action.badgeText }}</span>
       </button>
 
-      <!-- 批注唯一一级入口（2026-12-16 对齐 Codex：只留批注一个入口）。
-           进去后底部条切「元素/文字」；调样式在选中元素后的评论框「⚙ 调样式」齿轮里（Codex 同款，不再是独立模式）。 -->
-      <button
-        v-if="isElectron"
-        class="nav-btn annotation-btn"
-        :class="{ active: annotationActive, disabled: annotationBlocked }"
-        title="批注：点选元素/框选写评论，评论框齿轮可直接调样式（再点退出）"
-        @click="toggleAnnotation"
-      >
-        <svg viewBox="0 0 24 24" width="18" height="18"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M13.5 6.5l3 3"/></svg>
-      </button>
+      <!-- 批注入口（2026-12-20 布局收口）：从工具栏撤下，只保留 ⋮ 更多里的一条
+           （command=annotation，行为与快捷键完全同源）。此前工具栏与菜单各有一个批注入口，
+           是"同一功能两处按钮"的典型冗余；右侧图标数从 6 降到 3，视觉锚点回到 AI 胶囊。 -->
 
       <!-- 更多菜单 ⋮ -->
-      <el-dropdown trigger="click" @visible-change="onMoreMenuVisible" @command="onMenuCommand">
+      <el-dropdown trigger="click" popper-class="browser-more-popper" @visible-change="onMoreMenuVisible" @command="onMenuCommand">
         <button class="nav-btn" title="更多工具">
           <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>
         </button>
         <template #dropdown>
           <el-dropdown-menu>
+            <!-- Chrome 化菜单（2026-12-20）：分组顺序对齐 Chrome ⋮（标签页 → 刷新/查找 →
+                 历史记录 → 书签/下载 → 清除数据 → 工具 → 缩放），键帽右对齐由 .menu-kbd 承担。 -->
+            <el-dropdown-item command="new-tab">新建标签页<span class="menu-kbd">Ctrl T</span></el-dropdown-item>
+            <el-dropdown-item command="restore-tab">重新打开关闭的标签页<span class="menu-kbd">Ctrl Shift T</span></el-dropdown-item>
+            <el-dropdown-item command="close-tab" divided>关闭标签页<span class="menu-kbd">Ctrl W</span></el-dropdown-item>
+            <el-dropdown-item command="refresh">重新加载<span class="menu-kbd">Ctrl R</span></el-dropdown-item>
+            <el-dropdown-item command="refresh-bypass">硬性重新加载（跳过缓存）<span class="menu-kbd">Ctrl Shift R</span></el-dropdown-item>
+            <el-dropdown-item command="find" :disabled="!isElectron">在页内查找…<span class="menu-kbd">Ctrl F</span></el-dropdown-item>
+            <el-dropdown-item command="focus-address" divided>地址栏输入<span class="menu-kbd">Ctrl L</span></el-dropdown-item>
             <el-dropdown-item command="capture">截图当前页</el-dropdown-item>
             <el-dropdown-item command="record">{{ screenRecorder.isRecording ? '停止录屏' : '录屏（选区）' }}</el-dropdown-item>
             <!-- 窄面板工具栏放不下的入口收进这里（见 @container browser-panel ≤560）：等价行为、不漏功能 -->
+            <el-dropdown-item command="home">打开主页</el-dropdown-item>
+            <el-dropdown-item v-if="!isPreviewScope" command="immersive">{{ browserImmersive ? '退出沉浸（恢复应用顶栏）' : '沉浸浏览（隐藏应用顶栏）' }}</el-dropdown-item>
             <el-dropdown-item command="fullscreen" divided>{{ browserExpanded ? '退出全屏' : '全屏实况' }}</el-dropdown-item>
-            <el-dropdown-item command="bookmark">{{ isBookmarked ? '编辑收藏' : '收藏此页' }}</el-dropdown-item>
+            <el-dropdown-item command="bookmark">{{ isBookmarked ? '编辑收藏' : '收藏此页' }}<span class="menu-kbd">Ctrl D</span></el-dropdown-item>
             <el-dropdown-item v-if="isElectron" command="highlight" divided>{{ highlightOn ? '关闭元素编号高亮' : '高亮可点击元素并编号' }}</el-dropdown-item>
             <el-dropdown-item v-if="isElectron" command="annotation" :disabled="annotationBlocked">{{ annotationActive ? '关闭批注模式' : '批注：点选元素或框选区域' }}</el-dropdown-item>
             <el-dropdown-item command="external" :disabled="!urlInput" divided>用系统浏览器打开</el-dropdown-item>
-            <el-dropdown-item command="history">浏览历史 ({{ recentList.length }})</el-dropdown-item>
+            <el-dropdown-item command="history">浏览历史 ({{ recentList.length }})<span class="menu-kbd">Ctrl H</span></el-dropdown-item>
             <el-dropdown-item command="passwords">密码管理 ({{ savedPasswords.length }})</el-dropdown-item>
+            <el-dropdown-item command="shortcuts" divided>键盘快捷键…</el-dropdown-item>
             <el-dropdown-item command="settings">浏览器设置</el-dropdown-item>
             <el-dropdown-item v-if="!extensionsHidden" command="extensions">扩展管理</el-dropdown-item>
             <el-dropdown-item command="bookmarks" divided>收藏夹 ({{ bookmarkTotal }})</el-dropdown-item>
             <el-dropdown-item command="toggleBookmarksBar">{{ showBookmarksBar ? '隐藏收藏栏' : '显示收藏栏' }}</el-dropdown-item>
+            <!-- Chrome「历史记录和网站数据」位置：默认只清缓存，登录态不动（见 clearBrowserCache） -->
+            <el-dropdown-item command="clear-cache" divided>
+              {{ clearingCache ? '正在清理缓存…' : '清理缓存（不影响登录）' }}<span class="menu-kbd">Ctrl Shift Del</span>
+            </el-dropdown-item>
             <!-- 缩放（对齐 Chrome：从工具栏移到这里；当前非 100% 时标题带百分比） -->
             <el-dropdown-item command="zoom-in" divided>放大　<span class="menu-kbd">Ctrl +</span></el-dropdown-item>
             <el-dropdown-item command="zoom-out">缩小　<span class="menu-kbd">Ctrl −</span></el-dropdown-item>
@@ -400,7 +458,7 @@
          **销毁并重建整个 viewport（含全部 webview 元素）** ⇒ guest 元素重造、旧 guest 的
          `did-stop-loading` 等监听器**堆在 WebContents 上不释放**，且每重建一次多一个渲染进程。
          ⇒ 改 `v-show`：元素常驻、只切 `display`，guest 与监听器都稳定存活。 -->
-    <div v-show="!showHome" class="browser-viewport" ref="viewportRef">
+    <div v-show="!showHome" class="browser-viewport" ref="viewportRef" @mouseup="onViewportMouseUp" @wheel.passive="hideSelBar">
       <!-- Agent 实况锁定 shield：agent 驱动浏览器期间挡住人的一切输入（点击/双击/右键/键盘）。
            只盖视口区不盖工具条 —— 暂停/停止/收起始终可点。capture 阶段拦截 + preventDefault。 -->
       <div
@@ -428,6 +486,7 @@
             @did-navigate="onWebviewNavigated(t.id, $event)"
             @did-navigate-in-page="onWebviewNavigated(t.id, $event)"
             @page-title-updated="onWebviewTitle(t.id, $event)"
+            @page-favicon-updated="onWebviewFavicon(t.id, $event)"
             @did-start-loading="onWebviewLoading(t.id, true)"
             @did-stop-loading="onWebviewLoading(t.id, false)"
             @did-fail-load="onWebviewFailed(t.id, $event)"
@@ -450,6 +509,39 @@
       <div v-if="loading && !activeTab?.loadError" class="loading-overlay">
         <div class="loading-spinner"></div>
         <p>正在加载...</p>
+      </div>
+
+      <!-- 划词 AI 浮条（对标夸克/豆包「划词即问」）：选中网页文字后贴在选区上方，
+           一次点击就把内容交给页面对话，不需要用户复制粘贴。 -->
+      <div v-if="selBar.visible" class="sel-bar" :style="{ left: selBar.x + 'px', top: selBar.y + 'px' }"
+        @mousedown.stop @contextmenu.prevent>
+        <button class="sel-btn primary" @click="askAboutSelection(selBar.text)">问 AI</button>
+        <button class="sel-btn" @click="askAboutSelection(selBar.text, '总结下面这段网页内容，给出要点：')">总结</button>
+        <button class="sel-btn" @click="askAboutSelection(selBar.text, '把下面这段网页内容翻译成中文（原文是中文则翻译成英文）：')">翻译</button>
+        <button class="sel-btn" @click="copyText(selBar.text)">复制</button>
+      </div>
+
+      <!-- 页内查找（对齐 Chrome Ctrl+F）：命中数「n / m」、Enter 下一个、Shift+Enter 上一个 -->
+      <div v-if="findOpen" class="find-bar" role="search" aria-label="页内查找">
+        <input
+          ref="findInputRef"
+          v-model="findText"
+          class="find-input"
+          placeholder="在页面中查找"
+          @keydown.enter.prevent="stepFind(!$event.shiftKey)"
+          @keydown.esc.prevent="closeFind"
+        />
+        <span class="find-count" :class="{ none: !!findText && findHits === 0 }">{{ findCountText }}</span>
+        <button class="find-btn" title="上一个 (Shift+Enter)" @click="stepFind(false)">
+          <svg viewBox="0 0 24 24" width="14" height="14"><path d="M6 14l6-6 6 6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button class="find-btn" title="下一个 (Enter)" @click="stepFind(true)">
+          <svg viewBox="0 0 24 24" width="14" height="14"><path d="M6 10l6 6 6-6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button class="find-btn find-case" :class="{ on: findCase }" title="区分大小写" @click="toggleFindCase">Aa</button>
+        <button class="find-btn" title="关闭 (Esc)" @click="closeFind">
+          <svg viewBox="0 0 24 24" width="14" height="14"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
+        </button>
       </div>
 
       <!-- 断网 / DNS / 连接失败 / 加载超时：不能把错误吞掉后只留一片白。 -->
@@ -612,6 +704,19 @@
       </div>
     </el-dialog>
 
+    <!-- 键盘快捷键总览（⋮ → 键盘快捷键…）：清单与执行器同源，改了行为不会漏改这里 -->
+    <el-dialog v-model="showShortcutsDialog" title="键盘快捷键" width="560px" class="el-dialog--sm kbd-dialog" append-to-body>
+      <div class="kbd-list">
+        <section v-for="g in BROWSER_SHORTCUTS" :key="g.group" class="kbd-group">
+          <h4 class="kbd-title">{{ g.group }}</h4>
+          <div v-for="[k, v] in g.items" :key="k" class="kbd-row">
+            <span class="kbd-keys"><template v-for="(part, pi) in k.split(' / ')" :key="part"><i v-if="pi" class="kbd-slash">/</i><kbd>{{ part }}</kbd></template></span>
+            <span class="kbd-desc">{{ v }}</span>
+          </div>
+        </section>
+      </div>
+    </el-dialog>
+
     <!-- 浏览器设置弹窗 -->
     <el-dialog v-model="showSettings" title="浏览器设置" width="480px" class="el-dialog--sm" append-to-body>
       <SettingRow class="browser-setting" label="默认搜索引擎">
@@ -711,6 +816,9 @@ import {
   stashAnnotations,
 } from '../utils/browser-annotation-message';
 import { annotationsForPage } from '../utils/browser-annotation';
+// 页内右键 / 划词浮条复用仓库既有基座：真实网页判定 + 渲染后菜单定位（防"菜单离鼠标老远"）
+import { isRealPageUrl } from '../utils/pageContext';
+import { placeMenuAfterRender } from '../composables/useMenuPlacement';
 import { usePageChatStore } from '../stores/page-chat';
 import { usePageCommandsStore } from '../stores/page-commands';
 import { useSettingsStore } from '../stores/settings';
@@ -1074,7 +1182,9 @@ function applyImmersive(v: boolean) {
 function toggleImmersive() {
   browserImmersive.value = !browserImmersive.value;
   applyImmersive(browserImmersive.value);
-  try { localStorage.setItem(IMMERSIVE_LS_KEY, browserImmersive.value ? '1' : '0'); } catch { /* ignore */ }
+  // 与 onMounted 同一口径：游戏窗与独立浏览器页各自记各自的偏好
+  const key = browserScope === 'game' ? IMMERSIVE_LS_KEY + ':game' : IMMERSIVE_LS_KEY;
+  try { localStorage.setItem(key, browserImmersive.value ? '1' : '0'); } catch { /* ignore */ }
 }
 // 沉浸态常驻窗口控制：应用顶栏 display:none 后，工具栏右缘直接控窗（替代旧悬停浮层）
 function winctlMinimize() { try { (window as any).electronAPI?.minimize?.(); } catch { /* ignore */ } }
@@ -1084,8 +1194,13 @@ function winctlClose() { try { (window as any).electronAPI?.close?.(); } catch {
 // 卸载（离开页面）务必摘掉 html class，避免把「隐藏应用顶栏」带到其它页面。preview（聊天内嵌）不参与。
 onMounted(() => {
   if (isPreviewScope) return;
-  let v = false; // 默认不沉浸：应用顶栏常驻，由「沉浸」按钮控制（避免一进来顶栏就消失）
-  try { const s = localStorage.getItem(IMMERSIVE_LS_KEY); if (s === '1') v = true; else if (s === '0') v = false; } catch { /* ignore */ }
+  // ★ 游戏窗（scope==='game'）**默认沉浸**：这个窗的语义就是"这就是个浏览器/游戏机"，
+  //   应用顶栏在上面压一条纯属干扰（用户原话：默认上面的状态栏应该不要吧，就是浏览器）。
+  //   独立 /browser 页仍默认不沉浸（那里用户会来回切功能，顶栏是导航）。
+  //   两个窗的偏好分开存，避免"在游戏窗关过沉浸"把主浏览器页也带成不沉浸。
+  const key = browserScope === 'game' ? IMMERSIVE_LS_KEY + ':game' : IMMERSIVE_LS_KEY;
+  let v = browserScope === 'game';
+  try { const s = localStorage.getItem(key); if (s === '1') v = true; else if (s === '0') v = false; } catch { /* ignore */ }
   browserImmersive.value = v;
   if (v) applyImmersive(true);
 });
@@ -1143,6 +1258,11 @@ watch(fsChromeRevealed, () => {
 });
 // Esc 收起全屏（展开态才拦截，避免影响页面内 Esc 语义）
 function onShellKeydown(e: KeyboardEvent) {
+  // Esc 优先级：查找条 > 自绘浮层（右键菜单/划词条）> 收起全屏（Chrome 同序）
+  if (e.key === 'Escape' && findOpen.value) { e.stopPropagation(); closeFind(); return; }
+  if (e.key === 'Escape' && (pageCtx.value.visible || selBar.value.visible || tabCtx.value.visible)) {
+    e.stopPropagation(); dismissBrowserPopups(); return;
+  }
   if (e.key === 'Escape' && browserExpanded.value) {
     e.stopPropagation();
     browserExpanded.value = false;
@@ -1156,9 +1276,13 @@ function onShellKeydown(e: KeyboardEvent) {
     if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomOut(); return; }
     if (e.key === '0') { e.preventDefault(); resetZoom(); return; }
   }
+  // 其余浏览器级快捷键：与 guest 侧同一执行器（见 applyBrowserCommand），
+  // 保证「焦点在网页里」和「焦点在工具栏/地址栏」两条路行为完全一致。
+  const cmd = mapHostShortcut(e);
+  if (cmd) { e.preventDefault(); e.stopPropagation(); void applyBrowserCommand(cmd); }
 }
-function onStopTask() { chatStore.stop(); }
-function onPauseTask() { void chatStore.pauseTask(); }
+
+
 
 // ── 用户接管留痕（2026-10-24，接入 AgentScope 客户端的 takeover recorder）──
 // 暂停 = 用户接管页面。暂停期间在页面内记录**用户真实改动**（主进程按 isTrusted 过滤，
@@ -1201,6 +1325,17 @@ function onResumeTask() {
   void (async () => {
     await endTakeoverRecording(true);   // 先注入用户改动，再让 agent 继续
     void chatStore.resumeTask();
+  })();
+}
+
+function onPauseTask() {
+  void chatStore.pauseTask();
+}
+
+function onStopTask() {
+  void (async () => {
+    await endTakeoverRecording(true);
+    chatStore.stop();
   })();
 }
 
@@ -1941,15 +2076,19 @@ function onTabClick(id: string) {
 
 // ── Tab 右键批量关闭菜单（关闭该页/左侧/右侧/其他/全部）──
 const tabCtx = ref<{ visible: boolean; x: number; y: number; tabId: string }>({ visible: false, x: 0, y: 0, tabId: '' });
+const tabCtxEl = ref<HTMLElement | null>(null);
 function openTabContextMenu(tabId: string, e: MouseEvent) {
   // 再次右击同一标签 = 收起（toggle）；根容器只监听 click，右键不会被提前收掉
   if (tabCtx.value.visible && tabCtx.value.tabId === tabId) { hideTabCtx(); return; }
-  const W = 172, H = 206, pad = 8;
-  const x = Math.min(e.clientX, window.innerWidth - W - pad);
-  const y = Math.min(e.clientY, window.innerHeight - H - pad);
-  tabCtx.value = { visible: true, x, y, tabId };
+  // 先按光标落位，渲染后再按真实尺寸校正（旧实现猜死 172×206，靠窗口底部右击会弹得很远）
+  const pos = { visible: true, x: e.clientX, y: e.clientY, tabId };
+  pageCtx.value.visible = false;
+  tabCtx.value = pos;
+  placeMenuAfterRender(tabCtxEl, pos, p => { tabCtx.value = { ...tabCtx.value, x: p.x, y: p.y }; });
 }
 function hideTabCtx() { if (tabCtx.value.visible) tabCtx.value.visible = false; }
+/** 一次点击收掉所有自绘浮层（标签右键 / 页内右键 / 划词浮条），互不残留 */
+function dismissBrowserPopups() { hideTabCtx(); hidePageCtx(); hideSelBar(); }
 async function ctxClose(mode: 'tab' | 'left' | 'right' | 'others' | 'all') {
   const target = tabCtx.value.tabId;
   hideTabCtx();
@@ -1997,6 +2136,12 @@ async function ctxClose(mode: 'tab' | 'left' | 'right' | 'others' | 'all') {
 async function closeTab(tabId: string) {
   const idx = tabs.value.findIndex(t => t.id === tabId);
   if (idx === -1) return;
+  // Ctrl+Shift+T 重开已关闭标签：记下 url（起始页/空页不值得记），最多留 10 条
+  const closing = tabs.value.find((t) => t.id === tabId);
+  if (closing?.url) {
+    closedTabs.push({ url: closing.url, title: closing.title || '' });
+    if (closedTabs.length > 10) closedTabs.shift();
+  }
   // Electron 端：关闭主进程中的 BrowserView。
   // fromUi=true：渲染层自行顶替相邻 tab，主进程不做 R5 顶替/广播，避免双顶替抖动。
   if (isElectron) {
@@ -2046,10 +2191,34 @@ async function ensureTabExists() {
 // 状态不放在这里：全部按 tabId 落在 stores/page-chat.ts（组件不持消息状态 ⇒ 切 tab 天然不串）。
 const pageChat = usePageChatStore();
 /** 面板开关（localStorage 记忆：切路由/重挂载后保持用户上次的选择） */
-const pageChatOpen = ref(safeGetString('browser_page_chat_open', '0') === '1');
+/**
+ * 面板开关。
+ * ★ 默认值 2026-12-20 从「关」改成「开」：这是 AI 浏览器，不是带聊天按钮的浏览器。
+ *   此前默认收起 ⇒ 用户打开浏览器只看到一个网页 + 一个藏在 🤖 下拉里的入口，
+ *   "AI 原生"完全不可见（用户原话：ai浏览器不像ai浏览器）。
+ * ★ 为什么不用"一次性迁移标记"（真机实测推翻过）：面板实例挂在 App 根层，
+ *   **切路由不会重挂 setup**，一次性标记只在该实例首次启动那一次生效，
+ *   之后无论怎么改默认值，用户看到的仍是存量值 —— 实测清掉键再切路由，
+ *   迁移函数根本没被调用（writes 为空）。
+ *   ⇒ 改成"只认真实用户选择"：`sidebarUserChoice` 仅由 setPageChatOpen（唯一的用户
+ *     开关入口）写入；没有这个标记时，存量的 '0' 一律视为旧默认，不按用户意愿处理。
+ *   用户主动关过一次之后，标记存在，就永远尊重他关的选择。
+ */
+const SIDEBAR_USER_CHOICE = 'yz:browser:sidebarUserChoice';
+function readPageChatOpenPref(): boolean {
+  try {
+    if (localStorage.getItem(SIDEBAR_USER_CHOICE) !== '1') return true;   // 没表态过 → 默认常驻
+    return localStorage.getItem('browser_page_chat_open') !== '0';
+  } catch { return true; }
+}
+const pageChatOpen = ref(readPageChatOpenPref());
 function setPageChatOpen(v: boolean) {
   pageChatOpen.value = v;
   safeSetString('browser_page_chat_open', v ? '1' : '0');
+  // ★ 记"用户已表态"（2026-12-20）：本函数是侧栏唯一的开关入口（AI 下拉、面板关闭按钮），
+  //   写过之后 readPageChatOpenPref 就不再拿旧默认 '0' 当"没表态"处理，
+  //   用户主动关过的会一直是关的。
+  try { localStorage.setItem(SIDEBAR_USER_CHOICE, '1'); } catch { /* ignore */ }
   // 视口宽度变了：原生图层/占位要重新对齐一次（否则 BrowserView 会比占位宽出一块）
   if (v) nextTick(() => syncBrowserViewBounds(true));
   else hideTabCtx();
@@ -3249,6 +3418,20 @@ function onWebviewNavigated(tabId: string, e: any) {
 function onWebviewTitle(tabId: string, e: any) {
   applyTitle(tabId, e?.title || '');
 }
+/**
+ * 站点图标（2026-12-20 Chrome 化）：<webview> 原生事件带 favicons 数组（已解析好的绝对地址）。
+ * 取第一个可用项；没有就留空，标签页回退成首字母色块，不画假图标。
+ */
+function onWebviewFavicon(tabId: string, e: any) {
+  const list = Array.isArray(e?.favicons) ? e.favicons : [];
+  const url = list.find((u: string) => typeof u === 'string' && u) || '';
+  const tab = tabs.value.find(t => t.id === tabId);
+  if (tab && url) tab.favicon = url;
+}
+/** 图标地址失效（站点改版/代理改写）：摘掉回退首字母，不留裂图 */
+function onFaviconError(tab: BrowserTab) { tab.favicon = ''; }
+/** 中键关闭标签（Chrome 肌肉记忆；鼠标中键在网页里是"新开后台页"，只作用于标签条） */
+function onTabAuxClick(tabId: string, e: MouseEvent) { if (e.button === 1) { e.preventDefault(); void closeTab(tabId); } }
 function onWebviewLoading(tabId: string, isLoading: boolean) {
   if (tabId !== activeTabId.value) return;
   if (isLoading) clearBrowserLoadError(tabId);
@@ -3616,8 +3799,458 @@ async function captureCurrentPage() {
  *  两处必须共享状态，否则从 A 开始的录制在 B 里停不掉。 */
 const screenRecorder = useScreenRecorderStore();
 
+// ── 页内右键菜单 + 划词 AI 浮条（2026-12-20）───────────────────────────
+// 择优融入仓库现成实现，不另起炉灶：
+//   · 菜单基座样式 = styles/menu.css 的全局 .ctx-menu / .ctx-item / .ctx-sep / .danger
+//   · 定位 = composables/useMenuPlacement.placeMenuAfterRender（渲染后按真实尺寸校正；
+//     本文件旧的 tab 右键是"猜死 172×206"，靠窗口底部右击会弹到离鼠标很远的地方）
+//   · 结构 = components/chat/ChatSidebar.vue 的 Teleport + ul.ctx-menu 写法
+//   · 上下文 = 主进程 guest 的 context-menu 事件（linkURL / srcURL / selectionText / isEditable）
+//   · 剪贴板 = 主进程 webContents.copy/paste/selectAll（不用 execCommand：宿主 IPC 进来
+//     没有用户手势，execCommand 会静默失败）
+interface PageCtxState {
+  visible: boolean; x: number; y: number; tabId: string;
+  linkURL: string; srcURL: string; mediaType: string; selectionText: string;
+  isEditable: boolean; canGoBack: boolean; canGoForward: boolean;
+}
+const pageCtx = ref<PageCtxState>({
+  visible: false, x: 0, y: 0, tabId: '', linkURL: '', srcURL: '', mediaType: '',
+  selectionText: '', isEditable: false, canGoBack: false, canGoForward: false,
+});
+const pageCtxEl = ref<HTMLElement | null>(null);
+
+/** 主进程回送的 guest 右键上下文 → 换算成宿主窗口坐标（叠加 <webview> 元素偏移） */
+function onGuestContextMenu(tabId: string, ctx: any) {
+  if (!ctx || !tabs.value.some(t => t.id === tabId)) return;
+  const el = webviewEls.get(tabId) as HTMLElement | undefined;
+  const rect = el?.getBoundingClientRect?.();
+  // BrowserView 引擎没有宿主元素矩形可用：退化为按主进程坐标显示（仍可用，不阻塞）
+  const ox = isWebviewEngine.value ? (rect?.left || 0) : 0;
+  const oy = isWebviewEngine.value ? (rect?.top || 0) : 0;
+  const pos = {
+    visible: true,
+    x: Math.round((Number(ctx.x) || 0) + ox),
+    y: Math.round((Number(ctx.y) || 0) + oy),
+    tabId,
+    linkURL: String(ctx.linkURL || ''),
+    srcURL: String(ctx.srcURL || ''),
+    mediaType: String(ctx.mediaType || ''),
+    selectionText: String(ctx.selectionText || '').slice(0, 4000),
+    isEditable: !!ctx.isEditable,
+    canGoBack: !!ctx.canGoBack,
+    canGoForward: !!ctx.canGoForward,
+  };
+  tabCtx.value.visible = false;
+  selBar.value.visible = false;
+  pageCtx.value = pos;
+  placeMenuAfterRender(pageCtxEl, pos, p => { pageCtx.value = { ...pageCtx.value, x: p.x, y: p.y }; });
+}
+function hidePageCtx() { if (pageCtx.value.visible) pageCtx.value.visible = false; }
+
+async function guestEdit(op: string) {
+  const api = (window as any).electronAPI?.browserView;
+  if (typeof api?.guestEdit === 'function') await api.guestEdit(pageCtx.value.tabId, op);
+}
+async function pageCtxRun(kind: string) {
+  const c = pageCtx.value;
+  const tab = tabs.value.find(t => t.id === c.tabId);
+  hidePageCtx();
+  switch (kind) {
+    case 'back': void goBack(); break;
+    case 'forward': void goForward(); break;
+    case 'reload': void refresh(); break;
+    case 'open-link-tab': if (c.linkURL) void newTab(c.linkURL); break;
+    case 'open-image': if (c.srcURL) void newTab(c.srcURL); break;
+    case 'copy-link': await copyText(c.linkURL || tab?.url || ''); break;
+    case 'copy-image-url': await copyText(c.srcURL); break;
+    case 'copy': void guestEdit('copy'); break;
+    case 'cut': void guestEdit('cut'); break;
+    case 'paste': void guestEdit('paste'); break;
+    case 'select-all': void guestEdit('selectAll'); break;
+    case 'ask-ai': askAboutSelection(c.selectionText || ''); break;
+    case 'summarize': askAboutSelection(c.selectionText || '', '总结下面这段网页内容，给出要点：'); break;
+    case 'translate': askAboutSelection(c.selectionText || '', '把下面这段网页内容翻译成中文（原文是中文则翻译成英文）：'); break;
+    case 'annotate': if (!annotationActive.value) void toggleAnnotation(); break;
+    case 'save-page': void captureCurrentPage(); break;
+    case 'external': void openExternal(); break;
+    default: break;
+  }
+}
+async function copyText(text: string) {
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    ElMessage.success('已复制');
+  } catch {
+    ElMessage.warning('复制失败，可手动选中地址栏复制');
+  }
+}
+
+// ── 划词 AI 浮条（对标夸克/豆包的"划词即问"）─────────────────────────
+// ★ 为什么值得做：外部评测反复点名侧边栏 AI 的失败模式是"要用户自己复制粘贴过去"
+//   （什么值得买 2026-05 汇总 105 篇评测的结论），划词浮条把这一步压成一次点击。
+// 坐标来源：guest 里 range.getBoundingClientRect()（与批注注入脚本同一口径，见 main.cjs
+// 的 selectionSnapshot/rectOf），再叠加 <webview> 元素在宿主文档中的偏移。
+interface SelBarState { visible: boolean; x: number; y: number; text: string; tabId: string }
+const selBar = ref<SelBarState>({ visible: false, x: 0, y: 0, text: '', tabId: '' });
+const READ_SELECTION_RECT = `(() => {
+  try {
+    const sel = window.getSelection && window.getSelection();
+    if (!sel || sel.isCollapsed) return null;
+    const text = String(sel.toString() || '').trim();
+    if (text.length < 2 || text.length > 4000) return null;
+    const range = sel.getRangeAt(0);
+    const rects = range.getClientRects();
+    let visible = false;
+    for (let i = 0; i < rects.length; i++) { if (rects[i].width > 0 && rects[i].height > 0) { visible = true; break; } }
+    if (!visible) return null;
+    const r = range.getBoundingClientRect();
+    return { text: text, left: r.left, top: r.top, bottom: r.bottom, width: r.width };
+  } catch (e) { return null; }
+})()`;
+let selBarTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function onViewportMouseUp() {
+  if (!isElectron || !isWebviewEngine.value) return;
+  if (inputLocked.value) return;                       // agent 接管期间不弹（避免抢焦点）
+  if (selBarTimer) clearTimeout(selBarTimer);
+  selBarTimer = setTimeout(async () => {
+    selBarTimer = null;
+    const tabId = activeTabId.value;
+    const tab = tabs.value.find(t => t.id === tabId);
+    if (!tabId || !tab || !isRealPageUrl(tab.url)) { selBar.value.visible = false; return; }
+    const api = (window as any).electronAPI?.browserView;
+    if (!api?.action) return;
+    let r: any = null;
+    try { r = await api.action(tabId, 'run_script', { script: READ_SELECTION_RECT }); } catch { return; }
+    const box = r && !r.error ? r.result : null;
+    if (!box || !box.text) { selBar.value.visible = false; return; }
+    const el = webviewEls.get(tabId) as HTMLElement | undefined;
+    const rect = el?.getBoundingClientRect?.();
+    const ox = rect?.left || 0, oy = rect?.top || 0;
+    const vp = viewportRef.value?.getBoundingClientRect?.();
+    const x = Math.round(ox + Number(box.left || 0) + Number(box.width || 0) / 2);
+    const y = Math.round(oy + Number(box.top || 0) - 8);
+    // 顶部放不下就翻到选区下方（与 placeMenuNear 同一取向，但这里按浮条自身高度估）
+    const flip = y - 44 < (vp?.top || 0);
+    const yy = flip ? Math.round(oy + Number(box.bottom || 0) + 8) : y;
+    selBar.value = { visible: true, x: Math.max((vp?.left || 0) + 96, Math.min(x, (vp?.right || innerWidth) - 96)), y: yy, text: String(box.text), tabId };
+  }, 160);
+}
+function hideSelBar() { if (selBar.value.visible) selBar.value.visible = false; }
+
+/** 把选区交给页面对话（AI 侧栏）——自动展开侧栏，不要求用户复制粘贴 */
+function askAboutSelection(text: string, prefix = '') {
+  const sel = String(text || '').trim();
+  const tabId = activeTabId.value;
+  const tab = tabs.value.find(t => t.id === tabId);
+  if (!tab) { ElMessage.info('先打开一个网页'); return; }
+  setPageChatOpen(true);
+  hideSelBar();
+  const q = (prefix ? prefix + '\n\n' : '') + (sel ? `【选中内容】\n${sel}` : `【当前页面】${tab.title || tab.url}`);
+  void pageChat.send({ tabId, tab, question: q } as any);
+}
+
+// ★ 位置约束（勿上移）：本块有 setup 期立即执行的 watch(activeTabId, ...) 与
+//   对象字面量 BROWSER_COMMANDS，必须排在 storeToRefs 解构（tabs/activeTabId/urlInput）
+//   之后；放前面会在 setup 里访问尚未初始化的 const ⇒ ReferenceError(TDZ)，
+//   整个浏览器面板挂载失败、页面空白（2026-12-20 CDP 实测踩过）
+// ── Chrome 化快捷键（2026-12-20，P0 普通浏览器基线）────────────────────
+// 两条来源、一个执行器：
+//   ① 焦点在应用外壳（工具栏/地址栏/标签条）→ 这里的 onShellKeydown 直接命中；
+//   ② 焦点在**网页里** → 渲染层根本收不到按键（guest 是独立 webContents），
+//      由主进程在 guest 上拦下后回送命令（main.cjs attachBrowserChromeShortcuts
+//      → preload.browserView.onChromeShortcut）。此前"浏览器没有快捷键"的真因就是这个。
+// ★ 映射表与主进程 mapBrowserChromeShortcut 同判据；主进程那份是 guest 侧唯一入口，
+//   这里只是宿主侧焦点的等价补齐，二者都落到 applyBrowserCommand，不分叉实现。
+function mapHostShortcut(e: KeyboardEvent): string {
+  const key = String(e.key || '').toLowerCase();
+  const mod = e.ctrlKey || e.metaKey;
+  if (key === 'f5') return e.ctrlKey || e.shiftKey ? 'reload-bypass-cache' : 'reload';
+  if (!mod) {
+    if (e.altKey && key === 'arrowleft') return 'back';
+    if (e.altKey && key === 'arrowright') return 'forward';
+    return '';
+  }
+  if (e.altKey) return '';
+  if (key === 'r') return e.shiftKey ? 'reload-bypass-cache' : 'reload';
+  if (key === 't') return e.shiftKey ? 'restore-tab' : 'new-tab';
+  if (key === 'w') return 'close-tab';
+  if (key === 'l' || key === 'k') return 'focus-address';
+  if (key === 'd') return 'bookmark';
+  if (key === 'h' && !e.shiftKey) return 'history';
+  if (key === 'f' && !e.shiftKey) return 'find';
+  if (key === 'delete' && e.shiftKey) return 'clear-cache';
+  if (key === 'tab') return e.shiftKey ? 'prev-tab' : 'next-tab';
+  if (key >= '1' && key <= '9') return `switch-tab:${key}`;
+  return '';
+}
+
+/** 已关闭标签栈（Ctrl+Shift+T 重开）：面板生命周期内有效，最多留 10 条 */
+const closedTabs: { url: string; title: string }[] = [];
+
+function focusAddressBar() {
+  // 焦点在网页里时先让 guest 交还焦点，否则 input.focus() 抢不过来
+  try { webviewEls.get(activeTabId.value)?.blur?.(); } catch { /* ignore */ }
+  const el = urlInputRef.value as HTMLInputElement | null;
+  if (!el) return;
+  el.focus();
+  el.select();
+  omniboxEngaged.value = true;
+}
+
+function selectTabByIndex(n: number) {
+  const list = tabs.value;
+  if (!list.length) return;
+  const t = n >= 9 ? list[list.length - 1] : list[Math.min(n - 1, list.length - 1)];
+  if (t) void switchTab(t.id);
+}
+function cycleTab(dir: 1 | -1) {
+  const list = tabs.value;
+  if (list.length < 2) return;
+  const i = Math.max(0, list.findIndex(t => t.id === activeTabId.value));
+  void switchTab(list[(i + dir + list.length) % list.length].id);
+}
+
+function restoreClosedTab() {
+  const last = closedTabs.pop();
+  if (!last || !last.url) { ElMessage.info('没有可恢复的标签页'); return; }
+  void newTab(last.url);
+}
+
+/** 强制刷新（绕过缓存）：与 refresh 的区别只在 reload 的第二参 */
+async function refreshBypassCache() {
+  if (!currentUrl.value) return;
+  clearBrowserLoadError(activeTabId.value);
+  if (!isElectron) { iframeKey.value++; loading.value = true; return; }
+  loading.value = true;
+  try {
+    await (window as any).electronAPI.browserView.reload(activeTabId.value, true);
+  } catch (e) {
+    console.warn('[browser] 强制刷新失败', e);
+  }
+}
+
+async function stopLoad() {
+  if (isElectron) {
+    try { await (window as any).electronAPI?.browserView?.stop?.(activeTabId.value); } catch { /* ignore */ }
+  }
+  // 事件驱动收尾（无常驻节拍器，见 stale-run-sweep 守门测试）：把转圈停掉、不报错误
+  forceFinishLoading('用户停止加载');
+}
+
+const clearingCache = ref(false);
+/** 快捷键总览（⋮ → 键盘快捷键…）：与 applyBrowserCommand 同源，不做第二份口径 */
+const showShortcutsDialog = ref(false);
+const BROWSER_SHORTCUTS: Array<{ group: string; items: Array<[string, string]> }> = [
+  {
+    group: '标签页',
+    items: [
+      ['Ctrl T', '新建标签页'],
+      ['Ctrl W', '关闭当前标签页'],
+      ['Ctrl Shift T', '重新打开刚关闭的标签页'],
+      ['Ctrl Tab / Ctrl Shift Tab', '下一个 / 上一个标签页'],
+      ['Ctrl 1 – Ctrl 8', '切到第 N 个标签页'],
+      ['Ctrl 9', '切到最后一个标签页'],
+    ],
+  },
+  {
+    group: '页面',
+    items: [
+      ['Ctrl L（或 Ctrl K）', '聚焦地址栏'],
+      ['Ctrl R / F5', '重新加载'],
+      ['Ctrl Shift R / Ctrl F5', '清空缓存并重新加载'],
+      ['Ctrl F', '页内查找（Enter 下一个，Shift+Enter 上一个）'],
+      ['Ctrl D', '收藏此页'],
+      ['Ctrl H', '浏览历史'],
+      ['Alt ← / Alt →', '后退 / 前进'],
+      ['Ctrl + / Ctrl − / Ctrl 0', '放大 / 缩小 / 重置缩放'],
+      ['Esc', '收起全屏实况、关闭页内查找'],
+    ],
+  },
+  {
+    group: '数据',
+    items: [
+      ['Ctrl Shift Delete', '清理缓存（只清 HTTP 缓存，登录状态不受影响）'],
+    ],
+  },
+];
+/**
+ * 清理浏览器缓存（Ctrl+Shift+Del）：**只清 HTTP 缓存，登录态一律不动**。
+ * ★ 刻意不在清理后自动重载页面：主进程注释实证 clearCache 与页面加载并发会中止加载
+ *   （ERR_ABORTED -3 → 黑屏）。用户要重载自己按刷新，行为可控且不引入并发窗口。
+ */
+async function clearBrowserCache() {
+  if (!isElectron) { ElMessage.info('网页版运行在服务器上，没有本机缓存可清理'); return; }
+  if (clearingCache.value) return;
+  const api = (window as any).electronAPI?.browserView;
+  // 诚实失败：主进程是旧版本（改动后未重启）时这个通道不存在，不能报"已清理"骗用户。
+  if (typeof api?.clearCache !== 'function') {
+    ElMessage.warning('清理缓存通道未生效：需要重启言智后重试');
+    return;
+  }
+  clearingCache.value = true;
+  try {
+    const r: any = await api.clearCache(browserPartition.value);
+    if (r && r.ok === false) throw new Error(r.error || '清理失败');
+    ElMessage.success('已清理浏览器缓存，登录状态未受影响');
+  } catch (e: any) {
+    ElMessage.error('清理缓存失败：' + (e?.message || String(e)));
+  } finally {
+    clearingCache.value = false;
+  }
+}
+
+// ── 页内查找（Ctrl+F，Chrome 同款）──
+const findOpen = ref(false);
+const findText = ref('');
+const findCase = ref(false);
+const findHits = ref(0);
+const findActive = ref(0);
+const findInputRef = ref<HTMLInputElement>();
+const urlInputRef = ref<HTMLInputElement>();
+const findCountText = computed(() => {
+  if (!findText.value) return '';
+  if (!findHits.value) return '无匹配';
+  return `${findActive.value || 1} / ${findHits.value}`;
+});
+let findDebounce: ReturnType<typeof setTimeout> | null = null;
+
+function openFind() {
+  findOpen.value = true;
+  nextTick(() => { findInputRef.value?.focus(); findInputRef.value?.select(); });
+}
+function closeFind() {
+  findOpen.value = false;
+  findText.value = '';
+  findHits.value = 0;
+  findActive.value = 0;
+  if (isElectron) {
+    try { void (window as any).electronAPI?.browserView?.stopFind?.(activeTabId.value); } catch { /* ignore */ }
+  }
+}
+async function runFind(findNext: boolean) {
+  if (!isElectron) return;
+  const api = (window as any).electronAPI?.browserView;
+  if (!api?.findInPage) return;
+  try {
+    const r: any = await api.findInPage(activeTabId.value, findText.value, {
+      forward: true, matchCase: findCase.value, findNext,
+    });
+    if (r && r.ok) { findHits.value = Number(r.matches) || 0; findActive.value = Number(r.activeMatch) || 0; }
+  } catch { /* 页面未就绪/正在导航，下一次输入会再试 */ }
+}
+function stepFind(forward: boolean) {
+  if (!findText.value) { findInputRef.value?.focus(); return; }
+  if (!isElectron) { ElMessage.info('页内查找需要桌面版浏览器'); return; }
+  const api = (window as any).electronAPI?.browserView;
+  if (!api?.findInPage) return;
+  void (async () => {
+    try {
+      const r: any = await api.findInPage(activeTabId.value, findText.value, {
+        forward, matchCase: findCase.value, findNext: true,
+      });
+      if (r && r.ok) { findHits.value = Number(r.matches) || 0; findActive.value = Number(r.activeMatch) || 0; }
+    } catch { /* 导航中忽略本次跳转 */ }
+  })();
+}
+function toggleFindCase() {
+  findCase.value = !findCase.value;
+  if (findText.value) void runFind(false);
+}
+watch(findText, () => {
+  if (!findOpen.value) return;
+  if (findDebounce) clearTimeout(findDebounce);
+  findDebounce = setTimeout(() => { findDebounce = null; void runFind(false); }, 200);
+});
+// 切标签/关查找时不要把上一页的命中数留着显示
+watch(activeTabId, () => { hideSelBar(); if (findOpen.value) { findHits.value = 0; findActive.value = 0; if (findText.value) void runFind(false); } });
+
+const BROWSER_COMMANDS: Record<string, () => void> = {
+  'new-tab': () => { void newTab(); },
+  'close-tab': () => { if (activeTabId.value) void closeTab(activeTabId.value); },
+  'restore-tab': restoreClosedTab,
+  'focus-address': focusAddressBar,
+  'reload': () => { void refresh(); },
+  'reload-bypass-cache': () => { void refreshBypassCache(); },
+  'back': () => { void goBack(); },
+  'forward': () => { void goForward(); },
+  'next-tab': () => cycleTab(1),
+  'prev-tab': () => cycleTab(-1),
+  // Ctrl+D 与「⋮ → 收藏此页」同一入口（不另造一套收藏逻辑）
+  'bookmark': openBookmarkEditor,
+  'history': openHistory,
+  'find': () => openFind(),
+  'clear-cache': () => { void clearBrowserCache(); },
+};
+
+/** 浏览器级快捷键统一执行器（两条焦点路径共用） */
+async function applyBrowserCommand(cmd: string): Promise<void> {
+  if (!cmd) return;
+  if (cmd.startsWith('switch-tab:')) { selectTabByIndex(Number(cmd.slice(11)) || 1); return; }
+  const fn = BROWSER_COMMANDS[cmd];
+  if (fn) { fn(); return; }
+}
+
+/**
+ * ★ 文档级快捷键（2026-12-20 真机实测补）：只监听 shell 元素是不够的 ——
+ *   刚进页面/点空白处时焦点在 body，keydown 冒泡路径**不经过** shell，
+ *   于是"按 Ctrl+T 没反应"。Chrome 的快捷键是窗口级的，这里对齐：
+ *   本面板**可见**时，在 document 上兜住浏览器级命令。
+ * ★ 三道闸门，避免误伤别的界面：
+ *   ① 面板必须真的可见（preview 收起时 offsetParent 为 null，不与 /browser 实例互抢）；
+ *   ② 焦点在浏览器**外**的可编辑元素（聊天输入框/表单）→ 不抢用户的 Ctrl+W 之类；
+ *   ③ shell 内部的键由 onShellKeydown 先处理并 stopPropagation，这里天然收到的是外层事件，
+ *      不会重复执行（冒泡顺序：target → shell → document）。
+ */
+/**
+ * 本面板实例当前是否可见（文档级快捷键的闸门）。
+ * ★ 必须以 **shell 根元素**判定，不能用 viewportRef：起始页（showHome）时 viewport 是
+ *   `v-show=false`（offsetParent 为 null），而"刚打开浏览器、还没导航"恰恰是最需要
+ *   Ctrl+T/L/F 的时候 —— 2026-12-20 真机实测踩过：闸门挂在 viewport 上导致空标签页时快捷键全失效。
+ * ★ 用 closest 而不是全局 querySelector：preview 与 /browser 两实例并存时只认自己那棵子树。
+ */
+function browserPanelVisible(): boolean {
+  const el = viewportRef.value as HTMLElement | null;
+  const shell = (el?.closest('.browser-shell') || el) as HTMLElement | null;
+  return !!shell && shell.offsetParent !== null;
+}
+function onBrowserDocKeydown(e: KeyboardEvent) {
+  const cmd = mapHostShortcut(e);
+  if (!cmd) return;
+  if (!browserPanelVisible()) return;
+  const shellEl = (viewportRef.value as HTMLElement | null)?.closest('.browser-shell') as HTMLElement | null;
+  const inside = !!(shellEl && e.target instanceof Node && shellEl.contains(e.target));
+  if (!inside) {
+    const t = e.target as HTMLElement | null;
+    const editable = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+    if (editable) return;
+  }
+  e.preventDefault();
+  e.stopPropagation();
+  void applyBrowserCommand(cmd);
+}
+
 function onMenuCommand(cmd: string) {
-  if (cmd === 'capture') void captureCurrentPage();
+  // Chrome 化入口（2026-12-20）：菜单项与快捷键共用同一个执行器（applyBrowserCommand），
+  // 这里只做「菜单命令名 → 浏览器命令名」的改名，杜绝"菜单能用、快捷键另套行为"。
+  const SHORTCUT_CMDS: Record<string, string> = {
+    'new-tab': 'new-tab',
+    'restore-tab': 'restore-tab',
+    'close-tab': 'close-tab',
+    'refresh': 'reload',
+    'refresh-bypass': 'reload-bypass-cache',
+    'find': 'find',
+    'focus-address': 'focus-address',
+    'clear-cache': 'clear-cache',
+  };
+  const mapped = SHORTCUT_CMDS[cmd];
+  if (mapped) { void applyBrowserCommand(mapped); return; }
+  if (cmd === 'shortcuts') showShortcutsDialog.value = true;
+  // 从工具栏撤下的入口，行为逐字不变（等价入口，不是新功能）
+  else if (cmd === 'home') goHome();
+  else if (cmd === 'immersive') toggleImmersive();
+  else if (cmd === 'capture') void captureCurrentPage();
   else if (cmd === 'record') void screenRecorder.toggle();
   else if (cmd === 'history') openHistory();
   else if (cmd === 'passwords') openPasswordManager();
@@ -3647,6 +4280,9 @@ onMounted(async () => {
   //   ⇒ 浏览器停在主页（无 tab 无 url）、pageAgent 所有动作失败。
   //   ⇒ 每次挂载必须重置。**这是本次 pageAgent 失效的决定性根因。**
   componentAlive = true;
+  // 文档级浏览器快捷键（窗口级效果，对齐 Chrome）：注册在任何 await 之前，
+  // 与 IPC 注册同一原则——初始化失败也不能让快捷键失踪。卸载时对称移除。
+  try { document.addEventListener('keydown', onBrowserDocKeydown); } catch { /* ignore */ }
 
   // ★★★ 2026-10-11 重排：**监听器注册提到所有 await 之前**（消除 wc=NULL(8s) 的结构性隐患）。
   //   原位置在 await newTab()/switchTab()、fetchData() 之后 —— 任一步抛异常/挂起都会让
@@ -3804,6 +4440,15 @@ onMounted(async () => {
       if (!tabs.value.some(t => t.id === tid)) return; // 渲染层没有该 tab 壳，无从切换
       switchTab(tid).catch(() => { /* ignore */ });
     })));
+    // Chrome 化快捷键（guest 焦点路径）：主进程在网页里拦到的按键回送命令，
+    // 按 tabId 归属只让持有该 tab 的面板实例响应（preview 与 /browser 并存时不互抢）。
+    trackIpc(api.browserView.onChromeShortcut?.(aliveGuard((tid: string, cmd: string) => {
+      if (!cmd) return;
+      if (tid && !tabs.value.some(t => t.id === tid)) return;
+      void applyBrowserCommand(cmd);
+    })));
+    // 页内右键：主进程把 guest 的 context-menu 上下文送上来（按 tabId 归属，两实例不互抢）
+    trackIpc(api.browserView.onContextMenu?.(aliveGuard((tid: string, ctx: any) => onGuestContextMenu(tid, ctx))));
     // 主进程兜底自建 tab（ensureActiveTab 超时自建）→ 补建 tab 壳。
     // 没有这步渲染层"无壳即忽略"，pageAgent 导航发生在主进程但预览面板毫无变化（导航黑洞）。
     // 按空间过滤：主进程广播带 scope，只认本空间的 tab，避免两边 tab 列表串扰。
@@ -3986,6 +4631,8 @@ onUnmounted(() => {
   //   tabCreated 监听器泄漏 ⇒ MaxListenersExceededWarning + 旧回调重复消费）。
   //   ② 是根治；① 保留作防御（若旧 preload 不返回 off，逻辑门仍能挡住旧闭包）。
   componentAlive = false;
+  // 文档级快捷键：随面板挂载注册、卸载注销（否则 preview 收起后仍在抢按键）
+  try { document.removeEventListener('keydown', onBrowserDocKeydown); } catch { /* ignore */ }
   for (const off of ipcOffs) {
     try { off(); } catch { /* 单个注销失败不影响其余 */ }
   }
@@ -4356,14 +5003,17 @@ onUnmounted(() => {
   display: flex; align-items: flex-end;
   background: var(--el-bg-color-page, #dee1e6);
   padding: 0 4px; height: 36px; flex-shrink: 0;
+  /* 标签条常驻后（2026-12-20）需要与工具栏分层，否则单标签时像一条灰带 */
+  border-bottom: 1px solid color-mix(in srgb, var(--el-border-color) 60%, transparent);
 }
 [data-theme="dark"] .browser-tabbar { background: var(--el-bg-color); }
 .tab-list { display: flex; align-items: flex-end; overflow-x: auto; overflow-y: hidden; height: 100%; flex: 1; min-width: 0; }
 .tab-list::-webkit-scrollbar { height: 0; }
 .tab-item {
   display: inline-flex; align-items: center; gap: 6px;
-  padding: 0 12px; height: 30px; min-width: 48px; max-width: 200px;
-  cursor: pointer; white-space: nowrap; font-size: 12px;
+  /* 宽度对齐 Chrome：单标签也占一条完整标签位（不是小圆片），多标签再收缩 */
+  padding: 0 10px 0 12px; height: 30px; min-width: 132px; max-width: 220px;
+  cursor: pointer; white-space: nowrap; font-size: 12.5px;
   color: var(--el-text-color-secondary, #5f6368);
   border-radius: 8px 8px 0 0;
   transition: background 0.15s, color 0.15s;
@@ -4377,6 +5027,16 @@ onUnmounted(() => {
 }
 /* 皮肤下的 tab/工具栏/主页等配色统一在文件末尾的“皮肤接管”段处理（浅色+深色都生效） */
 .tab-favicon { font-size: 7px; opacity: 0.5; flex-shrink: 0; }
+.tab-favicon.loading { font-size: 9px; opacity: 0.85; }
+/* 真站点图标（2026-12-20）：16px 方图，禁止被 flex 压扁；无图标时回退上面的色点 */
+.tab-favicon-img {
+  width: 16px; height: 16px; flex: 0 0 16px; object-fit: contain;
+  border-radius: 3px; background: transparent;
+}
+.url-favicon {
+  width: 15px; height: 15px; flex: 0 0 15px; object-fit: contain; border-radius: 3px;
+  opacity: 0.95;   /* .url-bar 已有 gap:6px，这里不能再加 margin，否则图标与文字间距翻倍 */
+}
 .tab-item.active .tab-favicon { opacity: 0.8; }
 .tab-title { overflow: hidden; text-overflow: ellipsis; flex: 1; }
 /* 后台流的工作页徽标（方案 §4.6）：不抢标题宽度，但一眼看得出"这页不是我开的" */
@@ -4733,6 +5393,93 @@ onUnmounted(() => {
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* 页内查找条（对齐 Chrome 右上角悬浮查找）。
+ * ★ 2026-12-20 真机截图修 bug：原先 padding/gap 太挤、count 无固定宽度、容器没限宽，
+ *   在"网页顶栏本身就有内容"的站点上（百度首页右上角的「设置」）会和页面元素糊成一片，
+ *   看起来像界面坏了。修成：不透明卡片 + 描边 + 投影 + 不换行 + 固定命中数位宽，
+ *   z-index 抬到 webview(绝对定位铺满) 之上、但低于弹窗层。 */
+/* 划词 AI 浮条：贴在选区上方的胶囊（对标夸克/豆包）。
+   用实心 overlay 底色 + 投影，绝不半透明（查找条刚踩过 --el-bg-color 带 alpha 的坑）。 */
+.sel-bar {
+  position: absolute; z-index: 21; transform: translate(-50%, -100%);
+  display: flex; align-items: center; gap: 2px; flex-wrap: nowrap;
+  padding: 4px 5px; border-radius: 999px;
+  background: var(--el-bg-color-overlay, #fff);
+  border: 1px solid var(--el-border-color-lighter, #dadce0);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+}
+.sel-btn {
+  border: none; background: transparent; cursor: pointer; white-space: nowrap;
+  height: 26px; padding: 0 10px; border-radius: 999px; font-size: 12.5px;
+  color: var(--el-text-color-regular, #606266);
+}
+.sel-btn:hover { background: var(--el-fill-color-light, #f5f7fa); }
+.sel-btn.primary {
+  background: color-mix(in srgb, var(--el-color-primary) 14%, transparent);
+  color: var(--el-color-primary, #C2410C); font-weight: 600;
+}
+/* 页内右键菜单里的 AI 组：与主色一致，和普通动作区分开 */
+.browser-page-ctx .ctx-item.is-ai { color: var(--el-color-primary, #C2410C); }
+.browser-page-ctx .ctx-item.is-disabled { opacity: 0.42; cursor: default; }
+
+.find-bar {
+  position: absolute; top: 12px; right: 18px; z-index: 20;
+  display: flex; align-items: center; flex-wrap: nowrap; gap: 2px;
+  max-width: calc(100% - 36px);
+  padding: 6px 8px; border-radius: 12px;
+  /* ★ 必须用 bg-color-overlay（实心）：--el-bg-color 在本项目皮肤下带 alpha（真机实测
+     computed = color(srgb .95 .96 .96 / 0.2)），半透明底会把网页内容透出来，
+     查找条看起来像和站点顶栏糊在一起（2026-12-20 用户截图就是这个现象）。 */
+  background: var(--el-bg-color-overlay, #fff);
+  border: 1px solid var(--el-border-color-lighter, #dadce0);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+}
+[data-theme="dark"] .find-bar { background: var(--el-bg-color-overlay, #1b1d23); }
+.find-input {
+  width: 200px; min-width: 96px; height: 28px; padding: 0 10px; font-size: 13px;
+  border: 1px solid var(--el-border-color, #dcdfe6); border-radius: 6px;
+  background: var(--el-fill-color-blank, #fff); color: var(--el-text-color-primary, #303133);
+  outline: none;
+}
+.find-input:focus { border-color: var(--el-color-primary, #C2410C); }
+.find-count {
+  flex: 0 0 62px; text-align: center; font-size: 12px;
+  color: var(--el-text-color-secondary, #909399); white-space: nowrap;
+}
+.find-count.none { color: var(--el-color-danger, #f56c6c); }
+.find-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; flex: 0 0 26px; border: none; border-radius: 6px;
+  background: transparent; color: var(--el-text-color-regular, #606266);
+  font-size: 12px; cursor: pointer;
+}
+.find-btn:hover { background: var(--el-fill-color-light, #f5f7fa); }
+.find-btn.on { background: color-mix(in srgb, var(--el-color-primary) 14%, transparent); color: var(--el-color-primary, #C2410C); }
+/* 窄面板（聊天右栏预览）：查找条贴右下，别压住页面顶部导航 */
+@container browser-panel (max-width: 560px) {
+  .find-bar { top: auto; bottom: 14px; right: 12px; }
+  .find-input { width: 130px; }
+  .find-count { flex: 0 0 50px; font-size: 11px; }
+}
+
+/* 快捷键总览 */
+.kbd-list { display: flex; flex-direction: column; gap: 14px; max-height: 60vh; overflow: auto; }
+.kbd-group { display: flex; flex-direction: column; gap: 6px; }
+.kbd-title { margin: 0; font-size: 12px; font-weight: 600; color: var(--el-text-color-secondary, #909399); }
+.kbd-row { display: grid; grid-template-columns: 214px 1fr; align-items: baseline; gap: 10px; }
+.kbd-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.kbd-slash { font-style: normal; color: var(--el-text-color-placeholder, #c0c4cc); font-size: 11px; }
+.kbd-row kbd {
+  padding: 1px 6px; border-radius: 4px; font-size: 11.5px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  background: var(--el-fill-color-light, #f5f7fa);
+  border: 1px solid var(--el-border-color-lighter, #e4e7ed);
+  color: var(--el-text-color-primary, #303133);
+  white-space: nowrap;
+}
+.kbd-desc { font-size: 12.5px; color: var(--el-text-color-regular, #606266); }
+[data-theme="dark"] .kbd-row kbd { background: var(--el-fill-color, #26282f); }
+
 .browser-load-error {
   position: absolute; inset: 0; z-index: 6; display: flex; align-items: center; justify-content: center;
   padding: 28px; background: var(--el-bg-color, #fff);
@@ -4904,5 +5651,22 @@ onUnmounted(() => {
   cursor: pointer;
 }
 .anno-dock-send:hover { background: #2f6bff; }
+
+</style>
+
+<!-- ⋮ 更多菜单的排版修正（必须非 scoped）：菜单 popper 被 Element 传送到 body，
+     其 .el-dropdown-menu 容器不带本组件的 data-v-*，scoped 选择器命不中。
+     修的是 2026-12-20 真机截图实测的两处：① 长文案换行后压住右侧键帽；② 条目变多后
+     菜单超出视口、最底部一项被裁切看不到。用 popper-class 命名空间隔离，不外泄。 -->
+<style>
+.browser-more-popper .el-dropdown-menu {
+  max-height: min(72vh, 640px); overflow-y: auto;
+}
+.browser-more-popper .el-dropdown-menu__item {
+  display: flex; align-items: center; gap: 16px; white-space: nowrap;
+}
+.browser-more-popper .el-dropdown-menu__item .menu-kbd {
+  float: none; margin-left: auto; flex: 0 0 auto; white-space: nowrap;
+}
 
 </style>

@@ -9,7 +9,11 @@ import {
 } from '@yan-zhi/shared';
 import { db, dataDir } from '../db.js';
 import { decrypt } from '../utils/crypto.js';
-import { buildWebSessionPrompt, parseStoredWebSessionConfig } from './web-session-config.js';
+import {
+  buildWebSessionPrompt,
+  isHostedVerifiedTiancaiConfig,
+  parseStoredWebSessionConfig,
+} from './web-session-config.js';
 import { getExecutionProfile, isHostedNetworkProfile } from '../execution-profile.js';
 import { currentRequestExecutionProfile } from './request-provenance.js';
 
@@ -28,6 +32,7 @@ interface WebSessionCredential {
 
 const runtimes = new Map<string, WebSessionRuntime>();
 const PROFILE_IDLE_MS = 10 * 60_000;
+let hostedRuntimeBusy = false;
 
 export class WebSessionQuotaError extends Error {
   readonly status = 429;
@@ -88,7 +93,11 @@ function scheduleIdleClose(platformId: string, runtime: WebSessionRuntime): void
 
 async function getRuntime(platformId: string): Promise<WebSessionRuntime> {
   if (isHostedNetworkProfile(currentRequestExecutionProfile() || getExecutionProfile())) {
-    throw new Error('网络版禁止在 Web 后端启动 Chromium 网页会话；请改用在绑定本机壳执行的浏览器能力，或使用 API 模型。');
+    const platform = currentPlatform(platformId);
+    const config = parseStoredWebSessionConfig(platform.headers_json);
+    if (!isHostedVerifiedTiancaiConfig(config)) {
+      throw new Error('网络版禁止在 Web 后端启动 Chromium 网页会话；请改用在绑定本机壳执行的浏览器能力，或使用 API 模型。');
+    }
   }
   const existing = runtimes.get(platformId);
   if (existing && !existing.page.isClosed()) return existing;
@@ -104,7 +113,20 @@ async function getRuntime(platformId: string): Promise<WebSessionRuntime> {
     locale: 'zh-CN',
     timezoneId: 'Asia/Shanghai',
     acceptDownloads: false,
-    args: ['--disable-blink-features=AutomationControlled'],
+    timeout: 45_000,
+    args: [
+      '--disable-blink-features=AutomationControlled',
+      ...(process.platform === 'linux'
+        ? [
+            '--disable-dev-shm-usage',
+            '--disable-gpu',
+            '--disable-extensions',
+            '--no-sandbox',
+            '--renderer-process-limit=1',
+            '--js-flags=--max-old-space-size=256',
+          ]
+        : []),
+    ],
     ...(executablePath ? { executablePath } : {}),
   };
   let context: BrowserContext;
@@ -142,18 +164,37 @@ async function getRuntime(platformId: string): Promise<WebSessionRuntime> {
 }
 
 async function acquireRuntime(platformId: string): Promise<{ runtime: WebSessionRuntime; release: () => void }> {
-  const runtime = await getRuntime(platformId);
+  const hosted = isHostedNetworkProfile(currentRequestExecutionProfile() || getExecutionProfile());
+  if (hosted && hostedRuntimeBusy) {
+    throw new Error('网页会话正在处理上一条问题，请等待完成后再试');
+  }
+  if (hosted) hostedRuntimeBusy = true;
+  let runtime: WebSessionRuntime;
+  try {
+    runtime = await getRuntime(platformId);
+  } catch (error) {
+    if (hosted) hostedRuntimeBusy = false;
+    throw error;
+  }
   let release!: () => void;
   const previous = runtime.queue;
   runtime.queue = new Promise<void>((resolve) => { release = resolve; });
   await previous;
   runtime.lastUsedAt = Date.now();
   scheduleIdleClose(platformId, runtime);
+  let released = false;
   return {
     runtime,
     release: () => {
+      if (released) return;
+      released = true;
       runtime.lastUsedAt = Date.now();
       release();
+      if (hosted) {
+        void closeRuntime(platformId).finally(() => {
+          hostedRuntimeBusy = false;
+        });
+      }
     },
   };
 }
@@ -252,7 +293,7 @@ async function preparePage(
   await dismissConsent(page, config);
   const newChatClicked = await clickWhenVisible(page, config.selectors.newChat, 2_000);
   await page.waitForTimeout(800);
-  await dismissConsent(page, config, 1_500);
+  await dismissConsent(page, config, 3_000);
   return newChatClicked;
 }
 
@@ -277,8 +318,11 @@ async function selectTiancaiModel(page: Page, config: WebSessionConfig, modelId:
   }
 
   const openMenus = page.locator('[role="menu"][data-state="open"]');
-  const scope = preset.group
+  const groupedScope = preset.group
     ? page.locator(`[data-nextc-group-content="${preset.group}"]`).last()
+    : null;
+  const scope = groupedScope && await groupedScope.isVisible().catch(() => false)
+    ? groupedScope
     : openMenus.last();
   const item = scope
     .getByText(preset.label, { exact: true })
@@ -317,6 +361,61 @@ async function submitPrompt(page: Page, config: WebSessionConfig): Promise<void>
     return;
   }
   await page.keyboard.press('Enter');
+}
+
+function decodeReferenceImageDataUrl(dataUrl: string): {
+  buffer: Buffer;
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+  extension: string;
+} {
+  const match = /^data:(image\/(?:png|jpeg|webp));base64,([\s\S]+)$/i.exec(dataUrl.trim());
+  if (!match) throw new Error('参考图必须是 PNG、JPEG 或 WebP 的 data URL');
+  const mimeType = match[1].toLowerCase() as 'image/png' | 'image/jpeg' | 'image/webp';
+  const buffer = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+  if (!buffer.length || buffer.length > 12 * 1024 * 1024) {
+    throw new Error('参考图为空或超过 12MB');
+  }
+  return {
+    buffer,
+    mimeType,
+    extension: mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/webp' ? 'webp' : 'png',
+  };
+}
+
+/**
+ * 天材聊天页自带隐藏的图片上传控件，上传完成后会在输入区生成 oss 图片预览。
+ * 等待新预览出现再提交提示词，避免提示词先于参考图送达。
+ */
+async function attachReferenceImage(
+  page: Page,
+  config: WebSessionConfig,
+  dataUrl: string,
+): Promise<void> {
+  if (config.preset !== 'tiancai') {
+    throw new Error('当前网页会话尚未验证参考图上传，请改用支持图生图的 API 模型或天材 AI');
+  }
+  const image = decodeReferenceImageDataUrl(dataUrl);
+  const uploadInput = page.locator('#upload-photos');
+  if (!(await uploadInput.count())) {
+    throw new Error('天材图片上传入口不可用，页面可能已更新，请检查网页会话模板');
+  }
+  const uploadedImages = page.locator('img[src*="/sdmnt/"]');
+  const beforeCount = await uploadedImages.count().catch(() => 0);
+  await uploadInput.setInputFiles({
+    name: `design-reference-${Date.now()}.${image.extension}`,
+    mimeType: image.mimeType,
+    buffer: image.buffer,
+  });
+  const deadline = Date.now() + 25_000;
+  while (Date.now() < deadline) {
+    await page.waitForTimeout(400);
+    const count = await uploadedImages.count().catch(() => 0);
+    if (count > beforeCount) {
+      await page.waitForTimeout(600);
+      return;
+    }
+  }
+  throw new Error('天材参考图上传超时：没有检测到图片预览，请稍后重试');
 }
 
 function assistantText(page: Page, selector: string): Promise<string> {
@@ -510,6 +609,7 @@ export async function generateWebSessionImage(
   platformId: string,
   modelId: string,
   prompt: string,
+  referenceImageDataUrl?: string,
 ): Promise<{ url?: string; b64_json?: string; model: string }> {
   const platform = currentPlatform(platformId);
   const config = parseStoredWebSessionConfig(platform.headers_json);
@@ -521,6 +621,9 @@ export async function generateWebSessionImage(
     const { page } = runtime;
     await preparePage(page, config, credential);
     await selectTiancaiModel(page, config, modelId);
+    if (referenceImageDataUrl) {
+      await attachReferenceImage(page, config, referenceImageDataUrl);
+    }
     const beforeImages = page.locator('[data-message-author-role="assistant"] img');
     const beforeCount = await beforeImages.count().catch(() => 0);
     const beforeSrc = beforeCount
@@ -597,7 +700,7 @@ export async function testWebSessionPlatform(platformId: string): Promise<{ ok: 
       content: '请只回复：连接成功',
       createdAt: Date.now(),
     }];
-    for await (const chunk of streamWebSessionChat(platformId, messages, { modelId: 'gpt-6-thinking' })) {
+    for await (const chunk of streamWebSessionChat(platformId, messages, { modelId: 'gpt-5-mini' })) {
       content += chunk.delta?.content || '';
     }
     return {

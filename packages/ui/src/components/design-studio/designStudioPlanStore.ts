@@ -744,6 +744,190 @@ export function setWallGeometry(
   return wall;
 }
 
+/**
+ * 多选墙体成组拖动：以墙端点为节点求解横/竖向位移约束。
+ * - 竖墙两端共享横向位移，横墙两端共享纵向位移 → 连接后仍保持轴对齐；
+ * - 选中墙两端锚定到 (dx, dy)，相邻墙通过共享节点跟随 → 不留断口；
+ * - 房间净多边形按所在墙内皮的位移同步 → 房间填充不会留在旧位置。
+ */
+export function translateWallGroup(
+  floor: PlanFloor,
+  snapshot: PlanWall[],
+  wallIds: string[],
+  dx: number,
+  dy: number,
+  roomSnapshot?: Array<Pick<PlanRoom, 'id' | 'polygon'>>,
+): boolean {
+  ensureFloor(floor);
+  const ids = new Set(wallIds);
+  const walls = state[floor].walls;
+  const byId = new Map(walls.map((wall) => [wall.id, wall]));
+  for (const saved of snapshot) {
+    const wall = byId.get(saved.id);
+    if (!wall) continue;
+    wall.x1 = saved.x1;
+    wall.y1 = saved.y1;
+    wall.x2 = saved.x2;
+    wall.y2 = saved.y2;
+  }
+  const selectedOriginals = snapshot.filter((wall) => ids.has(wall.id));
+  if (!selectedOriginals.length) return false;
+  const originalRooms = (roomSnapshot ?? planRoomPolygons(floor)).map((room) => ({
+    id: room.id,
+    polygon: room.polygon.map(([x, y]) => [x, y] as [number, number]),
+  }));
+
+  const nodeIndex = new Map<string, number>();
+  const nodeKeys: string[] = [];
+  const nodePoints: Array<[number, number]> = [];
+  const keyOf = (x: number, y: number) => `${Math.round(x * 10)},${Math.round(y * 10)}`;
+  const internNode = (x: number, y: number): number => {
+    const key = keyOf(x, y);
+    const existing = nodeIndex.get(key);
+    if (existing != null) return existing;
+    const index = nodeKeys.length;
+    nodeKeys.push(key);
+    nodePoints.push([x, y]);
+    nodeIndex.set(key, index);
+    return index;
+  };
+  const wallNodes = snapshot.map((wall) => ({
+    wall,
+    n1: internNode(wall.x1, wall.y1),
+    n2: internNode(wall.x2, wall.y2),
+    horizontal: Math.abs(wall.y2 - wall.y1) <= Math.abs(wall.x2 - wall.x1),
+  }));
+
+  const xEdges: Array<[number, number]> = [];
+  const yEdges: Array<[number, number]> = [];
+  const xAnchors = new Set<number>();
+  const yAnchors = new Set<number>();
+  for (const entry of wallNodes) {
+    if (!entry.horizontal) xEdges.push([entry.n1, entry.n2]);
+    else yEdges.push([entry.n1, entry.n2]);
+    if (ids.has(entry.wall.id)) {
+      xAnchors.add(entry.n1);
+      xAnchors.add(entry.n2);
+      yAnchors.add(entry.n1);
+      yAnchors.add(entry.n2);
+    }
+  }
+  // 内墙端头常落在另一道长墙的中段（T 接），并不与其端点重合；
+  // 把它并入长墙对应方向的位移约束，拖动长墙时分支端点也会跟随。
+  for (const entry of wallNodes) {
+    const { wall } = entry;
+    const tolerance = 4;
+    for (let node = 0; node < nodePoints.length; node += 1) {
+      const [x, y] = nodePoints[node];
+      if (entry.horizontal) {
+        if (
+          Math.abs(y - wall.y1) <= tolerance
+          && x >= Math.min(wall.x1, wall.x2) - tolerance
+          && x <= Math.max(wall.x1, wall.x2) + tolerance
+        ) {
+          yEdges.push([entry.n1, node]);
+        }
+      } else if (
+        Math.abs(x - wall.x1) <= tolerance
+        && y >= Math.min(wall.y1, wall.y2) - tolerance
+        && y <= Math.max(wall.y1, wall.y2) + tolerance
+      ) {
+        xEdges.push([entry.n1, node]);
+      }
+    }
+  }
+
+  const solveAxis = (
+    edges: Array<[number, number]>,
+    anchors: Set<number>,
+    displacement: number,
+  ): number[] => {
+    const adjacency = new Map<number, number[]>();
+    for (const [a, b] of edges) {
+      if (!adjacency.has(a)) adjacency.set(a, []);
+      if (!adjacency.has(b)) adjacency.set(b, []);
+      adjacency.get(a)!.push(b);
+      adjacency.get(b)!.push(a);
+    }
+    const result = new Array<number>(nodeKeys.length).fill(0);
+    const visited = new Set<number>();
+    const queue: number[] = [];
+    for (const anchor of anchors) {
+      result[anchor] = displacement;
+      visited.add(anchor);
+      queue.push(anchor);
+    }
+    for (let cursor = 0; cursor < queue.length; cursor += 1) {
+      const current = queue[cursor];
+      for (const next of adjacency.get(current) ?? []) {
+        if (visited.has(next)) continue;
+        visited.add(next);
+        result[next] = result[current];
+        queue.push(next);
+      }
+    }
+    return result;
+  };
+
+  const nodeDx = solveAxis(xEdges, xAnchors, dx);
+  const nodeDy = solveAxis(yEdges, yAnchors, dy);
+  const solved = wallNodes.map((entry) => {
+    const { wall, n1, n2 } = entry;
+    return {
+      ...entry,
+      dx1: nodeDx[n1],
+      dy1: nodeDy[n1],
+      dx2: nodeDx[n2],
+      dy2: nodeDy[n2],
+    };
+  });
+
+  for (const entry of solved) {
+    const wall = byId.get(entry.wall.id);
+    if (!wall) continue;
+    wall.x1 = entry.wall.x1 + entry.dx1;
+    wall.y1 = entry.wall.y1 + entry.dy1;
+    wall.x2 = entry.wall.x2 + entry.dx2;
+    wall.y2 = entry.wall.y2 + entry.dy2;
+  }
+
+  const overrides = roomPolygonOverrides[floor] ?? (roomPolygonOverrides[floor] = {});
+  for (const room of originalRooms) {
+    overrides[room.id] = room.polygon.map(([x, y]) => {
+      let shiftX = 0;
+      let shiftY = 0;
+      for (const entry of solved) {
+        const { wall } = entry;
+        const half = wall.thickness / 2;
+        const tolerance = 4;
+        if (entry.horizontal) {
+          const yShift = entry.dy1;
+          if (!yShift) continue;
+          const minX = Math.min(wall.x1, wall.x2) - tolerance;
+          const maxX = Math.max(wall.x1, wall.x2) + tolerance;
+          if (x < minX || x > maxX) continue;
+          if (Math.abs(y - (wall.y1 + half)) <= tolerance || Math.abs(y - (wall.y1 - half)) <= tolerance) {
+            shiftY = yShift;
+          }
+        } else {
+          const xShift = entry.dx1;
+          if (!xShift) continue;
+          const minY = Math.min(wall.y1, wall.y2) - tolerance;
+          const maxY = Math.max(wall.y1, wall.y2) + tolerance;
+          if (y < minY || y > maxY) continue;
+          if (Math.abs(x - (wall.x1 + half)) <= tolerance || Math.abs(x - (wall.x1 - half)) <= tolerance) {
+            shiftX = xShift;
+          }
+        }
+      }
+      return [x + shiftX, y + shiftY] as [number, number];
+    });
+  }
+
+  outlineAdjusted[floor] = true;
+  return dx !== 0 || dy !== 0;
+}
+
 /** 撤销/重做快照 */
 export interface PlanSnapshot {
   geometryVersion?: number;
@@ -806,7 +990,12 @@ export function restorePlan(snapshot: PlanSnapshot): void {
   };
 
   for (const floor of Object.keys(state)) {
-    if (!source[floor]) delete state[floor];
+    if (!source[floor]) {
+      delete state[floor];
+      delete roomPolygonOverrides[floor];
+      delete customRooms[floor];
+      delete outlineAdjusted[floor];
+    }
   }
   for (const [floor, plan] of Object.entries(source)) {
     state[floor] = cloneFloorPlan(plan);

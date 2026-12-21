@@ -14,7 +14,7 @@ describe('designAiRenderApi · AI 效果图客户端', () => {
     postMock.mockResolvedValue({ data: { images: [{ url: '/x.png' }], model: 'gpt-image-2', prompt: 'p' } });
     const payload = { imageDataUrl: 'data:image/png;base64,AAA', stylePreset: 'chinese-courtyard' as const };
     const result = await renderDesignImage(payload);
-    expect(postMock).toHaveBeenCalledWith('/api/design/ai-render', payload);
+    expect(postMock).toHaveBeenCalledWith('/design/ai-render', payload);
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.data.images[0].url).toBe('/x.png');
   });
@@ -49,7 +49,7 @@ describe('designAiRenderApi · AI 效果图客户端', () => {
       size: '1536x1024' as const,
     };
     const result = await renderDesignImage(payload);
-    expect(postMock).toHaveBeenCalledWith('/api/design/ai-render', payload);
+    expect(postMock).toHaveBeenCalledWith('/design/ai-render', payload);
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.data.expressionKind).toBe('render-3d');
   });

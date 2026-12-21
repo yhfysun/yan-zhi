@@ -49,7 +49,7 @@ export async function generateRoomGraph(payload: {
   context?: DesignSiteContextInput;
   floorplanId?: string;
 }): Promise<{ ok: true; data: RoomGraphResult } | { ok: false; message: string }> {
-  const res = await api.post<RoomGraphResult>('/api/design/room-graph/generate', payload);
+  const res = await api.post<RoomGraphResult>('/design/room-graph/generate', payload);
   return unwrap<RoomGraphResult>(res, '生成房间关系图失败');
 }
 
@@ -57,7 +57,7 @@ export async function reviewRoomGraph(payload: {
   graph: unknown;
   site: DesignRoomGraphSite;
 }): Promise<{ ok: true; data: RoomGraphResult } | { ok: false; message: string }> {
-  const res = await api.post<RoomGraphResult>('/api/design/room-graph/review', payload);
+  const res = await api.post<RoomGraphResult>('/design/room-graph/review', payload);
   return unwrap<RoomGraphResult>(res, '复核房间关系图失败');
 }
 
@@ -66,6 +66,6 @@ export async function solveRoomGraph(payload: {
   footprintWidthMm: number;
   footprintDepthMm: number;
 }): Promise<{ ok: true; data: SolveResult } | { ok: false; message: string }> {
-  const res = await api.post<SolveResult>('/api/design/room-graph/solve', payload);
+  const res = await api.post<SolveResult>('/design/room-graph/solve', payload);
   return unwrap<SolveResult>(res, '平面求解失败');
 }

@@ -87,7 +87,7 @@ async function pick(next: ModeForm): Promise<void> {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  height: 34px;
+  height: 28px;
   -webkit-app-region: no-drag;
   pointer-events: auto;
 }

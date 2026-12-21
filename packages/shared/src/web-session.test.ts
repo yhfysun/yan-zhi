@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_WEB_SESSION_SELECTORS,
+  TIANCAI_WEB_SESSION_SELECTORS,
   TIANCAI_WEB_SESSION_MODELS,
   assertHttpsWebSessionUrl,
   findTiancaiWebSessionModel,
@@ -31,8 +32,11 @@ describe('网页会话配置', () => {
   it('天材模型目录有唯一 ID、默认文本模型和两个图片模型', () => {
     const ids = TIANCAI_WEB_SESSION_MODELS.map((model) => model.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(findTiancaiWebSessionModel('gpt-6-thinking')?.default).toBe(true);
+    expect(findTiancaiWebSessionModel('gpt-5-mini')?.default).toBe(true);
+    expect(findTiancaiWebSessionModel('gpt-6.3-astra-wm')?.label).toBe('GPT-6.3 Astra');
+    expect(findTiancaiWebSessionModel('gemini-4-hydrogen-plus')).toBeTruthy();
     expect(TIANCAI_WEB_SESSION_MODELS.filter((model) => model.type === 'image').map((model) => model.id))
       .toEqual(['nano-banana', 'nano-banana-pro']);
+    expect(TIANCAI_WEB_SESSION_SELECTORS.newChat).toContain('create-new-chat-button');
   });
 });

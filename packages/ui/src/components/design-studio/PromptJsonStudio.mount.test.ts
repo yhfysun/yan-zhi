@@ -1,11 +1,46 @@
 // @vitest-environment jsdom
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
+import { ElMessageBox } from 'element-plus';
 import PromptJsonStudio from './PromptJsonStudio.vue';
+import {
+  generateDesignPromptImage,
+  listDesignPromptImageOptions,
+} from './designPromptImageApi';
+
+vi.mock('./designPromptImageApi', () => ({
+  listDesignPromptImageOptions: vi.fn(),
+  generateDesignPromptImage: vi.fn(),
+}));
+
+const listOptionsMock = listDesignPromptImageOptions as unknown as ReturnType<typeof vi.fn>;
+const generateMock = generateDesignPromptImage as unknown as ReturnType<typeof vi.fn>;
 
 let app: App | null = null;
 let host: HTMLDivElement | null = null;
+
+beforeEach(() => {
+  listOptionsMock.mockReset();
+  generateMock.mockReset();
+  listOptionsMock.mockResolvedValue({
+    ok: true,
+    data: {
+      models: [{
+        id: 'p1::gpt-image-2',
+        platformId: 'p1',
+        modelId: 'gpt-image-2',
+        label: 'GPT Image 2 · 测试平台',
+        provider: '测试平台',
+        protocol: 'subscription',
+        source: 'codex',
+        supportsReferenceImage: true,
+      }],
+      needsToken: false,
+      reason: '',
+    },
+  });
+});
 
 afterEach(() => {
   app?.unmount();
@@ -15,7 +50,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-async function mountStudio(): Promise<HTMLDivElement> {
+async function mountStudio(extraProps: Record<string, unknown> = {}): Promise<HTMLDivElement> {
   host = document.createElement('div');
   document.body.appendChild(host);
   app = createApp(PromptJsonStudio, {
@@ -23,6 +58,7 @@ async function mountStudio(): Promise<HTMLDivElement> {
     projectTitle: '测试住宅',
     revision: 3,
     sourceView: '住宅方案',
+    ...extraProps,
   });
   app.mount(host);
   await nextTick();
@@ -68,5 +104,95 @@ describe('PromptJsonStudio', () => {
     await nextTick();
     expect(root.querySelectorAll('.ps-preset-bar button')).toHaveLength(5);
     expect(root.textContent).toContain('工装设计');
+  });
+
+  it('提示词 JSON 提供一键生图并展示生成结果', async () => {
+    generateMock.mockResolvedValue({
+      ok: true,
+      data: {
+        image: { url: '/api/generated/images/result.png', mediaType: 'image/png', model: 'gpt-image-2' },
+        prompt: '{"图生图任务指令":{}}',
+        option: {
+          id: 'p1::gpt-image-2',
+          platformId: 'p1',
+          modelId: 'gpt-image-2',
+          label: 'GPT Image 2 · 测试平台',
+          provider: '测试平台',
+          protocol: 'subscription',
+          source: 'codex',
+          supportsReferenceImage: true,
+        },
+      },
+    });
+    const root = await mountStudio();
+    await Promise.resolve();
+    await nextTick();
+    expect(root.querySelector('.ps-image-settings')).toBeTruthy();
+    expect(root.textContent).toContain('GPT Image 2 · 测试平台');
+
+    button(root, '一键生图').click();
+    await vi.waitFor(() => {
+      expect(generateMock).toHaveBeenCalledWith(expect.objectContaining({
+        prompt: expect.stringContaining('图生图任务指令'),
+        optionId: 'p1::gpt-image-2',
+        size: '1024x1024',
+      }));
+    });
+    await vi.waitFor(() => {
+      expect(root.querySelector('.ps-image-result img')?.getAttribute('src')).toBe('/api/generated/images/result.png');
+    });
+    expect(root.textContent).toContain('打开 / 下载图片');
+  });
+
+  it('简单模式带参考图时只展示图生图模型，并把线稿一起发给后端', async () => {
+    listOptionsMock.mockResolvedValue({
+      ok: true,
+      data: {
+        models: [
+          { id: 'text::only', platformId: 'text', modelId: 'only', label: '纯文生图', provider: '测试', protocol: 'web-session', source: 'platform', supportsTextToImage: true, supportsReferenceImage: false },
+          { id: 'tiancai::nano-banana', platformId: 'tiancai', modelId: 'nano-banana', label: 'nano-banana · 天材 AI', provider: '天材 AI', protocol: 'web-session', source: 'platform', supportsTextToImage: true, supportsReferenceImage: true },
+        ],
+        needsToken: false,
+        reason: '',
+      },
+    });
+    generateMock.mockResolvedValue({ ok: false, message: '测试结束' });
+    const root = await mountStudio({
+      simple: true,
+      referenceImageDataUrl: 'data:image/png;base64,AAA',
+      referenceLabel: '当前线稿',
+    });
+    await vi.waitFor(() => expect(root.textContent).toContain('nano-banana · 天材 AI'));
+    expect(root.textContent).not.toContain('纯文生图');
+    expect(root.querySelector('.ps-reference-card img')?.getAttribute('src')).toBe('data:image/png;base64,AAA');
+    button(root, '用当前线稿生成效果图').click();
+    await vi.waitFor(() => {
+      expect(generateMock).toHaveBeenCalledWith(expect.objectContaining({
+        referenceImageDataUrl: 'data:image/png;base64,AAA',
+        projectId: 'prompt-project',
+        projectTitle: '测试住宅',
+      }));
+    });
+  });
+
+  it('没有可用生图模型时明确提示配置 API Token 或登录订阅账号', async () => {
+    const alertSpy = vi.spyOn(ElMessageBox, 'alert').mockResolvedValue('confirm' as any);
+    listOptionsMock.mockResolvedValue({
+      ok: true,
+      data: {
+        models: [],
+        needsToken: true,
+        reason: '当前账号没有可用的生图模型。请在「模型平台」添加生图模型并填写 API Token，或登录 Codex 订阅账号后再试。',
+      },
+    });
+    const root = await mountStudio();
+    await Promise.resolve();
+    await nextTick();
+    button(root, '一键生图').click();
+    await vi.waitFor(() => expect(alertSpy).toHaveBeenCalled());
+    expect(String(alertSpy.mock.calls[0]?.[0])).toContain('API Token');
+    expect(root.querySelector('.ps-image-error')?.textContent).toContain('API Token');
+    expect(generateMock).not.toHaveBeenCalled();
+    alertSpy.mockRestore();
   });
 });

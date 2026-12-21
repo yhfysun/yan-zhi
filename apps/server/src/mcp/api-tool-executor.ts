@@ -25,6 +25,7 @@ import { runtimePluginModes } from '../plugins/runtime-modes.js';
 import { DEFAULT_CONTEXT_WINDOW } from '../constants.js';
 import { AGENS_API_URL, inferCapabilitiesFromModelId } from '../agens-platform/service.js';
 import { resolvePool } from '../services/model-pools.js';
+import { resolveDesignMediaPreference } from '../services/design-model-config.js';
 import { hasTokenPool } from '../services/token-pool.js';
 import { serverState } from '../state.js';
 import { resolveFfmpeg, installFfmpeg } from './ffmpeg-runtime.js';
@@ -1549,19 +1550,72 @@ async function mediaGenerateImage(
   const prompt = resolveImagePrompt(args);
   if (!prompt) return fail('prompt 为必填项（传 stylePreset 时可留空）');
   const explicitModel = str(args, 'model').trim();
-  const chain = explicitModel
-    ? [explicitModel]
-    : (resolveMediaPoolModels(userId, 'image').length
-      ? resolveMediaPoolModels(userId, 'image')
-      : ['agnes-image-2.5-flash']);
+  const hasReference = Array.isArray(args.images)
+    ? args.images.length > 0
+    : typeof args.images === 'string' && args.images.trim().length > 0;
+  const preference = userId
+    ? resolveDesignMediaPreference(userId, hasReference ? 'image-to-image' : 'text-to-image')
+    : null;
+  const chain: Array<{ model: string; platformId?: string }> = explicitModel
+    ? [{ model: explicitModel, platformId: str(args, 'platformId').trim() || undefined }]
+    : preference
+      ? [{ model: preference.modelId, platformId: preference.platformId }]
+      : (resolveMediaPoolModels(userId, 'image').length
+        ? resolveMediaPoolModels(userId, 'image').map((model) => ({ model }))
+        : [{ model: 'agnes-image-2.5-flash' }]);
   let lastErrResult: MpcToolExecutionResult | null = null;
-  for (const m of chain) {
-    const r = await mediaGenerateImageOnce(args, userId, conversationId, m);
+  for (const item of chain) {
+    const callArgs = {
+      ...args,
+      model: item.model,
+      ...(item.platformId ? { platformId: item.platformId } : {}),
+    };
+    const r = await mediaGenerateImageOnce(callArgs, userId, conversationId, item.model);
     if (!isRetryableMediaFailure(r)) return r;
     lastErrResult = r;
-    logger.warn(`[media] 生图模型 ${m} 调用失败，尝试候选池下一个模型`);
+    logger.warn(`[media] 生图模型 ${item.model} 调用失败，尝试候选池下一个模型`);
   }
   return lastErrResult || fail('生图失败：候选池内无可用模型');
+}
+
+/**
+ * 给设计工作台“提示词一键生图”复用的结构化出口。
+ * 仍走 mediaGenerateImage 的同一套平台/Token/网页会话通道，不复制第二套生图协议。
+ */
+export async function generateImageForUser(input: {
+  userId: string;
+  prompt: string;
+  platformId?: string;
+  model?: string;
+  size?: string;
+  images?: string[];
+}): Promise<
+  | { ok: true; url: string; file?: string; model: string; description: string }
+  | { ok: false; error: string }
+> {
+  const result = await mediaGenerateImage({
+    prompt: input.prompt,
+    ...(input.platformId ? { platformId: input.platformId } : {}),
+    ...(input.model ? { model: input.model } : {}),
+    ...(input.size ? { size: input.size } : {}),
+    ...(input.images?.length ? { images: input.images } : {}),
+  }, input.userId);
+  if (result.isError) {
+    return { ok: false, error: String(result.content?.[0]?.text || '生图失败') };
+  }
+  try {
+    const data = JSON.parse(String(result.content?.[0]?.text || '{}')) as Record<string, unknown>;
+    if (data.ok && typeof data.url === 'string' && data.url) {
+      return {
+        ok: true,
+        url: data.url,
+        ...(typeof data.file === 'string' && data.file ? { file: data.file } : {}),
+        model: String(data.model || input.model || 'image'),
+        description: String(data.description || input.prompt),
+      };
+    }
+  } catch { /* 落到统一错误 */ }
+  return { ok: false, error: String(result.content?.[0]?.text || '生图返回格式异常') };
 }
 
 function listWebConnectors(userId?: string | null): MpcToolExecutionResult {
@@ -1685,12 +1739,13 @@ async function mediaGenerateImageOnce(
     return db.prepare(sql).get(...params) as { platform_id: string; model_id: string } | undefined;
   })();
   if (webSessionTarget) {
-    if (imageList.length) return fail('网页会话生图当前支持文生图，暂不支持参考图或图生图');
+    if (imageList.length > 1) return fail('网页会话图生图一次只支持上传一张参考图');
     try {
       const result = await generateWebSessionImage(
         webSessionTarget.platform_id,
         webSessionTarget.model_id,
         prompt,
+        imageList[0],
       );
       return await handleImageResult(
         { data: [{ url: result.url, b64_json: result.b64_json }] },
@@ -5239,17 +5294,28 @@ async function mediaGenerateVideo(
   const prompt = str(args, 'prompt').trim();
   if (!prompt) return fail('prompt 为必填项');
   const explicitVideoModel = str(args, 'model').trim();
-  const videoChain = explicitVideoModel
-    ? [explicitVideoModel]
-    : (resolveMediaPoolModels(userId, 'video').length
-      ? resolveMediaPoolModels(userId, 'video')
-      : ['agnes-video-2.5-flash']);
+  const hasFrame = !!(str(args, 'firstFrame').trim() || str(args, 'lastFrame').trim());
+  const videoPreference = userId
+    ? resolveDesignMediaPreference(userId, hasFrame ? 'image-to-video' : 'text-to-video')
+    : null;
+  const videoChain: Array<{ model: string; platformId?: string }> = explicitVideoModel
+    ? [{ model: explicitVideoModel, platformId: str(args, 'platformId').trim() || undefined }]
+    : videoPreference
+      ? [{ model: videoPreference.modelId, platformId: videoPreference.platformId }]
+      : (resolveMediaPoolModels(userId, 'video').length
+        ? resolveMediaPoolModels(userId, 'video').map((model) => ({ model }))
+        : [{ model: 'agnes-video-2.5-flash' }]);
   let lastVideoErr: MpcToolExecutionResult | null = null;
-  for (const m of videoChain) {
-    const r = await mediaGenerateVideoOnce(args, userId, conversationId, m);
+  for (const item of videoChain) {
+    const callArgs = {
+      ...args,
+      model: item.model,
+      ...(item.platformId ? { platformId: item.platformId } : {}),
+    };
+    const r = await mediaGenerateVideoOnce(callArgs, userId, conversationId, item.model);
     if (!isRetryableMediaFailure(r)) return r;
     lastVideoErr = r;
-    logger.warn(`[media] 生视频模型 ${m} 调用失败，尝试候选池下一个模型`);
+    logger.warn(`[media] 生视频模型 ${item.model} 调用失败，尝试候选池下一个模型`);
   }
   return lastVideoErr || fail('生视频失败：候选池内无可用模型');
 }

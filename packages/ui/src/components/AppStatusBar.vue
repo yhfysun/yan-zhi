@@ -153,6 +153,10 @@
     </div>
 
     <div class="st-right">
+      <!-- 游戏窗控件挂载点（2026-12-20 用户口径「能放状态栏的按钮就放状态栏，浮在画面上很丑」）：
+           GameControlBar 用 Teleport 把「让 AI 代玩 / 分析游戏 / 急停 / 置顶」搬进状态栏，
+           游戏画面不再被任何浮层遮挡。这里只留空容器，不写任何游戏逻辑（避免第二份实现）。 -->
+      <span v-if="isGameWindow()" id="st-game-slot" class="st-game-slot"></span>
       <button
         type="button"
         class="st-item st-link"
@@ -199,6 +203,8 @@ import { useCodeStore } from '../stores/code';
 import { useGitStore, probeGitRepo, shouldSkipGitRead } from '../stores/git';
 import { openProjectSwitcher } from '../composables/useProjectSwitcher';
 import { workbenchContextOf } from '../stores/workbenchContext';
+// 游戏窗（#/browser?window=game）里把游戏控件收进状态栏，见 GameControlBar 的 Teleport
+import { isGameWindow } from '../utils/modeWindow';
 import { modeKeyOfRoute } from '../utils/modeWindow';
 import { useChat } from '../composables/chat/useChat';
 import { useTrajectoryBridge, trajSummary } from '../composables/trajectoryBridge';
@@ -601,6 +607,8 @@ onBeforeUnmount(() => {
 .st-left { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 9px; }
 .st-center { flex: 0 0 auto; display: flex; align-items: center; gap: 9px; }
 .st-right { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+/* 游戏控件挂载点：内容由 GameControlBar Teleport 进来，这里只负责与状态栏同一行、同一字号对齐 */
+.st-game-slot { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .st-model { min-width: 0; max-width: 200px; }
 .st-clock { font-variant-numeric: tabular-nums; }
 /* 可点段：hover 给可见反馈（此前两段只有原生 title、无 hover，用户实报「hover 效果没有」）。 */

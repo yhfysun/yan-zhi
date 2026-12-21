@@ -236,4 +236,44 @@ describe('户型资源库路由', () => {
     expect(empty.status).toBe(422);
     expect(empty.body.code).toBe('RASTER_NOT_STRUCTURABLE');
   });
+
+  it('图片转 2D 线稿预览：只返回结构化结果，不写入户型库', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg">'
+      + '<rect id="room-living" data-kind="living" data-name="客厅" data-floor="1" x="0" y="0" width="6000" height="4000" />'
+      + '<rect id="room-bedroom" data-kind="bedroom" data-name="卧室" data-floor="1" x="6000" y="0" width="5000" height="4000" />'
+      + '</svg>';
+    mockedRaster.mockResolvedValue({ svg, warnings: ['模型结果需复核'] });
+    const before = await call('GET', '');
+    const { status, body } = await call('POST', '/vectorize-raster', {
+      imageBase64: 'Zm9v',
+      imageMime: 'image/png',
+      scaleMmPerUnit: 1,
+    });
+    const after = await call('GET', '');
+
+    expect(status).toBe(200);
+    expect(body.data.rooms).toHaveLength(2);
+    expect(body.data.widthMm).toBe(11000);
+    expect(body.data.depthMm).toBe(4000);
+    expect(body.data.warnings).toContain('模型结果需复核');
+    expect(after.body.data.total).toBe(before.body.data.total);
+  });
+
+  it('图片转 2D 线稿预览拒绝非法图片且无房间时给出可读原因', async () => {
+    const invalid = await call('POST', '/vectorize-raster', {
+      imageBase64: '',
+      imageMime: 'image/svg+xml',
+    });
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.code).toBe('RASTER_IMAGE_INVALID');
+
+    mockedRaster.mockResolvedValue({ svg: '<svg></svg>', warnings: [] });
+    const empty = await call('POST', '/vectorize-raster', {
+      imageBase64: 'Zm9v',
+      imageMime: 'image/png',
+    });
+    expect(empty.status).toBe(422);
+    expect(empty.body.code).toBe('RASTER_NOT_STRUCTURABLE');
+  });
+
 });

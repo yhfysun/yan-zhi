@@ -21,6 +21,134 @@ type TimeRange = 'day' | 'week' | 'month' | 'year' | 'recent';
 /**
  * 降级链 SearchBackend：依次尝试 primary → fallbacks，任一成功即用，全部失败抛聚合错误。
  */
+/**
+ * 百度网页搜索后端（免密钥，2026-12-20 新增）。
+ *
+ * ★ 为什么必须补这一条：本机实测 `html.duckduckgo.com` **直接超时**，而链上其它后端
+ *   都要密钥/外部配置（YANZHI_BING_API_KEY / YANZHI_SEARCH_ENDPOINT），于是
+ *   `getSearchBackendWithFallback()` 抛「web_search 后端全部不可用」——
+ *   内置浏览器的"联网查资料"等于全废（用户报的"游戏啥都分析不了"第二根因）。
+ *   百度对中文游戏名/攻略的召回也明显好于 DDG，正是这个场景该用的源。
+ * ★ 只做纯 HTTP + 容错解析，不依赖 Playwright；解析函数单独导出以便真跑测试。
+ */
+export function parseBaiduHtml(html: string, limit: number): SearchResult[] {
+  const out: SearchResult[] = [];
+  const seen = new Set<string>();
+  // 标题：百度结果块里 <h3 ...><a href="..." ...>标题</a></h3>（class 名常年变，只锚 h3>a）
+  const headRe = /<h3[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?<\/h3>/gi;
+  for (const m of [...String(html || '').matchAll(headRe)]) {
+    if (out.length >= limit) break;
+    const url = decodeEntities(m[1]).trim();
+    const title = stripTags(decodeEntities(m[2])).replace(/\s+/g, ' ').trim();
+    if (!title || !/^https?:\/\//i.test(url)) continue;
+    // 丢掉百度搜索页自身的链接（跳转壳 /link?url= 是有效结果，保留）
+    if (/^https?:\/\/[^/]*baidu\.com\/s\?/i.test(url)) continue;
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const idx = (m.index || 0) + m[0].length;
+    const tail = String(html || '').slice(idx, idx + 900);
+    // 摘要 class 名在百度各版本里飘忽（c-abstract / content-right_8Zs40 / c-color-text …），
+    // 匹配不到就退而取结果块后的一段纯文本 —— 有摘要比没有对模型有用得多。
+    const snipRe = /class="[^"]*(?:c-abstract|content-right|c-color-text|c-span-last)[^"]*"[^>]*>([\s\S]*?)<\/(?:span|div|p)>/i;
+    const sm = tail.match(snipRe);
+    const fallback = stripTags(tail).replace(/\s+/g, ' ').trim().slice(0, 220);
+    const picked = (sm ? stripTags(decodeEntities(sm[1])).replace(/\s+/g, ' ').trim() : '') || fallback;
+    // 兜底文本可能是脚本/JSON 残片，含这些特征的一律丢弃（宁可不给摘要，也别喂垃圾给模型）
+    const junk = /^[{<[]|s-data|function\s*\(|"summaryData"/i.test(picked);
+    const snippet = junk ? '' : decodeEntities(picked).slice(0, 300);
+    out.push({ title, url, snippet });
+  }
+  return out;
+}
+
+function stripTags(s: string): string {
+  return String(s || '')
+    // 先去掉脚本/样式/内联 JSON 数据块，否则"纯文本"里会混进 <!--s-data:{...}--> 这种垃圾
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<[^>]*>/g, '');
+}
+function decodeEntities(s: string): string {
+  // 百度把 &nbsp; 二次转义成 &amp;nbsp;，所以解一遍后还要再清一次命名实体
+  return String(s || '')
+    .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&nbsp;/gi, ' ').replace(/&#(\d+);/g, (_m, d) => String.fromCharCode(Number(d) || 32))
+    .replace(/\s+/g, ' ');
+}
+
+export class BaiduSearchBackend implements SearchBackend {
+  constructor(private defaultMaxResults = 5) {}
+
+  async search(query: string, maxResults: number): Promise<SearchResult[]> {
+    const limit = Math.min(maxResults || this.defaultMaxResults, 10);
+    const url = `https://www.baidu.com/s?wd=${encodeURIComponent(String(query || '').trim())}&rn=${limit + 2}`;
+    const res = await fetch(url, {
+      redirect: 'follow',                 // 百度对无 cookie 请求会 302，必须跟随
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+        'Accept': 'text/html,application/xhtml+xml',
+        'Accept-Language': 'zh-CN,zh;q=0.9',
+      },
+      // 挂死会拖慢整条分析链：12s 放弃，交给下一级后端（Fallback 会记录原因）
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) throw new Error(`百度返回 HTTP ${res.status}`);
+    const html = await res.text();
+    // 抓取型后端必须能区分"没结果"与"被风控"：后者要显式说清，否则用户只看到"解析为空"，
+    // 排查方向完全错（实测连查几次就返回 3KB 的《安全验证码-独立验证》页）。
+    if (html.length < 20000 && /安全验证|独立验证|验证码/.test(html)) {
+      throw new Error('百度触发安全验证（请求过密），已跳过该后端');
+    }
+    const results = parseBaiduHtml(html, limit);
+    if (!results.length) throw new Error('百度结果解析为空（页面结构变更或被风控拦截）');
+    return results;
+  }
+}
+
+/**
+ * 必应网页搜索后端（免密钥，2026-12-20）。
+ * ★ 与百度并列而不是替代：两家都是抓取型，单家随时会被验证码掐掉；
+ *   多一级冗余才能让"联网查资料"不至于整体不可用（本机实测：百度连查即触发安全验证）。
+ */
+export function parseBingHtml(html: string, limit: number): SearchResult[] {
+  const out: SearchResult[] = [];
+  const seen = new Set<string>();
+  const re = /<li class="b_algo[\s\S]*?<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:<p[^>]*>([\s\S]*?)<\/p>|)/gi;
+  for (const m of [...String(html || '').matchAll(re)]) {
+    if (out.length >= limit) break;
+    const url = decodeEntities(m[1]).trim();
+    const title = stripTags(decodeEntities(m[2])).replace(/\s+/g, ' ').trim();
+    if (!title || !/^https?:\/\//i.test(url) || seen.has(url)) continue;
+    seen.add(url);
+    const snippet = decodeEntities(stripTags(m[3] || '')).replace(/\s+/g, ' ').trim().slice(0, 300);
+    out.push({ title, url, snippet });
+  }
+  return out;
+}
+
+export class BingHtmlSearchBackend implements SearchBackend {
+  constructor(private defaultMaxResults = 5) {}
+
+  async search(query: string, maxResults: number): Promise<SearchResult[]> {
+    const limit = Math.min(maxResults || this.defaultMaxResults, 10);
+    const res = await fetch(`https://www.bing.com/search?q=${encodeURIComponent(String(query || '').trim())}&count=${limit + 2}`, {
+      redirect: 'follow',
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+        'Accept': 'text/html,application/xhtml+xml',
+        'Accept-Language': 'zh-CN,zh;q=0.9',
+      },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) throw new Error(`必应返回 HTTP ${res.status}`);
+    const results = parseBingHtml(await res.text(), limit);
+    if (!results.length) throw new Error('必应结果解析为空（页面结构变更或被风控拦截）');
+    return results;
+  }
+}
+
 export class FallbackSearchBackend implements SearchBackend {
   constructor(private chain: Array<{ name: string; backend: SearchBackend }>) {}
 
@@ -112,13 +240,19 @@ export async function resolveSearchBackendWithFallback(): Promise<SearchBackend>
     });
   }
 
-  // 4) DuckDuckGo 兜底（若未显式配置且无 Bing API key）
+  // 4) 免密钥网页抓取双源（百度 + 必应）：本机实测 DuckDuckGo 直接超时，而两家任一随时可能
+  //    触发验证码，所以并列两级而不是只挂一家。
+  chain.push({ name: 'BaiduHtml', backend: new BaiduSearchBackend() });
+  chain.push({ name: 'BingHtml', backend: new BingHtmlSearchBackend() });
+
+  // 5) DuckDuckGo 兜底（若未显式配置且无 Bing API key）
   if (!chain.find((c) => c.name === 'DuckDuckGo')) {
     chain.push({ name: 'DuckDuckGo', backend: new DuckDuckGoSearchBackend() });
   }
 
-  // bing/baidu/sogou/auto/multi 引擎已废弃（PlaywrightSearchBackend 已删），静默回退到 API 链
-  if (engine && engine !== 'duckduckgo' && engine !== 'bingapi') {
+  // bing/sogou/auto/multi 引擎已废弃（PlaywrightSearchBackend 已删）；baidu 现在由
+  // BaiduSearchBackend（纯 HTTP 免密钥）真实支持，无需浏览器。
+  if (engine && engine !== 'duckduckgo' && engine !== 'bingapi' && engine !== 'baidu') {
     logger.warn(`[search] YANZHI_SEARCH_ENGINE=${engine} 已废弃（PlaywrightSearchBackend 已删，web_search 不再开浏览器），回退到 API 降级链`);
   }
 

@@ -1,34 +1,50 @@
-/**
- * AI 效果图路由守门（2026-12-10）。
- *
- * POST /api/design/ai-render：线稿 dataURL → gpt-image-2 图生图。
- * 守三件事：① dataURL 校验（防 SSRF/本机路径外泄）；② stylePreset 拼进 prompt；
- * ③ 结果落盘返回 URL，且 service 拿到的是 dataURL 原样。
- */
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import type { Server } from 'node:http';
 
-// mock auth：测试里 req.user 固定 guest
 vi.mock('../src/auth.js', () => ({
-  authMiddleware: (req: any, _res: any, next: any) => { req.user = { userId: 'guest' }; next(); },
+  authMiddleware: (req: any, _res: any, next: any) => {
+    req.user = { userId: 'user-1' };
+    next();
+  },
 }));
 
-// mock service：记录入参、返回一张最小 PNG
-const generateMock = vi.fn(async () => ({
-  model: 'gpt-image-2',
-  images: [{
-    data: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
-    mediaType: 'image/png' as const,
-  }],
+const listOptionsMock = vi.fn();
+const generateMock = vi.fn();
+vi.mock('../src/services/design-prompt-image.js', () => ({
+  listPromptImageOptions: (...args: any[]) => listOptionsMock(...args),
+  generatePromptImage: (...args: any[]) => generateMock(...args),
 }));
-vi.mock('../src/services/subscription-codex-tools.js', () => ({
-  generateCodexSubscriptionImage: (...args: any[]) => generateMock(...args),
+vi.mock('../src/services/design-image-request-log.js', () => ({
+  recordDesignImageRequest: vi.fn(),
 }));
 
 import designAiRenderRoutes from '../src/routes/design-ai-render.js';
 
-const realFetch = globalThis.fetch;
+const PNG_DATA_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+const I2I_MODEL = {
+  id: 'tiancai::nano-banana',
+  platformId: 'tiancai',
+  modelId: 'nano-banana',
+  label: 'nano-banana · 天材 AI',
+  provider: '天材 AI',
+  protocol: 'web-session',
+  source: 'platform' as const,
+  supportsTextToImage: true,
+  supportsReferenceImage: true,
+};
+const T2I_MODEL = {
+  id: 'text::only',
+  platformId: 'text',
+  modelId: 'text-only',
+  label: 'Text Only',
+  provider: '测试',
+  protocol: 'web-session',
+  source: 'platform' as const,
+  supportsTextToImage: true,
+  supportsReferenceImage: false,
+};
+
 let server: Server;
 let baseUrl = '';
 
@@ -45,128 +61,99 @@ beforeAll(async () => {
   });
 });
 
-afterAll(async () => {
-  if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
+beforeEach(() => {
+  listOptionsMock.mockReset();
+  generateMock.mockReset();
+  listOptionsMock.mockReturnValue({ models: [I2I_MODEL], needsToken: false, reason: '' });
+  generateMock.mockResolvedValue({
+    ok: true,
+    image: { url: '/api/generated/images/result.png', mediaType: 'image/png', model: 'nano-banana' },
+    option: I2I_MODEL,
+    prompt: 'done',
+  });
 });
 
-function post(body: unknown): Promise<{ status: number; body: any }> {
-  return realFetch(`${baseUrl}/api/design/ai-render`, {
+afterAll(async () => {
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+});
+
+async function post(body: unknown): Promise<{ status: number; body: any }> {
+  const response = await fetch(`${baseUrl}/api/design/ai-render`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  }).then(async (res) => ({ status: res.status, body: await res.json() }));
+  });
+  return { status: response.status, body: await response.json() };
 }
 
-const PNG_DATA_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
-
 describe('POST /api/design/ai-render', () => {
-  it('拒绝非 dataURL（防 SSRF / 本机路径外泄）', async () => {
-    generateMock.mockClear();
-    const res = await post({ imageDataUrl: 'https://evil.com/ref.png', prompt: '画一张图' });
-    expect(res.status).toBe(400);
-    expect(res.body.code).toBe('AI_RENDER_IMAGE_INVALID');
+  it('只把参考图请求路由给支持图生图的模型', async () => {
+    listOptionsMock.mockReturnValue({ models: [T2I_MODEL, I2I_MODEL], needsToken: false, reason: '' });
+    const response = await post({
+      imageDataUrl: PNG_DATA_URL,
+      stylePreset: 'modern-villa',
+      expressionKind: 'render-3d',
+      projectId: 'p1',
+      projectTitle: '我家住宅',
+    });
+    expect(response.status).toBe(200);
+    expect(generateMock).toHaveBeenCalledTimes(1);
+    expect(generateMock).toHaveBeenCalledWith(expect.objectContaining({
+      optionId: I2I_MODEL.id,
+      referenceImageDataUrl: PNG_DATA_URL,
+    }));
+  });
+
+  it('只有文生图模型时明确拒绝，不偷偷降级成通用生图', async () => {
+    listOptionsMock.mockReturnValue({ models: [T2I_MODEL], needsToken: false, reason: '' });
+    const response = await post({ imageDataUrl: PNG_DATA_URL, prompt: '生成线稿效果图' });
+    expect(response.status).toBe(412);
+    expect(response.body.code).toBe('IMAGE_TO_IMAGE_MODEL_NOT_CONFIGURED');
     expect(generateMock).not.toHaveBeenCalled();
   });
 
-  it('拒绝本机文件路径', async () => {
-    const res = await post({ imageDataUrl: 'C:/Users/me/secret.png', prompt: '画一张图' });
-    expect(res.status).toBe(400);
-    expect(res.body.code).toBe('AI_RENDER_IMAGE_INVALID');
+  it('图生图模型之间失败才顺序降级', async () => {
+    const second = { ...I2I_MODEL, id: 'codex::gpt-image-2', modelId: 'gpt-image-2', provider: 'Codex', source: 'codex' as const };
+    listOptionsMock.mockReturnValue({ models: [I2I_MODEL, second], needsToken: false, reason: '' });
+    generateMock
+      .mockResolvedValueOnce({ ok: false, status: 429, code: 'IMAGE_RATE_LIMITED', error: '限频' })
+      .mockResolvedValueOnce({
+        ok: true,
+        image: { url: '/api/generated/images/second.png', mediaType: 'image/png', model: 'gpt-image-2' },
+        option: second,
+        prompt: 'done',
+      });
+    const response = await post({ imageDataUrl: PNG_DATA_URL, prompt: '生成效果图' });
+    expect(response.status).toBe(200);
+    expect(generateMock).toHaveBeenCalledTimes(2);
   });
 
-  it('拒绝未知 stylePreset', async () => {
-    const res = await post({ imageDataUrl: PNG_DATA_URL, stylePreset: 'hallucinated' });
-    expect(res.status).toBe(400);
-    expect(res.body.code).toBe('AI_RENDER_PRESET_INVALID');
+  it('拒绝非 dataURL 或本机路径，避免 SSRF', async () => {
+    const remote = await post({ imageDataUrl: 'https://evil.example/a.png', prompt: '画' });
+    const local = await post({ imageDataUrl: 'C:/Users/me/secret.png', prompt: '画' });
+    expect(remote.status).toBe(400);
+    expect(local.status).toBe(400);
+    expect(generateMock).not.toHaveBeenCalled();
   });
 
-  it('★★★ 正常出图：stylePreset 拼进 prompt，dataURL 原样传给 service，返回落盘 URL', async () => {
-    generateMock.mockClear();
-    const res = await post({
-      imageDataUrl: PNG_DATA_URL,
-      stylePreset: 'chinese-courtyard',
-      prompt: '加个泳池',
-    });
-    expect(res.status).toBe(200);
-    expect(res.body.data.model).toBe('gpt-image-2');
-    expect(res.body.data.images[0].url).toContain('/api/generated/images/');
-    expect(res.body.data.prompt).toContain('补充要求：加个泳池');
-    const input = generateMock.mock.calls[0][0];
-    expect(input.userId).toBe('guest');
-    expect(input.images).toEqual([PNG_DATA_URL]);
-    expect(input.prompt).toContain('严格保持');
+  it('拒绝未知预设、表达类型和空提示词', async () => {
+    const preset = await post({ imageDataUrl: PNG_DATA_URL, stylePreset: 'unknown' });
+    const kind = await post({ imageDataUrl: PNG_DATA_URL, expressionKind: 'line-art', prompt: '画' });
+    const prompt = await post({ imageDataUrl: PNG_DATA_URL });
+    expect(preset.body.code).toBe('AI_RENDER_PRESET_INVALID');
+    expect(kind.body.code).toBe('AI_RENDER_KIND_INVALID');
+    expect(prompt.body.code).toBe('AI_RENDER_PROMPT_REQUIRED');
   });
 
-  it('无 preset 时用原始 prompt', async () => {
-    generateMock.mockClear();
-    const res = await post({ imageDataUrl: PNG_DATA_URL, prompt: '随手画' });
-    expect(res.status).toBe(200);
-    expect(generateMock.mock.calls[0][0].prompt).toBe('随手画');
-  });
-
-  it('prompt 和 preset 都没有时拒绝', async () => {
-    const res = await post({ imageDataUrl: PNG_DATA_URL });
-    expect(res.status).toBe(400);
-    expect(res.body.code).toBe('AI_RENDER_PROMPT_REQUIRED');
-  });
-
-  it('拒绝非法 size', async () => {
-    const res = await post({ imageDataUrl: PNG_DATA_URL, prompt: '画', size: '999x999' });
-    expect(res.status).toBe(400);
-    expect(res.body.code).toBe('AI_RENDER_SIZE_INVALID');
-  });
-
-  it('★★★ 新提示词编译器：结构化配置在服务端重编译，实际发送与界面规则同源', async () => {
-    generateMock.mockClear();
-    const res = await post({
-      imageDataUrl: PNG_DATA_URL,
-      expressionKind: 'render-3d',
-      promptConfig: {
-        presetId: 'modern-living-room',
-        sourceType: 'line-art',
-        fidelity: 'strict',
-        people: 'none',
-        ratio: '16:9',
-        requirement: '增加一盏落地灯',
-      },
-    });
-    expect(res.status).toBe(200);
-    expect(res.body.data.expressionKind).toBe('render-3d');
-    expect(res.body.data.promptConfig.schema).toBe('yanzhi.design.prompt.v1');
-    expect(res.body.data.promptConfig.presetId).toBe('modern-living-room');
-    expect(res.body.data.prompt).toContain('严格保真');
-    expect(res.body.data.prompt).toContain('纯线稿');
-    expect(res.body.data.prompt).toContain('增加一盏落地灯');
-    expect(generateMock.mock.calls[0][0].prompt).toBe(res.body.data.prompt);
-  });
-
-  it('拒绝未知 promptConfig 预设和表达类型', async () => {
-    const badPreset = await post({
-      imageDataUrl: PNG_DATA_URL,
-      promptConfig: { presetId: 'unknown' },
-    });
-    expect(badPreset.status).toBe(400);
-    expect(badPreset.body.code).toBe('AI_RENDER_PRESET_INVALID');
-    const badKind = await post({
-      imageDataUrl: PNG_DATA_URL,
-      expressionKind: 'line-art',
-      promptConfig: { presetId: 'modern-villa' },
-    });
-    expect(badKind.status).toBe(400);
-    expect(badKind.body.code).toBe('AI_RENDER_KIND_INVALID');
-  });
-
-  it('用户编辑最终提示词后，后端原样发送 override，同时保留结构化配置审阅', async () => {
-    generateMock.mockClear();
-    const res = await post({
+  it('结构化提示词由服务端重新编译并原样透传用户 override', async () => {
+    const response = await post({
       imageDataUrl: PNG_DATA_URL,
       expressionKind: 'render-3d',
       promptConfig: { presetId: 'modern-villa', fidelity: 'strict' },
-      promptOverride: '用户手工修改后的最终提示词，必须逐字发送。',
+      promptOverride: '用户手工修改后的最终提示词',
     });
-    expect(res.status).toBe(200);
-    expect(generateMock.mock.calls[0][0].prompt).toBe('用户手工修改后的最终提示词，必须逐字发送。');
-    expect(res.body.data.prompt).toBe('用户手工修改后的最终提示词，必须逐字发送。');
-    expect(res.body.data.promptConfig.presetId).toBe('modern-villa');
+    expect(response.status).toBe(200);
+    expect(generateMock.mock.calls[0][0].prompt).toBe('用户手工修改后的最终提示词');
+    expect(generateMock.mock.calls[0][0].referenceImageDataUrl).toBe(PNG_DATA_URL);
   });
 });

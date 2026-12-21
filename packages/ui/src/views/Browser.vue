@@ -18,5 +18,7 @@ const scope = isGameWindow() ? 'game' : 'page';
 </script>
 
 <style scoped>
-.browser-page { flex: 1; display: flex; flex-direction: column; padding: 0; box-sizing: border-box; min-height: 0; }
+/* position:relative 是给 GameControlBar 的悬浮胶囊当定位锚（2026-12-20 布局改造：
+   控制条不再占一条常显横条挤压游戏画面，而是浮在画面底部）。 */
+.browser-page { position: relative; flex: 1; display: flex; flex-direction: column; padding: 0; box-sizing: border-box; min-height: 0; }
 </style>

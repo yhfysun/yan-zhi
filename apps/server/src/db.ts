@@ -6832,7 +6832,7 @@ const SKILL_BODY_REFRESH_IDS = ['skill_anime_storyboard', 'skill_knowledge_award
   // 2026-12-20：接入 API/SDK 开发纪律 pack，新内置一律进白名单——老库同 id 行不能被「不覆盖 body」卡在旧版。
   ...API_DOC_SKILL_SEEDS.map((s) => s.id),
   KNOWLEDGE_CAPTURE_SKILL_SEED.id,
-  // 2026-12-18：言智客服 / 销售智能体的四项内置能力。
+  // 2026-12-18：言智客服 / 销售智能体的四项内置能力；2026-12-21 同步 20 个模式口径。
   ...builtinPromoSkillDefaults.map((s) => s.id)];
 try {
   const getBody = db.prepare('SELECT body, files_json FROM skill WHERE id = ?');
@@ -9208,6 +9208,30 @@ db.exec(`
     size INTEGER NOT NULL,
     cached_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS design_image_request_log (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    project_id TEXT,
+    project_title TEXT,
+    route TEXT NOT NULL,
+    task_type TEXT NOT NULL,
+    prompt TEXT,
+    option_id TEXT,
+    provider TEXT,
+    model TEXT,
+    status TEXT NOT NULL,
+    http_status INTEGER,
+    error_code TEXT,
+    error_message TEXT,
+    reference_count INTEGER NOT NULL DEFAULT 0,
+    reference_bytes INTEGER NOT NULL DEFAULT 0,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    result_url TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_design_image_request_created ON design_image_request_log(created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_design_image_request_user ON design_image_request_log(user_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_design_image_request_status ON design_image_request_log(status, created_at DESC);
 `);
 
 export function loadEffectiveTaskTypes(userId?: string): TaskTypeSpec[] {

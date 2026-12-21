@@ -14,6 +14,7 @@ import {
   addWorkspaceMember,
   consumeWorkspaceInvite,
   ensureDefaultWorkspace,
+  enabledModuleKeys,
   getWorkspaceContext,
   listUserWorkspaces,
   workspacePublicView,
@@ -176,7 +177,11 @@ function attachWorkspace(req: Request, identity: JwtPayload): void {
 
 function workspaceLoginPayload(userId: string, requestedTenantId = '') {
   const context = getWorkspaceContext(userId, requestedTenantId);
-  const workspaces = listUserWorkspaces(userId).map(workspacePublicView);
+  const workspaces = listUserWorkspaces(userId).map((workspace) => ({
+    ...workspacePublicView(workspace),
+    enabledModules: enabledModuleKeys(workspace),
+    settings: workspace.settings,
+  }));
   if (!context) return { workspaces };
   return {
     role: context.role,
@@ -186,6 +191,7 @@ function workspaceLoginPayload(userId: string, requestedTenantId = '') {
     workspace: {
       ...workspacePublicView(context.workspace),
       enabledModules: context.enabledModules,
+      settings: context.workspace.settings,
       role: context.role,
     },
     workspaces,
@@ -697,11 +703,16 @@ router.get('/me', authMiddleware, (req: Request, res: Response) => {
   const requestedTenant = String(req.headers['x-yz-workspace'] || '').trim();
   const workspaceContext = getWorkspaceContext(permUid, requestedTenant);
   const superAdmin = userIsSuperAdmin(permUid);
-  const workspaces = listUserWorkspaces(permUid).map(workspacePublicView);
+  const workspaces = listUserWorkspaces(permUid).map((item) => ({
+    ...workspacePublicView(item),
+    enabledModules: enabledModuleKeys(item),
+    settings: item.settings,
+  }));
   const workspace = workspaceContext
     ? {
         ...workspacePublicView(workspaceContext.workspace),
         enabledModules: workspaceContext.enabledModules,
+        settings: workspaceContext.workspace.settings,
         role: workspaceContext.role,
       }
     : null;

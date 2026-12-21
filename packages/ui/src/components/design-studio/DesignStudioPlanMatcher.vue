@@ -40,7 +40,7 @@
         :class="{ active: activeTab === 'remote' }"
         @click="openRemoteTab"
       >
-        在线图库
+        本地模板
       </button>
     </div>
 
@@ -100,10 +100,9 @@
     <div v-else-if="activeTab === 'remote'" class="ds-remote-panel">
       <div class="ds-remote-query">
         <label><span>面宽 m</span><input v-model.number="remoteWidthMeters" type="number" min="5" max="25" step="0.5" /></label>
-        <label><span>进深 m</span><input v-model.number="remoteDepthMeters" type="number" min="5" max="20" step="0.5" /></label>
+        <label><span>进深 m</span><input v-model.number="remoteDepthMeters" type="number" min="5" max="25" step="0.5" /></label>
         <label><span>层数</span><select v-model.number="remoteFloors"><option value="">所有</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
         <label><span>卧室</span><select v-model.number="remoteBedrooms"><option value="">所有</option><option v-for="count in 8" :key="count" :value="count">{{ count }}</option></select></label>
-        <label><span>楼梯</span><select v-model="remoteStairDirection"><option value="">所有</option><option value="up">上</option><option value="down">下</option><option value="left">左</option><option value="right">右</option></select></label>
         <label><span>露台</span><select v-model="remoteHasTerrace"><option value="">所有</option><option value="1">有</option><option value="0">无</option></select></label>
         <button type="button" class="ds-remote-search" :disabled="remoteLoading" @click="queryRemoteCatalog">
           {{ remoteLoading ? '查询中…' : '按尺寸查询' }}
@@ -112,19 +111,19 @@
       <div v-if="remoteError" class="ds-matcher-status warning" role="alert">{{ remoteError }}</div>
       <div v-else-if="remoteLoaded && remoteCached" class="ds-matcher-status" role="status">已从本地缓存读取</div>
       <div v-else-if="remoteWarnings.length" class="ds-matcher-status">{{ remoteWarnings.join('；') }}</div>
-      <div v-else-if="!remoteRecords.length" class="ds-matcher-status">该尺寸暂无在线图纸</div>
+      <div v-else-if="!remoteRecords.length" class="ds-matcher-status">该尺寸暂无本地模板</div>
       <ul class="ds-remote-list">
         <li v-for="record in visibleRemoteRecords" :key="record.id">
           <div class="ds-remote-images">
             <img
               v-if="record.planImageUrls[0]"
-              :src="remoteFloorplanImageUrl(record.planImageUrls[0])"
+              :src="localTemplateImageUrl(record.planImageUrls[0])"
               :alt="`${record.name} 平面图`"
               loading="lazy"
             />
             <img
               v-if="record.exteriorImageUrls[0]"
-              :src="remoteFloorplanImageUrl(record.exteriorImageUrls[0])"
+              :src="localTemplateImageUrl(record.exteriorImageUrls[0])"
               :alt="`${record.name} 外观图`"
               loading="lazy"
             />
@@ -132,8 +131,7 @@
           <strong>{{ record.name }}</strong>
           <small>{{ record.widthMm }} × {{ record.depthMm }} mm · {{ record.floors }}F · {{ record.bedrooms }} 卧</small>
           <div class="ds-remote-actions">
-            <button type="button" @click="emit('show-exterior', remoteFloorplanImageUrl(record.exteriorImageUrls[0] ?? record.planImageUrls[0]))">查看外观</button>
-            <a :href="record.sourceUrl" target="_blank" rel="noopener noreferrer">来源</a>
+            <button type="button" @click="emit('show-exterior', localTemplateImageUrl(record.exteriorImageUrls[0] ?? record.planImageUrls[0]))">查看外观</button>
           </div>
           <small class="ds-remote-license">{{ record.license }}</small>
         </li>
@@ -191,13 +189,13 @@ import {
   matchDesignFloorplans,
   type DesignFloorplanRecord,
   type DesignFloorplanRequirement,
-  type DesignRemoteFloorplan,
+  type DesignTemplateFloorplan,
   type JiangxiRoomKind,
 } from '@yan-zhi/shared';
 import {
   listDesignFloorplans,
-  listRemoteDesignFloorplans,
-  remoteFloorplanImageUrl,
+  listLocalDesignTemplates,
+  localTemplateImageUrl,
 } from './designStudioFloorplanApi';
 
 type MatcherTab = 'recommended' | 'trending' | 'matches' | 'remote';
@@ -215,14 +213,13 @@ const remoteLoading = ref(false);
 const remoteError = ref('');
 const remoteLoaded = ref(false);
 const remoteCached = ref(false);
-const remoteRecords = ref<DesignRemoteFloorplan[]>([]);
+const remoteRecords = ref<DesignTemplateFloorplan[]>([]);
 const remoteWarnings = ref<string[]>([]);
-const remoteWidthMeters = ref(13.6);
-const remoteDepthMeters = ref(8.4);
+const remoteWidthMeters = ref(13.5);
+const remoteDepthMeters = ref(8.5);
 const remoteVisibleCount = ref(12);
 const remoteFloors = ref<number | ''>('');
 const remoteBedrooms = ref<number | ''>('');
-const remoteStairDirection = ref<'' | 'up' | 'down' | 'left' | 'right'>('');
 const remoteHasTerrace = ref<'' | '1' | '0'>('');
 
 const profile = reactive<DesignFloorplanRequirement>({
@@ -292,20 +289,19 @@ async function queryRemoteCatalog(): Promise<void> {
     remoteError.value = '面宽需在 5~25 米之间';
     return;
   }
-  if (!(depthMm >= 3000 && depthMm <= 25000)) {
-    remoteError.value = '进深需在 5~20 米之间';
+  if (!(depthMm >= 5000 && depthMm <= 25000)) {
+    remoteError.value = '进深需在 5~25 米之间';
     return;
   }
   remoteLoading.value = true;
   remoteError.value = '';
   remoteWarnings.value = [];
   try {
-    const result = await listRemoteDesignFloorplans({
+    const result = await listLocalDesignTemplates({
       widthMm,
       depthMm,
       floors: remoteFloors.value === '' ? undefined : remoteFloors.value,
       bedrooms: remoteBedrooms.value === '' ? undefined : remoteBedrooms.value,
-      stairDirection: remoteStairDirection.value || undefined,
       hasTerrace: remoteHasTerrace.value === '' ? undefined : remoteHasTerrace.value === '1',
     });
     if (result.ok) {

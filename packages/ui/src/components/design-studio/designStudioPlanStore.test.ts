@@ -17,6 +17,7 @@ import {
   snapshotPlan,
   setWallGeometry,
   syncFloors,
+  translateWallGroup,
   updateOpening,
 } from './designStudioPlanStore';
 import { furnitureOverlapsWall, wallById } from './designStudioGeometry';
@@ -175,6 +176,37 @@ describe('二维线稿直接拖动写入 store', () => {
     const hall = planRoomPolygons('floor1').find((room) => room.id === 'cy-hall')!;
     expect(hall.polygon.every((point) => point[1] <= 10550)).toBe(true);
     expect(Math.max(...hall.polygon.map((point) => point[1]))).toBe(10550);
+    setPreset('villa118');
+  });
+
+  it('多选墙体成组拖动：保持轴对齐与墙网闭合，房间边界同步移动', () => {
+    setPreset('villa118');
+    const snapshot = planWalls('floor1').map((wall) => ({ ...wall }));
+    const rooms = planRoomPolygons('floor1').map((room) => ({
+      id: room.id,
+      polygon: room.polygon.map(([x, y]) => [x, y] as [number, number]),
+    }));
+    const beforeLiving = rooms.find((room) => room.id === 'room-living')!.polygon;
+
+    expect(translateWallGroup('floor1', snapshot, ['ext-north', 'ext-west'], 500, 250, rooms)).toBe(true);
+
+    const moved = planWalls('floor1');
+    for (const id of ['ext-north', 'ext-west']) {
+      const original = snapshot.find((wall) => wall.id === id)!;
+      const current = moved.find((wall) => wall.id === id)!;
+      expect([current.x1, current.y1, current.x2, current.y2]).toEqual([
+        original.x1 + 500,
+        original.y1 + 250,
+        original.x2 + 500,
+        original.y2 + 250,
+      ]);
+    }
+    for (const wall of moved) {
+      expect(wall.x1 === wall.x2 || wall.y1 === wall.y2).toBe(true);
+    }
+    expect(healPlanConnections('floor1')).toBe(0);
+    const afterLiving = planRoomPolygons('floor1').find((room) => room.id === 'room-living')!.polygon;
+    expect(afterLiving).not.toEqual(beforeLiving);
     setPreset('villa118');
   });
 

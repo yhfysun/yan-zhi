@@ -45,7 +45,7 @@ export const ROUTE_TOOL_COVERAGE: Readonly<Record<string, ToolCoverageEntry>> = 
   'design-floorplans': { status: 'partial', tools: [], reason: '户型资源库 CRUD 与导入为设计工作台 UI；尚无对应模型工具' },
   'design-geocode': { status: 'internal', tools: [], reason: '地理编码 Key 配置属本机敏感配置（仅回环写入），禁止模型读取/写入第三方 Key' },
   'design-part': { status: 'partial', tools: ['model_eval', 'model_inspect'], reason: '零件设计工作台 UI（提案/接受/拒绝流程）；几何建模能力由 ygeo 建模工具覆盖' },
-  'design-remote-floorplans': { status: 'partial', tools: [], reason: '在线户型目录浏览与图片代理为工作台 UI；尚无对应模型工具' },
+  'design-local-floorplans': { status: 'partial', tools: [], reason: '本地模板目录浏览与图片读取为工作台 UI；尚无对应模型工具' },
   'design-room-graph': { status: 'partial', tools: [], reason: '房间关系图生成/复核/求解为设计工作台专用链路；尚无对应模型工具' },
   'device-debug': { status: 'tooled', tools: ['device_'] },
   'document-types': { status: 'tooled', tools: ['api_document_type_'] },

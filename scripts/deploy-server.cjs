@@ -15,6 +15,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+const { assertReleaseReady } = require('./release-metadata.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const CONFIG_FILE = path.join(__dirname, 'deploy-server.config.json');
@@ -983,6 +984,8 @@ function main() {
   const changesNginx = !cfg.webOnly && !cfg.promoOnly && !cfg.designOnly && (cfg.full || !!cfg.archive) && cfg.setupNginx;
   console.log(`[deploy-server] 模式: ${modeLabel}  域名: ${cfg.domain || '(不配置)'}  Nginx: ${changesNginx ? '配置' : '不改动'}`);
   if (smtp) console.log(`[deploy-server] SMTP: 复用本机邮件账号 ${smtp.user}`);
+  const releaseVersion = assertReleaseReady();
+  console.log(`[deploy-server] 发版版本: ${releaseVersion}`);
   if (cfg.dryRun) {
     console.log('[deploy-server] --dry-run：未执行构建、上传或远端变更');
     return;
