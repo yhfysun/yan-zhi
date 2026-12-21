@@ -1,6 +1,6 @@
 {
   "name": "@yan-zhi/web",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "type": "module",
   "description": "言智 Web 端（PWA，跨端 AI 智能体平台）",
