@@ -1,6 +1,6 @@
 {
   "name": "@yan-zhi/mobile",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
   "type": "module",
   "description": "言智移动端（Capacitor，跨端 AI 智能体平台）",
