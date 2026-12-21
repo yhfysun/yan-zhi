@@ -128,6 +128,28 @@ describe('POST /api/design/ai-render', () => {
     expect(generateMock).toHaveBeenCalledTimes(2);
   });
 
+  it('天材网页会话超时后不重复尝试同平台第二个模型，并保留真实超时根因', async () => {
+    const pro = {
+      ...I2I_MODEL,
+      id: 'tiancai::nano-banana-pro',
+      modelId: 'nano-banana-pro',
+      label: 'nano-banana-pro · 天材 AI',
+    };
+    listOptionsMock.mockReturnValue({ models: [I2I_MODEL, pro], needsToken: false, reason: '' });
+    generateMock.mockResolvedValue({
+      ok: false,
+      status: 504,
+      code: 'IMAGE_GENERATION_TIMEOUT',
+      error: '网页会话等待图片生成超时：请检查页面是否出现验证码或登录失效',
+    });
+    const response = await post({ imageDataUrl: PNG_DATA_URL, prompt: '生成线稿效果图' });
+    expect(response.status).toBe(504);
+    expect(response.body.code).toBe('IMAGE_GENERATION_TIMEOUT');
+    expect(response.body.error).toContain('网页会话等待图片生成超时');
+    expect(response.body.error).not.toContain('agnes-image');
+    expect(generateMock).toHaveBeenCalledTimes(1);
+  });
+
   it('拒绝非 dataURL 或本机路径，避免 SSRF', async () => {
     const remote = await post({ imageDataUrl: 'https://evil.example/a.png', prompt: '画' });
     const local = await post({ imageDataUrl: 'C:/Users/me/secret.png', prompt: '画' });

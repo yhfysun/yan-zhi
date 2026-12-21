@@ -65,6 +65,8 @@ beforeEach(() => {
 
   insertPlatform('p-agnes', 'agnes', 'openai', 'https://apihub.agnes-ai.com');
   insertModel({ id: 'm-agnes', platformId: 'p-agnes', modelId: 'agnes-3.0-flash', type: 'llm', capabilities: [], default: true, created: 5 });
+  insertModel({ id: 'm-agnes-image', platformId: 'p-agnes', modelId: 'agnes-image-2.5-flash', type: 'image', capabilities: ['image'], created: 6 });
+  insertModel({ id: 'm-agnes-image-20', platformId: 'p-agnes', modelId: 'agnes-image-2.0-flash', type: 'image', capabilities: ['image'], created: 7 });
   insertModel({ id: 'm-video', platformId: 'p-agnes', modelId: 'agnes-video-2.5-flash', type: 'video', capabilities: ['video'], created: 8 });
 
   insertPlatform('p-xf', '讯飞星辰 MaaS', 'openai', 'https://maas-api.cn-huabei-1.xf-yun.com/v2');
@@ -104,6 +106,35 @@ describe('智造设计模型角色配置', () => {
     saveDesignStudioModelConfig({ textToImageModelId: 'm-banana', imageToImageModelId: 'm-banana-pro' });
     expect(listPromptImageOptions(USER, 'text-to-image').models[0].modelId).toBe('nano-banana');
     expect(listPromptImageOptions(USER, 'image-to-image').models[0].modelId).toBe('nano-banana-pro');
+  });
+
+  it('内置天材对普通成员共享，成员图生图默认也能拿到 nano-banana', () => {
+    const memberId = 'user-design-member-test';
+    const options = listPromptImageOptions(memberId, 'image-to-image');
+    expect(options.models[0]).toMatchObject({
+      modelId: 'nano-banana',
+      protocol: 'web-session',
+      supportsReferenceImage: true,
+    });
+    expect(options.models.some((item) => item.modelId === 'nano-banana-pro')).toBe(true);
+  });
+
+  it('Agnes 图片模型仅支持文生图，不能进入图生图候选或后台图生图配置', () => {
+    const previousKey = process.env.AGNES_API_KEY;
+    process.env.AGNES_API_KEY = 'test-agnes-key';
+    try {
+      const options = listPromptImageOptions(USER, 'image-to-image').models;
+      const agnes = options.find((item) => item.modelId === 'agnes-image-2.5-flash');
+      expect(agnes?.supportsReferenceImage).toBe(false);
+      expect(options.find((item) => item.modelId === 'agnes-image-2.0-flash')?.supportsReferenceImage).toBe(false);
+    } finally {
+      if (previousKey === undefined) delete process.env.AGNES_API_KEY;
+      else process.env.AGNES_API_KEY = previousKey;
+    }
+
+    const validation = validateDesignModelConfigInput(USER, { imageToImageModelId: 'm-agnes-image' });
+    expect(validation.ok).toBe(false);
+    if (!validation.ok) expect(validation.error).toContain('能力不匹配');
   });
 
   it('文生视频 / 图生视频分别配置并进入媒体偏好解析', () => {

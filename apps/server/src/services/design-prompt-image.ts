@@ -88,6 +88,11 @@ function displayModelName(row: ImageModelRow): string {
   return `${model} · ${row.platform_name}`;
 }
 
+function isAgnesImageEndpoint(row: ImageModelRow): boolean {
+  return /agnes-ai\.com/i.test(String(row.api_url || ''))
+    && /^agnes-image-/i.test(String(row.model_id || ''));
+}
+
 export function listPromptImageOptions(
   userId: string,
   mode: 'text-to-image' | 'image-to-image' = 'text-to-image',
@@ -131,6 +136,7 @@ export function listPromptImageOptions(
          AND (
            m.user_id = ?
            OR (m.is_public = 1 AND (p.user_id = ? OR p.is_public = 1))
+           OR (p.protocol = 'web-session' AND p.preset_key = 'tiancai-web' AND p.is_builtin = 1)
          )
          AND p.id NOT IN (${TOKEN_DEAD_PLATFORM_IDS_SQL})
        ORDER BY
@@ -158,8 +164,11 @@ export function listPromptImageOptions(
       ? findTiancaiWebSessionModel(row.model_id)
       : null;
     const webSessionImageTasks = new Set(webSessionPreset?.capabilities || []);
-    const supportsReferenceImage = row.protocol !== 'web-session'
-      || webSessionImageTasks.has('image-to-image');
+    // Agnes 的 agnes-image-* 在 /v1/images/edits 会直接返回 400
+    // （要求改用 /v1/images/generations），不能把编辑能力误报给图生图流程。
+    const supportsReferenceImage = row.protocol === 'web-session'
+      ? webSessionImageTasks.has('image-to-image')
+      : !isAgnesImageEndpoint(row);
     models.push({
       id,
       platformId: row.platform_id,
@@ -230,6 +239,16 @@ async function saveCodexImages(
 
 function friendlyGenerationError(raw: string, hasCodex: boolean): { status: number; code: string; error: string } {
   const text = raw || '生图失败';
+  if (/is an image model[^。\n]*\/v1\/images\/generations/i.test(text)) {
+    return {
+      status: 400,
+      code: 'REFERENCE_IMAGE_UNSUPPORTED',
+      error: '当前 Agnes 图片模型不支持参考图编辑通道，请改用天材 nano-banana / nano-banana-pro 或其他支持图生图的模型。',
+    };
+  }
+  if (/等待图片生成超时|网页会话.*超时|timeout|ETIMEDOUT/i.test(text)) {
+    return { status: 504, code: 'IMAGE_GENERATION_TIMEOUT', error: text };
+  }
   if (/Key 均不可用|API Key|Token|token|fetch failed|无效|鉴权|认证|401|403/i.test(text)) {
     return {
       status: 412,

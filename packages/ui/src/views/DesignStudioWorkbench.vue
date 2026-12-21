@@ -7145,7 +7145,7 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   position: absolute;
   z-index: 7;
   top: calc(env(safe-area-inset-top, 0px) + 12px);
-  right: 12px;
+  right: calc(env(safe-area-inset-right, 0px) + 12px);
   width: 40px;
   height: 40px;
   display: inline-flex;
@@ -7228,6 +7228,41 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   width: 40px;
   height: 40px;
   color: var(--color-danger, #c2413b);
+}
+
+/* 手机横屏时画布高度最紧张：工具条改到右侧竖向停放，避免底部浮层遮住整张平面图。 */
+@media (orientation: landscape) and (max-height: 600px) {
+  .ds-lightbox.is-mobile-edit .ds-mobile-edit-done {
+    top: calc(env(safe-area-inset-top, 0px) + 10px);
+    right: calc(env(safe-area-inset-right, 0px) + 12px);
+    width: 38px;
+    height: 38px;
+  }
+
+  .ds-lightbox.is-mobile-edit .ds-mobile-edit-tools {
+    top: 50%;
+    right: calc(env(safe-area-inset-right, 0px) + 12px);
+    bottom: auto;
+    left: auto;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 6px;
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--color-surface) 88%, transparent);
+    transform: translateY(-50%);
+  }
+
+  .ds-lightbox.is-mobile-edit .ds-mobile-nudge {
+    grid-template-columns: repeat(3, 38px);
+    grid-template-rows: repeat(2, 38px);
+    gap: 3px;
+  }
+
+  .ds-lightbox.is-mobile-edit .ds-mobile-edit-delete {
+    width: 44px;
+    height: 38px;
+  }
 }
 
 .ds-lightbox > :deep(.design-scene),

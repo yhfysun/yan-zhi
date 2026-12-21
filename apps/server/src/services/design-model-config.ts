@@ -143,6 +143,11 @@ function isXunfeiCompat(row: ModelRow): boolean {
   return /xf-yun\.com\/v2/i.test(String(row.api_url || ''));
 }
 
+function isUnsupportedReferenceImageModel(row: ModelRow): boolean {
+  return /agnes-ai\.com/i.test(String(row.api_url || ''))
+    && /^agnes-image-/i.test(String(row.model_id || ''));
+}
+
 function toCandidate(row: ModelRow, score: number): DesignModelCandidate {
   return {
     id: row.model_row_id,
@@ -227,7 +232,11 @@ export function validateDesignModelConfigInput(userId: string, raw: unknown): {
     accepts: (row: ModelRow) => boolean;
   }> = [
     { key: 'textToImageModelId', label: '文生图模型', accepts: (row) => row.type === 'image' },
-    { key: 'imageToImageModelId', label: '图生图模型', accepts: (row) => row.type === 'image' },
+    {
+      key: 'imageToImageModelId',
+      label: '图生图模型',
+      accepts: (row) => row.type === 'image' && !isUnsupportedReferenceImageModel(row),
+    },
     { key: 'analysisModelId', label: '分析模型', accepts: (row) => row.type === 'llm' },
     {
       key: 'visionModelId',

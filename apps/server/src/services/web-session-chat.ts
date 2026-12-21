@@ -363,6 +363,54 @@ async function submitPrompt(page: Page, config: WebSessionConfig): Promise<void>
   await page.keyboard.press('Enter');
 }
 
+/**
+ * 页面级图片快照。天材改版后生成图未必继续挂在旧的 assistant img 选择器下面，
+ * 因此在提交前后比较“页面上可见的大图”，比写死单个 DOM 路径更稳。
+ */
+async function collectVisibleImageSources(page: Page, minSide = 120): Promise<string[]> {
+  return page.evaluate(({ minimum }) => {
+    const seen = new Set<string>();
+    for (const element of Array.from(document.querySelectorAll('img'))) {
+      const rect = element.getBoundingClientRect();
+      if (rect.width < minimum || rect.height < minimum) continue;
+      const style = getComputedStyle(element);
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity || '1') <= 0) continue;
+      const candidates = [
+        element.currentSrc,
+        element.getAttribute('src'),
+        element.getAttribute('data-src'),
+        element.getAttribute('data-original'),
+      ];
+      for (const raw of candidates) {
+        const src = String(raw || '').trim();
+        if (/^(https?:\/\/|data:image\/|blob:)/i.test(src)) {
+          seen.add(src);
+          break;
+        }
+      }
+    }
+    return [...seen];
+  }, { minimum: minSide });
+}
+
+async function resolvePageImageSource(page: Page, source: string): Promise<string> {
+  if (!source.startsWith('blob:')) return source;
+  return page.evaluate(async (blobUrl) => {
+    try {
+      const response = await fetch(blobUrl);
+      const blob = await response.blob();
+      return await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(reader.error || new Error('读取网页图片失败'));
+        reader.readAsDataURL(blob);
+      });
+    } catch {
+      return '';
+    }
+  }, source).catch(() => '');
+}
+
 function decodeReferenceImageDataUrl(dataUrl: string): {
   buffer: Buffer;
   mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
@@ -395,12 +443,13 @@ async function attachReferenceImage(
     throw new Error('当前网页会话尚未验证参考图上传，请改用支持图生图的 API 模型或天材 AI');
   }
   const image = decodeReferenceImageDataUrl(dataUrl);
-  const uploadInput = page.locator('#upload-photos');
-  if (!(await uploadInput.count())) {
+  const uploadInput = (await page.locator('#upload-photos').count())
+    ? page.locator('#upload-photos').first()
+    : page.locator('input[type="file"][accept*="image"]').first();
+  if (!(await page.locator('input[type="file"]').count())) {
     throw new Error('天材图片上传入口不可用，页面可能已更新，请检查网页会话模板');
   }
-  const uploadedImages = page.locator('img[src*="/sdmnt/"]');
-  const beforeCount = await uploadedImages.count().catch(() => 0);
+  const beforeUpload = new Set(await collectVisibleImageSources(page, 24));
   await uploadInput.setInputFiles({
     name: `design-reference-${Date.now()}.${image.extension}`,
     mimeType: image.mimeType,
@@ -409,8 +458,8 @@ async function attachReferenceImage(
   const deadline = Date.now() + 25_000;
   while (Date.now() < deadline) {
     await page.waitForTimeout(400);
-    const count = await uploadedImages.count().catch(() => 0);
-    if (count > beforeCount) {
+    const current = await collectVisibleImageSources(page, 24);
+    if (current.some((src) => !beforeUpload.has(src))) {
       await page.waitForTimeout(600);
       return;
     }
@@ -624,35 +673,38 @@ export async function generateWebSessionImage(
     if (referenceImageDataUrl) {
       await attachReferenceImage(page, config, referenceImageDataUrl);
     }
-    const beforeImages = page.locator('[data-message-author-role="assistant"] img');
-    const beforeCount = await beforeImages.count().catch(() => 0);
-    const beforeSrc = beforeCount
-      ? await beforeImages.last().getAttribute('src', { timeout: 2_000 }).catch(() => '')
-      : '';
+    const beforeImages = new Set(await collectVisibleImageSources(page, 120));
     await fillPrompt(page, config.selectors.input, prompt);
     await dismissConsent(page, config, 1_500);
     consumeWebSessionQuota(platformId, config);
     await submitPrompt(page, config);
 
     const deadline = Date.now() + config.responseTimeoutMs;
+    const pageErrorPattern = /(登录.*(?:失效|过期)|请先登录|积分不足|额度.*(?:不足|用尽)|生成失败|无法生成|暂不支持.*(?:图片|上传|生成)|上传失败|图片.*(?:违规|格式错误))/i;
+    let lastAssistantText = '';
+    let pageErrorSince = 0;
     while (Date.now() < deadline) {
       await page.waitForTimeout(1_000);
-      const images = page.locator('[data-message-author-role="assistant"] img');
-      const count = await images.count().catch(() => 0);
-      if (!count) continue;
-      for (let index = count - 1; index >= 0; index--) {
-        const image = images.nth(index);
-        const src = await image.getAttribute('src', { timeout: 2_000 }).catch(() => '');
-        if (
-          src
-          && src !== beforeSrc
-          && (src.startsWith('https://') || src.startsWith('data:image/'))
-        ) {
-          return { url: src, model: modelId };
+      const currentImages = await collectVisibleImageSources(page, 120);
+      const fresh = currentImages.find((src) => !beforeImages.has(src));
+      if (fresh) {
+        const resolved = await resolvePageImageSource(page, fresh);
+        if (resolved) return { url: resolved, model: modelId };
+      }
+      const assistantNow = await assistantText(page, config.selectors.assistant);
+      if (assistantNow) lastAssistantText = assistantNow;
+      if (assistantNow && pageErrorPattern.test(assistantNow)) {
+        if (!pageErrorSince) pageErrorSince = Date.now();
+        if (Date.now() - pageErrorSince >= 2_000) {
+          throw new Error(`天材图片生成失败：${assistantNow.slice(-300)}`);
         }
+      } else {
+        pageErrorSince = 0;
       }
     }
-    throw new Error('网页会话等待图片生成超时');
+    throw new Error(
+      `网页会话等待图片生成超时${lastAssistantText ? `：${lastAssistantText.slice(-240)}` : ''}`,
+    );
   } finally {
     release();
   }

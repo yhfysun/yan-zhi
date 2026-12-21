@@ -161,7 +161,10 @@ router.post('/', async (req: Request, res: Response) => {
     return;
   }
   let lastError = { status: 502, code: 'IMAGE_GENERATION_FAILED', error: 'AI 效果图生成失败' };
+  const blockedPlatforms = new Set<string>();
+  const attempts: Array<{ label: string; status: number; code: string; error: string }> = [];
   for (const option of compatibleModels) {
+    if (option.protocol === 'web-session' && blockedPlatforms.has(option.platformId)) continue;
     const gen = await generatePromptImage({
       userId,
       prompt,
@@ -186,7 +189,21 @@ router.post('/', async (req: Request, res: Response) => {
       });
       return;
     }
+    attempts.push({ label: option.label, status: gen.status, code: gen.code, error: gen.error });
+    // 同一个网页会话平台刚超时，再换同站的第二个模型只会让用户再白等一轮。
+    if (gen.code === 'IMAGE_GENERATION_TIMEOUT') blockedPlatforms.add(option.platformId);
     lastError = { status: gen.status, code: gen.code, error: gen.error };
+  }
+  if (attempts.length > 1) {
+    const detail = attempts
+      .map((item) => `${item.label}: ${item.error}`)
+      .join('；')
+      .slice(0, 1100);
+    lastError = {
+      status: attempts[0].status,
+      code: attempts[0].code,
+      error: `图生图未成功：${detail}`,
+    };
   }
   errorCode = lastError.code;
   errorMessage = lastError.error;

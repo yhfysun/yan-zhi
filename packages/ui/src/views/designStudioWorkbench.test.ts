@@ -405,6 +405,10 @@ describe('智造设计独立模式', () => {
     expect(source).toContain('ds-mobile-edit-tools');
     expect(source).toContain('nudgePlanSelection');
     expect(source).toContain("event.key === 'Escape' && planEditMode.value");
+    expect(source).toContain('@media (orientation: landscape) and (max-height: 600px)');
+    expect(source).toContain('.ds-lightbox.is-mobile-edit .ds-mobile-edit-tools');
+    expect(source).toContain('right: calc(env(safe-area-inset-right, 0px) + 12px)');
+    expect(source).toContain('transform: translateY(-50%)');
   });
 
   it('2D 工具栏提供图片转线稿：先预览再确认应用，不直接覆盖当前项目', () => {

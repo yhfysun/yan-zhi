@@ -1623,7 +1623,7 @@ function listWebConnectors(userId?: string | null): MpcToolExecutionResult {
     SELECT id, name, user_id, preset_key, headers_json
     FROM platform
     WHERE protocol = 'web-session' AND llm_enabled = 1
-      AND (user_id = ? OR is_public = 1)
+      AND (user_id = ? OR is_public = 1 OR (preset_key = 'tiancai-web' AND is_builtin = 1))
     ORDER BY is_builtin DESC, created_at ASC
   `).all(userId || 'guest') as any[];
   const connectors = rows.map((row) => {
@@ -1663,13 +1663,13 @@ async function webConnectorChat(args: Record<string, unknown>, userId?: string |
         SELECT id, name, preset_key
         FROM platform
         WHERE id = ? AND protocol = 'web-session' AND llm_enabled = 1
-          AND (user_id = ? OR is_public = 1)
+          AND (user_id = ? OR is_public = 1 OR (preset_key = 'tiancai-web' AND is_builtin = 1))
       `).get(connectorId, userId || 'guest') as any
     : db.prepare(`
         SELECT id, name, preset_key
         FROM platform
         WHERE protocol = 'web-session' AND llm_enabled = 1
-          AND (user_id = ? OR is_public = 1)
+          AND (user_id = ? OR is_public = 1 OR (preset_key = 'tiancai-web' AND is_builtin = 1))
         ORDER BY is_builtin DESC, created_at ASC LIMIT 1
       `).get(userId || 'guest') as any;
   if (!row) return fail('没有可用的网页连接器，请先在模型平台添加并配置账号');
@@ -1715,7 +1715,9 @@ async function mediaGenerateImageOnce(
 
   const webSessionTarget = (() => {
     const platformId = str(args, 'platformId').trim();
-    const condUser = userId ? 'AND m.user_id = ?' : '';
+    const condUser = userId
+      ? "AND (m.user_id = ? OR (p.preset_key = 'tiancai-web' AND p.is_builtin = 1))"
+      : '';
     const params: unknown[] = [];
     let sql = '';
     if (platformId) {

@@ -233,12 +233,17 @@ function newestDesignArchive() {
 
 function dependencyFingerprint() {
   const hash = crypto.createHash('sha256');
-  for (const rel of ['apps/server/package.json', 'pnpm-lock.yaml']) {
-    hash.update(rel);
-    hash.update('\0');
-    hash.update(fs.readFileSync(path.join(ROOT, rel)));
-    hash.update('\0');
-  }
+  const serverPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps/server/package.json'), 'utf8'));
+  // 补丁发版只改 version 时不应被当成依赖变更，否则每次都要重传整份 Linux 运行环境。
+  delete serverPkg.version;
+  hash.update('apps/server/package.json');
+  hash.update('\0');
+  hash.update(JSON.stringify(serverPkg));
+  hash.update('\0');
+  hash.update('pnpm-lock.yaml');
+  hash.update('\0');
+  hash.update(fs.readFileSync(path.join(ROOT, 'pnpm-lock.yaml')));
+  hash.update('\0');
   return hash.digest('hex');
 }
 

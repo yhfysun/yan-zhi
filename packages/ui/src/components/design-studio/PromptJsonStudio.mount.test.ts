@@ -150,6 +150,7 @@ describe('PromptJsonStudio', () => {
       data: {
         models: [
           { id: 'text::only', platformId: 'text', modelId: 'only', label: '纯文生图', provider: '测试', protocol: 'web-session', source: 'platform', supportsTextToImage: true, supportsReferenceImage: false },
+          { id: 'agnes::image', platformId: 'agnes', modelId: 'agnes-image-2.5-flash', label: 'agnes Image 2.5 Flash · agnes', provider: 'agnes', protocol: 'openai', source: 'platform', supportsTextToImage: true, supportsReferenceImage: false },
           { id: 'tiancai::nano-banana', platformId: 'tiancai', modelId: 'nano-banana', label: 'nano-banana · 天材 AI', provider: '天材 AI', protocol: 'web-session', source: 'platform', supportsTextToImage: true, supportsReferenceImage: true },
         ],
         needsToken: false,
@@ -164,6 +165,7 @@ describe('PromptJsonStudio', () => {
     });
     await vi.waitFor(() => expect(root.textContent).toContain('nano-banana · 天材 AI'));
     expect(root.textContent).not.toContain('纯文生图');
+    expect(root.textContent).not.toContain('agnes Image 2.5 Flash');
     expect(root.querySelector('.ps-reference-card img')?.getAttribute('src')).toBe('data:image/png;base64,AAA');
     button(root, '用当前线稿生成效果图').click();
     await vi.waitFor(() => {
