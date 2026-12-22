@@ -122,6 +122,82 @@ describe('/api/design/prompt-image', () => {
     expect(body.error).toContain('API Token');
   });
 
+  it('默认模型限频时自动降级到下一个可用兼容模型', async () => {
+    const banana = {
+      id: 'p1::nano-banana',
+      platformId: 'p1',
+      modelId: 'nano-banana',
+      label: 'nano-banana · 天材 AI',
+      provider: '天材 AI',
+      protocol: 'web-session',
+      source: 'platform' as const,
+      supportsTextToImage: true,
+      supportsReferenceImage: true,
+      available: true,
+    };
+    const pro = {
+      ...banana,
+      id: 'p1::nano-banana-pro',
+      modelId: 'nano-banana-pro',
+      label: 'nano-banana-pro · 天材 AI',
+    };
+    listOptionsMock.mockReturnValue({ models: [banana, pro], needsToken: false, reason: '' });
+    generateMock
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        code: 'IMAGE_RATE_LIMITED',
+        error: 'nano-banana 模型已触发天材 AI 使用频率限制',
+        option: banana,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        image: { url: '/api/generated/images/pro.png', mediaType: 'image/png', model: 'nano-banana-pro' },
+        prompt: '建筑效果图',
+        option: pro,
+      });
+    const res = await fetch(`${baseUrl}/api/design/prompt-image/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: '建筑效果图', optionId: banana.id }),
+    });
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.data.option.modelId).toBe('nano-banana-pro');
+    expect(generateMock.mock.calls.map(([input]) => input.optionId)).toEqual([banana.id, pro.id]);
+  });
+
+  it('同站会话占用后不继续尝试同站其他模型', async () => {
+    const banana = {
+      id: 'p1::nano-banana',
+      platformId: 'p1',
+      modelId: 'nano-banana',
+      label: 'nano-banana · 天材 AI',
+      provider: '天材 AI',
+      protocol: 'web-session',
+      source: 'platform' as const,
+      supportsTextToImage: true,
+      supportsReferenceImage: true,
+      available: true,
+    };
+    const pro = { ...banana, id: 'p1::nano-banana-pro', modelId: 'nano-banana-pro' };
+    listOptionsMock.mockReturnValue({ models: [banana, pro], needsToken: false, reason: '' });
+    generateMock.mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      code: 'IMAGE_SESSION_BUSY',
+      error: '天材 AI 会话仍在处理上一张图片，请稍等片刻再试。',
+      option: banana,
+    });
+    const res = await fetch(`${baseUrl}/api/design/prompt-image/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: '建筑效果图', optionId: banana.id }),
+    });
+    expect(res.status).toBe(429);
+    expect(generateMock).toHaveBeenCalledTimes(1);
+  });
+
   it('后台记录包含去掉首尾空格的提示词、参考图和尺寸', async () => {
     generateMock.mockResolvedValue({
       ok: true,

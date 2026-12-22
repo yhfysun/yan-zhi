@@ -18,6 +18,7 @@ import {
 import { getExecutionProfile, isHostedNetworkProfile } from '../execution-profile.js';
 import { currentRequestExecutionProfile } from './request-provenance.js';
 import { freshGeneratedImageSources } from './web-session-image-detect.js';
+import { KeyedMutex } from './keyed-mutex.js';
 
 interface WebSessionRuntime {
   context: BrowserContext;
@@ -34,7 +35,7 @@ interface WebSessionCredential {
 
 const runtimes = new Map<string, WebSessionRuntime>();
 const PROFILE_IDLE_MS = 10 * 60_000;
-let hostedRuntimeBusy = false;
+const hostedRuntimeMutex = new KeyedMutex();
 
 export class WebSessionQuotaError extends Error {
   readonly status = 429;
@@ -167,15 +168,15 @@ async function getRuntime(platformId: string): Promise<WebSessionRuntime> {
 
 async function acquireRuntime(platformId: string): Promise<{ runtime: WebSessionRuntime; release: () => Promise<void> }> {
   const hosted = isHostedNetworkProfile(currentRequestExecutionProfile() || getExecutionProfile());
-  if (hosted && hostedRuntimeBusy) {
-    throw new Error('网页会话正在处理上一条问题，请等待完成后再试');
+  let releaseHostedQueue: (() => void) | null = null;
+  if (hosted) {
+    releaseHostedQueue = await hostedRuntimeMutex.acquire(platformId);
   }
-  if (hosted) hostedRuntimeBusy = true;
   let runtime: WebSessionRuntime;
   try {
     runtime = await getRuntime(platformId);
   } catch (error) {
-    if (hosted) hostedRuntimeBusy = false;
+    releaseHostedQueue?.();
     throw error;
   }
   let release!: () => void;
@@ -196,7 +197,7 @@ async function acquireRuntime(platformId: string): Promise<{ runtime: WebSession
         try {
           await closeRuntime(platformId);
         } finally {
-          hostedRuntimeBusy = false;
+          releaseHostedQueue?.();
         }
       }
     },

@@ -32,8 +32,8 @@ describe('内置应用使用说明', () => {
     ]) {
       expect(APP_GUIDE_DOCS.some((doc) => doc.name === name)).toBe(true);
     }
-    // v11（2026-12-22）：补充 CodeGraph 图谱/同步可观测口径和智造设计生图额度/限频分类
-    expect(APP_GUIDE_VERSION).toBe(11);
+    // v12（2026-12-22）：补充 CodeGraph 图谱/同步可观测口径、生图额度分类与同站排队/降级
+    expect(APP_GUIDE_VERSION).toBe(12);
     expect(allContent).toContain('桌面端当前提供 20 个产品模式');
     expect(allContent).toContain('pro 为全部 20 项模式');
     expect(allContent).not.toContain('17 个产品模式');
@@ -70,7 +70,8 @@ describe('内置应用使用说明', () => {
     expect(allContent).toContain('固定项目筛选、全局命令面板、移动空间菜单、归档/回收站计数和自动同步子目录');
     expect(allContent).toContain('CodeGraph 支持同步增量、影响面测算和可交互调用图谱');
     expect(allContent).toContain('本小时/今日额度耗尽时不会把该模型列为可选');
-    expect(allContent).toContain('上游限频、同站会话占用、普通超时分别提示');
+    expect(allContent).toContain('默认模型限频或超时时自动换下一个可用兼容模型');
+    expect(allContent).toContain('聊天与生图请求按顺序排队');
     expect(allContent).not.toContain('应用自动沉淀三层记忆');
   });
 

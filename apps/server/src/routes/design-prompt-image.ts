@@ -7,6 +7,8 @@ import { authMiddleware } from '../auth.js';
 import {
   generatePromptImage,
   listPromptImageOptions,
+  type PromptImageGenerateResult,
+  type PromptImageModelOption,
 } from '../services/design-prompt-image.js';
 import { recordDesignImageRequest } from '../services/design-image-request-log.js';
 
@@ -78,10 +80,61 @@ router.post('/generate', async (req: Request, res: Response) => {
     res.status(400).json({ error: 'prompt 不能为空', code: 'PROMPT_REQUIRED' });
     return;
   }
-  const result = await generatePromptImage({
+  const requestedOptionId = typeof body.optionId === 'string' ? body.optionId.trim() : '';
+  const options = listPromptImageOptions(userId, referenceImageDataUrl ? 'image-to-image' : 'text-to-image')
+    || { models: [], needsToken: false, reason: '' };
+  const compatible = options.models.filter((option) => (
+    option.available !== false && (!referenceImageDataUrl || option.supportsReferenceImage)
+  ));
+  const selected = requestedOptionId
+    ? compatible.find((option) => option.id === requestedOptionId)
+    : compatible[0];
+  const queue: PromptImageModelOption[] = [];
+  if (selected) queue.push(selected);
+  if (requestedOptionId && selected) {
+    // 显式选择的模型优先；失败时仍允许降级到其他兼容模型。
+    for (const option of compatible) {
+      if (option.id !== selected.id) queue.push(option);
+    }
+  } else if (!requestedOptionId) {
+    for (const option of compatible) {
+      if (!queue.some((item) => item.id === option.id)) queue.push(option);
+    }
+  }
+  const attempts: PromptImageGenerateResult[] = [];
+  let result: PromptImageGenerateResult;
+  const blockedPlatforms = new Set<string>();
+  while (queue.length) {
+    const option = queue.shift()!;
+    if (option.protocol === 'web-session' && blockedPlatforms.has(option.platformId)) continue;
+    result = await generatePromptImage({
+      userId,
+      prompt,
+      optionId: option.id,
+      size: typeof body.size === 'string' ? body.size.trim() : undefined,
+      referenceImageDataUrl: referenceImageDataUrl || undefined,
+    });
+    attempts.push(result);
+    if (result.ok) break;
+    const retryable = result.code === 'IMAGE_RATE_LIMITED'
+      || result.code === 'IMAGE_GENERATION_TIMEOUT'
+      || result.code === 'IMAGE_SESSION_BUSY';
+    if (!retryable) break;
+    if (
+      option.protocol === 'web-session'
+      && (
+        result.code === 'IMAGE_SESSION_BUSY'
+        || result.code === 'IMAGE_GENERATION_TIMEOUT'
+        || /网页会话(?:本小时|今日)额度已用尽/.test(result.error)
+      )
+    ) {
+      blockedPlatforms.add(option.platformId);
+    }
+  }
+  result = attempts[attempts.length - 1] || await generatePromptImage({
     userId,
     prompt,
-    optionId: typeof body.optionId === 'string' ? body.optionId.trim() : undefined,
+    optionId: requestedOptionId || undefined,
     size: typeof body.size === 'string' ? body.size.trim() : undefined,
     referenceImageDataUrl: referenceImageDataUrl || undefined,
   });
@@ -93,7 +146,17 @@ router.post('/generate', async (req: Request, res: Response) => {
     }
     errorCode = result.code;
     errorMessage = result.error;
-    res.status(result.status).json({ error: result.error, code: result.code });
+    const detail = attempts.length > 1
+      ? attempts
+        .filter((item): item is Extract<PromptImageGenerateResult, { ok: false }> => !item.ok)
+        .map((item) => `${item.option?.label || '生图模型'}: ${item.error}`)
+        .join('；')
+        .slice(0, 700)
+      : result.error;
+    res.status(result.status).json({
+      error: attempts.length > 1 ? `生图未成功：${detail}` : result.error,
+      code: result.code,
+    });
     return;
   }
   optionId = result.option.id;
