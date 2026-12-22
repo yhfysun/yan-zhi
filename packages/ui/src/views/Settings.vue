@@ -1068,9 +1068,14 @@
         <div v-if="canViewSystemSettings" class="about-section pressure-status-card" style="margin-top: 18px">
           <div class="pressure-status-head">
             <h3>电脑资源状态</h3>
-            <el-button link type="primary" size="small" :loading="pressureLoading" @click="loadPressureStatus">
-              刷新
-            </el-button>
+            <div class="pressure-status-actions">
+              <el-button link type="primary" size="small" @click="router.push('/system-monitor')">
+                监控历史
+              </el-button>
+              <el-button link type="primary" size="small" :loading="pressureLoading" @click="loadPressureStatus">
+                刷新
+              </el-button>
+            </div>
           </div>
           <template v-if="pressureStatus">
             <div class="pressure-status-line">
@@ -3650,6 +3655,7 @@ onMounted(async () => {
 .about-section p { margin: 6px 0; color: var(--color-text-secondary); }
 .pressure-status-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .pressure-status-head h3 { margin-bottom: 0; }
+.pressure-status-actions { display: flex; align-items: center; gap: 8px; }
 .pressure-status-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
 .pressure-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
 .pressure-metric { min-width: 0; padding: 10px 12px; border-radius: 8px; background: var(--color-background-secondary, rgba(127, 127, 127, 0.08)); }

@@ -11,7 +11,10 @@ describe('电脑资源状态管理员权限', () => {
     expect(routes).toContain("getAuthMode() !== 'multi'");
     expect(routes).toContain('userIsSuperAdmin(req.user.userId)');
     expect(routes).toContain('res.status(403)');
+    expect(routes).toContain("adminSystemRouter.get('/pressure/history'");
+    expect(routes).toContain('listPressureHistory(range)');
     expect(index).toContain("app.use('/api/system-admin', authMiddleware, adminSystemRouter)");
     expect(index).not.toContain('/api/user-system');
+    expect(index).toContain('recordPressureSample({');
   });
 });

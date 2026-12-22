@@ -80,12 +80,14 @@ import {
   emitConversationEvent, markOrphanTasksInterrupted, resumeWorkflowDeliveries,
   flushRunningTaskSnapshots, autoResumeResumableTasks,
   pauseTasksForResourcePressure, resumeTasksAfterResourcePressure,
+  getTasksPausedByResourcePressure,
 } from './llm-task-manager.js';
 import {
   readSystemPressure, classifyPressure, initialPressureState, pressureThresholdsFromEnv,
   pressurePausePolicyFromEnv, updatePressureRuntime, resetPressureRuntime, getPressureRuntime,
   type PressureState, type PressureThresholds, type PressurePausePolicy,
 } from './services/system-pressure.js';
+import { recordPressureSample } from './services/system-pressure-history.js';
 import { checkpointWal } from './services/task-snapshot.js';
 import agentRoutes from './routes/agents.js';
 import marketplaceHubRoutes from './routes/marketplace-hub.js';
@@ -1122,8 +1124,9 @@ function startPressureGuardian(): void {
       const escalated = level !== previousLevel;
       const previousAutoPause = getPressureRuntime().autoPauseActive;
       state = next;
-      updatePressureRuntime(level, sample, Date.now(), pausePolicy);
-      const autoPauseNow = getPressureRuntime().autoPauseActive;
+      const now = Date.now();
+      const runtime = updatePressureRuntime(level, sample, now, pausePolicy);
+      const autoPauseNow = runtime.autoPauseActive;
       if (autoPauseNow && !previousAutoPause) {
         const pausedTasks = pauseTasksForResourcePressure();
         logger.warn(`[pressure-guardian] 资源达到自动暂停档位 → 已暂停 ${pausedTasks} 个任务，等待资源恢复`);
@@ -1131,6 +1134,14 @@ function startPressureGuardian(): void {
         const resumedTasks = resumeTasksAfterResourcePressure();
         logger.info(`[pressure-guardian] 资源恢复 → 已自动继续 ${resumedTasks} 个因压力暂停的任务`);
       }
+      recordPressureSample({
+        ...sample,
+        sampledAt: now,
+        level: runtime.level,
+        checkpointEveryStep: runtime.checkpointEveryStep,
+        autoPauseActive: runtime.autoPauseActive,
+        pausedTaskCount: getTasksPausedByResourcePressure(),
+      });
       if (level === 'critical' && escalated) {
         await fspMkdir(snapDir);
         checkpointWal(db as any);

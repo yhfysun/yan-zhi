@@ -523,6 +523,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '设置', mobilePageShell: true },
   },
   {
+    path: '/system-monitor',
+    name: 'system-monitor',
+    component: () => import('../views/SystemMonitor.vue'),
+    meta: { title: '电脑资源监控', requiresSystemSettings: true },
+  },
+  {
     // ★ 兜底页（2026-10-16）：**必须留在数组最后**（vue-router 按注册顺序匹配，前面先命中）。
     //
     // 为什么要有（用户实报「切到别的模式还是黑屏、没有任何报错」）：无匹配路径时
@@ -753,6 +759,9 @@ router.beforeEach(async (to) => {
     if (!authStore.isLoggedIn || (!authStore.isSuperAdmin && !authStore.isTenantAdmin)) {
       return { path: '/chat' };
     }
+  }
+  if (to.meta.requiresSystemSettings && authStore.authRequired && !authStore.isSuperAdmin) {
+    return { path: '/chat' };
   }
   if (
     to.meta.networkEditionOnly

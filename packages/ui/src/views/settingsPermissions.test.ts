@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const source = readFileSync(resolve(__dirname, 'Settings.vue'), 'utf8');
+const routerSource = readFileSync(resolve(__dirname, '../router/index.ts'), 'utf8');
+const topbarSource = readFileSync(resolve(__dirname, '../components/WebTopBar.vue'), 'utf8');
 
 describe('普通用户设置页权限收敛', () => {
   it('系统级设置分区只对超管/本机管理员渲染', () => {
@@ -31,5 +33,12 @@ describe('普通用户设置页权限收敛', () => {
     expect(source).toMatch(/v-if="canViewSystemSettings"[\s\S]*?label="激活码"[\s\S]*?进入授权管理/);
     expect(source).toContain("router.push('/license-manage')");
     expect(source).toContain("import { useLicenseStore, EDITION_LABELS } from '../stores/license'");
+  });
+
+  it('独立电脑资源监控页同样只对超管/单用户开放', () => {
+    expect(routerSource).toContain("path: '/system-monitor'");
+    expect(routerSource).toContain('requiresSystemSettings: true');
+    expect(routerSource).toContain('to.meta.requiresSystemSettings && authStore.authRequired && !authStore.isSuperAdmin');
+    expect(topbarSource).not.toContain('router.push(\'/system-monitor\')');
   });
 });

@@ -14,6 +14,9 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { dataDir, dbFilePath } from '../db.js';
 import { getPressureRuntime, pressureThresholdsFromEnv } from '../services/system-pressure.js';
+import {
+  listPressureHistory, type PressureHistoryRange,
+} from '../services/system-pressure-history.js';
 import { getTasksPausedByResourcePressure } from '../llm-task-manager.js';
 import { getAuthMode, userIsSuperAdmin } from '../rbac.js';
 
@@ -91,13 +94,35 @@ router.get('/pressure', (_req: Request, res: Response) => {
 });
 
 // 管理员可见的电脑资源状态：允许远程/Web 超级管理员查看，但普通账号必须 403。
-adminSystemRouter.get('/pressure', (req: Request, res: Response) => {
+function canViewComputerStatus(req: Request): boolean {
   const singleUserMode = getAuthMode() !== 'multi';
-  if (!singleUserMode && (!req.user?.userId || !userIsSuperAdmin(req.user.userId))) {
+  return singleUserMode || (!!req.user?.userId && userIsSuperAdmin(req.user.userId));
+}
+
+adminSystemRouter.get('/pressure', (req: Request, res: Response) => {
+  if (!canViewComputerStatus(req)) {
     res.status(403).json({ error: '仅管理员可查看电脑资源状态', code: 'SUPER_ADMIN_REQUIRED' });
     return;
   }
   res.json({ data: pressurePayload() });
+});
+
+adminSystemRouter.get('/pressure/history', (req: Request, res: Response) => {
+  if (!canViewComputerStatus(req)) {
+    res.status(403).json({ error: '仅管理员可查看电脑资源状态', code: 'SUPER_ADMIN_REQUIRED' });
+    return;
+  }
+  const requested = String(req.query.range || '1h');
+  const valid: PressureHistoryRange[] = ['15m', '1h', '6h', '24h', '7d'];
+  const range: PressureHistoryRange = valid.includes(requested as PressureHistoryRange)
+    ? requested as PressureHistoryRange
+    : '1h';
+  res.json({
+    data: {
+      current: pressurePayload(),
+      history: listPressureHistory(range),
+    },
+  });
 });
 
 export default router;
