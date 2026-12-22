@@ -76,8 +76,16 @@ import { markOrphanWorkflowRunsInterrupted } from './workflow-runner.js';
 import { markOrphanPlanItemsInterrupted } from './services/plan-runner.js';
 import { syncWorkflowTools } from './services/workflow-tool-registry.js';
 import { registerAutomationTools } from './services/automation-tools.js';
-import { emitConversationEvent, markOrphanTasksInterrupted, resumeWorkflowDeliveries, flushRunningTaskSnapshots, autoResumeResumableTasks } from './llm-task-manager.js';
-import { readSystemPressure, classifyPressure, initialPressureState, DEFAULT_PRESSURE_THRESHOLDS, type PressureState } from './services/system-pressure.js';
+import {
+  emitConversationEvent, markOrphanTasksInterrupted, resumeWorkflowDeliveries,
+  flushRunningTaskSnapshots, autoResumeResumableTasks,
+  pauseTasksForResourcePressure, resumeTasksAfterResourcePressure,
+} from './llm-task-manager.js';
+import {
+  readSystemPressure, classifyPressure, initialPressureState, pressureThresholdsFromEnv,
+  pressurePausePolicyFromEnv, updatePressureRuntime, resetPressureRuntime, getPressureRuntime,
+  type PressureState, type PressureThresholds, type PressurePausePolicy,
+} from './services/system-pressure.js';
 import { checkpointWal } from './services/task-snapshot.js';
 import agentRoutes from './routes/agents.js';
 import marketplaceHubRoutes from './routes/marketplace-hub.js';
@@ -166,7 +174,7 @@ import localConsoleRoutes from './routes/local-console.js';
 import deviceDebugRoutes from './routes/device-debug.js';
 // 系统信息（当前数据目录等）——「关于」页展示「跑在哪套数据上」
 // ★ 不受 MOBILE_MODE 限制：移动端同样需要知道数据落在哪
-import systemRoutes from './routes/system.js';
+import systemRoutes, { adminSystemRouter } from './routes/system.js';
 import queryContractRoutes from './routes/query-contract.js';
 import dashboardRoutes from './routes/dashboards.js';
 import documentTypeRoutes from './routes/document-types.js';
@@ -732,6 +740,7 @@ app.use('/api/llm/goal-governance', goalGovernanceRoutes);
 // 系统信息：当前数据目录 / 实例类型（dev 还是安装版）
 // ★ 双库 issue 的真痛点就是「不可见」——本路由把这个答案交给前端
 // 数据目录/库文件属于宿主机诊断信息，只允许完整桌面本机查看。
+app.use('/api/system-admin', authMiddleware, adminSystemRouter);
 app.use('/api/system', requireLocalHostSurface);
 app.use('/api/system', systemRoutes);
 // 用户工具钩子（P2-7 P2a）：设置页声明 deny/confirm 规则，executeTool 前置执行
@@ -1064,39 +1073,83 @@ const httpServer = app.listen(PORT_NUM, HOST, () => {
   startPressureGuardian();
 });
 
+function cpuTicks(): { idle: number; total: number } {
+  let idle = 0;
+  let total = 0;
+  for (const c of os.cpus()) {
+    idle += c.times.idle;
+    total += c.times.user + c.times.nice + c.times.sys + c.times.idle + c.times.irq;
+  }
+  return { idle, total };
+}
+
 /**
- * 卡死预判哨兵（2026-12-15）：秒级采样内存/CPU，进入 critical 前把在跑任务落盘（WAL 收缩 + 快照）。
- * ★ 全程旁路、异常吞掉、interval.unref() 不阻止退出。默认关，需 YZ_PRESSURE_GUARD=1 显式开启
- *   （避免在无 DATA_DIR 或受限环境下产生意外 IO）。对瞬间断电无效——那是 §4.4 续跑的地盘。
+ * 资源压力哨兵：默认开启，每 3 秒采样系统 CPU/可用内存。
+ *
+ * - warn：所有运行中的任务进入“每步检查点”模式，先在安全边界刷一次快照；
+ * - critical：默认自动暂停任务（等当前原子动作结束）+ WAL checkpoint + 紧急快照；
+ * - normal：立即解除每步模式，并只自动继续“因资源压力暂停”的任务。
+ *
+ * 设 YZ_PRESSURE_GUARD=0 可关闭；YZ_PRESSURE_AUTO_PAUSE=off|warn|critical
+ * 控制自动暂停档位（默认 critical）。阈值见 pressureThresholdsFromEnv()，
+ * 全程旁路，采样/写盘异常不会拖垮任务主链路。
  */
 function startPressureGuardian(): void {
-  if (process.env.YZ_PRESSURE_GUARD !== '1') return;
+  const switchValue = String(process.env.YZ_PRESSURE_GUARD ?? '1').trim().toLowerCase();
+  if (switchValue === '0' || switchValue === 'false' || switchValue === 'off') {
+    resetPressureRuntime();
+    logger.info('[pressure-guardian] 已关闭（YZ_PRESSURE_GUARD=0）');
+    return;
+  }
   const snapDir = path.join(dataDir, 'task-snapshots');
+  const thresholds: PressureThresholds = pressureThresholdsFromEnv(process.env);
+  const pausePolicy: PressurePausePolicy = pressurePausePolicyFromEnv(process.env);
+  const sampleMs = (() => {
+    const raw = Number(process.env.YZ_PRESSURE_SAMPLE_MS);
+    return Number.isFinite(raw) ? Math.min(60_000, Math.max(1_000, Math.floor(raw))) : 3_000;
+  })();
   let state: PressureState = initialPressureState();
-  let prevCpu = { idle: 0, total: 0 };
+  let prevCpu = cpuTicks();
+  let ticking = false;
   const timer = setInterval(async () => {
+    if (ticking) return;
+    ticking = true;
     try {
       const sample = readSystemPressure(prevCpu);
-      // 存累计 tick 供下次算 CPU%
-      let idle = 0, total = 0;
-      for (const c of os.cpus()) { idle += c.times.idle; total += c.times.user + c.times.nice + c.times.sys + c.times.idle + c.times.irq; }
-      prevCpu = { idle, total };
-      const { level, state: next } = classifyPressure(sample, state, DEFAULT_PRESSURE_THRESHOLDS);
-      const escalated = level !== state.level;
+      prevCpu = cpuTicks();
+      const previousLevel = state.level;
+      const { level, state: next } = classifyPressure(sample, state, thresholds);
+      const escalated = level !== previousLevel;
+      const previousAutoPause = getPressureRuntime().autoPauseActive;
       state = next;
+      updatePressureRuntime(level, sample, Date.now(), pausePolicy);
+      const autoPauseNow = getPressureRuntime().autoPauseActive;
+      if (autoPauseNow && !previousAutoPause) {
+        const pausedTasks = pauseTasksForResourcePressure();
+        logger.warn(`[pressure-guardian] 资源达到自动暂停档位 → 已暂停 ${pausedTasks} 个任务，等待资源恢复`);
+      } else if (!autoPauseNow && previousAutoPause) {
+        const resumedTasks = resumeTasksAfterResourcePressure();
+        logger.info(`[pressure-guardian] 资源恢复 → 已自动继续 ${resumedTasks} 个因压力暂停的任务`);
+      }
       if (level === 'critical' && escalated) {
         await fspMkdir(snapDir);
         checkpointWal(db as any);
         const n = await flushRunningTaskSnapshots(snapDir);
-        logger.warn(`[pressure-guardian] 内存/CPU 临界(可用内存${(sample.memFreeRatio * 100).toFixed(1)}%,CPU${sample.cpuPct.toFixed(0)}%) → 已刷 ${n} 个任务快照 + WAL checkpoint`);
+        logger.warn(`[pressure-guardian] 临界(可用内存${(sample.memFreeRatio * 100).toFixed(1)}%,CPU${sample.cpuPct.toFixed(0)}%) → 每步落盘已开启，已刷 ${n} 个任务快照 + WAL checkpoint`);
       } else if (level === 'warn' && escalated) {
-        logger.warn(`[pressure-guardian] 资源偏紧(可用内存${(sample.memFreeRatio * 100).toFixed(1)}%)，注意`);
+        await fspMkdir(snapDir);
+        const n = await flushRunningTaskSnapshots(snapDir);
+        logger.warn(`[pressure-guardian] 资源偏紧(可用内存${(sample.memFreeRatio * 100).toFixed(1)}%,CPU${sample.cpuPct.toFixed(0)}%) → 每步落盘已开启，已刷 ${n} 个任务快照`);
+      } else if (level === 'normal' && previousLevel !== 'normal') {
+        logger.info('[pressure-guardian] 资源压力恢复，已解除每步落盘模式并恢复安全阈值内的任务');
       }
     } catch (e: any) {
       // 旁路：采样/落盘失败绝不影响主链路
       logger.warn('[pressure-guardian] 采样异常(忽略):', e?.message || e);
+    } finally {
+      ticking = false;
     }
-  }, 3000);
+  }, sampleMs);
   timer.unref?.();
 }
 async function fspMkdir(dir: string): Promise<void> {

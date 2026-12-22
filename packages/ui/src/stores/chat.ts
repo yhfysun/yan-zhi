@@ -2279,6 +2279,7 @@ async function loadConversations(scope: 'active' | 'archived' | 'trashed' | 'all
     taskIds.delete(id);
     runningConvIds.value.delete(id);
     pausedConvIds.value.delete(id);
+    pauseReasonByConv.value.delete(id);
     delete runStatsByConv.value[id];
     stopGoalPoll(id);
     delete goalByConv.value[id];
@@ -3918,11 +3919,11 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
           //   留着只是内存垃圾）。放在 markRunEnd 之前 —— 清状态不影响消息列表内容。
           // ★ 任务收尾清理执行面标记：避免残留在下一任务上（与 browserSteps / browserTaskConvs
           //   同族，本文件多处收尾都做同样的清理）。放在**三态共同出口**（completed/aborted/error）。
-          case 'task:completed': flushNow(convId); promoteDataViewsToFinal(convId); dropStreamState(taskId); taskEventCounts.delete(taskId); clearBrowserExecution(convId); dropPendingCards(convId); markRunEnd(convId, 'completed'); pausedConvIds.value.delete(convId); emitTaskFinished(convId); return false;
-          case 'task:aborted': flushNow(convId); promoteDataViewsToFinal(convId); dropStreamState(taskId); taskEventCounts.delete(taskId); clearBrowserExecution(convId); dropPendingCards(convId); markRunEnd(convId, 'aborted'); pausedConvIds.value.delete(convId); emitTaskFinished(convId); return false;
-          case 'task:error': flushNow(convId); promoteDataViewsToFinal(convId); dropStreamState(taskId); taskEventCounts.delete(taskId); clearBrowserExecution(convId); dropPendingCards(convId); markRunEnd(convId, 'error'); pausedConvIds.value.delete(convId); emitTaskFinished(convId); throw taskFinalError(event.error || '任务执行失败');
-          case 'task:paused': pausedConvIds.value.add(convId); browserLockInput.value = false; break;
-          case 'task:resumed': pausedConvIds.value.delete(convId); break;
+          case 'task:completed': flushNow(convId); promoteDataViewsToFinal(convId); dropStreamState(taskId); taskEventCounts.delete(taskId); clearBrowserExecution(convId); dropPendingCards(convId); markRunEnd(convId, 'completed'); pausedConvIds.value.delete(convId); pauseReasonByConv.value.delete(convId); emitTaskFinished(convId); return false;
+          case 'task:aborted': flushNow(convId); promoteDataViewsToFinal(convId); dropStreamState(taskId); taskEventCounts.delete(taskId); clearBrowserExecution(convId); dropPendingCards(convId); markRunEnd(convId, 'aborted'); pausedConvIds.value.delete(convId); pauseReasonByConv.value.delete(convId); emitTaskFinished(convId); return false;
+          case 'task:error': flushNow(convId); promoteDataViewsToFinal(convId); dropStreamState(taskId); taskEventCounts.delete(taskId); clearBrowserExecution(convId); dropPendingCards(convId); markRunEnd(convId, 'error'); pausedConvIds.value.delete(convId); pauseReasonByConv.value.delete(convId); emitTaskFinished(convId); throw taskFinalError(event.error || '任务执行失败');
+          case 'task:paused': pausedConvIds.value.add(convId); pauseReasonByConv.value.set(convId, String(event.reason || 'user')); browserLockInput.value = false; break;
+          case 'task:resumed': pausedConvIds.value.delete(convId); pauseReasonByConv.value.delete(convId); break;
           case 'context:compacted': {
             // ★ 压缩事件（2026-10-02，对齐 Claude Code 的 compact_boundary）。
             //   后端把「本轮把多少条压成了摘要」推过来 → 前端在消息流里落一条分隔标记。
@@ -4132,8 +4133,13 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
     runningConvIds.value.add(convId);
     // ★ 恢复暂停态标记（2026-10-27 用户实报「暂停后恢复按钮不见了」）：服务端任务 paused 时，
     //   切回/重载后必须恢复「已暂停」横幅与恢复按钮（恢复执行时由 task:resumed 事件删除）。
-    if (task.status === 'paused') pausedConvIds.value.add(convId);
-    else pausedConvIds.value.delete(convId);
+    if (task.status === 'paused') {
+      pausedConvIds.value.add(convId);
+      pauseReasonByConv.value.set(convId, String(task.pauseReason || 'user'));
+    } else {
+      pausedConvIds.value.delete(convId);
+      pauseReasonByConv.value.delete(convId);
+    }
     // 重连恢复：真实起点未知，用后端任务的 createdAt 兜底（缺省退化为当前时间）
     runStatsByConv.value[convId] = { status: 'running', startedAt: Number(task.createdAt) || Date.now() };
     const abortController = new AbortController();
@@ -4320,8 +4326,13 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
       //   任务级订阅断掉时，恢复/暂停按钮也要能实时跟着切（否则要等巡检/切会话才校准）。
       //   add/delete 幂等，任务级 + 会话级双发不会出错。
       if (event.type === 'task:paused' || event.type === 'task:resumed') {
-        if (event.type === 'task:paused') pausedConvIds.value.add(convId);
-        else pausedConvIds.value.delete(convId);
+        if (event.type === 'task:paused') {
+          pausedConvIds.value.add(convId);
+          pauseReasonByConv.value.set(convId, String(event.reason || 'user'));
+        } else {
+          pausedConvIds.value.delete(convId);
+          pauseReasonByConv.value.delete(convId);
+        }
         return;
       }
       // ★ 处理**终态**（服务端在任务结束时任一双通道都会送达）。
@@ -4337,6 +4348,7 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
           taskIds.delete(convId);
           clearBrowserTaskActive(convId);
           pausedConvIds.value.delete(convId); // ★ 终态顺带清暂停标记（幂等）
+          pauseReasonByConv.value.delete(convId);
           emitTaskFinished(convId);
           // ★ 可观测（排障命门）：这条是"禁用标志凭什么解除"的**唯一现场证据**。
           //   此前该路径零日志 → 「没有任务但输入框还锁着」只能靠读代码猜。
@@ -4661,13 +4673,17 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
   // 语义（后端同步实现）：工具边界暂停 —— 当前动作跑完即挂起，不发起下一个工具/下一轮模型请求。
   // 暂停即自动解除输入锁定（用户点暂停的意图就是接管），恢复后重新锁定。
   const pausedConvIds = ref<Set<string>>(new Set());
+  const pauseReasonByConv = ref<Map<string, string>>(new Map());
   const browserPaused = computed(() => !!currentConvId.value && pausedConvIds.value.has(currentConvId.value));
+  const currentPauseReason = computed(() =>
+    currentConvId.value ? (pauseReasonByConv.value.get(currentConvId.value) || null) : null);
 
   async function pauseTask(convId?: string) {
     const target = convId || currentConvId.value;
     const taskId = target ? taskIds.get(target) : undefined;
     if (!taskId) return;
     pausedConvIds.value.add(target!);
+    pauseReasonByConv.value.set(target!, 'user');
     browserLockInput.value = false; // 暂停 = 用户接管
     // ★ 2026-10-26（用户实报「暂停了鼠标还在」）：宿主层那只虚拟鼠标由主进程在**动作收尾**时广播，
     //   暂停后没有新动作，也就再没人广播 ⇒ 光标停在最后位置不动，看起来像 agent 还在操作。
@@ -4681,6 +4697,7 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
     const taskId = target ? taskIds.get(target) : undefined;
     if (!taskId) return;
     pausedConvIds.value.delete(target!);
+    pauseReasonByConv.value.delete(target!);
     if (runningConvIds.value.has(target!) && browserSteps.value.length > 0) {
       browserLockInput.value = true; // 恢复 = agent 继续驾驶
     }
@@ -4758,7 +4775,7 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
     // messagesByConv 只读暴露：宠物窗的活动气泡要跨会话读"正在执行哪个工具"（不新起订阅）
     messagesByConv,
     runningConvIds, isConvStreaming, runStatsByConv, applyUsageEvent,
-    browserExpanded, browserUserDismissed, browserLockInput, browserPaused, pausedConvIds,
+    browserExpanded, browserUserDismissed, browserLockInput, browserPaused, pausedConvIds, currentPauseReason,
     browserTaskActive, markBrowserTaskActive, clearBrowserTaskActive, browserHighlightManual,
     lastBrowserToolAt, browserStepSeq, resetBrowserStepSeq, BROWSER_LIVE_GRACE_MS,
     // 会话级长连订阅（2026-10-11：替代 /llm/tasks/active 轮询的主路径）

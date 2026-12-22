@@ -24,7 +24,7 @@ import {
   type ExecutionReceipt,
 } from '@yan-zhi/shared';
 import { LlmClient, getToolRegistry, getApiToolRegistry, canonicalToolName, ContextWindow, adviceForTruncatedArgs, runCodeDiagnostics, invalidateDiagnosticsCache, resolveToolPath, setBrowserToolConversationId, setBrowserToolWorkspaceDir, setBrowserToolJobContext, DEFAULT_SKIP_DIRS, BrowserRunRecipeTool, type SummaryCache } from '@yan-zhi/core';
-import { db, MESSAGE_LIST_COLS, getLatestMessageSummary, loadEffectiveTaskTypes, recordTokenSuccess, recordTokenOverflow } from './db.js';
+import { db, dataDir, MESSAGE_LIST_COLS, getLatestMessageSummary, loadEffectiveTaskTypes, recordTokenSuccess, recordTokenOverflow } from './db.js';
 import { isTokenOverflowError } from '@yan-zhi/shared';
 import { resolveTaskBudget, shouldAutoStop, type TaskBudgetConfig } from '@yan-zhi/shared';
 import { WEB_CONNECTOR_AGENT_ID } from './builtin-web-agents.js';
@@ -230,7 +230,16 @@ import {
   isWorkflowToolName, workflowAgentIdOfTool,
 } from './services/workflow-tool-registry.js';
 import { promises as fsp } from 'node:fs';
-import { buildTaskSnapshot, atomicWriteJson, snapshotFileName, type TaskSnapshotInput } from './services/task-snapshot.js';
+import {
+  buildTaskSnapshot, atomicWriteJson, snapshotFileName, readTaskSnapshotSync,
+  type TaskSnapshotInput,
+} from './services/task-snapshot.js';
+import {
+  getPressureRuntime, shouldCheckpointEveryStep, shouldPauseTasksForPressure,
+} from './services/system-pressure.js';
+import {
+  isNetworkFailure, probeNetworkReachable, abortableDelay,
+} from './services/network-recovery.js';
 import { claimTaskLease, renewTaskLease, releaseTaskLease, isLeaseEnabled } from './services/task-lease-store.js';
 // 运行时生成子智能体（AOrchestra 对齐）：四元组归一化 / 工具三重裁剪 / 预算闸 / 提示词渲染
 import {
@@ -660,6 +669,12 @@ interface LlmTask {
   /** 暂停旗标（工具边界暂停语义）：置位后主循环/子智能体循环/前端委托入口在边界处挂起，
    *  正在执行的单个动作不打断（原子操作，中途掐断会留半状态页面）。resume 后从边界继续。 */
   paused?: boolean;
+  /** 暂停来源：用户主动暂停，或系统资源压力自动保护。 */
+  pauseReason?: 'user' | 'resource_pressure' | 'network_unavailable';
+  /** 仅系统自动暂停的任务允许在压力恢复后自动继续；用户手动暂停绝不代恢复。 */
+  autoPausedByPressure?: boolean;
+  /** 网络异常暂停：探测到模型接口恢复后自动继续当前步骤。 */
+  autoPausedByNetwork?: boolean;
   /** 暂停挂起点：resumeTask 时逐个 resolve 放行 */
   pauseWaiters?: Array<() => void>;
   /** 运行中由前端「立即发送」注入的追加用户消息 id（已落库）。
@@ -816,6 +831,9 @@ interface LlmTask {
 }
 
 const tasks = new Map<string, LlmTask>();
+const TASK_SNAPSHOT_DIR = path.join(dataDir, 'task-snapshots');
+const checkpointSeqByTask = new Map<string, number>();
+const checkpointWriteChains = new Map<string, Promise<boolean>>();
 const MAX_EVENTS = 10000; // SSE 事件缓冲上限，防止长任务内存泄漏
 const TASK_CHUNK_FLUSH_MS = 80;
 let playwrightAvailable: boolean | null = null; // Playwright 可用性缓存（null=未检测）
@@ -1473,7 +1491,21 @@ async function runToolCallAndPersist(opts: {
 }): Promise<string> {
   const { task, registry, convId, userId, assistantMsgId, toolName, args, tcId, depth, toolDefs, uiTools, precomputed, ownership } = opts;
   const subEvt = ownership ? { subAgentId: ownership.subAgentId } : {};
+  // 资源压力/用户暂停可能发生在同一批多个工具之间：每个工具发起前都再确认一次，
+  // 正在执行的原子动作自然结束后停住，绝不从半截工具状态切走。
+  await waitIfPaused(task);
   touchTaskRow(task.id, task.step || 0);
+  const checkpointScope = ownership?.subAgentId || 'main';
+  // 写前意图：工具真正执行前先落盘工具名和步骤。若此时掉电，恢复侧能知道哪个工具处于
+  // “可能已执行、结果未确认”的状态，避免把有副作用的动作当成未执行直接重放。
+  const checkpointedBefore = precomputed === undefined
+    ? await checkpointPressureBoundary(task, {
+      phase: 'tool_before',
+      scope: checkpointScope,
+      activeTools: [toolName],
+      currentAssistantMessageId: assistantMsgId,
+    })
+    : false;
   // ★ 与主循环对齐：收集工具回传的 _meta（file_write 的落盘路径在这里），
   //   供产物登记钩子使用。用出参而非改返回类型（见 executeTool 参数注释）。
   const metaOut: { value?: Record<string, unknown> | null } = {};
@@ -1584,6 +1616,16 @@ async function runToolCallAndPersist(opts: {
 
   // 入库（与上面事件缓冲**同一份** cappedResult，防两处口径漂移）
   insertToolMessageAndEmit(task, convId, userId, tcId, cappedResult, ownership);
+  if (checkpointedBefore || shouldCheckpointEveryStep()) {
+    // 进入过压力模式后，即使工具执行期间压力已降级，也把 tool_before 配对清除，
+    // 避免恢复提示把已经完成的工具误标为“可能执行未确认”。
+    await checkpointPressureBoundary(task, {
+      phase: 'tool_after',
+      scope: checkpointScope,
+      activeTools: [],
+      currentAssistantMessageId: assistantMsgId,
+    }, true);
+  }
   return cappedResult;
 }
 
@@ -1602,30 +1644,114 @@ export function hasActiveUserTasks(): boolean {
   return false;
 }
 
+interface TaskCheckpointOptions {
+  phase: string;
+  scope?: string;
+  scopeStep?: number;
+  activeTools?: string[];
+  currentAssistantMessageId?: string | null;
+}
+
+let lastCheckpointFailureLogAt = 0;
+
+function nextCheckpointSeq(taskId: string): number {
+  const next = (checkpointSeqByTask.get(taskId) || 0) + 1;
+  checkpointSeqByTask.set(taskId, next);
+  return next;
+}
+
 /**
- * 卡死预判兜底（2026-12-15）：把当前所有 running/waiting_tool 任务各写一份断点快照到 dir。
- * ★ 只读遍历，不改任何任务状态/控制流 ⇒ 旁路安全；写盘失败逐个吞掉，绝不抛出拖垮调用方。
- * 供系统压力采样器在 critical 档调用（配合 wal_checkpoint 把丢失窗口压到最小）。返回写入条数。
+ * 把当前任务状态排入该任务的串行写盘队列。
+ *
+ * 并发子智能体可能同时触发检查点；若不串行化，较早的慢写可能在较晚的写之后落 rename，
+ * 把磁盘状态倒退。这里只排状态文件的写入，不阻塞任务状态机之外的其他任务。
+ */
+function enqueueTaskSnapshotWrite(
+  task: LlmTask,
+  options: TaskCheckpointOptions,
+  dir: string = TASK_SNAPSHOT_DIR,
+): Promise<boolean> {
+  let snapshot;
+  try {
+    const plan = loadTaskPlan(task.conversationId);
+    const runtime = getPressureRuntime();
+    const pendingTools = [...task.pendingToolCalls.values()]
+      .filter((p): p is typeof p & { toolName: string } => typeof p.toolName === 'string' && !!p.toolName)
+      .map((p) => ({
+        ...(p.callId ? { callId: p.callId } : {}),
+        toolName: p.toolName,
+        ...(Number.isFinite(p.requestedAt) ? { requestedAt: Number(p.requestedAt) } : {}),
+      }));
+    const input: TaskSnapshotInput = {
+      taskId: task.id,
+      conversationId: task.conversationId,
+      userId: task.userId,
+      status: task.status,
+      step: task.step ?? 0,
+      totalTokens: task.totalTokens ?? 0,
+      capturedAt: Date.now(),
+      checkpointSeq: nextCheckpointSeq(task.id),
+      phase: options.phase,
+      scope: options.scope,
+      scopeStep: options.scopeStep,
+      activeTools: options.activeTools?.filter(Boolean),
+      pendingTools,
+      currentAssistantMessageId: options.currentAssistantMessageId || undefined,
+      workspaceDir: task.workspaceDir || undefined,
+      pressure: runtime.updatedAt > 0
+        ? { level: runtime.level, memFreeRatio: runtime.memFreeRatio, cpuPct: runtime.cpuPct }
+        : undefined,
+      plan: plan ? { title: plan.title, steps: plan.steps.map((s, i) => ({ index: i, status: s.status, title: s.title })) } : undefined,
+    };
+    snapshot = buildTaskSnapshot(input);
+  } catch {
+    return Promise.resolve(false);
+  }
+
+  const file = path.join(dir, snapshotFileName(task.id));
+  const previous = checkpointWriteChains.get(task.id) || Promise.resolve(true);
+  const next = previous.catch(() => false).then(async () => {
+    try {
+      await atomicWriteJson(file, snapshot);
+      return true;
+    } catch (e: any) {
+      const now = Date.now();
+      if (now - lastCheckpointFailureLogAt > 30_000) {
+        lastCheckpointFailureLogAt = now;
+        logger.warn(`[task-checkpoint] 写盘失败(忽略，30s内不重复): ${e?.message || e}`);
+      }
+      return false;
+    }
+  });
+  checkpointWriteChains.set(task.id, next);
+  void next.finally(() => {
+    if (checkpointWriteChains.get(task.id) === next) checkpointWriteChains.delete(task.id);
+  });
+  return next;
+}
+
+/**
+ * 压力模式下的统一任务边界检查点。
+ *
+ * 与普通 SQLite 消息写入不同，这里强制把任务级摘要做一次 fsync + 原子替换；
+ * 只在系统压力达到 warn/critical 时启用，正常状态无额外磁盘 IO。
+ */
+async function checkpointPressureBoundary(task: LlmTask, options: TaskCheckpointOptions, force = false): Promise<boolean> {
+  if (!force && !shouldCheckpointEveryStep()) return false;
+  return await enqueueTaskSnapshotWrite(task, options);
+}
+
+/**
+ * 把所有活动任务立即写一份快照。包含 paused：暂停任务同样需要跨重启保留现场。
+ * 只读遍历、不改控制流；写盘失败逐个吞掉，绝不抛出拖垮调用方。
  */
 export async function flushRunningTaskSnapshots(dir: string): Promise<number> {
   let n = 0;
-  for (const t of tasks.values()) {
-    if (t.status !== 'running' && (t.status as string) !== 'waiting_tool') continue;
-    try {
-      const plan = loadTaskPlan(t.conversationId);
-      const input: TaskSnapshotInput = {
-        taskId: t.id,
-        conversationId: t.conversationId,
-        userId: t.userId,
-        status: t.status,
-        step: t.step ?? 0,
-        totalTokens: t.totalTokens ?? 0,
-        capturedAt: Date.now(),
-        plan: plan ? { title: plan.title, steps: plan.steps.map((s, i) => ({ index: i, status: s.status, title: s.title })) } : undefined,
-      };
-      await atomicWriteJson(path.join(dir, snapshotFileName(t.id)), buildTaskSnapshot(input));
-      n++;
-    } catch { /* 单条写失败不影响其它 */ }
+  for (const task of tasks.values()) {
+    const status = task.status as string;
+    if (status !== 'running' && status !== 'waiting_tool' && status !== 'paused') continue;
+    const ok = await enqueueTaskSnapshotWrite(task, { phase: 'pressure_emergency', scope: 'main' }, dir);
+    if (ok) n++;
   }
   return n;
 }
@@ -1946,6 +2072,9 @@ export function createTask(params: {
     //   ★ 值里**绝不含** URL/token —— 只是个枚举标记。
     //   ★ 前端对未知事件字段容忍；老 frontend 忽略本字段 → 行为不变（不破坏兼容）。
     browserExecution: browserBridgeAvailable(task.userId) ? 'bridge' : 'frontend' });
+  // 压力已经处于自动暂停档位时，新任务不再抢跑：创建后立即进入暂停态，
+  // 等资源恢复到 normal 再由同一套自动恢复逻辑放行。
+  if (shouldPauseTasksForPressure()) pauseTask(taskId, 'resource_pressure');
   void runReActLoop(task, params);
   return taskId;
 }
@@ -2598,6 +2727,9 @@ export function abortTask(taskId: string) {
     task.pauseWaiters = [];
   }
   task.paused = false;
+  task.pauseReason = undefined;
+  task.autoPausedByPressure = false;
+  task.autoPausedByNetwork = false;
   for (const [, pending] of task.pendingToolCalls) {
     clearPendingTimers(pending);
     // ★ 交互类工具在终止时也要落决策记录：用户在等回答的向导里可能已经答过几页
@@ -2618,27 +2750,130 @@ export function abortTask(taskId: string) {
 
 /** 工具边界暂停：边界处（主循环迭代/子智能体循环/前端委托入口）挂起，正在执行的动作跑完为止。
  *  status 标记 paused 并广播 SSE，前端据此切按钮态 + 解除输入锁定。 */
-export function pauseTask(taskId: string): boolean {
+export function pauseTask(
+  taskId: string,
+  reason: 'user' | 'resource_pressure' | 'network_unavailable' = 'user',
+): boolean {
   const task = tasks.get(taskId);
   if (!task || task.status !== 'running') return false;
-  if (task.paused) return true;
+  if (task.paused) {
+    // 用户显式暂停优先于系统暂停：把自动暂停转为手动暂停，恢复资源后也不会擅自继续。
+    if (reason === 'user' && (task.autoPausedByPressure || task.autoPausedByNetwork)) {
+      task.autoPausedByPressure = false;
+      task.autoPausedByNetwork = false;
+      task.pauseReason = 'user';
+    }
+    return true;
+  }
   task.paused = true;
   task.status = 'paused';
-  emit(task, { type: 'task:paused' });
+  task.pauseReason = reason;
+  task.autoPausedByPressure = reason === 'resource_pressure';
+  task.autoPausedByNetwork = reason === 'network_unavailable';
+  persistTaskStatus(task);
+  emit(task, {
+    type: 'task:paused',
+    reason,
+    message: reason === 'resource_pressure'
+      ? '系统资源压力过高，任务已在安全边界自动暂停；资源恢复后会继续执行。'
+      : reason === 'network_unavailable'
+        ? '网络连接异常，重试仍未成功，任务已暂停；网络恢复后会自动继续。'
+        : undefined,
+  });
+  if (reason !== 'user') {
+    // 系统暂停本身也是一次关键状态变化：立即落一份检查点，
+    // 这样“新建任务时机器已处于高压档”也能在磁盘上看到暂停现场。
+    void enqueueTaskSnapshotWrite(task, { phase: `paused_${reason}`, scope: 'main' });
+  }
   return true;
 }
 
 /** 恢复执行：放行所有挂起者，回到 running 并广播 SSE。 */
-export function resumeTask(taskId: string): boolean {
+export function resumeTask(
+  taskId: string,
+  source: 'user' | 'resource_recovery' | 'network_recovery' = 'user',
+): boolean {
   const task = tasks.get(taskId);
-  if (!task || !task.paused) return false;
+  if (!task || !task.paused || task.status !== 'paused') return false;
+  if (source === 'resource_recovery' && !task.autoPausedByPressure) return false;
+  if (source === 'network_recovery' && !task.autoPausedByNetwork) return false;
   task.paused = false;
   task.status = 'running';
-  emit(task, { type: 'task:resumed' });
+  task.pauseReason = undefined;
+  task.autoPausedByPressure = false;
+  task.autoPausedByNetwork = false;
+  persistTaskStatus(task);
+  emit(task, {
+    type: 'task:resumed',
+    reason: source,
+    message: source === 'resource_recovery'
+      ? '系统资源已恢复，任务继续执行。'
+      : source === 'network_recovery'
+        ? '网络连接已恢复，任务继续执行。'
+        : undefined,
+  });
   const waiters = task.pauseWaiters || [];
   task.pauseWaiters = [];
   for (const w of waiters) { try { w(); } catch {} }
   return true;
+}
+
+/** 资源压力达到策略档位时，把所有运行中的任务放到下一个安全边界暂停。 */
+export function pauseTasksForResourcePressure(): number {
+  let paused = 0;
+  for (const task of tasks.values()) {
+    if (task.status !== 'running' || task.paused) continue;
+    if (pauseTask(task.id, 'resource_pressure')) paused++;
+  }
+  return paused;
+}
+
+/** 仅恢复由资源压力自动暂停的任务；用户手动暂停的任务保持不动。 */
+export function resumeTasksAfterResourcePressure(): number {
+  let resumed = 0;
+  for (const task of tasks.values()) {
+    if (task.status !== 'paused' || !task.paused || !task.autoPausedByPressure) continue;
+    if (resumeTask(task.id, 'resource_recovery')) resumed++;
+  }
+  return resumed;
+}
+
+export function getTasksPausedByResourcePressure(userId?: string): number {
+  let count = 0;
+  for (const task of tasks.values()) {
+    if (userId && task.userId !== userId) continue;
+    if (task.status === 'paused' && task.paused && task.autoPausedByPressure) count++;
+  }
+  return count;
+}
+
+/**
+ * 网络重试用尽后的任务级恢复：把任务标成“网络异常暂停”，探测原模型接口；
+ * 连通后自动恢复并让调用方重试当前步骤。手动恢复/中止可随时接管。
+ */
+async function pauseAndWaitForNetworkRecovery(task: LlmTask, apiUrl: string | null | undefined): Promise<void> {
+  pauseTask(task.id, 'network_unavailable');
+  const probeUrl = String(apiUrl || process.env.YZ_NETWORK_RECOVERY_PROBE_URL || 'https://www.baidu.com');
+  let delayMs = 1_500;
+  while (true) {
+    if (task.abortController.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+    if (!task.paused || task.status !== 'paused') return;
+    // 用户把自动暂停转成手动暂停后，不再自动恢复；等用户自己点继续或中止。
+    if (!task.autoPausedByNetwork) {
+      await waitIfPaused(task);
+      return;
+    }
+    // 资源压力仍处于自动暂停档位时，即使网络已通也先不抢跑。
+    if (!shouldPauseTasksForPressure() && await probeNetworkReachable(probeUrl, {
+      timeoutMs: 4_000,
+      signal: task.abortController.signal,
+    })) {
+      resumeTask(task.id, 'network_recovery');
+      return;
+    }
+    await abortableDelay(delayMs, task.abortController.signal);
+    delayMs = Math.min(5_000, delayMs + 1_000);
+  }
 }
 
 /**
@@ -3754,6 +3989,8 @@ export function getActiveTasks(userId: string, conversationId?: string): any[] {
       id: task.id,
       conversationId: task.conversationId,
       status: task.status,
+      pauseReason: task.pauseReason || null,
+      autoPausedByPressure: !!task.autoPausedByPressure,
       eventCount: task.events.length,
       createdAt: task.createdAt,
       // 等待中的前端工具（供前端 reconnectActiveTask 判断会话是否卡在等用户输入）
@@ -3874,6 +4111,8 @@ export function cleanupTasks(maxAgeMs: number = 30 * 60 * 1000) {
  */
 function forgetTaskScopedState(taskId: string): void {
   verifyStateByTask.delete(taskId);
+  checkpointSeqByTask.delete(taskId);
+  checkpointWriteChains.delete(taskId);
 }
 
 /** 按时间淘汰会话级自动诊断节流表（见 `autoDiagnoseLastAt` 注释） */
@@ -4004,26 +4243,45 @@ export function markOrphanTasksInterrupted(): number {
   const hotReload = process.env.YZ_HOT_RELOAD === '1';
   try {
     const rows = db.prepare(
-      "SELECT id, conversation_id, user_id, goal_id FROM llm_task WHERE status IN ('running','waiting_tool')",
-    ).all() as Array<{ id: string; conversation_id: string; user_id?: string; goal_id?: string | null }>;
+      "SELECT id, conversation_id, user_id, goal_id, step FROM llm_task WHERE status IN ('running','waiting_tool','paused')",
+    ).all() as Array<{ id: string; conversation_id: string; user_id?: string; goal_id?: string | null; step?: number | null }>;
     for (const r of rows) {
       try {
         // 目标批次由 Goal Runner 在启动后按租约恢复，不能在这里变成普通 interrupted。
         if (r.goal_id) continue;
+        // 第二层兜底：压力模式下每一步/工具边界都会原子写快照，重启时读回最近一次，
+        // 把步骤号校准到磁盘现场，并在提示里标出可能“执行了但结果未落库”的在途工具。
+        const snapshot = readTaskSnapshotSync(TASK_SNAPSHOT_DIR, r.id);
+        const checkpointStep = Math.max(Number(r.step) || 0, Number(snapshot?.step) || 0);
         const errText = hotReload
           ? '开发热重载（tsx watch）中断，计划与进度已保留，可直接继续'
           : '服务重启，任务被中断';
         // ★ 热重载不再叫「interrupted」——它**不是失败**，而是一次可续的暂停。
         //   用独立状态让前端/查询能区分「可继续」与「已中断」，避免用户以为要重头再来。
         const nextStatus = hotReload ? 'resumable' : 'interrupted';
-        db.prepare('UPDATE llm_task SET status = ?, error = ?, updated_at = ? WHERE id = ?').run(nextStatus, errText, Date.now(), r.id);
+        db.prepare('UPDATE llm_task SET status = ?, step = ?, error = ?, updated_at = ? WHERE id = ?')
+          .run(nextStatus, checkpointStep, errText, Date.now(), r.id);
         // ★ 可见提示（2026-10-07）：重启把任务打断时，此前**界面零痕迹**（用户只看到任务凭空消失）。
         //   这里往原会话补一条说明，用户知道发生了什么、能直接重发。
         try {
           const uid = r.user_id || (db.prepare('SELECT user_id FROM conversation WHERE id = ?').get(r.conversation_id) as any)?.user_id || 'guest';
+          const checkpointNotes: string[] = [];
+          if (snapshot) {
+            checkpointNotes.push(
+              `最近磁盘检查点在第 ${Number(snapshot.step) || 0} 步`
+              + (snapshot.scope ? `（${snapshot.scope}${Number.isFinite(snapshot.scopeStep) ? ` / 第 ${snapshot.scopeStep} 步` : ''}）` : '')
+              + (snapshot.phase ? `，阶段 ${snapshot.phase}` : ''),
+            );
+            if (snapshot.activeTools?.length) {
+              checkpointNotes.push(`中断时有在途工具：${snapshot.activeTools.slice(0, 8).join('、')}，若可能产生外部副作用请先核实再继续`);
+            }
+            if (snapshot.pendingTools?.length) {
+              checkpointNotes.push(`当时在等待：${snapshot.pendingTools.slice(0, 8).map((p) => p.toolName).join('、')}`);
+            }
+          }
           const note = hotReload
-            ? '⚡ 开发热重载（改代码触发）暂停了正在运行的任务。**任务计划与进度均已保留**，直接发一句「继续」即可接着做（不必重发原要求）。'
-            : '⚠️ 应用重启，正在运行的任务已中断。**任务记录与已完成产物仍在**：直接回复「继续」即可从断点接着做，也可以右键任务选择「新任务继续」。';
+            ? `⚡ 开发热重载（改代码触发）暂停了正在运行的任务。**任务计划与进度均已保留**，直接发一句「继续」即可接着做（不必重发原要求）。${checkpointNotes.length ? `\n${checkpointNotes.join('；')}。` : ''}`
+            : `⚠️ 应用重启，正在运行的任务已中断。**任务记录与已完成产物仍在**：直接回复「继续」即可从断点接着做，也可以右键任务选择「新任务继续」。${checkpointNotes.length ? `\n${checkpointNotes.join('；')}。` : ''}`;
           insertMessage(r.conversation_id, uid, 'assistant', note);
         } catch { /* 补提示失败不影响回收 */ }
         n++;
@@ -4375,6 +4633,10 @@ async function runReActLoop(task: LlmTask, params: {
 
     // ★ let：故障转移（model-candidate-pools P3）会换模型，client 与 model 都要能重新指向
     let client = new LlmClient(platform, model);
+    // 网络恢复后回到用户原本选择的模型重试，而不是停在故障转移链末尾的备用模型。
+    const primaryPlatform = platform;
+    const primaryModel = model;
+    const primaryClient = client;
     ensureToolsInitialized();
     const registry = getToolRegistry();
     const modelCaps = model.capabilities as string[] | undefined;
@@ -4798,7 +5060,9 @@ async function runReActLoop(task: LlmTask, params: {
         const budgetNow = liveMaxSteps();
         if (budgetNow !== stepBudget) stepBudget = budgetNow;
         task.step = step;
+        if (shouldCheckpointEveryStep()) touchTaskRow(task.id, step);
         emit(task, { type: 'step', step: emittedStep, batch });
+        await checkpointPressureBoundary(task, { phase: 'step_start', scope: 'main', scopeStep: step });
 
         // ── 上下文组装：走**唯一出口** buildContextView（2026-10-02）──────────────
         //  此前这里是「loadMessages 全量 + 判超限 + compress」，与子智能体循环各写一遍。
@@ -5080,62 +5344,83 @@ async function runReActLoop(task: LlmTask, params: {
           sessionId: task.conversationId,
           onUsage: usageRecorder('main'),
         };
+        let activeStreamOpts: Parameters<typeof client.chatStream>[1] = streamOpts;
 
-        try {
-          await consumeStream(streamOpts);
-        } catch (e: any) {
-          if (isAbortError(e)) throw e;
-          // ★ 动态实测窗口：400 且判定为 token 溢出时，用本次估算输入记一条 overflow 样本。
-          //   ★ 只用 code + 报文判据（isTokenOverflowError 拒绝纯 code:10005 误判），
-          //     估算输入取 ctxView.tokens（已含页面上下文 + 工具回执），不含 tool schema（略偏低，安全方向）。
-          if (isTokenOverflowError(Number(e?.status) || 0, String(e?.code || ''), String(e?.message || ''))) {
-            recordTokenOverflow(runtimePlatformId, runtimeModelId, ctxView.tokens, runtimeEndpoint);
-          }
-          // 重试不带 tools
-          if (/does not support tools|not support.*tool/i.test(e?.message || '') && tools.length > 0) {
-            // 追加文本模式工具调用格式说明后重试
-            const sysMsg = llmMessages[0];
-            if (sysMsg?.role === 'system' && !(sysMsg.content || '').includes('[TOOL_CALL]')) {
-              const toolList = tools.map((t: any) => {
-                const props = t.function.parameters?.properties || {};
-                const req = t.function.parameters?.required || [];
-                const params = Object.entries(props).map(([k, v]: [string, any]) =>
-                  `    - ${k}${req.includes(k) ? '（必填）' : ''}: ${v.description || v.type || ''}`
-                ).join('\n');
-                return `- ${t.function.name}: ${t.function.description || ''}\n  参数：\n${params}`;
-              }).join('\n');
-              sysMsg.content = (sysMsg.content || '') + `\n\n## 工具调用（文本模式）\n当要调用工具时，在回复中以下格式输出（可多次调用）：\n[TOOL_CALL]{"name":"工具名","arguments":{"参数名":"参数值"}}[/TOOL_CALL]\n可用工具：\n${toolList}\n调用后等待返回结果，再继续回复。${TEXT_MODE_NESTED_HINT}`;
+        let mainStreamDone = false;
+        while (!mainStreamDone) {
+          try {
+            await consumeStream(activeStreamOpts);
+            mainStreamDone = true;
+          } catch (e: any) {
+            if (isAbortError(e)) throw e;
+            // ★ 动态实测窗口：400 且判定为 token 溢出时，用本次估算输入记一条 overflow 样本。
+            //   ★ 只用 code + 报文判据（isTokenOverflowError 拒绝纯 code:10005 误判），
+            //     估算输入取 ctxView.tokens（已含页面上下文 + 工具回执），不含 tool schema（略偏低，安全方向）。
+            if (isTokenOverflowError(Number(e?.status) || 0, String(e?.code || ''), String(e?.message || ''))) {
+              recordTokenOverflow(runtimePlatformId, runtimeModelId, ctxView.tokens, runtimeEndpoint);
             }
-            fullContent = ''; fullReasoning = ''; providerState = undefined; toolCallAcc.length = 0; usageTokens = 0;
-            streamFlag.terminated = true; // 文本模式重试同样重置收尾判定
-            // 文本模式重试不带 tools（端点不支持 tools 时的降级路径）
-            await consumeStream({
-              temperature: effOpts.temperature, maxTokens: effOpts.maxTokens,
-              signal: task.abortController.signal,
-              sessionId: task.conversationId,
-              onUsage: usageRecorder('main'),
-            });
-          } else if (isPoolFailoverable(e)) {
-            // ★ 候选池故障转移（model-candidate-pools P3）：长任务长时间打同一个模型
-            //   会撞上游限流（429）或服务错误（5xx）—— 逐个换池中下一个候选重试本轮，
-            //   换完仍失败才抛出（抛出的错误按原路径落库到助手占位消息）。
-            recordModelFailure(db, task.userId, platform.id, model.id, e?.message || e);
-            const nextId = switchToNextModel();
-            if (nextId) {
-              logger.warn(
-                `[llm-task] 模型调用失败，切换到候选池下一模型重试：${failoverChain[failoverCursor - 1]?.model.id} → ${nextId}` +
-                `（第 ${failoverCursor + 1}/${failoverChain.length} 个候选）conv=${task.conversationId} err=${e?.message || e}`,
-              );
-              // 重置本轮累加器：失败那次可能已经吐了半截内容/工具调用残片
+            // 重试不带 tools
+            if (/does not support tools|not support.*tool/i.test(e?.message || '') && tools.length > 0) {
+              // 追加文本模式工具调用格式说明后重试
+              const sysMsg = llmMessages[0];
+              if (sysMsg?.role === 'system' && !(sysMsg.content || '').includes('[TOOL_CALL]')) {
+                const toolList = tools.map((t: any) => {
+                  const props = t.function.parameters?.properties || {};
+                  const req = t.function.parameters?.required || [];
+                  const params = Object.entries(props).map(([k, v]: [string, any]) =>
+                    `    - ${k}${req.includes(k) ? '（必填）' : ''}: ${v.description || v.type || ''}`
+                  ).join('\n');
+                  return `- ${t.function.name}: ${t.function.description || ''}\n  参数：\n${params}`;
+                }).join('\n');
+                sysMsg.content = (sysMsg.content || '') + `\n\n## 工具调用（文本模式）\n当要调用工具时，在回复中以下格式输出（可多次调用）：\n[TOOL_CALL]{"name":"工具名","arguments":{"参数名":"参数值"}}[/TOOL_CALL]\n可用工具：\n${toolList}\n调用后等待返回结果，再继续回复。${TEXT_MODE_NESTED_HINT}`;
+              }
               fullContent = ''; fullReasoning = ''; providerState = undefined; toolCallAcc.length = 0; usageTokens = 0;
-              streamFinish = undefined; streamFlag.terminated = true;
-              await consumeStream(streamOpts);
-            } else {
+              streamFlag.terminated = true; // 文本模式重试同样重置收尾判定
+              // 文本模式重试不带 tools（端点不支持 tools 时的降级路径）
+              activeStreamOpts = {
+                temperature: effOpts.temperature, maxTokens: effOpts.maxTokens,
+                signal: task.abortController.signal,
+                sessionId: task.conversationId,
+                onUsage: usageRecorder('main'),
+              };
+              continue;
+            } else if (isPoolFailoverable(e) || isNetworkFailure(e)) {
+              // ★ 候选池故障转移（model-candidate-pools P3）：长任务长时间打同一个模型
+              //   会撞上游限流（429）或服务错误（5xx）—— 逐个换池中下一个候选重试本轮。
+              recordModelFailure(db, task.userId, platform.id, model.id, e?.message || e);
+              const nextId = switchToNextModel();
+              if (nextId) {
+                logger.warn(
+                  `[llm-task] 模型调用失败，切换到候选池下一模型重试：${failoverChain[failoverCursor - 1]?.model.id} → ${nextId}` +
+                  `（第 ${failoverCursor + 1}/${failoverChain.length} 个候选）conv=${task.conversationId} err=${e?.message || e}`,
+                );
+                // 重置本轮累加器：失败那次可能已经吐了半截内容/工具调用残片
+                fullContent = ''; fullReasoning = ''; providerState = undefined; toolCallAcc.length = 0; usageTokens = 0;
+                streamFinish = undefined; streamFlag.terminated = true;
+                continue;
+              }
+              if (isNetworkFailure(e)) {
+                logger.warn(`[llm-task] 候选池与请求重试均因网络失败耗尽，进入网络暂停 conv=${task.conversationId}`);
+                await pauseAndWaitForNetworkRecovery(task, String(platform.apiUrl || ''));
+                const fromModelId = model.id;
+                failoverCursor = 0;
+                platform = primaryPlatform;
+                model = primaryModel;
+                client = primaryClient;
+                task.platformId = primaryPlatform.id;
+                task.modelId = primaryModel.id;
+                if (fromModelId !== primaryModel.id) {
+                  emit(task, { type: 'task:model_switched', fromModelId, toModelId: primaryModel.id, reason: 'network_recovered' });
+                }
+                fullContent = ''; fullReasoning = ''; providerState = undefined; toolCallAcc.length = 0; usageTokens = 0;
+                streamFinish = undefined; streamFlag.terminated = true;
+                continue;
+              }
               logger.warn(`[llm-task] 候选池 ${failoverChain.length} 个模型全部失败，放弃故障转移 conv=${task.conversationId}`);
               throw e;
+            } else {
+              throw e;
             }
-          } else {
-            throw e;
           }
         }
 
@@ -5323,6 +5608,16 @@ async function runReActLoop(task: LlmTask, params: {
           completionTokens: roundCompletionTokens || 0,
           cachedTokens: roundCachedTokens || 0,
           toolCalls: toolCallAcc.length,
+        });
+        const plannedTools = toolCallAcc
+          .map((tc) => tc.function?.name || (tc as any).toolName || '')
+          .filter(Boolean);
+        await checkpointPressureBoundary(task, {
+          phase: plannedTools.length ? 'llm_tool_planned' : 'llm_committed',
+          scope: 'main',
+          scopeStep: step,
+          activeTools: plannedTools,
+          currentAssistantMessageId: assistantMsgId,
         });
 
         // 无工具调用 → 完成
@@ -5538,9 +5833,18 @@ async function runReActLoop(task: LlmTask, params: {
         if (parallelizableCalls.length >= 2) {
           const batchToRun = parallelizableCalls.slice(0, MAX_CONCURRENT_AGENTS);
           emit(task, { type: 'tool:concurrent', toolName: 'parallel', count: batchToRun.length });
+          const checkpointedParallel = await checkpointPressureBoundary(task, {
+            phase: 'tool_before',
+            scope: 'parallel',
+            activeTools: batchToRun
+              .map((tc) => tc.function?.name || (tc as any).toolName || '')
+              .filter(Boolean),
+            currentAssistantMessageId: assistantMsgId,
+          });
           await Promise.all(batchToRun.map(async (tc) => {
             const name = tc.function?.name || (tc as any).toolName || '';
             const cArgs = parseToolArguments(tc.function?.arguments).args as any;
+            await waitIfPaused(task);
             emit(task, { type: 'tool:start', toolName: name, args: cArgs });
             try {
               const r = await executeTool(task, registry, name, cArgs, tc.id || '', UI_TOOLS, 0, toolsBuilt, {}, undefined, task.agentId || null);
@@ -5551,6 +5855,14 @@ async function runReActLoop(task: LlmTask, params: {
               concurrentResults.set(String(tc.id || ''), `工具执行失败: ${e?.message || e}`);
             }
           }));
+          if (checkpointedParallel && !shouldCheckpointEveryStep()) {
+            await checkpointPressureBoundary(task, {
+              phase: 'tool_after',
+              scope: 'parallel',
+              activeTools: [],
+              currentAssistantMessageId: assistantMsgId,
+            }, true);
+          }
         }
 
         for (const tc of toolCallAcc) {
@@ -8983,6 +9295,9 @@ async function runSubAgentImpl(
     browserFlowKey: browserFlowKeyOf(args, parentToolCallId, agent.config_json),
   };
   let client = new LlmClient(platform, model);
+  const primarySubPlatform = platform;
+  const primarySubModel = model;
+  const primarySubClient = client;
   // 子智能体步数上限：尊重 agent 配置的 maxReActSteps（如 pageAgent 的 50），
   // 未配置时兜底 500（2026-10-05 用户拍板：长任务靠上下文压缩承载，不靠截断；
   // 旧兜底 100 频繁触发「已达到最大循环数」）。修复：旧写法 Math.max(x, 100) 把任何配置值强制抬到 ≥100，
@@ -9060,6 +9375,11 @@ async function runSubAgentImpl(
     for (let step = 0; step < subStepBudget; step++) {
       if (task.abortController.signal.aborted) throw new DOMException('Aborted', 'AbortError');
       await waitIfPaused(task); // 子智能体循环同样尊重任务级暂停（pageAgent 常由 call_agent 委派）
+      await checkpointPressureBoundary(task, {
+        phase: 'sub_step_start',
+        scope: `sub:${resolvedId}`,
+        scopeStep: step,
+      });
 
       // ── 上下文组装：与主循环**同一个出口** buildContextView（2026-10-02）────────
       //  此前这里是第二份「loadSubAgentMessages + 判超限 + compress」实现 —— 与主循环
@@ -9230,18 +9550,9 @@ async function runSubAgentImpl(
             sysMsg.content = (sysMsg.content || '') + `\n\n## 工具调用（文本模式）\n当要调用工具时，在回复中以下格式输出（可多次调用）：\n[TOOL_CALL]{"name":"工具名","arguments":{"参数名":"参数值"}}[/TOOL_CALL]\n可用工具：\n${toolList}\n调用后等待返回结果，再继续回复。${TEXT_MODE_NESTED_HINT}`;
           }
           fullContent = ''; fullReasoning = ''; providerState = undefined; toolCallAcc.length = 0; usageTokens = 0;
-          for await (const chunk of client.chatStream(llmMessages, {
-            temperature: agent.temperature, maxTokens: agent.max_tokens,
-            signal: task.abortController.signal,
-            sessionId: `${task.conversationId}:${resolvedId}`,
-            onUsage: subUsageRecorder,
-          })) {
-            if (chunk.usage) { usageTokens = (chunk.usage.promptTokens || 0) + (chunk.usage.completionTokens || 0); subPromptTokens = chunk.usage.promptTokens || 0; subCompletionTokens = chunk.usage.completionTokens || 0; subCachedTokens = chunk.usage.cachedTokens || 0; }
-            if (chunk.delta?.content) { fullContent += chunk.delta.content; emit(task, { type: 'chunk', content: chunk.delta.content, subAgentId: resolvedId, parentToolCallId }); }
-            if (chunk.delta?.reasoningContent) { fullReasoning += chunk.delta.reasoningContent; emit(task, { type: 'chunk', reasoning: chunk.delta.reasoningContent, subAgentId: resolvedId, parentToolCallId }); }
-          }
-          streamOk = true; // 文本模式重试成功（再抛错会冒泡）
-        } else if (isPoolFailoverable(e)) {
+          tools = [];
+          continue; // 下一轮 while 用不带 tools 的文本模式重试
+        } else if (isPoolFailoverable(e) || isNetworkFailure(e)) {
           // ★ 候选池故障转移：父模型真失败 → 换池中下一个候选重跑本轮
           recordModelFailure(db, task.userId, platform.id, model.id, e?.message || e);
           const nextId = switchSubModel();
@@ -9255,6 +9566,17 @@ async function runSubAgentImpl(
             const st = modelSupportsTools((model.capabilities as string[] | undefined));
             tools = st ? subTools : [];
             continue; // 用新模型重跑本轮（streamOk 仍 false，循环继续）
+          }
+          if (isNetworkFailure(e)) {
+            logger.warn(`[sub-agent] 网络重试耗尽，进入网络暂停 sub=${resolvedId} conv=${task.conversationId}`);
+            await pauseAndWaitForNetworkRecovery(task, String(platform.apiUrl || ''));
+            subFailoverCursor = 0;
+            platform = primarySubPlatform;
+            model = primarySubModel;
+            client = primarySubClient;
+            tools = modelSupportsTools((model.capabilities as string[] | undefined)) ? subTools : [];
+            fullContent = ''; fullReasoning = ''; providerState = undefined; toolCallAcc.length = 0; usageTokens = 0;
+            continue;
           }
           throw e; // 候选耗尽，按原错误落库
         } else {
@@ -9358,6 +9680,16 @@ async function runSubAgentImpl(
         cachedTokens: subCachedTokens || 0,
         toolCalls: toolCallAcc.length,
         subAgent: true,
+      });
+      const subPlannedTools = toolCallAcc
+        .map((tc) => tc.function?.name || (tc as any).toolName || '')
+        .filter(Boolean);
+      await checkpointPressureBoundary(task, {
+        phase: subPlannedTools.length ? 'sub_tool_planned' : 'sub_llm_committed',
+        scope: `sub:${resolvedId}`,
+        scopeStep: step,
+        activeTools: subPlannedTools,
+        currentAssistantMessageId: assistantMsgId,
       });
 
       // 无工具调用 → 子智能体完成

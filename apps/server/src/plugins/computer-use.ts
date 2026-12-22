@@ -2058,7 +2058,7 @@ Write-Output ('OK' + [string][char]9 + $b.X + [string][char]9 + $b.Y + [string][
     // -- 鼠标点击 --
     ctx.registerTool({
       name: 'computer_mouse_click',
-      description: '在屏幕坐标 (x, y) 处点击鼠标。默认左键单击；button 可选 left/right/middle；double=true 为双击。本应用自身窗口默认拒绝操作。★ 优先策略：能拿到语义元素就先 computer_get_ui_tree + computer_click_element（按 ref，稳）；托盘/任务栏右下角/小图标等极小目标优先用键盘快捷键而非像素点击。坐标像素来自截图时，若截图带 screenshotScale（预缩放）需先乘回屏幕坐标。返回 clickStatus=confirmed 表示光标确已落到目标点；unverifiable 表示落点与目标不符（DPI/副屏边界/系统钳制），应改用元素或键盘',
+      description: '在屏幕坐标 (x, y) 处点击鼠标。默认左键单击；button 可选 left/right/middle；double=true 为双击。本应用自身窗口默认拒绝操作。★ 优先策略：能拿到语义元素就先 computer_get_ui_tree + computer_click_element（按 ref，稳）；托盘/任务栏右下角/小图标等极小目标优先用键盘快捷键而非像素点击。坐标像素来自截图时，若截图带 screenshotScale（预缩放）需先乘回屏幕坐标。返回 clickStatus=confirmed 表示光标确已落到目标点；unverifiable 表示落点与目标不符（DPI/副屏边界/系统钳制），应改用元素或键盘。★ macOS 的绝对坐标点击恒为 unverifiable（osascript 无法回读全局光标、对自绘/Electron 目标常不命中），在 macOS 上请优先键盘快捷键 / computer_click_element',
       inputSchema: {
         type: 'object',
         properties: {
@@ -2084,11 +2084,19 @@ Write-Output ('OK' + [string][char]9 + $b.X + [string][char]9 + $b.Y + [string][
               }
               const r = await osa(ctx.adapter.shell!, `tell application "System Events" to click at {${x}, ${y}}`);
               if (r.exitCode !== 0) throw new Error(`点击失败: ${r.stderr || r.stdout}`);
+              // §5.2/§2.3 macOS 适配：AppleScript `click at` 是绝对坐标点击、对自绘/Electron 目标常「回显成功却没真正命中」，
+              // 且 osascript 无法廉价读回全局光标位置，故与 Windows 一致地如实标 unverifiable（而非盲报确认），引导改用键盘/元素通道。
+              const macStaleHint = pixelFreshnessHint(Date.now(), lastScreenshotAt, CU_PIXEL_FRESH_MS);
               const receipt = createExecutionReceipt({
                 target: 'desktop', action: 'computer_mouse_click', ok: true, startedAt,
-                evidence: [{ kind: 'note', summary: `macOS 左键单击 (${x}, ${y})` }],
+                evidence: [{ kind: 'note', summary: `macOS 左键单击 (${x}, ${y}) → 绝对坐标点击不可回读 · unverifiable${macStaleHint ? ' · 像素或过期' : ''}` }],
               });
-              return textResult({ ok: true, receipt }, { executionReceipt: receipt });
+              return textResult({
+                ok: true, clickStatus: 'unverifiable',
+                hint: 'macOS 绝对坐标 click at 无法确认落点（对自绘/Electron 目标常不命中），建议优先键盘快捷键或 computer_click_element',
+                ...(macStaleHint ? { pixelFreshnessHint: macStaleHint } : {}),
+                receipt,
+              }, { executionReceipt: receipt });
             }
             const r = await ps(ctx.adapter.shell!, clickScript(x, y, button, double));
             if (r.exitCode === 2 || r.stdout.startsWith('BLOCKED')) {

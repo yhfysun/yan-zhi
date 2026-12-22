@@ -44,20 +44,24 @@ const KNOWN_AGENT_IDS = new Set([
   'a_builtin_motion_agent',
   // 知识大赏策划导演（2026-12-19 · Vibe 知识大赏融入）
   'a_builtin_knowledge_awards_agent',
+  // 信息类 MG 解说导演（2026-12-22 · Fotor「代码成片」融入）
+  'a_builtin_mg_explainer_agent',
+  // AI 动画导演（2026-12-22 · OiiOii/可灵 Kling 融入）
+  'a_builtin_animation_agent',
 ]);
 
 /** 与前端 scenes.ts 的内置键集合一一对应（双源守门） */
 const EXPECTED_KEYS = [
   'office', 'design', 'admin', 'finance', 'operation', 'hr', 'sales', 'legal',
-  'data', 'service', 'translate', 'business', 'douyin', 'motion', 'knowledge',
+  'data', 'service', 'translate', 'business', 'douyin', 'motion', 'knowledge', 'mg', 'animation',
   'shop', 'career',
   'code', 'ops', 'sec', 'wf',
 ];
 
 describe('场景配置种子 · 目录结构', () => {
-  it('共 21 条：15 办公/岗位卡 + code/ops/sec/wf/shop/career 六个模式场景', () => {
-    expect(builtinSceneDefs).toHaveLength(15); // 办公岗位卡 + motion + knowledge（模式场景在插件里）
-    expect(ALL).toHaveLength(21);
+  it('共 23 条：17 办公/岗位卡 + code/ops/sec/wf/shop/career 六个模式场景', () => {
+    expect(builtinSceneDefs).toHaveLength(17); // 办公岗位卡 + motion + knowledge + mg + animation（模式场景在插件里）
+    expect(ALL).toHaveLength(23);
   });
 
   it('键集合与前端 scenes.ts 完全一致（双源不漂移）', () => {

@@ -9,6 +9,7 @@
 import { cpus, freemem, totalmem } from 'node:os';
 
 export type PressureLevel = 'normal' | 'warn' | 'critical';
+export type PressurePausePolicy = 'off' | 'warn' | 'critical';
 
 export interface PressureSample {
   /** 可用物理内存比例 0~1 */
@@ -36,6 +37,42 @@ export const DEFAULT_PRESSURE_THRESHOLDS: PressureThresholds = {
   criticalCpuPct: 96,
   confirmCount: 2,
 };
+
+function envNumber(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const raw = env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function clamp(n: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, n));
+}
+
+/** 从环境变量读取阈值；未配置或非法时回退默认值。内存阈值为“可用比例”。 */
+export function pressureThresholdsFromEnv(env: NodeJS.ProcessEnv = process.env): PressureThresholds {
+  return {
+    warnMemFreeRatio: clamp(envNumber(env, 'YZ_PRESSURE_WARN_MEM_FREE', DEFAULT_PRESSURE_THRESHOLDS.warnMemFreeRatio), 0, 1),
+    criticalMemFreeRatio: clamp(envNumber(env, 'YZ_PRESSURE_CRITICAL_MEM_FREE', DEFAULT_PRESSURE_THRESHOLDS.criticalMemFreeRatio), 0, 1),
+    warnCpuPct: clamp(envNumber(env, 'YZ_PRESSURE_WARN_CPU', DEFAULT_PRESSURE_THRESHOLDS.warnCpuPct), 0, 100),
+    criticalCpuPct: clamp(envNumber(env, 'YZ_PRESSURE_CRITICAL_CPU', DEFAULT_PRESSURE_THRESHOLDS.criticalCpuPct), 0, 100),
+    confirmCount: Math.floor(clamp(envNumber(env, 'YZ_PRESSURE_CONFIRM', DEFAULT_PRESSURE_THRESHOLDS.confirmCount), 1, 20)),
+  };
+}
+
+/** 自动暂停策略：默认 critical；可设 off 关闭，或设 warn 更早暂停。 */
+export function pressurePausePolicyFromEnv(env: NodeJS.ProcessEnv = process.env): PressurePausePolicy {
+  const raw = String(env.YZ_PRESSURE_AUTO_PAUSE ?? 'critical').trim().toLowerCase();
+  if (raw === '0' || raw === 'off' || raw === 'false') return 'off';
+  if (raw === 'warn') return 'warn';
+  return 'critical';
+}
+
+function pauseLevelReached(level: PressureLevel, policy: PressurePausePolicy): boolean {
+  if (policy === 'off') return false;
+  if (policy === 'warn') return level === 'warn' || level === 'critical';
+  return level === 'critical';
+}
 
 /** 读一次系统压力（副作用：查 os）。CPU 用 cpus() 累计 tick 差值算占用。 */
 export function readSystemPressure(prev?: { idle: number; total: number }): PressureSample {
@@ -100,4 +137,71 @@ export function classifyPressure(
     return { level: raw, state: { level: raw, pendingLevel: raw, pendingCount: 0 } };
   }
   return { level: state.level, state: { ...state, pendingLevel: raw, pendingCount } };
+}
+
+export interface PressureRuntimeSnapshot extends PressureSample {
+  level: PressureLevel;
+  /** 当前是否要求每个任务在每个执行边界落盘。warn/critical 均为 true。 */
+  checkpointEveryStep: boolean;
+  /** 当前档位是否要求自动暂停任务。 */
+  autoPauseActive: boolean;
+  pauseAt: PressurePausePolicy;
+  updatedAt: number;
+}
+
+let runtimeState: PressureRuntimeSnapshot = {
+  level: 'normal',
+  checkpointEveryStep: false,
+  autoPauseActive: false,
+  pauseAt: 'critical',
+  memFreeRatio: 1,
+  cpuPct: 0,
+  updatedAt: 0,
+};
+
+/** 后台哨兵每轮更新；任务循环只读这份轻量状态，不再自行采样。 */
+export function updatePressureRuntime(
+  level: PressureLevel,
+  sample: PressureSample,
+  now: number = Date.now(),
+  pauseAt: PressurePausePolicy = runtimeState.pauseAt,
+): PressureRuntimeSnapshot {
+  // 自动暂停带恢复滞回：默认 critical 暂停后，降到 warn 仍不立刻放行，必须回到 normal。
+  // 这样机器刚缓过来时不会因为一个 warn 采样又立刻把任务按回去。
+  const reached = pauseLevelReached(level, pauseAt);
+  const latched = runtimeState.autoPauseActive && level !== 'normal';
+  runtimeState = {
+    level,
+    checkpointEveryStep: level !== 'normal',
+    autoPauseActive: reached || latched,
+    pauseAt,
+    memFreeRatio: sample.memFreeRatio,
+    cpuPct: sample.cpuPct,
+    updatedAt: now,
+  };
+  return getPressureRuntime();
+}
+
+export function getPressureRuntime(): PressureRuntimeSnapshot {
+  return { ...runtimeState };
+}
+
+export function shouldCheckpointEveryStep(): boolean {
+  return runtimeState.checkpointEveryStep;
+}
+
+export function shouldPauseTasksForPressure(): boolean {
+  return runtimeState.autoPauseActive;
+}
+
+export function resetPressureRuntime(): void {
+  runtimeState = {
+    level: 'normal',
+    checkpointEveryStep: false,
+    autoPauseActive: false,
+    pauseAt: 'critical',
+    memFreeRatio: 1,
+    cpuPct: 0,
+    updatedAt: 0,
+  };
 }

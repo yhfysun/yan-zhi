@@ -13,8 +13,34 @@ import { Router, Request, Response } from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
 import { dataDir, dbFilePath } from '../db.js';
+import { getPressureRuntime, pressureThresholdsFromEnv } from '../services/system-pressure.js';
+import { getTasksPausedByResourcePressure } from '../llm-task-manager.js';
+import { getAuthMode, userIsSuperAdmin } from '../rbac.js';
 
 const router = Router();
+export const adminSystemRouter = Router();
+
+function pressurePayload(options: { includeCheckpointDir?: boolean; userId?: string } = {}) {
+  const runtime = getPressureRuntime();
+  const sampleIntervalMs = (() => {
+    const raw = Number(process.env.YZ_PRESSURE_SAMPLE_MS);
+    return Number.isFinite(raw) ? Math.min(60_000, Math.max(1_000, Math.floor(raw))) : 3_000;
+  })();
+  return {
+    level: runtime.level,
+    memFreeRatio: runtime.memFreeRatio,
+    memoryUsedRatio: Math.max(0, Math.min(1, 1 - runtime.memFreeRatio)),
+    cpuPct: runtime.cpuPct,
+    checkpointEveryStep: runtime.checkpointEveryStep,
+    autoPauseActive: runtime.autoPauseActive,
+    pauseAt: runtime.pauseAt,
+    autoPausedTaskCount: getTasksPausedByResourcePressure(options.userId),
+    thresholds: pressureThresholdsFromEnv(process.env),
+    sampleIntervalMs,
+    updatedAt: runtime.updatedAt,
+    ...(options.includeCheckpointDir ? { checkpointDir: path.join(dataDir, 'task-snapshots') } : {}),
+  };
+}
 
 /** 判断当前实例类型：dev（开发实例）还是 packaged（安装版）。 */
 function instanceKind(): { kind: 'dev' | 'packaged' | 'unknown'; note: string } {
@@ -56,6 +82,22 @@ router.get('/data-dir', (_req: Request, res: Response) => {
       instanceNote: inst.note,
     },
   });
+});
+
+// GET /api/system/pressure —— 当前系统压力模式、阈值命中的最近一次采样、自动暂停任务数与检查点目录。
+// 只读、仅本机访问；前端或运维脚本可据此展示“正在每步落盘 / 已自动暂停等待恢复”。
+router.get('/pressure', (_req: Request, res: Response) => {
+  res.json({ data: pressurePayload({ includeCheckpointDir: true }) });
+});
+
+// 管理员可见的电脑资源状态：允许远程/Web 超级管理员查看，但普通账号必须 403。
+adminSystemRouter.get('/pressure', (req: Request, res: Response) => {
+  const singleUserMode = getAuthMode() !== 'multi';
+  if (!singleUserMode && (!req.user?.userId || !userIsSuperAdmin(req.user.userId))) {
+    res.status(403).json({ error: '仅管理员可查看电脑资源状态', code: 'SUPER_ADMIN_REQUIRED' });
+    return;
+  }
+  res.json({ data: pressurePayload() });
 });
 
 export default router;

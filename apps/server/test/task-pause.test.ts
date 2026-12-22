@@ -121,6 +121,27 @@ describe('暂停实现存在性与语义完整性（防漂移静态断言）', (
     expect(fn).toMatch(/for \(const w of waiters\)/);
   });
 
+  it('资源压力只自动恢复自己暂停的任务，不碰用户手动暂停', () => {
+    const pauseFn = extractFunction(mgrSrc, 'export function pauseTask');
+    const resumeFn = extractFunction(mgrSrc, 'export function resumeTask');
+    const autoResumeFn = extractFunction(mgrSrc, 'export function resumeTasksAfterResourcePressure');
+    expect(pauseFn).toMatch(/reason:\s*'user'\s*\|\s*'resource_pressure'/);
+    expect(pauseFn).toContain('autoPausedByPressure');
+    expect(resumeFn).toMatch(/source:\s*'user'\s*\|\s*'resource_recovery'/);
+    expect(resumeFn).toContain('source === \'resource_recovery\' && !task.autoPausedByPressure');
+    expect(autoResumeFn).toContain('!task.autoPausedByPressure');
+    expect(mgrSrc).toContain('export function pauseTasksForResourcePressure');
+  });
+
+  it('网络重试耗尽后进入可自动恢复的暂停态', () => {
+    expect(mgrSrc).toContain('export function pauseTask');
+    expect(mgrSrc).toContain("network_unavailable");
+    expect(mgrSrc).toContain('async function pauseAndWaitForNetworkRecovery');
+    expect(mgrSrc).toContain('probeNetworkReachable');
+    expect(mgrSrc).toContain("resumeTask(task.id, 'network_recovery')");
+    expect(mgrSrc).toContain('isNetworkFailure(e)');
+  });
+
   it('waitIfPaused：醒来后复检 aborted + 递归等待再次暂停', () => {
     const fn = extractFunction(mgrSrc, 'async function waitIfPaused');
     expect(fn).toMatch(/signal\.aborted/);

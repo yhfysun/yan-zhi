@@ -9,7 +9,7 @@
 // 工具本身不引 Playwright / ffmpeg（core 保持零重依赖）。
 import type { BuiltInTool, ToolContext } from '../types';
 import type { McpCallResult } from '../../mcp/client';
-import { createExecutionReceipt, validateCodeVideoProject, codeVideoDuration } from '@yan-zhi/shared';
+import { createExecutionReceipt, validateCodeVideoProject, codeVideoDuration, applySceneParts } from '@yan-zhi/shared';
 import { resolveToolPath, isAbsolutePath } from './fs-walk';
 import { toolError } from '../result';
 
@@ -53,6 +53,8 @@ export class CodeVideoRenderTool implements BuiltInTool {
     + 'fps / scenes[{id,file,durationSec,transition}] / 可选 audio[{file,gain}]）；'
     + 'scenes[].file 是相对场景目录的 HTML 路径，页面需含 <canvas id="c"> 与 window.renderAt(t)/TOTAL/ready。'
     + '工具会校验项目、落盘项目文件与渲染计划；真实渲染由服务端引擎（本机 Chrome + WebCodecs + ffmpeg）执行。'
+    + '★ 零件级改稿：可选 parts 入参 = {场景id:{占位符:新值}}，场景页把可改文字/数字写成 @@NAME@@ 占位符，'
+    + '本工具只替换对应场景的占位值再渲染，改一个字不重写整段代码。'
     + '不升级 Node、不安装外部 CLI。';
 
   inputSchema = {
@@ -62,6 +64,11 @@ export class CodeVideoRenderTool implements BuiltInTool {
       projectDir: { type: 'string', description: '场景页所在目录（相对工作目录或绝对）。场景 HTML 已由 Agent 写入此目录。' },
       name: { type: 'string', description: '可选，输出文件名（不含扩展名），默认取 project.name。' },
       outDir: { type: 'string', description: '可选，成片输出目录，默认会话的 deliverables 目录。' },
+      parts: {
+        type: 'object',
+        description: '可选，零件级改稿：{ 场景id: { 占位符名: 新值 } }。把场景页里要改的文字/数字写成 @@占位符@@，本参数只替换对应场景的占位值、不重写整段代码，替换后照常渲染。',
+        additionalProperties: { type: 'object' },
+      },
     },
     required: ['projectJson', 'projectDir'],
   };
@@ -107,6 +114,27 @@ export class CodeVideoRenderTool implements BuiltInTool {
     }
     if (missing.length) return toolError(`以下场景/音频文件不存在：${missing.join(', ')}`);
 
+    // 零件级改稿：把 parts 里对应场景的 @@占位符@@ 替换为新值后写回场景文件（改一字不重写整段代码）。
+    const patchedScenes: string[] = [];
+    const partsArg = args.parts && typeof args.parts === 'object'
+      ? (args.parts as Record<string, Record<string, unknown>>)
+      : null;
+    if (partsArg) {
+      for (const [sceneId, edits] of Object.entries(partsArg)) {
+        const scene = project.scenes.find((s) => s.id === sceneId);
+        if (!scene) return toolError(`parts 引用了不存在的场景 id：${sceneId}`);
+        if (!edits || typeof edits !== 'object') return toolError(`parts.${sceneId} 必须是 {占位符:新值} 对象`);
+        const full = path.isAbsolute(scene.file) ? scene.file : path.join(projectDir, scene.file);
+        try {
+          const src = fs.readFileSync(full, 'utf8');
+          const next = applySceneParts(src, edits);
+          if (next !== src) { fs.writeFileSync(full, next, 'utf8'); patchedScenes.push(sceneId); }
+        } catch (error: any) {
+          return toolError(`场景 ${sceneId} 零件替换失败：${error?.message || error}`);
+        }
+      }
+    }
+
     const outDir = args.outDir
       ? resolveToolPath(String(args.outDir), ctx?.artifactDirs?.deliverable || root)
       : (ctx?.artifactDirs?.deliverable || root);
@@ -137,14 +165,14 @@ export class CodeVideoRenderTool implements BuiltInTool {
         evidence: [
           { kind: 'file', summary: '项目文件已落盘', ref: projectFile },
           { kind: 'file', summary: '渲染计划已落盘', ref: planFile },
-          { kind: 'note', summary: `${project.scenes.length} 个场景 / ${plan.durationSec}s / ${project.resolution}` },
+          { kind: 'note', summary: `${project.scenes.length} 个场景 / ${plan.durationSec}s / ${project.resolution}${patchedScenes.length ? ` · 零件改稿 ${patchedScenes.length} 镜（${patchedScenes.join('、')}）` : ''}` },
         ],
       });
       return {
         content: [{
           type: 'text',
           text: [
-            `✅ 代码视频项目就绪：${project.scenes.length} 个场景 / ${plan.durationSec}s / ${project.resolution}`,
+            `✅ 代码视频项目就绪：${project.scenes.length} 个场景 / ${plan.durationSec}s / ${project.resolution}${patchedScenes.length ? `（零件改稿 ${patchedScenes.length} 镜：${patchedScenes.join('、')}）` : ''}`,
             `- 项目文件：${projectFile}`,
             `- 渲染计划：${planFile}`,
             `- 预期成片：${outFile}`,

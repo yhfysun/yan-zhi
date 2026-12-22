@@ -189,16 +189,24 @@
       <div
         v-if="store.streaming && !store.currentGoal"
         class="run-indicator"
-        :class="{ expandable: planTotal > 0 }"
+        :class="{ expandable: planTotal > 0, 'is-paused': store.browserPaused }"
         @click="planTotal > 0 && (runDetailOpen = !runDetailOpen)"
       >
-        <el-icon class="run-spinner is-loading"><Loading /></el-icon>
+        <el-icon v-if="store.browserPaused" class="run-spinner"><VideoPause /></el-icon>
+        <el-icon v-else class="run-spinner is-loading"><Loading /></el-icon>
         <span class="run-text">
-          任务运行中
+          {{ store.browserPaused ? pauseIndicatorText : '任务运行中' }}
           <template v-if="planTotal"> · 步骤 {{ planDoneCount }}/{{ planTotal }}</template>
           · 已用时 <span class="run-elapsed">{{ formatDur(runElapsedSec) }}</span>
         </span>
         <el-icon v-if="planTotal > 0" class="run-caret" :class="{ open: runDetailOpen }"><CaretRight /></el-icon>
+        <button
+          v-if="store.browserPaused"
+          type="button"
+          class="run-stop-btn run-resume-btn"
+          title="立即继续任务"
+          @click.stop="store.resumeTask()"
+        >继续</button>
         <button type="button" class="run-stop-btn" title="停止任务" @click.stop="stopChat">
           <span class="run-stop-square" aria-hidden="true"></span>停止
         </button>
@@ -1253,6 +1261,11 @@ const {
   // 归档会话只读（2026-10-16）：禁用输入 + 占位符说明去向
   currentConvArchived,
 } = useChat();
+const pauseIndicatorText = computed(() => {
+  if (store.currentPauseReason === 'network_unavailable') return '网络异常暂停 · 等待网络恢复';
+  if (store.currentPauseReason === 'resource_pressure') return '资源保护暂停 · 等待机器恢复';
+  return '任务已暂停';
+});
 const computerUseStore = useComputerUseStore();
 
 function onTeamDelegate(agent: { id: string; name: string }): void {
@@ -3773,6 +3786,8 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .run-spinner { color: var(--color-primary); font-size: 14px; flex: 0 0 auto; }
+.run-indicator.is-paused .run-spinner,
+.run-indicator.is-paused .run-text { color: var(--el-color-warning-dark-2, #b88230); }
 .run-text {
   flex: 1 1 auto;
   min-width: 0;
@@ -3797,6 +3812,7 @@ onBeforeUnmount(() => {
   transition: filter 0.15s ease;
 }
 .run-stop-btn:hover { filter: brightness(0.92); }
+.run-resume-btn { background: var(--el-color-primary); }
 .run-stop-square { width: 7px; height: 7px; border-radius: 1px; background: currentColor; }
 .run-elapsed { font-variant-numeric: tabular-nums; color: var(--color-text); }
 

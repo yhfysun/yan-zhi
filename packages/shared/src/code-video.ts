@@ -138,6 +138,33 @@ export function codeVideoDuration(project: CodeVideoProject): number {
 }
 
 /**
+ * 零件级改稿（2026-12-22 · Fotor「代码成片」融入方案 §2.2）：
+ * 场景页把可改内容写成占位符 `@@NAME@@`，出片后只替换占位值、不重写整段代码。
+ * 纯函数、确定性；配合 code_video_render 的可选 parts 入参使用。
+ */
+export const SCENE_PART_TOKEN = /^@@([A-Za-z0-9_]+)@@$/;
+
+/** 从场景源码里提取所有零件占位符名（去重，按出现序） */
+export function extractSceneParts(sourceJs: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const m of sourceJs.matchAll(/@@([A-Za-z0-9_]+)@@/g)) {
+    if (!seen.has(m[1])) { seen.add(m[1]); out.push(m[1]); }
+  }
+  return out;
+}
+
+/** 把零件占位符 `@@NAME@@` 批量替换为给定值（未在 edits 里的占位符原样保留） */
+export function applySceneParts(sourceJs: string, edits: Record<string, unknown>): string {
+  let s = sourceJs;
+  for (const [k, v] of Object.entries(edits)) {
+    if (v === undefined) continue;
+    s = s.split(`@@${k}@@`).join(String(v));
+  }
+  return s;
+}
+
+/**
  * 拼装 ffmpeg 拼接混流命令。
  *
  * ★ 2026-12-11 实测：`-filter_complex concat` 与 `-c:v copy` **不能共存**

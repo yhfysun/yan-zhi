@@ -1065,6 +1065,46 @@
           <p class="about-tip">许可协议：YAN-ZHI 商业授权协议（专有软件，非开源）</p>
         </div>
 
+        <div v-if="canViewSystemSettings" class="about-section pressure-status-card" style="margin-top: 18px">
+          <div class="pressure-status-head">
+            <h3>电脑资源状态</h3>
+            <el-button link type="primary" size="small" :loading="pressureLoading" @click="loadPressureStatus">
+              刷新
+            </el-button>
+          </div>
+          <template v-if="pressureStatus">
+            <div class="pressure-status-line">
+              <el-tag :type="pressureTagType" size="small" effect="plain">{{ pressureLevelText }}</el-tag>
+              <span class="about-tip">{{ pressureModeText }}</span>
+            </div>
+            <div class="pressure-metrics">
+              <div class="pressure-metric">
+                <span>CPU</span>
+                <strong>{{ pressureStatus.cpuPct.toFixed(0) }}%</strong>
+              </div>
+              <div class="pressure-metric">
+                <span>内存占用</span>
+                <strong>{{ (pressureStatus.memoryUsedRatio * 100).toFixed(0) }}%</strong>
+              </div>
+              <div class="pressure-metric">
+                <span>压力暂停任务</span>
+                <strong>{{ pressureStatus.autoPausedTaskCount }}</strong>
+              </div>
+              <div class="pressure-metric">
+                <span>每步落盘</span>
+                <strong>{{ pressureStatus.checkpointEveryStep ? '已开启' : '未开启' }}</strong>
+              </div>
+            </div>
+            <p class="about-tip">
+              Warn：可用内存低于 {{ (pressureStatus.thresholds.warnMemFreeRatio * 100).toFixed(0) }}% 或 CPU ≥ {{ pressureStatus.thresholds.warnCpuPct }}%；
+              Critical：可用内存低于 {{ (pressureStatus.thresholds.criticalMemFreeRatio * 100).toFixed(0) }}% 或 CPU ≥ {{ pressureStatus.thresholds.criticalCpuPct }}%。
+              每 {{ pressureStatus.sampleIntervalMs / 1000 }} 秒采样<span v-if="pressureUpdatedText"> · {{ pressureUpdatedText }}</span>
+            </p>
+          </template>
+          <p v-else-if="pressureLoadError" class="about-tip">暂时无法读取电脑资源状态，请稍后重试。</p>
+          <p v-else class="about-tip">读取中…</p>
+        </div>
+
         <div v-if="isElectronDesktop" class="about-section" style="margin-top: 18px">
           <h3>软件更新</h3>
           <p class="about-tip">
@@ -3112,6 +3152,83 @@ function formatBytes(n: number): string {
   return `${v.toFixed(v >= 10 || i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
+// ===== 电脑资源状态（仅超级管理员可见，设置 → 关于）=====
+type PressureStatus = {
+  level: 'normal' | 'warn' | 'critical';
+  memFreeRatio: number;
+  memoryUsedRatio: number;
+  cpuPct: number;
+  checkpointEveryStep: boolean;
+  autoPauseActive: boolean;
+  pauseAt: 'off' | 'warn' | 'critical';
+  autoPausedTaskCount: number;
+  thresholds: {
+    warnMemFreeRatio: number;
+    criticalMemFreeRatio: number;
+    warnCpuPct: number;
+    criticalCpuPct: number;
+    confirmCount: number;
+  };
+  sampleIntervalMs: number;
+  updatedAt: number;
+};
+const pressureStatus = ref<PressureStatus | null>(null);
+const pressureLoading = ref(false);
+const pressureLoadError = ref(false);
+let pressureTimer: ReturnType<typeof setInterval> | null = null;
+const pressureLevelText = computed(() => ({
+  normal: '运行正常',
+  warn: '资源偏紧',
+  critical: '资源保护中',
+}[pressureStatus.value?.level || 'normal']));
+const pressureTagType = computed<'success' | 'warning' | 'danger'>(() => {
+  if (pressureStatus.value?.level === 'critical') return 'danger';
+  if (pressureStatus.value?.level === 'warn') return 'warning';
+  return 'success';
+});
+const pressureModeText = computed(() => {
+  const s = pressureStatus.value;
+  if (!s) return '';
+  if (s.autoPauseActive) return '已自动暂停新任务，等待电脑恢复后继续';
+  if (s.checkpointEveryStep) return '已开启每步落盘，任务继续运行';
+  return '电脑状态正常，首步/工具边界按需落盘';
+});
+const pressureUpdatedText = computed(() => {
+  const ts = Number(pressureStatus.value?.updatedAt || 0);
+  if (!ts) return '';
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `更新于 ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+});
+async function loadPressureStatus() {
+  if (pressureLoading.value) return;
+  pressureLoading.value = true;
+  try {
+    const r = await api.get<PressureStatus>('/system-admin/pressure');
+    if ('error' in r) {
+      pressureLoadError.value = true;
+      return;
+    }
+    pressureStatus.value = r.data;
+    pressureLoadError.value = false;
+  } catch {
+    pressureLoadError.value = true;
+  } finally {
+    pressureLoading.value = false;
+  }
+}
+function startPressurePolling() {
+  stopPressurePolling();
+  void loadPressureStatus();
+  pressureTimer = setInterval(() => { void loadPressureStatus(); }, 5000);
+}
+function stopPressurePolling() {
+  if (pressureTimer) {
+    clearInterval(pressureTimer);
+    pressureTimer = null;
+  }
+}
+
 onMounted(() => {
   if (canViewSystemSettings.value) {
     void loadLanIps();
@@ -3129,11 +3246,17 @@ onMounted(() => {
 watch(tab, (t) => {
   if (canViewSystemSettings.value && t === 'verification') vcode.startPolling();
   else vcode.stopPolling();
+  if (t === 'about' && canViewSystemSettings.value) startPressurePolling();
+  else stopPressurePolling();
 }, { immediate: true });
-onBeforeUnmount(() => vcode.stopPolling());
+onBeforeUnmount(() => {
+  vcode.stopPolling();
+  stopPressurePolling();
+});
 watch(canViewSystemSettings, (allowed) => {
   if (!allowed && SYSTEM_SETTINGS_TABS.has(tab.value)) tab.value = 'general';
   if (!allowed) vcode.stopPolling();
+  if (!allowed) stopPressurePolling();
 });
 
 onMounted(async () => {
@@ -3525,6 +3648,16 @@ onMounted(async () => {
 .lan-ip-preview-row code { font-family: "JetBrains Mono", monospace; font-size: 12px; color: var(--color-text); word-break: break-all; }
 .about-section h3 { margin-bottom: 12px; }
 .about-section p { margin: 6px 0; color: var(--color-text-secondary); }
+.pressure-status-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.pressure-status-head h3 { margin-bottom: 0; }
+.pressure-status-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.pressure-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+.pressure-metric { min-width: 0; padding: 10px 12px; border-radius: 8px; background: var(--color-background-secondary, rgba(127, 127, 127, 0.08)); }
+.pressure-metric span { display: block; font-size: 11px; color: var(--color-text-secondary); margin-bottom: 4px; }
+.pressure-metric strong { display: block; font-size: 16px; color: var(--color-text); font-variant-numeric: tabular-nums; }
+@media (max-width: 720px) {
+  .pressure-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .about-tip { font-size: 12px; opacity: 0.7; }
 .about-link { color: var(--color-primary); text-decoration: none; }
 .about-link:hover { text-decoration: underline; }

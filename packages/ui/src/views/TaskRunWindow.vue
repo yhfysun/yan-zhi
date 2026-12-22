@@ -34,6 +34,7 @@
         <div class="trw-status" :class="{ 'is-running': status === 'running' }">
           <span class="trw-dot"></span>
           <span class="trw-status-label">{{ statusText }}</span>
+          <span v-if="autoPauseHint" class="trw-status-meta">{{ autoPauseHint }}</span>
           <span v-if="step > 0" class="trw-status-meta">{{ step }} 步</span>
           <span class="trw-spacer"></span>
           <span class="trw-status-meta" :title="updatedAtText">{{ updatedAtText }}</span>
@@ -120,6 +121,7 @@ const convId = String(route.params.convId || '');
 
 const title = ref('任务执行');
 const status = ref<'' | 'running' | 'completed' | 'failed' | 'aborted' | 'paused'>('');
+const pauseReason = ref<string | null>(null);
 const step = ref(0);
 const updatedAt = ref<number>(0);
 const plan = ref<Plan | null>(null);
@@ -136,7 +138,17 @@ const STATUS_LABELS: Record<string, string> = {
   paused: '已暂停',
 };
 
-const statusText = computed(() => (status.value ? (STATUS_LABELS[status.value] || status.value) : '加载中…'));
+const statusText = computed(() => {
+  if (status.value === 'paused' && pauseReason.value === 'resource_pressure') return '资源保护暂停';
+  if (status.value === 'paused' && pauseReason.value === 'network_unavailable') return '网络异常暂停';
+  return status.value ? (STATUS_LABELS[status.value] || status.value) : '加载中…';
+});
+const autoPauseHint = computed(() => {
+  if (status.value !== 'paused') return '';
+  if (pauseReason.value === 'resource_pressure') return '机器资源恢复后自动继续';
+  if (pauseReason.value === 'network_unavailable') return '网络恢复后自动继续';
+  return '';
+});
 const updatedAtText = computed(() => {
   if (!updatedAt.value) return '';
   const d = new Date(updatedAt.value);
@@ -171,6 +183,7 @@ async function refresh(): Promise<void> {
     const task = (t as any)?.data;
     if (task?.status) {
       status.value = task.status;
+      pauseReason.value = task.status === 'paused' ? (task.pauseReason || null) : null;
       step.value = Number(task.step) || step.value;
       updatedAt.value = Number(task.updated_at || task.createdAt) || updatedAt.value;
     }

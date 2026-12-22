@@ -11,6 +11,8 @@ describe('普通用户设置页权限收敛', () => {
       expect(source, label).toMatch(new RegExp(`v-if="canViewSystemSettings[^"]*"[^>]*label="${label}"`));
     }
     expect(source).toMatch(/v-if="canViewSystemSettings"[^>]*class="about-section"[^>]*>[\s\S]*?当前数据目录/);
+    expect(source).toMatch(/v-if="canViewSystemSettings"[^>]*class="about-section pressure-status-card"/);
+    expect(source).toContain("t === 'about' && canViewSystemSettings.value");
   });
 
   it('快捷入口按当前账号菜单权限过滤，移动端分组同步过滤系统页签', () => {

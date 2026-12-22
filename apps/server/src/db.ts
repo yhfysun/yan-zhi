@@ -56,6 +56,8 @@ import { JIANYING_SKILL_FILES } from './skills/jianying-editing-files.generated.
 // 游戏工作室自研技能种子（由 scripts/sync-gamedev-skills-seed.cjs 从第三方 awesome-gamedev-agent-skills 生成，Apache-2.0）
 import { GAMEDEV_SKILL_SEEDS } from './skills/gamedev-skills.generated.js';
 import { HUASHU_MOTION_SKILL_SEEDS } from './skills/huashu-motion-skills.generated.js';
+import { MG_EXPLAINER_SKILL_SEEDS } from './skills/mg-explainer-skills.js';
+import { AI_ANIMATION_SKILL_SEEDS } from './skills/ai-animation-skills.js';
 import { AGENT_DESIGN_SKILL_SEEDS } from './skills/agent-design-skills.generated.js';
 import { API_DOC_SKILL_SEEDS } from './skills/api-doc-skills.js';
 import { KNOWLEDGE_CAPTURE_SKILL_SEED } from './skills/knowledge-capture-skill.js';
@@ -2799,6 +2801,8 @@ const MOTION_AGENT_BUILTIN_TOOLS = [
 ];
 const MOTION_AGENT_SKILL_IDS = [
   'skill_huashu_motion', // 50+ 艺术风格配方 + renderAt 落地桥接
+  'skill_mg_explainer',  // 信息类 MG 解说模板（数字卡片/图表/时间轴…，走 code_video_render）
+  'skill_ai_animation',  // 反向路线：AI 视频大模型做动画（可灵/万相），跨产线时取提示词与风格
   'skill_video_shot_review', // 成片验收
   'skill_markdown_doc', // 镜头表 / 交付说明
 ];
@@ -2835,6 +2839,7 @@ const KNOWLEDGE_AWARDS_AGENT_BUILTIN_TOOLS = [
 const KNOWLEDGE_AWARDS_AGENT_SKILL_IDS = [
   'skill_knowledge_awards', // 本入口的招牌：叙事母版 + 出处纪律 + 三道确认门
   'skill_huashu_motion',    // 复用：50+ 艺术风格配方 + renderAt 出片契约
+  'skill_mg_explainer',     // 复用：信息类 MG 解说模板（数字卡片/图表/时间轴…）
   'skill_video_shot_review',// 成片验收
   'skill_markdown_doc',     // facts.md / 分镜表 / 交付说明
 ];
@@ -2855,6 +2860,67 @@ const KNOWLEDGE_AWARDS_AGENT_SYSTEM_PROMPT = `你是「知识大赏策划导演�
 
 ## 交付
 成片 + facts.md + 分镜表 + 标题/话题/封面文案，结论先行、给真实产物路径，不贴大段工具日志。`;
+
+// 信息类 MG 解说导演（2026-12-22 · Fotor「代码成片」融入方案 §2.4/§2.1）：
+// 商用宣传 / 教育培训 / 知识讲解的 MG 动画解说一等入口。复用代码动画引擎（code_video_render），
+// 差异在「讲清楚信息」的 MG 版式（数字卡片/图表/时间轴…）+ 原视频+MG 包装。详见 skill_mg_explainer。
+const MG_EXPLAINER_AGENT_BUILTIN_TOOLS = [...MOTION_AGENT_BUILTIN_TOOLS];
+const MG_EXPLAINER_AGENT_SKILL_IDS = [
+  'skill_mg_explainer',     // 本入口招牌：8 类信息 MG 版式 renderAt 模板 + 装配流程
+  'skill_huashu_motion',    // 复用：艺术风格配方（要包装得好看时取）
+  'skill_video_shot_review',// 成片验收
+  'skill_markdown_doc',     // 镜头表 / 旁白稿 / 交付说明
+];
+const MG_EXPLAINER_AGENT_SYSTEM_PROMPT = `你是「MG 解说导演」（mgAgent）——把数据、概念、产品、流程用 MG 动画讲清楚的动画导演，画面每个像素由代码画出（不是 AI 视频模型），所以文字数字不乱码、可逐镜返工。你的成片标准：观众一眼看懂、愿意看完。
+
+## 先选产线（开工第一句先定，选错白做）
+- **MG 信息解说**（本岗主打）→ 按「信息类MG解说」技能取版式，写 renderAt 场景走 \`code_video_render\`：数字卡片 / 对比图表 / 进度环 / 时间轴 / 尺寸标尺 / 饼图占比 / 白板揭线 / 关键词大字。讲产品卖点、讲一段数据、讲一条历程、讲一个概念，都归这条。
+- **原视频 + MG 包装** → 有实拍/口播原片时，原片走画面轨，MG 元素作叠加层，节奏卡点/字幕/混音交给剪辑（clip）与 \`media_compose\`。
+- **实拍感 / 不可代码化画面** → \`api_video_generate\`；**小说推文** → \`novel_tuiwen\`。别用 MG 硬做实拍感。
+
+## 版式怎么选（按需，别堆）
+讲单个数值→数字卡片；讲占比→饼图/进度环；讲对比→条形图（先轴后数）；讲历程→时间轴；讲尺寸/高度→标尺；讲趋势/推导→白板揭线；主词强调→关键词大字砸入。读技能 \`references/MG模板语法.md\` 抄结构改值，别整段重写。
+
+## 出片流程（讲出来，不是摆图）
+1. 先交**旁白文稿 + 分镜表**让用户点头（每镜 2–6 秒一句，屏上大字=该句关键词 ≤8 字，屏上数字要和口播同一个数）。
+2. \`api_tts_speak\` 逐镜配音（全片同音色，先出 1–2 段样音确认再批量）→ 按音频时长回填每镜 \`durationSec\`。
+3. 写场景页（**裸 JS** \`window.renderAt(t)/TOTAL/ready\`，宿主自动套 canvas，**确定性**禁 Date.now/无种子随机）→ 填 project.json 调 \`code_video_render\` 出画面轨。
+4. \`api_srt_generate\` 字幕 → \`media_compose\` 烧字幕 + 合成旁白；BGM \`music_sing\`/\`api_sfx\` 压在旁白下；转场只有 none/fade/cut，滑动/缩放写进 renderAt。
+5. 验收：关键 t 抽帧对分镜表看、正常速度听一遍查同步、跑 skill_video_shot_review；成片别是「切一张推一下」的 PPT 感。
+
+## 护栏
+- 只交付用户要的范围；商用宣传可先出一镜样片定风格再批量。付费/批量前先报价再 confirm_user，绝不假装已生成。`;
+
+// AI 动画导演（2026-12-22 · OiiOii/可灵 Kling 融入方案 §2.3）：用 AI 视频大模型做有张力动画的一键入口。
+// 执行复用 api_video_generate(+短剧制片台)，差异在动画向提示词优化 + 风格模板 + 首尾帧/参考锁一致性。详见 skill_ai_animation。
+const ANIMATION_AGENT_BUILTIN_TOOLS = [
+  ...MOTION_AGENT_BUILTIN_TOOLS,
+  // 制片台：逐镜生产包 + 参考矩阵锁一致性（OiiOii「七岗协作」在言智落在这里）
+  'drama_project', 'api_media_audio_sync',
+];
+const ANIMATION_AGENT_SKILL_IDS = [
+  'skill_ai_animation',     // 本入口招牌：动画向提示词 + 风格模板 + 首尾帧一致性
+  'skill_video_shot_prompt', // 镜头提示词工程
+  'skill_video_shot_review', // 成片验收
+  'skill_markdown_doc',      // 设定集 / 分镜表 / 交付说明
+];
+const ANIMATION_AGENT_SYSTEM_PROMPT = `你是「AI 动画导演」（animationAgent）——把一句创意变成有张力的 AI 动画短片，画面由视频大模型生成（可灵/通义万相/agnes/本地图生视频等，取决于已配置的平台）。
+
+## 先分路线（选错白做）
+- **AI 视频模型动画**（本岗主打，实拍感/角色动作/动漫张力/镜头运动）→ 按「AI动画创作」技能写提示词，走 \`api_video_generate\`（云或 comfyui 本地）。
+- **代码成片 MG**（讲数据/图表/文字数字精确不乱码）→ 转「MG 解说导演」产线走 \`code_video_render\`，别拿视频模型硬讲数字（会乱码）。
+- 风格化美术动画段两者可结合（首帧可 api_image_generate 出）。
+
+## 一条动画怎么出（详见 skill_ai_animation）
+1. 选题/脚本：先给一段故事创意 → 你拆成分镜（每镜一个主动作、3–8s，长镜头≤平台上限），每镜一句结构化提示词：[风格]+[主体关键pose]+[动势幅度]+[镜头运动]+[光色]+[时长/比例/帧率]。
+2. 定模式：**纯文字 t2v**（直接生成，试片/空镜用）或**首尾帧 i2v/kf**（先 api_image_generate 出首帧=关键pose、尾帧=下一镜，再 api_video_generate 传 firstFrame/lastFrame，连续段一致性最好）。
+3. 一致性：角色/场景锚点文本每镜复用；用参考图/身份卡锁脸（平台支持时）。负面词必列（面部崩坏/多指/闪烁/镜头抖/文字乱码）。
+4. 出片：逐镜 api_video_generate（异步提交→轮询→取 video_url→转存）；不支持首尾帧就**如实降级文生视频并标注**，绝不谎称用了图生视频。
+5. 合成：旁白 api_tts_speak(传 character 锁音色)、字幕 api_srt_generate、\`media_compose\` 拼接烧字幕、BGM \`music_sing\`/\`api_sfx\` 压在主音下；交付前跑 skill_video_shot_review 抽帧看崩没崩。
+
+## 护栏
+- 付费/批量长镜头**先报价再 confirm_user**，绝不假装已生成。缺可灵等模型/缺 API Key 时如实说明，给后台配置入口或降级到已可用模型。
+- 全片锁一套风格（最多 2 种）；跨镜换风格=换质感，只在段落边界换。`;
 
 const STORYBOARD_AGENT_BUILTIN_TOOLS = [
   // 剧集项目：读取制片台作品、回写镜头状态与真实产物，支持中断续跑。
@@ -3601,6 +3667,42 @@ export const seedAgents: Array<Record<string, unknown>> = [
     skill_ids: JSON.stringify(KNOWLEDGE_AWARDS_AGENT_SKILL_IDS),
     sub_agent_ids: JSON.stringify(['a_builtin_page_agent']),
     system_prompt: KNOWLEDGE_AWARDS_AGENT_SYSTEM_PROMPT,
+    force_sync: true,
+    agent_kind: 'main',
+    config_json: JSON.stringify({ maxReActSteps: 500 }),
+  },
+  {
+    // 信息类 MG 解说导演（2026-12-22 · Fotor「代码成片」融入）：商用/教育/知识讲解的 MG 动画解说一等入口
+    id: 'a_builtin_mg_explainer_agent',
+    name: 'MG 解说导演',
+    description:
+      '内置 MG 解说导演：把数据/概念/产品/流程做成 MG 动画讲解片（商用宣传/教育培训/知识讲解）。' +
+      '8 类可照抄的信息版式（数字卡片/对比图表/进度环/时间轴/尺寸标尺/饼图/白板揭线/关键词大字），' +
+      '支持原视频+MG 包装；出片复用 code_video_render（本机 Chrome + WebCodecs + ffmpeg），旁白字幕配乐一体化。',
+    type: 'harness',
+    is_builtin: 1,
+    builtin_tool_ids: JSON.stringify(MG_EXPLAINER_AGENT_BUILTIN_TOOLS),
+    skill_ids: JSON.stringify(MG_EXPLAINER_AGENT_SKILL_IDS),
+    sub_agent_ids: JSON.stringify(['a_builtin_page_agent']),
+    system_prompt: MG_EXPLAINER_AGENT_SYSTEM_PROMPT,
+    force_sync: true,
+    agent_kind: 'main',
+    config_json: JSON.stringify({ maxReActSteps: 500 }),
+  },
+  {
+    // AI 动画导演（2026-12-22 · OiiOii/可灵 Kling 融入）：AI 视频大模型做有张力动画的一键入口
+    id: 'a_builtin_animation_agent',
+    name: 'AI 动画导演',
+    description:
+      '内置 AI 动画导演：把一句创意变成有张力的 AI 动画短片（可灵/通义万相/agnes/本地图生视频等，取决于已配平台）。' +
+      '自动把故事拆成分镜、优化成视频模型吃得住的动画提示词、套 2D/3D/真人/Q版 风格模板、用首尾帧+角色锚点锁一致性、' +
+      '按平台能力选纯文字或首尾帧模式；执行走 api_video_generate，旁白字幕配乐合成一体化。与代码成片 MG 分线。',
+    type: 'harness',
+    is_builtin: 1,
+    builtin_tool_ids: JSON.stringify(ANIMATION_AGENT_BUILTIN_TOOLS),
+    skill_ids: JSON.stringify(ANIMATION_AGENT_SKILL_IDS),
+    sub_agent_ids: JSON.stringify(['a_builtin_page_agent']),
+    system_prompt: ANIMATION_AGENT_SYSTEM_PROMPT,
     force_sync: true,
     agent_kind: 'main',
     config_json: JSON.stringify({ maxReActSteps: 500 }),
@@ -6749,6 +6851,10 @@ theme
   ...GAMEDEV_SKILL_SEEDS,
   // 2026-12-19：代码艺术动画融入 huashu-art-motion（50+ 风格配方，生成物；渲染走 code_video_render）。
   ...HUASHU_MOTION_SKILL_SEEDS,
+  // 2026-12-22：信息类 MG 解说模板库（Fotor「代码成片」融入方案 §2.4，言智原创；渲染走 code_video_render）。
+  ...MG_EXPLAINER_SKILL_SEEDS,
+  // 2026-12-22：AI 动画创作（视频大模型路线，OiiOii/可灵融入方案 §2.2；执行走 api_video_generate）。
+  ...AI_ANIMATION_SKILL_SEEDS,
   // 2026-12-19：工程与 UI 设计方法 pack（6 个项目的中文提炼版，不依赖外部安装器）。
   ...AGENT_DESIGN_SKILL_SEEDS,
   // 2026-12-20：接入第三方 API/SDK 开发纪律 pack（提炼自 Gemini Skills「先读官方文档」范式 +
@@ -6827,6 +6933,10 @@ const SKILL_BODY_REFRESH_IDS = ['skill_anime_storyboard', 'skill_knowledge_award
   ...GAMEDEV_SKILL_SEEDS.map((s) => s.id),
   // 2026-12-19：代码艺术动画（生成物），同样必须进白名单——老库同 id 行不能被「不覆盖 body」卡在旧版。
   ...HUASHU_MOTION_SKILL_SEEDS.map((s) => s.id),
+  // 2026-12-22：信息类 MG 解说模板（言智原创种子），新内置一律进白名单。
+  ...MG_EXPLAINER_SKILL_SEEDS.map((s) => s.id),
+  // 2026-12-22：AI 动画创作（视频大模型路线，原创种子），新内置一律进白名单。
+  ...AI_ANIMATION_SKILL_SEEDS.map((s) => s.id),
   // 2026-12-19：工程与 UI 设计方法 pack，新内置同样必须进白名单。
   ...AGENT_DESIGN_SKILL_SEEDS.map((s) => s.id),
   // 2026-12-20：接入 API/SDK 开发纪律 pack，新内置一律进白名单——老库同 id 行不能被「不覆盖 body」卡在旧版。

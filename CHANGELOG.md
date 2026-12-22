@@ -2,6 +2,17 @@
 
 本文件记录言智（yan-zhi）各版本变更，遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范。
 
+## [Unreleased]
+
+### Added
+- **代码成片 / MG 动画解说（Fotor Agent 融入）**：新增内置技能「信息类MG解说」（8 类可照抄的 `renderAt` 版式：数字卡片 / 对比图表 / 进度环 / 时间轴 / 尺寸标尺 / 饼图占比 / 白板揭线 / 关键词大字 + 装配流程参考）、内置智能体「MG 解说导演」与多媒体工作室场景「MG动画解说」（商用宣传 / 教育培训 / 知识讲解），复用现成 `code_video_render`（本机 Chrome + WebCodecs + ffmpeg）渲染，旁白 `api_tts_speak`、字幕 `api_srt_generate`、合成 `media_compose`、卡点 BGM 一体化；技能同时挂到「代码动画导演」「知识大赏策划导演」。`code_video_render` 新增可选 `parts` 入参支持零件级改稿——场景页把可改文字/数字写成 `@@占位符@@`，只替换对应场景的占位值再渲染，改一个字不重写整段代码（共享层新增纯函数 `applySceneParts` / `extractSceneParts`）。
+- **AI 动画创作（OiiOii / 可灵 Kling 路线融入）**：新增内置技能「AI动画创作」（把创意写成视频大模型吃得住的动画向结构化提示词、2D/3D/真人/Q版 风格模板、首尾帧 i2v/kf 与角色/场景锚点锁一致性、负面词库、纯文字 vs 首尾帧模式选择）、内置智能体「AI 动画导演」与多媒体工作室场景「AI动画」，执行复用 `api_video_generate`（可灵/通义万相/agnes/本地 ComfyUI，取决于已配平台）与短剧制片台 `drama_project` 参考矩阵；与「代码成片 MG」分线，跨产线时「代码动画导演」也能取该动画知识。可灵 4.5 作为具体视频模型档位待用户配置 API Key 后经平台 profile 化接入。
+- **任务资源压力保护与自动暂停**：言智后台默认每 3 秒监控 CPU 与可用内存，`warn` 档（默认可用内存低于 15% 或 CPU 达到 90%）自动为所有活动 AI 任务开启每步原子检查点；`critical` 档（默认可用内存低于 8% 或 CPU 达到 96%）自动暂停任务并执行 SQLite WAL checkpoint，资源回到 `normal` 后只恢复因资源压力暂停的任务。检查点保存步骤、计划、在途/等待工具、工作目录和压力采样，异常退出后启动恢复会读取最近检查点并标出需核实的在途工具。新增本机 `GET /api/system/pressure` 与管理员只读接口 `GET /api/system-admin/pressure`，并在「设置 → 关于 → 电脑资源状态」展示压力等级、CPU、内存、每步落盘状态、自动暂停任务数、阈值和采样时间；该入口仅超级管理员和单用户/免登录模式可见，多用户普通账号完全不可见且接口返回 403。阈值和策略均可通过 `YZ_PRESSURE_*` 环境变量配置。
+- **网络异常重试耗尽后暂停并自动恢复**：模型请求在既有 3 次网络重试及候选模型故障转移全部耗尽后，任务转为“网络异常暂停”，后台按 1.5 秒到 5 秒退避探测原模型接口；网络恢复后自动回到用户原模型重试当前步骤。输入区与任务窗口会显示“网络异常暂停 · 等待网络恢复”，同时提供继续和停止入口；用户手动暂停、资源保护暂停及已有外部副作用的工具调用不会被误恢复或自动重放。
+
+### Fixed
+- **macOS 像素点击如实标注不可确认（unverifiable）**：`computer_click` 在 macOS 走 AppleScript `click at {x,y}` 绝对坐标，对自绘 / Electron 目标常「回显成功却没真正命中」，且 osascript 无法廉价回读全局光标——此前该分支盲报 `ok:true` 却不带工具描述自己承诺的 `clickStatus`，与 §5.2「给每个动作加结果状态」只在 Windows 路径落地不一致。现与 Windows 口径统一：macOS 点击返回 `clickStatus:'unverifiable'` 并附降级提示（引导改用键盘快捷键 / `computer_click_element`），同时接入 `pixelFreshnessHint`（默认关时零额外字段，纯增量）；工具描述补一句「macOS 像素点击恒 unverifiable，优先键盘 / 元素」。保留顶层 `ok:true` 向后兼容。全仓 `tsc --noEmit` exit 0，`computer-use-display` 14/14 复绿。
+
 ## [0.1.9] - 2026-12-22
 
 ### Fixed

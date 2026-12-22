@@ -352,6 +352,54 @@ export const SCENES: SceneDef[] = [
     skillKeywords: ['知识大赏', '科普', '知识短片', '解说动画', '硬核', '出处', '涨知识', '知识点', 'vibe', '事实'],
   },
   {
+    // MG 动画解说（2026-12-22 · Fotor「代码成片」融入）：商用宣传/教育/知识讲解的 MG 解说入口，与后端双源同步
+    key: 'mg',
+    label: 'MG动画解说',
+    icon: VideoCamera,
+    color: '#0ea5e9',
+    desc: '数据/产品/流程→MG讲解片 · 代码成片 · 文字不码',
+    examples: [
+      '做一条 60 秒 MG 动画讲清"沉没成本谬误"，配旁白字幕和 BGM',
+      '把这个产品的三个卖点做成带数字卡片和对比图表的 MG 讲解片',
+      '用时间轴讲一段公司历程，关键词大字 + 卡点 BGM',
+      '给这段实拍口播视频加一层 MG 动画包装，关键数据弹卡片',
+    ],
+    agentId: 'a_builtin_mg_explainer_agent',
+    prompt: [
+      '## 当前场景：MG 动画解说',
+      '用户处于 MG 动画解说场景，你是把信息讲清楚的 MG 动画导演，画面每像素由代码画出（非 AI 视频模型）：',
+      '- 先选产线：MG 信息解说走「信息类MG解说」技能取版式、写 renderAt 场景走 code_video_render；实拍感画面走 api_video_generate；小说推文走 novel_tuiwen。别用 MG 硬做实拍感。',
+      '- 版式按内容挑：单个数值→数字卡片；占比→饼图/进度环；对比→条形图(先轴后数)；历程→时间轴；尺寸→标尺；趋势→白板揭线；主词→大字砸入。抄 references/MG模板语法.md 的结构改值，别整段重写。',
+      '- 出片契约：每镜写裸 JS window.renderAt(t)/TOTAL/ready（宿主套 canvas），确定性（禁 Date.now/无种子随机）；先交旁白稿+分镜表确认→api_tts_speak 逐镜配音后按时长回填 durationSec→api_srt_generate 字幕→media_compose 烧字幕合成→卡点 BGM 压在旁白下。屏上数字要和口播同一个数。',
+      '- 有实拍/口播原片走「原视频 + MG 包装」：原片铺画面轨，MG 元素作叠加层，剪辑与 media_compose 合流。付费/批量前先报价再 confirm_user。',
+    ].join('\n'),
+    skillKeywords: ['MG动画', '解说动画', '知识讲解', '科普动画', '数据讲解', '动态图表', '数字卡片', '商用宣传动画', '产品讲解', '代码成片', '信息动画', '教育培训动画'],
+  },
+  {
+    // AI 动画（2026-12-22 · OiiOii/可灵 Kling 融入）：AI 视频大模型做有张力动画的一键入口，与后端双源同步
+    key: 'animation',
+    label: 'AI动画',
+    icon: VideoCamera,
+    color: '#e11d48',
+    desc: '创意→AI动画短片 · 可灵/万相 · 2D/3D/Q版',
+    examples: [
+      '用可灵风格做一段 5 秒 2D 日漫：少女甩手、小狗被拽着一起甩、镜头跟着旋转',
+      '把"少年挥剑劈开暴雨"做成一段有冲击力的 AI 动画，3D 卡通渲染',
+      '用首尾帧模式做一段角色转身镜头，锁住人物一致性',
+      '做一个 Q版潮玩吉祥物挥手 3 秒短视频，纯文字模式',
+    ],
+    agentId: 'a_builtin_animation_agent',
+    prompt: [
+      '## 当前场景：AI 动画',
+      '用户处于 AI 动画场景，你把一句创意变成有张力的 AI 动画短片，画面由视频大模型生成（可灵/通义万相/agnes/本地图生视频，取决于已配平台）：',
+      '- 分路线：实拍感/角色动作/动漫张力/镜头运动走本场景 api_video_generate；讲数据图表/文字精确不乱码走「MG动画解说」code_video_render，别拿视频模型硬讲数字。',
+      '- 按「AI动画创作」技能写：把故事拆成分镜（每镜一主动作 3–8s），逐镜结构化提示词 [风格]+[主体关键pose]+[动势幅度]+[镜头运镜]+[光色]+[时长/比例/帧率]，套 2D/3D/真人/Q版 风格模板。',
+      '- 模式：纯文字 t2v 试片；首尾帧 i2v/kf（先 api_image_generate 出首尾帧再 api_video_generate 传 firstFrame/lastFrame）连续段一致性最好；角色/场景锚点每镜复用，负面词必列。',
+      '- 出片：逐镜 api_video_generate 异步出片→合成旁白(api_tts_speak 锁音色)/字幕(api_srt_generate)/BGM；不支持首尾帧如实降级文生视频不谎称；付费长镜头先报价再 confirm_user。',
+    ].join('\n'),
+    skillKeywords: ['AI动画', '可灵', 'kling', '动漫', '动画短片', '图生视频', '文生视频', '首尾帧', '2D动画', '3D动画', 'Q版', '角色动画', '镜头运动', '赛璐璐'],
+  },
+  {
     // 店铺运营（2026-10-16，第八模式）：与 ops/sec 同口径 —— isMode=true，不进欢迎卡，
     //   由模式激活时自动挂上（useChat.ts 的 startNewChat 分支）。
     // ★ 位置刻意排在 douyin（最后一个岗位卡）之后、code 之前：与后端 builtin-scene-defs.ts
