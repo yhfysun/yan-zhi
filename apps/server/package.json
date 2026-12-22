@@ -1,6 +1,6 @@
 {
   "name": "@yan-zhi/server",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "private": true,
   "type": "module",
   "description": "言智后端服务：Express API、鉴权、商城服务端与 Playwright 浏览器自动化",
