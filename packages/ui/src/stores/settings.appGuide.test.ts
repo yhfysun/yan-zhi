@@ -15,6 +15,7 @@ describe('内置应用使用说明', () => {
       '会话与聊天',
       '模型平台、本地模型与候选池',
       '知识库与内置应用说明',
+      '资源压力保护与网络恢复',
       '游戏工作室',
       '多媒体工作室',
       '五维记忆',
@@ -31,8 +32,8 @@ describe('内置应用使用说明', () => {
     ]) {
       expect(APP_GUIDE_DOCS.some((doc) => doc.name === name)).toBe(true);
     }
-    // v8（2026-12-21）：同步 20 个模式及新增的数控工作室、电子工坊、带货视频
-    expect(APP_GUIDE_VERSION).toBe(8);
+    // v9（2026-12-22）：补充资源保护、网络恢复、阅读列、MG/AI 动画和 dev/安装版并行边界
+    expect(APP_GUIDE_VERSION).toBe(9);
     expect(allContent).toContain('桌面端当前提供 20 个产品模式');
     expect(allContent).toContain('pro 为全部 20 项模式');
     expect(allContent).not.toContain('17 个产品模式');
@@ -59,6 +60,13 @@ describe('内置应用使用说明', () => {
     expect(allContent).toContain('https://vigorduovex.xyz/promo/');
     expect(allContent).toContain('平台内置、默认及他人公开/ACL 授权智能体均为只读');
     expect(allContent).toContain('连续使用达到阈值后会触发休息提醒');
+    expect(allContent).toContain('安装版后端 3001、开发版后端 3002');
+    expect(allContent).toContain('560～1120px');
+    expect(allContent).toContain('资源压力保护与网络恢复');
+    expect(allContent).toContain('等待网络恢复');
+    expect(allContent).toContain('信息类MG解说');
+    expect(allContent).toContain('AI动画创作');
+    expect(allContent).toContain('生图请求记录');
     expect(allContent).not.toContain('应用自动沉淀三层记忆');
   });
 

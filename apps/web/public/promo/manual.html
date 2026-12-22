@@ -44,7 +44,7 @@
       <section class="manual-hero">
         <div class="manual-hero-inner">
           <div>
-            <p class="kicker">言智使用手册 · 2026-12-20</p>
+            <p class="kicker">言智使用手册 · 2026-12-22</p>
             <h1>从选版本，到把任务放对执行位置</h1>
             <p>这份手册覆盖本地完整桌面、网络版浏览器客户端、网络版 Windows 客户端、Android、授权分档、20 个模式、开发与媒体工作流、运维安全边界、数据备份和常见故障。</p>
             <a class="manual-back" href="/promo/">返回产品介绍与下载</a>
@@ -183,7 +183,7 @@
 
             <h3>3.1 本地个人版</h3>
             <ol class="manual-steps">
-              <li>下载并运行 <code>yan-zhi-personal-Setup-0.1.1-x64.exe</code>。</li>
+              <li>下载并运行 <code>yan-zhi-Setup-0.1.1-x64-local-personal.exe</code>。</li>
               <li>安装后直接进入工作台，不需要注册或登录。</li>
               <li>先按 3.0 检查内置 agnes；需要稳定使用时再配置自己的模型 API 或本机 Ollama。</li>
               <li>会话、空间、模型配置和文件索引保存在本机独立数据目录，数据库为 <code>personal.db</code>。</li>
@@ -191,7 +191,7 @@
 
             <h3>3.2 本地企业版</h3>
             <ol class="manual-steps">
-              <li>下载并运行 <code>yan-zhi-local-enterprise-Setup-0.1.1-x64.exe</code>。</li>
+              <li>下载并运行 <code>yan-zhi-Setup-0.1.1-x64-local-enterprise.exe</code>。</li>
               <li>首次部署创建企业空间、管理员账号和基础配置。</li>
               <li>企业管理员配置企业名称、Logo、主题色、模块开关和成员权限。</li>
               <li>普通成员只看到自己的工作台与授权模块，企业管理员只管理本企业。</li>
@@ -234,6 +234,13 @@
               <li>在“时间”页开始/结束计时，或手动补录学习、工作、休息等时间段。</li>
               <li>时间概览按日期和类别汇总；错误记录可直接编辑或删除。</li>
               <li>连续使用达到阈值后会触发休息提醒。规则本身不依赖大模型，配置模型后也可生成不同措辞。</li>
+            </ol>
+
+            <h3>3.8 开发版与安装版并行</h3>
+            <ol class="manual-steps">
+              <li>安装版与开发版使用独立窗口状态：安装版在 <code>%APPDATA%/yan-zhi</code>，开发版在 <code>%APPDATA%/yan-zhi-dev</code>。</li>
+              <li>安装版后端固定 <code>3001</code>，开发版后端固定 <code>3002</code>；开发版 Vite 代理不得回落到正式端口。</li>
+              <li>两边默认共用 <code>%APPDATA%/yan-zhi/server-data/data.db</code>，同一数据库只允许一个后端持有；需要同时运行两套完整后端时，为开发版设置独立 <code>DATA_DIR</code>。</li>
             </ol>
           </section>
 
@@ -402,6 +409,12 @@
               <li>图像、视频和配音生成结果写入绑定客户端工作区。</li>
               <li>审片通过后送到独立剪辑模式继续做字幕、混音和成片。</li>
             </ol>
+
+            <h3>7.3 代码成片与 AI 动画</h3>
+            <ul class="manual-check-list">
+              <li>信息类 MG 解说内置数字卡片、对比图表、进度环、时间轴、尺寸标尺、饼图、白板揭线和关键词大字等版式，并支持占位符零件级改稿。</li>
+              <li>AI 动画创作支持 2D、3D、真人、Q 版风格模板，以及首尾帧和角色场景锚点约束；实际生成取决于已配置的视频平台。</li>
+            </ul>
             <div class="manual-callout is-warn">
               <p>网络版开始导演任务前先连接网络版 Windows 客户端并授权工作区。没有在线客户端时可以维护作品和分镜控制面数据，但媒体产物无法落到本机，相关执行会失败。</p>
             </div>

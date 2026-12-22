@@ -2,6 +2,17 @@
 
 本文件记录言智（yan-zhi）各版本变更，遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范。
 
+## [Unreleased]
+
+### Changed
+- **桌面开发版与安装版端口、窗口状态解耦**：dev 后端固定 `3002`、Electron `userData` 改为独立的 `%APPDATA%/yan-zhi-dev`，安装版继续使用 `3001` 和 `%APPDATA%/yan-zhi`，Vite 代理不再回落到正式端口。两边默认仍共用 `%APPDATA%/yan-zhi/server-data/data.db`，后端实例锁继续禁止同一数据库被两个后端并发写入；需要并行调试时给 dev 指定独立 `DATA_DIR`。
+- **桌面应用显示名称收口**：桌面包 `description` 从冗长平台说明改为 `言智-yhfysun@gmail.com`，新安装包生成的桌面/开始菜单快捷方式说明和 exe 文件说明保持一致。
+- **内置应用知识库升级至 v9**：补充资源压力保护、网络异常恢复、可调阅读列、MG/AI 动画、智造设计生图请求记录，以及开发版与安装版的并行边界；旧安装检测到版本变化后会自动刷新系统知识库。
+
+### Fixed
+- **Windows 剪辑模式专包误判内联插件**：模式包 afterPack 校验原先把所有插件清单都视为禁止内联，导致 `clip-mode` 为独立运行而内联的未选中 `ops-shell` 片段被误拦截。现只拦截“另一个选中插件”的重复内联，与 build-plugins 构建规则一致。
+- **macOS 模式专包二次校验找不到应用**：校验器只直接扫描版本目录，而 electron-builder 把 `.app` 放在 `mac-arm64/` 等平台子目录，导致 `rpa / office / design-studio / shop` 在 DMG 已生成后被误报失败。现兼容 `mac/`、`mac-arm64/`、`mac-x64/`、`mac-universal/`。
+
 ## [0.1.1] - 2026-12-22
 
 ### Added
