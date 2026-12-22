@@ -14,7 +14,11 @@ import {
 import { listCodexAccounts } from './subscription-store.js';
 import { generateCodexSubscriptionImage } from './subscription-codex-tools.js';
 import { generateImageForUser, mediaTarget } from '../mcp/api-tool-executor.js';
-import { findTiancaiWebSessionModel } from '@yan-zhi/shared';
+import {
+  findTiancaiWebSessionModel,
+  isTiancaiGptImageModel,
+  TIANCAI_GPT_IMAGE_MODEL_IDS,
+} from '@yan-zhi/shared';
 import { getDesignStudioModelConfig, resolveDesignModelOwnerId } from './design-model-config.js';
 import {
   mkdirAdapter,
@@ -104,6 +108,15 @@ export function listPromptImageOptions(
   const configuredImageId = mode === 'image-to-image'
     ? config.imageToImageModelId
     : config.textToImageModelId;
+  const configuredModelId = configuredImageId
+    ? (() => {
+        try {
+          return (db.prepare('SELECT model_id FROM model WHERE id = ?').get(configuredImageId) as { model_id?: string } | undefined)?.model_id || '';
+        } catch {
+          return '';
+        }
+      })()
+    : '';
   let order = 0;
   try {
     if (listCodexAccounts(actorUserId).length > 0) {
@@ -164,10 +177,13 @@ export function listPromptImageOptions(
       ? findTiancaiWebSessionModel(row.model_id)
       : null;
     const webSessionImageTasks = new Set(webSessionPreset?.capabilities || []);
+    const tiancaiGptImage = row.protocol === 'web-session'
+      && row.preset_key === 'tiancai-web'
+      && isTiancaiGptImageModel(row.model_id);
     // Agnes 的 agnes-image-* 在 /v1/images/edits 会直接返回 400
     // （要求改用 /v1/images/generations），不能把编辑能力误报给图生图流程。
     const supportsReferenceImage = row.protocol === 'web-session'
-      ? webSessionImageTasks.has('image-to-image')
+      ? webSessionImageTasks.has('image-to-image') || tiancaiGptImage
       : !isAgnesImageEndpoint(row);
     models.push({
       id,
@@ -188,6 +204,37 @@ export function listPromptImageOptions(
       else score = -900;
     }
     scored.push({ option: models[models.length - 1], score, order: order++ });
+  }
+
+  // 天材 GPT 本体是 llm 行，但同样具备出图能力；作为虚拟生图候选项进入降级队列，
+  // 不复制 DB 行，避免破坏 (platform_id, model_id) 唯一约束。
+  const tiancaiPlatform = rows.find((row) => (
+    row.protocol === 'web-session' && row.preset_key === 'tiancai-web'
+  ));
+  if (tiancaiPlatform) {
+    for (const modelId of TIANCAI_GPT_IMAGE_MODEL_IDS) {
+      const preset = findTiancaiWebSessionModel(modelId);
+      if (!preset) continue;
+      const option: PromptImageModelOption = {
+        id: `${tiancaiPlatform.platform_id}::${modelId}`,
+        platformId: tiancaiPlatform.platform_id,
+        modelId,
+        label: `${preset.label} · 天材 AI（内置）`,
+        provider: tiancaiPlatform.platform_name,
+        protocol: 'web-session',
+        source: 'platform',
+        supportsTextToImage: true,
+        supportsReferenceImage: true,
+      };
+      if (seen.has(option.id)) continue;
+      seen.add(option.id);
+      models.push(option);
+      scored.push({
+        option,
+        score: configuredModelId === modelId ? -10_000 : -900,
+        order: order++,
+      });
+    }
   }
 
   if (!scored.length) {

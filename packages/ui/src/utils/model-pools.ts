@@ -7,7 +7,7 @@
 // ★ 为什么不能用 platformStore.models 作为数据源：store.loadModels(pid) 会**整体替换**
 //   共享缓存为单平台清单（设置页切平台、平台详情页进详情都会触发）→ 候选池下拉变空。
 //   候选池要跨所有平台选模型，所以由 useModelPoolStore 维护一份独立的全量清单。
-import { matchesModelSlot } from '@yan-zhi/shared';
+import { isTiancaiGptImageModel, matchesModelSlot } from '@yan-zhi/shared';
 import type { ModelHealthState, ModelPoolRouting, ModelPoolSlot, ModelPools } from '@yan-zhi/shared';
 import type { Model, Platform } from '@yan-zhi/shared';
 
@@ -73,7 +73,8 @@ export function groupModelsForSlot(
   const hit = models.filter((m) => {
     if (platformId && m.platformId !== platformId) return false;
     if (!isEffectiveModel(m, (pid) => llmEnabledMap.get(pid) !== false)) return false;
-    return matchesModelSlot(m.type, m.capabilities, slot);
+    return matchesModelSlot(m.type, m.capabilities, slot)
+      || (slot === 'image' && isTiancaiGptImageModel(m.modelId));
   });
   const byPlatform = new Map<string, Model[]>();
   for (const m of hit) {

@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { BrowserContext, Locator, Page } from 'playwright';
 import {
   findTiancaiWebSessionModel,
+  isTiancaiGptImageModel,
   type ChatChunk,
   type Message,
   type WebSessionConfig,
@@ -338,6 +339,11 @@ async function selectTiancaiModel(page: Page, config: WebSessionConfig, modelId:
   await item.focus();
   await page.keyboard.press('Enter');
   await page.waitForTimeout(800);
+  const stillOpen = page.locator('[role="menu"][data-state="open"]').last();
+  if (await stillOpen.isVisible().catch(() => false)) {
+    await page.keyboard.press('Escape').catch(() => {});
+    await page.waitForTimeout(300);
+  }
 }
 
 async function fillPrompt(
@@ -349,8 +355,12 @@ async function fillPrompt(
   if (!target) {
     throw new Error('网页会话未找到聊天输入框，请检查输入框选择器');
   }
-  await target.click();
-  await target.fill(prompt);
+  try {
+    await target.fill(prompt);
+  } catch {
+    await target.click({ force: true });
+    await target.fill(prompt);
+  }
 }
 
 async function submitPrompt(page: Page, config: WebSessionConfig): Promise<void> {
@@ -763,6 +773,9 @@ export async function generateWebSessionImage(
     const { page } = runtime;
     await preparePage(page, config, credential);
     await selectTiancaiModel(page, config, modelId);
+    const generationPrompt = isTiancaiGptImageModel(modelId)
+      ? `${prompt}\n\n请直接调用图像生成能力输出最终图片，不要只返回文字方案、提示词或代码。`
+      : prompt;
     let referenceSources = new Set<string>();
     if (referenceImageDataUrl) {
       referenceSources = await attachReferenceImage(page, config, referenceImageDataUrl);
@@ -771,7 +784,7 @@ export async function generateWebSessionImage(
       ...await collectVisibleImageSources(page, 120),
       ...referenceSources,
     ]);
-    await fillPrompt(page, config.selectors.input, prompt);
+    await fillPrompt(page, config.selectors.input, generationPrompt);
     await dismissConsent(page, config, 1_500);
     consumeWebSessionQuota(platformId, config);
     await submitPrompt(page, config);

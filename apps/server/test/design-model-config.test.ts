@@ -119,6 +119,26 @@ describe('智造设计模型角色配置', () => {
     expect(options.models.some((item) => item.modelId === 'nano-banana-pro')).toBe(true);
   });
 
+  it('天材 GPT 模型进入生图后备队列，并可在后台显式设为图生图首选', () => {
+    insertModel({ id: 'm-gpt62-image', platformId: 'p-tiancai', modelId: 'gpt-6.2-sol-wm', type: 'llm', capabilities: ['reasoning'], created: 2 });
+    insertModel({ id: 'm-gpt56-image', platformId: 'p-tiancai', modelId: 'gpt-5-6-pro', type: 'llm', capabilities: ['reasoning'], created: 2 });
+    const options = listPromptImageOptions(USER, 'image-to-image').models;
+    const ids = options.map((item) => item.modelId);
+    expect(ids.indexOf('gpt-6.2-sol-wm')).toBeGreaterThan(ids.indexOf('nano-banana-pro'));
+    expect(options.find((item) => item.modelId === 'gpt-6.2-sol-wm')).toMatchObject({
+      protocol: 'web-session',
+      supportsReferenceImage: true,
+    });
+
+    const validation = validateDesignModelConfigInput(USER, {
+      imageToImageModelId: 'm-gpt62-image',
+    });
+    expect(validation.ok).toBe(true);
+    if (!validation.ok) return;
+    saveDesignStudioModelConfig(validation.config);
+    expect(listPromptImageOptions(USER, 'image-to-image').models[0].modelId).toBe('gpt-6.2-sol-wm');
+  });
+
   it('Agnes 图片模型仅支持文生图，不能进入图生图候选或后台图生图配置', () => {
     const previousKey = process.env.AGNES_API_KEY;
     process.env.AGNES_API_KEY = 'test-agnes-key';

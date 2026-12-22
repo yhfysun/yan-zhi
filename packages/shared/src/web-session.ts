@@ -147,6 +147,13 @@ export const TIANCAI_WEB_SESSION_MODELS: WebSessionModelPreset[] = [
   },
 ];
 
+/** 天材 GPT 对话模型也可作为图像生成后备通道，继承 Nano Banana 限流时的降级路径。 */
+export const TIANCAI_GPT_IMAGE_MODEL_IDS = ['gpt-6.2-sol-wm', 'gpt-5-6-pro'] as const;
+
+export function isTiancaiGptImageModel(id: string): boolean {
+  return (TIANCAI_GPT_IMAGE_MODEL_IDS as readonly string[]).includes(String(id || '').trim());
+}
+
 export const TIANCAI_WEB_SESSION_DEFAULTS = {
   siteUrl: 'https://vip.tiancaiai.cn',
   loginUrl: 'https://vip.tiancaiai.cn/login',

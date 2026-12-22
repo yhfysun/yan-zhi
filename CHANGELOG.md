@@ -2,6 +2,11 @@
 
 本文件记录言智（yan-zhi）各版本变更，遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范。
 
+## [Unreleased]
+
+### Fixed
+- **图生图只用真实可用模型**：天材 Nano Banana 限流后可继续尝试 GPT-6.2 Sol / GPT-5.6 Pro 生图通道；修正 GPT 模型切换后菜单遮住输入框导致的假失败。任何通道都必须返回与参考图不同的真实新图才算成功，否则明确提示模型受限或限流，绝不用参考图、占位图或代码合成图兜底。
+
 ## [0.1.8] - 2026-12-21
 
 ### Fixed

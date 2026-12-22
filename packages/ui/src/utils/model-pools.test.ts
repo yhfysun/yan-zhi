@@ -200,6 +200,13 @@ describe('groupModelsForSlot · 按槽位分组（跨平台）', () => {
     expect(groupModelsForSlot(MODELS, PLATFORMS, 'video').flatMap((g) => g.models.map((m) => m.id))).toEqual(['d-video']);
   });
 
+  it('天材 GPT 即使原始类型是 llm，也出现在生图模型后台候选里', () => {
+    const gpt = M({ id: 'gpt-6.2-sol-wm', platformId: 'p1', type: 'llm', capabilities: ['reasoning'] });
+    const ids = groupModelsForSlot([...MODELS, gpt], PLATFORMS, 'image')
+      .flatMap((g) => g.models.map((m) => m.id));
+    expect(ids).toContain('gpt-6.2-sol-wm');
+  });
+
   it('★ 分组保留平台归属与平台名（跨平台时下拉要按平台分组显示）', () => {
     const groups = groupModelsForSlot(MODELS, PLATFORMS, 'image');
     expect(groups[0].platformId).toBe('p2');

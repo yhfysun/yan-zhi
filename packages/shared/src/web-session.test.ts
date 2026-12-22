@@ -3,8 +3,10 @@ import {
   DEFAULT_WEB_SESSION_SELECTORS,
   TIANCAI_WEB_SESSION_SELECTORS,
   TIANCAI_WEB_SESSION_MODELS,
+  TIANCAI_GPT_IMAGE_MODEL_IDS,
   assertHttpsWebSessionUrl,
   findTiancaiWebSessionModel,
+  isTiancaiGptImageModel,
   normalizeWebSessionSelectors,
 } from './web-session.js';
 
@@ -37,6 +39,9 @@ describe('网页会话配置', () => {
     expect(findTiancaiWebSessionModel('gemini-4-hydrogen-plus')).toBeTruthy();
     expect(TIANCAI_WEB_SESSION_MODELS.filter((model) => model.type === 'image').map((model) => model.id))
       .toEqual(['nano-banana', 'nano-banana-pro']);
+    expect(TIANCAI_GPT_IMAGE_MODEL_IDS.every((id) => findTiancaiWebSessionModel(id))).toBe(true);
+    expect(isTiancaiGptImageModel('gpt-6.2-sol-wm')).toBe(true);
+    expect(isTiancaiGptImageModel('nano-banana')).toBe(false);
     expect(TIANCAI_WEB_SESSION_SELECTORS.newChat).toContain('create-new-chat-button');
   });
 });
