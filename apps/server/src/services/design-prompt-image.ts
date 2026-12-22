@@ -213,6 +213,9 @@ export function listPromptImageOptions(
   ));
   if (tiancaiPlatform) {
     for (const modelId of TIANCAI_GPT_IMAGE_MODEL_IDS) {
+      // GPT 作为“后台显式选择”的备用通道；未配置时不自动排在 Nano Banana 后面，
+      // 避免模型本身不支持出图时把用户拖进一整轮无意义等待。
+      if (configuredModelId !== modelId) continue;
       const preset = findTiancaiWebSessionModel(modelId);
       if (!preset) continue;
       const option: PromptImageModelOption = {
@@ -231,7 +234,7 @@ export function listPromptImageOptions(
       models.push(option);
       scored.push({
         option,
-        score: configuredModelId === modelId ? -10_000 : -900,
+        score: -10_000,
         order: order++,
       });
     }

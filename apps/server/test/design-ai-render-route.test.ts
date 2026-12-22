@@ -128,6 +128,27 @@ describe('POST /api/design/ai-render', () => {
     expect(generateMock).toHaveBeenCalledTimes(2);
   });
 
+  it('所有生图模型都受限时明确说未生成图片，不返回任何兜底图', async () => {
+    const pro = {
+      ...I2I_MODEL,
+      id: 'tiancai::nano-banana-pro',
+      modelId: 'nano-banana-pro',
+      label: 'nano-banana-pro · 天材 AI',
+    };
+    listOptionsMock.mockReturnValue({ models: [I2I_MODEL, pro], needsToken: false, reason: '' });
+    generateMock.mockResolvedValue({
+      ok: false,
+      status: 429,
+      code: 'IMAGE_RATE_LIMITED',
+      error: '触发使用频率限制，限制为 5 次',
+    });
+    const response = await post({ imageDataUrl: PNG_DATA_URL, prompt: '生成效果图' });
+    expect(response.status).toBe(429);
+    expect(response.body.code).toBe('IMAGE_RATE_LIMITED');
+    expect(response.body.error).toContain('模型受限，本次未生成图片');
+    expect(response.body.images).toBeUndefined();
+  });
+
   it('天材网页会话超时后不重复尝试同平台第二个模型，并保留真实超时根因', async () => {
     const pro = {
       ...I2I_MODEL,

@@ -194,7 +194,21 @@ router.post('/', async (req: Request, res: Response) => {
     if (gen.code === 'IMAGE_GENERATION_TIMEOUT') blockedPlatforms.add(option.platformId);
     lastError = { status: gen.status, code: gen.code, error: gen.error };
   }
-  if (attempts.length > 1) {
+  const allRateLimited = attempts.length > 0 && attempts.every((item) => (
+    item.status === 429
+    || /频率限制|次数.*(?:限制|上限|用完)|额度.*(?:用尽|不足)/i.test(item.error)
+  ));
+  if (allRateLimited) {
+    const detail = attempts
+      .map((item) => `${item.label}: ${item.error}`)
+      .join('；')
+      .slice(0, 1100);
+    lastError = {
+      status: 429,
+      code: 'IMAGE_RATE_LIMITED',
+      error: `模型受限，本次未生成图片。${detail}`,
+    };
+  } else if (attempts.length > 1) {
     const detail = attempts
       .map((item) => `${item.label}: ${item.error}`)
       .join('；')
