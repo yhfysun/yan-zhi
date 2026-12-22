@@ -144,9 +144,8 @@ const EXTENSIONS_ENABLED = EXTENSIONS_MODE !== 'off';
 
 /**
  * 本实例后端监听端口。
- * ★ 2026-10-10 起：开发实例与安装版**同端口 3001**（用户诉求：dev 直接测真实数据）。
- *   两实例不能同时运行；临时并存可用 YANZHI_API_PORT 覆盖。
- * ★ 模式专包使用各自的稳定端口（3101+），因此不同模式专包/全模式包可并排运行。
+ * 现行口径：正式版 3001，开发实例 3002。两者共用正式 data.db，但端口必须错开。
+ * 模式专包使用各自的稳定端口（3101+）。
  * 渲染层通过 preload 暴露的 electronAPI.apiPort 取同一个值。
  */
 const API_PORT = inst.resolveApiPort(process.env, { defaultPort: APP_IDENTITY.apiPort });
@@ -696,13 +695,10 @@ ipcMain.handle('desktop-capability:stop', async () => {
 // 这里显式固定为 %APPDATA%\yan-zhi，首次启动时把历史目录整体搬入，
 // 避免升级后数据库、本地模型"全丢"。必须在 ready 前执行。
 //
-// ★★★ 实例隔离变更（2026-10-10）：开发实例**不再**用 `yan-zhi-dev`，
-//   改为与安装版**共用** `yan-zhi`（用户诉求「dev 直接启动就能测真实数据」）——
-//   即 dev 与安装版读写同一份 localStorage / 密钥 / 数据库。
-//   ⚠️ 代价：dev 的改动直接作用于真实数据；两实例不能同时启动。
-//   （历史行为 2026-09-27：曾用 `yan-zhi-dev` 隔离，理由是"别让 dev 改掉装好的软件设置"，
-//     现按用户明确要求反向。）
-//   models / bin 一如既往**有意共用**（1.1GB 模型不重复下载）。
+// ★★★ 2026-12-22 现行口径：**数据库共用，Electron userData 分开**。
+//   dev 的数据库目录显式指向正式 `%APPDATA%/yan-zhi/server-data`；
+//   localStorage / keyring / 日志 / 单实例锁留在 `%APPDATA%/yan-zhi-dev`。
+//   models / bin 照旧共用，避免重复下载 GB 级模型。
 // ============================================================
 (function migrateUserDataDir() {
   const appData = app.getPath('appData');
@@ -714,7 +710,8 @@ ipcMain.handle('desktop-capability:stop', async () => {
     path.join(appData, '@yan-zhidesktop'),     // 更早变体
   ];
   if (APP_IDENTITY.allowLegacyMigration && !fs.existsSync(userDataRoot)) {
-    const legacy = legacyCandidates.find((p) => fs.existsSync(p));
+    // dev 不能抢走正式版的旧目录；它改走下面的 seedFrom，从 yan-zhi 复制一次 UI 状态。
+    const legacy = IS_DEV_INSTANCE ? null : legacyCandidates.find((p) => fs.existsSync(p));
     if (legacy) {
       // 同盘 rename 瞬时完成；失败（跨盘/占用）退化为递归复制
       try { fs.renameSync(legacy, userDataRoot); }
@@ -1974,9 +1971,8 @@ let mcpChildSeq = 0;
  *    `apps/server/`（**源码目录**）建库。后果：
  *      ① dev 与安装版各写一份库，数据互不可见；
  *      ② 实测该库发生过 B 树损坏（conversation/message 两棵树）→ 会话接口全 500。
- *    dev 下 Electron 的 userData 已被 instance.cjs 设为 `yan-zhi-dev`
- *    （YANZHI_DEV_INSTANCE=1），所以这里的 server-data 天然落在
- *    `%APPDATA%/yan-zhi-dev/server-data`，与安装版彻底分开。
+ *    ★ 2026-12-22：dev 的数据库目录固定跟随正式全模式包，
+ *      即 `%APPDATA%/yan-zhi/server-data`。独立的是 Electron userData，不是 data.db。
  *  ★ 显式传入的 DATA_DIR（bin/dev.mjs 下发）优先，避免 Electron 与裸 server 两条
  *    启动路径拿到不同的目录。 */
 function ensureServerDataDir() {
@@ -1985,6 +1981,11 @@ function ensureServerDataDir() {
   if (explicit) {
     fs.mkdirSync(explicit, { recursive: true });
     return explicit;
+  }
+  if (IS_DEV_INSTANCE) {
+    const sharedDataDir = inst.resolveServerDataDir(app.getPath('appData'), true, APP_IDENTITY);
+    fs.mkdirSync(sharedDataDir, { recursive: true });
+    return sharedDataDir;
   }
   const dataDir = path.join(app.getPath('userData'), 'server-data');
   fs.mkdirSync(dataDir, { recursive: true });
@@ -2358,6 +2359,7 @@ async function startServer() {
     //   ⇒ 修法：dev **不注入 WEB_DIST**（与 bin/dev.mjs、apps/server/scripts/dev.cjs 同源）。
     //     窗口走 Vite (1420) 热更新；resolveWebDist() 也已同步删除"爬目录猜"分支，
     //     dev 默认**不托管**前端。确需局域网访问 dev 前端时才显式给 YZ_SERVE_WEB_DIST。
+    const dataDir = ensureServerDataDir();
     const tsxPath = path.join(serverDir, 'node_modules', 'tsx', 'dist', 'cli.mjs');
     // ★★★ 默认 **不** 开热重载（2026-10-26 用户决定，与 bin/dev.mjs、apps/server/scripts/dev.cjs 同源）：
     //   此前一律 `tsx watch` —— 改任意一个 server 源码就重启进程，而重启那一下正在发送的
@@ -2374,7 +2376,7 @@ async function startServer() {
         //   可见终端窗口（之后的 python/ffmpeg 输出全刷在里面，任务停了窗口还在）。
         windowsHide: true,
         ...(detached ? { detached: true } : {}),
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', PORT: String(API_PORT), YZ_INTERNAL_TOKEN: INTERNAL_TOKEN, YANZHI_MODELS_DIR: modelsDir, BROWSER_MODE: 'cdp', CDP_ENDPOINT: cdpEndpoint, YZ_DESKTOP_LOCAL_EXECUTION: '1', ...(watch ? { YZ_HOT_RELOAD: '1' } : {}),
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', PORT: String(API_PORT), YANZHI_DEV_INSTANCE: '1', YANZHI_API_PORT: String(API_PORT), DATA_DIR: dataDir, YZ_INTERNAL_TOKEN: INTERNAL_TOKEN, YANZHI_MODELS_DIR: modelsDir, BROWSER_MODE: 'cdp', CDP_ENDPOINT: cdpEndpoint, YZ_DESKTOP_LOCAL_EXECUTION: '1', ...(watch ? { YZ_HOT_RELOAD: '1' } : {}),
           // dev 专属：可选插件自动装载（本分支只在 !app.isPackaged 下执行，生产不设）
           YZ_DEV_AUTOLOAD_PLUGINS: process.env.YZ_DEV_AUTOLOAD_PLUGINS ?? 'desktop-manager',
           ...bridgeEnv, ...controlEnv, ...editionEnv, ...hostEnv, ...guardEnv, ...readLicenseCodesEnv(), ...sharedModeEnv(), ...serverIdentityEnv() },
@@ -2388,7 +2390,7 @@ async function startServer() {
         shell: true,
         windowsHide: true,
         ...(detached ? { detached: true } : {}),
-        env: { ...process.env, PORT: String(API_PORT), YZ_INTERNAL_TOKEN: INTERNAL_TOKEN, YANZHI_MODELS_DIR: modelsDir, BROWSER_MODE: 'cdp', CDP_ENDPOINT: cdpEndpoint, YZ_DESKTOP_LOCAL_EXECUTION: '1', ...(watch ? { YZ_HOT_RELOAD: '1' } : {}),
+        env: { ...process.env, PORT: String(API_PORT), YANZHI_DEV_INSTANCE: '1', YANZHI_API_PORT: String(API_PORT), DATA_DIR: dataDir, YZ_INTERNAL_TOKEN: INTERNAL_TOKEN, YANZHI_MODELS_DIR: modelsDir, BROWSER_MODE: 'cdp', CDP_ENDPOINT: cdpEndpoint, YZ_DESKTOP_LOCAL_EXECUTION: '1', ...(watch ? { YZ_HOT_RELOAD: '1' } : {}),
           // dev 专属：可选插件自动装载（本分支只在 !app.isPackaged 下执行，生产不设）
           YZ_DEV_AUTOLOAD_PLUGINS: process.env.YZ_DEV_AUTOLOAD_PLUGINS ?? 'desktop-manager',
           ...bridgeEnv, ...controlEnv, ...editionEnv, ...hostEnv, ...guardEnv, ...readLicenseCodesEnv(), ...sharedModeEnv(), ...serverIdentityEnv() },

@@ -22,21 +22,26 @@ const inst = require('../instance.cjs');
 // 本文件在 apps/desktop/test/ → 仓库根要上溯三层
 const ROOT = path.resolve(__dirname, '..', '..', '..');
 
-describe('端口解析：开发与生产同端口（2026-10-10 共用一套库口径）', () => {
+describe('端口解析：共享正式库，但正式 3001 / dev 3002 必须错开', () => {
   test('生产（无 env）用 3001', () => {
     assert.strictEqual(inst.resolveApiPort({}), inst.DEFAULT_API_PORT);
     assert.strictEqual(inst.resolveApiPort({}), 3001);
   });
 
-  test('★ 开发实例（YANZHI_DEV_INSTANCE=1）与生产**同端口 3001**', () => {
+  test('★ 开发实例（YANZHI_DEV_INSTANCE=1）固定使用 3002', () => {
     const p = inst.resolveApiPort({ YANZHI_DEV_INSTANCE: '1' });
     assert.strictEqual(p, inst.DEV_API_PORT);
-    // ★★★ 2026-10-10 口径反转：此前要求"必须错开"，现按用户诉求改为"必须相同"。
-    //   理由：dev 与安装版共用同一套 data.db，端口不同会让前端连着另一个库，
-    //   用户诉求是「dev 启动就能测真实数据」。
-    assert.strictEqual(p, 3001);
-    assert.strictEqual(inst.DEV_API_PORT, inst.DEFAULT_API_PORT,
-      'dev 与生产端口必须相同（共用一套库的前提）');
+    assert.strictEqual(p, 3002);
+    assert.notStrictEqual(inst.DEV_API_PORT, inst.DEFAULT_API_PORT,
+      'dev 与正式版共用 data.db，但端口必须错开');
+  });
+
+  test('★ dev 显式传 3001 也必须被拒绝，回落 3002', () => {
+    assert.strictEqual(
+      inst.resolveApiPort({ YANZHI_DEV_INSTANCE: '1', YANZHI_API_PORT: '3001' }),
+      3002,
+    );
+    assert.strictEqual(inst.resolveDevApiPort({ YANZHI_API_PORT: '3001' }), 3002);
   });
 
   test('显式 YANZHI_API_PORT 优先于实例默认（临时并存时用它错开）', () => {
@@ -67,7 +72,7 @@ describe('端口解析：开发与生产同端口（2026-10-10 共用一套库�
   test('模式专包可用独立默认端口；显式 YANZHI_API_PORT 仍优先', () => {
     assert.strictEqual(inst.resolveApiPort({}, { defaultPort: 3105 }), 3105);
     assert.strictEqual(inst.resolveApiPort({ YANZHI_API_PORT: '4999' }, { defaultPort: 3105 }), 4999);
-    assert.strictEqual(inst.resolveApiPort({ YANZHI_DEV_INSTANCE: '1' }, { defaultPort: 3105 }), 3001);
+    assert.strictEqual(inst.resolveApiPort({ YANZHI_DEV_INSTANCE: '1' }, { defaultPort: 3105 }), 3002);
   });
 });
 
@@ -158,12 +163,10 @@ describe('实例判定：判据是显式环境变量而非 app.isPackaged', () =
     }
   });
 
-  test('★ userData 目录名两实例**必须相同**（共用一套数据）', () => {
+  test('★ Electron userData 必须分开（避免单实例锁与 UI 状态互相顶掉）', () => {
     assert.strictEqual(inst.userDataName(false), 'yan-zhi');
-    // ★★★ 2026-10-10 口径反转：此前是 'yan-zhi-dev'（隔离），现按用户诉求共用。
-    assert.strictEqual(inst.userDataName(true), 'yan-zhi');
-    assert.strictEqual(inst.userDataName(true), inst.userDataName(false),
-      'dev 与安装版必须共用同一 userData（库/密钥/localStorage 同一份）');
+    assert.strictEqual(inst.userDataName(true), 'yan-zhi-dev');
+    assert.notStrictEqual(inst.userDataName(true), inst.userDataName(false));
   });
 });
 
@@ -177,22 +180,28 @@ describe('目录解析：状态隔离，大文件缓存共用', () => {
     assert.strictEqual(d.seedFrom, null, '生产实例不应从任何地方引导复制');
   });
 
-  test('★ 开发实例：userData 与共享目录**都指向生产的 yan-zhi**（共用）', () => {
+  test('★ 开发实例：UI userData 独立，共享目录仍指向生产的 yan-zhi', () => {
     const d = inst.resolveUserDataDirs(APP_DATA, true);
-    // ★★★ 2026-10-10：dev 不再用 yan-zhi-dev，与生产同为 yan-zhi（用户诉求：共用一套库）
-    assert.strictEqual(d.userData, path.join(APP_DATA, 'yan-zhi'));
-    // models / bin 仍走生产目录 → 不因切实例而丢 1.1GB 模型
+    assert.strictEqual(d.userData, path.join(APP_DATA, 'yan-zhi-dev'));
     assert.strictEqual(d.shared, path.join(APP_DATA, 'yan-zhi'));
-    assert.strictEqual(d.shared, inst.sharedDataName() && path.join(APP_DATA, inst.sharedDataName()));
+    assert.strictEqual(d.seedFrom, path.join(APP_DATA, 'yan-zhi'));
+    assert.strictEqual(
+      inst.resolveServerDataDir(APP_DATA, true),
+      path.join(APP_DATA, 'yan-zhi', 'server-data'),
+      'dev 的 DATA_DIR 必须指向正式库',
+    );
   });
 
   test('共享目录恒为生产目录名（与实例无关）', () => {
     assert.strictEqual(inst.sharedDataName(), 'yan-zhi');
   });
 
-  test('★ 开发实例 userData 与生产重合 → seedFrom 为 null（已是同一份，无需引导复制）', () => {
-    const d = inst.resolveUserDataDirs(APP_DATA, true);
-    assert.strictEqual(d.seedFrom, null, 'userData 与 shared 重合时不应再 seedFrom（会自我复制）');
+  test('生产与 dev 的正式数据库目录相同，但生产仍按自身 userData 组装', () => {
+    assert.strictEqual(
+      inst.resolveServerDataDir(APP_DATA, false),
+      path.join(APP_DATA, 'yan-zhi', 'server-data'),
+    );
+    assert.strictEqual(inst.sharedDataName(), inst.DEFAULT_USERDATA_NAME);
   });
 });
 
@@ -256,22 +265,37 @@ describe('静态守门：源码里不得再出现「把正式版列入可杀名�
     }
   });
 
-  test('★ dev.mjs 的端口治理走 DEV_API_PORT 常量（2026-10-10 起该常量 = 3001）', () => {
+  test('★ dev.mjs 的端口治理走 instance.cjs，固定 dev=3002', () => {
     const src = strip(read('bin/dev.mjs'));
-    // ★★★ 口径反转：此前断言"不得写 3001、必须错开"，现 dev 与生产**同为 3001**。
-    //   仍要求：一律走常量而非裸字面量（便于临时用 YANZHI_API_PORT 错开）。
     assert.match(src, /freePort\(\s*DEV_API_PORT/, '应按 DEV_API_PORT 清理 dev 残留');
     assert.match(src, /waitForPort\(\s*DEV_API_PORT/, '应探测 DEV_API_PORT 就绪');
     assert.match(src, /guardProductionPort\(\s*DEV_API_PORT/, '应按 DEV_API_PORT 守卫正式版占用');
-    const m = /const DEV_API_PORT\s*=\s*(\d+)/.exec(src);
-    assert.ok(m, '未找到 DEV_API_PORT 声明');
-    assert.strictEqual(m[1], '3001', 'dev 端口须与生产同为 3001（共用一套库的前提）');
+    assert.match(src, /const DEV_API_PORT\s*=\s*inst\.resolveDevApiPort\(/, 'dev 端口必须走 instance.cjs');
+    assert.doesNotMatch(src, /const DEV_API_PORT\s*=\s*3001/, 'dev.mjs 不得把 dev 端口写回 3001');
+    assert.strictEqual(inst.DEV_API_PORT, 3002);
   });
 
-  test('dev.mjs 启动 Electron 时注入了实例隔离两件套', () => {
+  test('dev.mjs 启动 Electron 时注入独立端口、正式库与 dev userData', () => {
     const src = strip(read('bin/dev.mjs'));
-    assert.match(src, /YANZHI_DEV_INSTANCE\s*=\s*'1'/, 'dev 必须注入 YANZHI_DEV_INSTANCE=1（否则共用生产 userData）');
+    assert.match(src, /YANZHI_DEV_INSTANCE\s*=\s*'1'/, 'dev 必须注入 YANZHI_DEV_INSTANCE=1');
     assert.match(src, /YANZHI_API_PORT\s*=\s*String\(DEV_API_PORT\)|YANZHI_API_PORT\s*=\s*'3002'/, 'dev 必须下发 YANZHI_API_PORT');
+    assert.match(src, /electronEnv\.DATA_DIR\s*=\s*DEV_DATA_DIR/, 'dev 必须下发正式库 DATA_DIR');
+    assert.match(src, /liveServerDataLock\(\)/, '拉起前必须检查是否已有后端占着同库');
+  });
+
+  test('★ 其余 dev 启动入口同样使用 3002 与正式库', () => {
+    const serverDev = strip(read('apps/server/scripts/dev.cjs'));
+    assert.match(serverDev, /inst\.resolveDevApiPort\(process\.env\)/, 'dev:server 必须走 instance 端口规则');
+    assert.match(serverDev, /PORT:\s*String\(DEV_API_PORT\)/, 'dev:server 必须监听 dev 端口');
+    assert.match(serverDev, /YANZHI_API_PORT:\s*String\(DEV_API_PORT\)/, 'dev:server 必须下发 dev 端口');
+    assert.match(serverDev, /inst\.resolveServerDataDir\(appData,\s*true\)/, 'dev:server 必须指向正式库');
+
+    const desktopDevServer = strip(read('apps/desktop/scripts/dev-server.cjs'));
+    assert.match(desktopDevServer, /inst\.resolveServerDataDir\(appData,\s*true\)/, 'desktop:web 后端必须指向正式库');
+    assert.match(desktopDevServer, /PORT:\s*String\(apiPort\)/, 'desktop:web 后端必须监听 dev 端口');
+
+    const pkg = JSON.parse(read('apps/desktop/package.json'));
+    assert.match(pkg.scripts['electron:dev'], /bin\/dev\.mjs desktop/, 'electron:dev 必须走统一 dev 编排器');
   });
 
   test('main.cjs 的 userData / 端口 / CSP 一律走 instance.cjs，不硬编码 3001 逻辑', () => {
@@ -380,11 +404,11 @@ describe('shared/local-server.ts 的解析规则（与 instance.cjs 口径一致
     s.replace(/(^|\s)\/\*[\s\S]*?\*\//g, '$1').replace(/^[ \t]*\/\/.*$/gm, '');
   const code = strip(src);
 
-  test('★ 端口常量与 instance.cjs 一致（dev 与生产同为 3001）', () => {
+  test('★ 端口常量与 instance.cjs 一致（正式 3001 / dev 3002）', () => {
     assert.match(code, /DEFAULT_API_PORT\s*=\s*3001/);
-    assert.match(code, /DEV_API_PORT\s*=\s*DEFAULT_API_PORT/);
+    assert.match(code, /DEV_API_PORT\s*=\s*3002/);
     assert.strictEqual(inst.DEFAULT_API_PORT, 3001);
-    assert.strictEqual(inst.DEV_API_PORT, 3001);
+    assert.strictEqual(inst.DEV_API_PORT, 3002);
   });
 
   test('优先级：electronAPI.apiPort → env → 默认', () => {
@@ -401,10 +425,9 @@ describe('shared/local-server.ts 的解析规则（与 instance.cjs 口径一致
   });
 });
 // ══════════════════════════════════════════════════════════════════════════
-// 端口冲突防护（2026-10-10，同端口口径下的必需配套）
+// 端口冲突防护（正式 3001 / dev 3002，错端口后的兜底）
 //
-// ★★★ 为什么必须钉住：dev 与安装版**同端口 3001** 后，若安装版正在运行，
-//   dev 后端 listen(3001) 会命中 EADDRINUSE。实测故障链（logs/server-error.log）：
+// 正式版若被手工配置到 dev 的 3002，dev 后端 listen 会命中 EADDRINUSE。故障链：
 //     app.listen 无 error 处理 → `Unhandled 'error' event` → **进程崩溃**
 //     → 前端 SSE 全断 → 启动时 reapRunningTasks 把 running 任务标 interrupted
 //     → 用户看到「任务执行不下去」。
@@ -412,7 +435,7 @@ describe('shared/local-server.ts 的解析规则（与 instance.cjs 口径一致
 //     ① server 侧：listen 必须有 EADDRINUSE 处理（明确报错 + exit，不崩得莫名其妙）
 //     ② dev 编排：guardProductionPort 的返回值必须**真的生效**（被占则中止启动）
 // ══════════════════════════════════════════════════════════════════════════
-describe('端口冲突防护（同端口 3001 的必需配套）', () => {
+describe('端口冲突防护（端口必须错开，异常占用仍不得静默继续）', () => {
   const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
   const strip = (s) =>
     // ★ 块注释必须以空白/行首开头才剥离：模板里的 glob 字面量（如 accept="image/*"）会把

@@ -57,11 +57,11 @@ describe('dev 模式必须注入 DATA_DIR（否则库落到源码目录）', () 
     }
   });
 
-  test('① bin/dev.mjs：定义了 DEV_DATA_DIR 且指向 yan-zhi/server-data', () => {
+  test('① bin/dev.mjs：DEV_DATA_DIR 指向正式 yan-zhi/server-data', () => {
     const src = strip(read('bin/dev.mjs'));
     assert.match(src, /const\s+DEV_DATA_DIR\s*=/, '★ 未定义 DEV_DATA_DIR');
-    // ★ 2026-10-10：改与安装版**同名**（共用一套库，用户诉求「dev 启动就能测」）
-    assert.match(src, /DEV_USERDATA_NAME\s*=\s*'yan-zhi'/, '★ dev userData 目录名应为 yan-zhi（与安装版共用）');
+    assert.match(src, /PROD_USERDATA_NAME\s*=\s*inst\.DEFAULT_USERDATA_NAME/, '★ 正式目录必须取 instance.cjs');
+    assert.match(src, /path\.join\(appData,\s*PROD_USERDATA_NAME,\s*'server-data'\)/, '★ dev DATA_DIR 必须指向正式库');
     assert.match(src, /'server-data'/, '★ DATA_DIR 应含 server-data 子目录（与安装版布局一致）');
   });
 
@@ -85,6 +85,17 @@ describe('dev 模式必须注入 DATA_DIR（否则库落到源码目录）', () 
     // 正向：必须无条件算出 dataDir 并返回（isPackaged 只用于决定要不要搬迁旧数据）
     assert.match(body, /path\.join\(app\.getPath\('userData'\),\s*'server-data'\)/, '★ 未按 userData/server-data 组装');
     assert.match(body, /return\s+dataDir/, '★ 必须返回 dataDir');
+  });
+
+  test('③ apps/desktop/main.cjs：dev 无显式 DATA_DIR 时仍指向正式库', () => {
+    const src = strip(read('apps/desktop/main.cjs'));
+    const i = src.indexOf('function ensureServerDataDir');
+    const body = src.slice(i, i + 1800);
+    assert.match(
+      body,
+      /inst\.resolveServerDataDir\(app\.getPath\('appData'\),\s*true,\s*APP_IDENTITY\)/,
+      '★ dev 的 server-data 必须解析到正式 yan-zhi 目录，不能落回 yan-zhi-dev',
+    );
   });
 
   test('③ apps/desktop/main.cjs：启动时冻结的 DATA_DIR 优先于 userData 推导', () => {

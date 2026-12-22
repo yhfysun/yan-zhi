@@ -19,6 +19,13 @@ const PET_CATALOG_FILE = resolve(__dirname, '../../packages/ui/src/assets/pet-pa
 const PET_PACKS_DIR = resolve(__dirname, '../../packages/ui/src/assets/pet-packs');
 const PET_VRM_DIR = resolve(__dirname, '../web/public/vrm');
 const DESKTOP_DIST = resolve(__dirname, 'dist');
+const PROD_API_PORT = 3001;
+const DEV_API_PORT = 3002;
+const configuredApiPort = Number(process.env.YANZHI_API_PORT);
+const apiProxyPort = Number.isInteger(configuredApiPort) && configuredApiPort > 0 && configuredApiPort < 65536
+  && configuredApiPort !== PROD_API_PORT
+  ? configuredApiPort
+  : DEV_API_PORT;
 
 interface PetEntry {
   id: string;
@@ -169,17 +176,14 @@ export default defineConfig({
         '**/.git/**',
       ],
     },
-    // 代理后端 API（/api → 本机内嵌后端）
-    // ★ 端口随实例：dev 实例 3002 / 生产 3001。写死 3001 会让开发实例的**相对路径**请求
-    //   （未走 apiFetch 的那些，如 SSE 直连）落到正式版后端上。
-    //   优先读 dev 编排器下发的 YANZHI_API_PORT。
+    // 代理后端 API（/api → 本机内嵌后端）。dev 固定 3002，不得回落到正式版 3001。
     proxy: {
       '/api': {
         // ★★ 必须用 127.0.0.1 而不是 localhost（与 apps/web 同口径，2026-10-07）：
         //   Node 18+ 会把 localhost 优先解析到 ::1，而本机 IPv6 是黑洞 →
         //   代理 `AggregateError [ECONNREFUSED]` → 界面全部 /api 500，
         //   但直连 127.0.0.1 正常，症状极易被误判成"后端没起"。
-        target: `http://127.0.0.1:${process.env.YANZHI_API_PORT || 3001}`,
+        target: `http://127.0.0.1:${apiProxyPort}`,
         changeOrigin: true,
         // 运维控制台的交互终端走 WebSocket（/api/plugin/ops-shell/term/ws）：
         // 不开这一项，dev 下 upgrade 请求不会被转发，前端只能回退到 SSE 通道。

@@ -4,11 +4,11 @@
   "private": true,
   "type": "module",
   "main": "main.cjs",
-  "description": "言智 - 跨端 AI 智能体平台（Electron 桌面端）",
+  "description": "言智-yhfysun@gmail.com",
   "scripts": {
     "dev": "node ../../scripts/sync-yanzhi-icons.cjs && concurrently -k -n web,server -c green,cyan \"vite\" \"node scripts/dev-server.cjs\"",
     "build": "vite build",
-    "electron:dev": "node ../../scripts/sync-yanzhi-icons.cjs && concurrently \"vite\" \"electron . --dev\"",
+    "electron:dev": "node ../../bin/dev.mjs desktop",
     "electron:preview": "node ../../scripts/sync-yanzhi-icons.cjs && vite build && electron .",
     "electron:build": "node ./scripts/prepare-edition-build.cjs basic && pnpm --filter @yan-zhi/server build && vite build && node ../../scripts/verify-mode-prune.cjs && node ./scripts/pre-sign-license.cjs && node ./scripts/prepare-server-runtime.cjs && node ./scripts/clean-broken-symlinks.cjs && node ./scripts/electron-build.cjs electron-builder.full.yml",
     "electron:build:full": "node -e \"console.warn('[deprecated] electron:build:full 实为 basic 档（历史命名），请用 electron:build:basic / :pro / :all')\" && node ./scripts/prepare-edition-build.cjs basic && pnpm --filter @yan-zhi/server build && vite build && node ../../scripts/verify-mode-prune.cjs && node ./scripts/pre-sign-license.cjs && node ./scripts/prepare-server-runtime.cjs && node ./scripts/clean-broken-symlinks.cjs && node ./scripts/electron-build.cjs electron-builder.full.yml",

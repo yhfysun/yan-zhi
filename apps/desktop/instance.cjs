@@ -1,16 +1,15 @@
-// 实例配置（单一真相源）—— 让「开发实例」与「安装版」在运行期彻底隔离。
+// 实例配置（单一真相源）—— 开发实例与安装版共享正式数据库，但端口和 UI 状态隔离。
 //
 // ★★★ 为什么需要（2026-09-27 用户报障：「我都安装好了这个软件了，但是你在修改代码的时候
 //   这个软件还会变化？」）：
 //   安装包本体是静态的（app.asar + resources/server/web-dist，实测 0 软链接），源码改不动它。
 //   但两个实例在运行期有三处共用，导致开发版一启动就把安装版顶替：
-//     ① **端口 3001**：dev 编排器把「正在运行的正式版」列入可杀名单并强杀，
-//        再用自己的后端占住 3001 —— 安装版窗口前端还是旧文件，但所有 /api 请求
-//        打到的是开发版后端 → 看起来就是「装好的软件跟着源码变」。
-//     ② **userData**：硬编码 %APPDATA%\yan-zhi → localStorage / 密钥 / 数据库互相污染。
-//     ③ **单实例锁**：谁先起谁独占，另一个被挤掉，窗口同标题同图标分不清。
+//     ① **端口**：dev 曾与正式版共用 3001，导致两套前端可能打到同一个后端。
+//     ② **userData**：localStorage / 密钥 / 单实例锁互相污染，开发窗口会被正式版顶掉。
+//     ③ **数据库**：dev 曾落到 apps/server/data.db，看不到用户真实数据。
 //
-// 本模块把这三件事收敛成一份配置：**凡是「按实例而异」的东西只能从这里取**，
+// 现行口径（2026-12-22）：**数据库共用，端口与 Electron userData 分开**。
+// 凡是「按实例而异」的东西只能从这里取，
 // 各处（main.cjs / preload.cjs / dev.mjs）一律引用，不再各自硬编码。
 //
 // ⚠️ 这是 CommonJS 主进程模块。渲染进程拿不到 process.env，端口经 preload 的
@@ -23,27 +22,23 @@ const DEFAULT_API_PORT = 3001;
 /**
  * 开发实例默认端口。
  *
- * ★★★ 2026-10-10 改为与生产**同端口 3001**（用户诉求：「我直接 dev 启动就能测试」）。
- *   此前是 3002，为的是「dev 与安装版可同时开、互不误杀」。但代价是两套库、两套数据，
- *   用户实测受不了（dev 里看不到真实数据）。现在改成共用一套库 + 同端口 ——
- *   **dev 与安装版不能同时启动**（会抢端口与单实例锁），这是有意为之。
- *   若将来需临时并存，用 `YANZHI_API_PORT=3002` 环境变量覆盖即可（见 resolveApiPort）。
+ * 开发与正式版共用同一份正式 data.db，但**端口必须错开**：
+ *   正式版 3001 / 开发版 3002。
+ * 这样 dev 前端永远只连 dev 后端，不会因为同端口串到安装版后端。
+ * `resolveApiPort` 还会拒绝 dev 通过 `YANZHI_API_PORT=3001` 占回正式端口。
  */
-const DEV_API_PORT = DEFAULT_API_PORT;
+const DEV_API_PORT = 3002;
 /** 默认生产 userData 目录名（历史数据都在这里，不能改名） */
 const DEFAULT_USERDATA_NAME = 'yan-zhi';
 /**
- * 开发实例的 userData 目录名。
+ * 开发实例的 Electron userData 目录名。
  *
- * ★★★ 2026-10-10 改为与生产**同名**（用户诉求：dev 与安装版共用同一套数据）。
- *   此前是 'yan-zhi-dev'，导致 dev 库落在 `%APPDATA%/yan-zhi-dev/server-data`，
- *   与安装版的真实数据完全隔离 —— 用户实测「dev 启动看不到我的会话」。
- *   现在两侧同名 → **同一份 data.db / keyring / localStorage / 浏览器存储**，
- *   dev 改数据就是在改真实数据（用户已确认接受，不做 schema 保护）。
- *   注意：`isDevInstance()` 仍按 YANZHI_DEV_INSTANCE 环境变量判定，用于区分**行为**
- *   （如开发模式的资源加载），不再用于区分**数据位置**。
+ * 数据库是唯一共用项：dev 的 DATA_DIR 显式指向正式目录
+ * `%APPDATA%/yan-zhi/server-data`。localStorage、keyring、日志和 Electron 单实例锁
+ * 留在独立的 `yan-zhi-dev`，避免开发窗口与安装版互相顶掉；首次启动仍会从正式
+ * userData 引导一份小体积 UI 状态。
  */
-const DEV_USERDATA_NAME = DEFAULT_USERDATA_NAME;
+const DEV_USERDATA_NAME = 'yan-zhi-dev';
 
 /** 历史全模式包身份（也用于 dev）。模式专包由 edition.json.identity 覆盖。 */
 const LEGACY_APP_IDENTITY = Object.freeze({
@@ -132,12 +127,20 @@ function resolveApiPort(env, opts = {}) {
   const productionDefault = Number.isInteger(explicitDefault) && explicitDefault >= 1 && explicitDefault <= 65535
     ? explicitDefault
     : DEFAULT_API_PORT;
-  const fallback = e.YANZHI_DEV_INSTANCE ? DEV_API_PORT : productionDefault;
+  const isDev = String(e.YANZHI_DEV_INSTANCE || '') === '1';
+  const fallback = isDev ? DEV_API_PORT : productionDefault;
   const raw = e.YANZHI_API_PORT;
   if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
   const n = Number(String(raw).trim());
   if (!Number.isInteger(n) || n < 1 || n > 65535) return fallback;
+  // 规则是硬约束：开发实例不得使用正式后端端口，即使外部显式传了也不行。
+  if (isDev && n === productionDefault) return fallback;
   return n;
+}
+
+/** 解析 dev 后端端口；非法值或正式端口 3001 一律回落到 3002。 */
+function resolveDevApiPort(env) {
+  return resolveApiPort({ ...(env || {}), YANZHI_DEV_INSTANCE: '1' });
 }
 
 /**
@@ -201,6 +204,19 @@ function resolveUserDataDirs(appDataPath, isDev, identity = null) {
   };
 }
 
+/**
+ * 后端数据库所在目录。
+ *
+ * 生产：<实例 userData>/server-data。
+ * 开发：仍指向正式全模式包的 <yan-zhi>/server-data，即与安装版共用同一份 data.db。
+ * 模式专包不参与 dev 口径。
+ */
+function resolveServerDataDir(appDataPath, isDev, identity = null) {
+  const dirs = resolveUserDataDirs(appDataPath, isDev, identity);
+  const base = isDev ? dirs.shared : dirs.userData;
+  return path.join(base, 'server-data');
+}
+
 /** 安装包构建标识：内容相同的 asar 在不同机器上保持同一 ID，升级后必然变化。 */
 function makeServerBuildId(version, size, mtimeMs) {
   return `yan-zhi-server:${String(version || '0.0.0')}:${Number(size) || 0}:${Math.trunc(Number(mtimeMs) || 0)}`;
@@ -256,10 +272,12 @@ module.exports = {
   LEGACY_APP_IDENTITY,
   resolveAppIdentity,
   resolveApiPort,
+  resolveDevApiPort,
   isDevInstance,
   userDataName,
   sharedDataName,
   resolveUserDataDirs,
+  resolveServerDataDir,
   makeServerBuildId,
   isCompatibleServerHealth,
   looksLikeYanzhiServerProcess,

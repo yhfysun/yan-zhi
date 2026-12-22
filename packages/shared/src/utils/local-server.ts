@@ -6,12 +6,10 @@
 //   开发编排器把「正在运行的正式版」列入可杀名单并强杀、再用自己的后端占用同一个 3001，
 //   于是安装版窗口前端虽旧，所有 /api 请求却打到了开发版后端。
 //
-// ★★★ 2026-10-10 口径变更（用户诉求：「我直接 dev 启动就能测试」）：
-//   原本的解法是「两个实例各占一个端口」（生产 3001 / 开发 3002），代价是两套库、数据互不可见。
-//   用户实测后要求**共用同一套数据** → 现在**开发与生产同为 3001**，且共用同一 userData：
-//   · dev 启动即可直接对着真实 data.db 测试；
-//   · 两实例**不能同时运行**（会抢端口与单实例锁），启动 dev 前请退出安装版；
-//   · 真需要临时并存时，用环境变量 `YANZHI_API_PORT=3xxx` 覆盖（dev 编排器会下发）。
+// 现行口径（2026-12-22）：**共用正式数据库，端口与 Electron userData 分开**。
+//   · dev 后端固定 3002，正式后端固定 3001，dev 前端不会串到正式后端；
+//   · DATA_DIR 同指 `%APPDATA%/yan-zhi/server-data`，dev 看到的就是真实 data.db；
+//   · 同一份 data.db 仍只允许一个后端写入，启动 dev 前需退出正式版后端。
 //
 // 仍然守住的老约束：**前端不得把端口写死** —— 一律经
 //   ① `window.electronAPI.apiPort`（主进程 additionalArguments 下发，权威）
@@ -23,8 +21,8 @@
 
 /** 生产默认端口（与 apps/server/src/index.ts 的 PORT 默认值一致） */
 export const DEFAULT_API_PORT = 3001;
-/** 开发实例默认端口 —— 2026-10-10 起与生产**相同**（共用一套库；临时并存用 YANZHI_API_PORT 覆盖） */
-export const DEV_API_PORT = DEFAULT_API_PORT;
+/** 开发实例默认端口 —— 与正式库共用，但端口必须与正式版 3001 错开。 */
+export const DEV_API_PORT = 3002;
 
 function normalizePort(v: unknown): number | null {
   const n = Number(v);

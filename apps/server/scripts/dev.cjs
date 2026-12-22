@@ -25,8 +25,8 @@
  *     ① dev 与安装版各写一份库，数据互相看不见（用户以为"会话丢了"）；
  *     ② 源码目录里混进一个 80MB 数据库，git status 常年脏、打包可能被扫进去；
  *     ③ 实测该库发生过 B 树损坏（conversation/message 两棵树）→ 会话接口全 500。
- *   → 这里对齐 apps/desktop/instance.cjs 的 `DEV_USERDATA_NAME`（'yan-zhi-dev'），
- *     把 DATA_DIR 指到 `%APPDATA%/yan-zhi-dev/server-data`，与生产彻底分开。
+ *   → 现行口径由 apps/desktop/instance.cjs 统一解析：dev 与安装版共用
+ *     `%APPDATA%/yan-zhi/server-data/data.db`，端口错开为 dev 3002 / 正式 3001。
  *   ★ 为什么目录名要与 instance.cjs 一致而不是自己起一个：实例配置是「端口 / userData /
  *     共享目录」的单一真相源（instance.cjs 注释里写明"各处一律引用，不再各自硬编码"），
  *     再硬编码一份必然漂移。
@@ -37,6 +37,7 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const inst = require('../../desktop/instance.cjs');
 
 const serverDir = path.join(__dirname, '..');
 const tsxCli = path.join(serverDir, 'node_modules', 'tsx', 'dist', 'cli.mjs');
@@ -51,10 +52,10 @@ const tsxCli = path.join(serverDir, 'node_modules', 'tsx', 'dist', 'cli.mjs');
  *      因启动方式不同而用两个库）
  * 判据只有一条：库**不许再落在 apps/server/ 根**（源码目录）。
  *
- * ★★★ 2026-10-10：目录名从 'yan-zhi-dev' 改为 'yan-zhi'，与安装版**共用同一套库**
- *   （用户诉求：「我直接 dev 启动就能测试」）。见 bin/dev.mjs 顶部说明。
+ * ★★★ 2026-12-22：数据库继续与安装版共用 `%APPDATA%/yan-zhi/server-data`；
+ *   与正式版隔离的是端口（dev 3002 / 正式 3001）和 Electron userData。
  */
-const DEV_USERDATA_NAME = 'yan-zhi'; // 与 apps/desktop/instance.cjs 同值
+const DEV_API_PORT = inst.resolveDevApiPort(process.env);
 function resolveDevDataDir() {
   const explicit = (process.env.DATA_DIR || '').trim();
   if (explicit) return explicit;
@@ -65,7 +66,7 @@ function resolveDevDataDir() {
       : process.platform === 'darwin'
         ? path.join(home, 'Library', 'Application Support')
         : process.env.XDG_CONFIG_HOME || path.join(home, '.config');
-  return path.join(appData, DEV_USERDATA_NAME, 'server-data');
+  return inst.resolveServerDataDir(appData, true);
 }
 
 /** 找 Electron 可执行文件（用它作为 Node 运行时，保证原生模块 ABI 一致）。
@@ -114,6 +115,7 @@ const devDataDir = resolveDevDataDir();
 fs.mkdirSync(devDataDir, { recursive: true });
 
 console.log('[dev] 版本档: pro（开发模式全量）');
+console.log(`[dev] 后端端口: ${DEV_API_PORT}（正式版固定 ${inst.DEFAULT_API_PORT}）`);
 console.log(isElectron ? '[dev] 运行时: Electron 内置 Node（原生模块 ABI 一致）'
   : '[dev] 运行时: 系统 Node（未找到 Electron；better-sqlite3 需为系统 Node 重编，否则会 ERR_DLOPEN_FAILED）');
 console.log(`[dev] DATA_DIR: ${devDataDir}`);
@@ -143,6 +145,9 @@ const child = spawn(bin, args, {
     YZ_DEV_AUTOLOAD_PLUGINS: process.env.YZ_DEV_AUTOLOAD_PLUGINS ?? 'desktop-manager',
     // ★ 数据目录：不注入的话 db.ts 会退回 apps/server/（源码目录）—— 见文件头注释
     DATA_DIR: devDataDir,
+    PORT: String(DEV_API_PORT),
+    YANZHI_API_PORT: String(DEV_API_PORT),
+    YANZHI_DEV_INSTANCE: '1',
     // 完整后端开发环境：computer-use 允许在后端本机执行；轻量壳远程后端不设此标记。
     YZ_DESKTOP_LOCAL_EXECUTION: '1',
     // ★ 2026-12-12：单机(guest)鉴权模式已停用，dev 一律 multi（多用户登录）。本机库数据挂在

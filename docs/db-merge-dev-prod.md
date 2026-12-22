@@ -1,5 +1,10 @@
 # dev 与安装版数据库合并方案
 
+> 现行口径更新（2026-12-22）：数据库继续共用 `%APPDATA%/yan-zhi/server-data/data.db`，
+> 但端口已重新拆开为正式 `3001` / dev `3002`，dev Electron userData 也改回独立的 `yan-zhi-dev`。
+> 本文下方“端口统一 3001 / userData 共用”的记录仅保留为历史执行档案；启动规则以
+> `docs/开发启动规范.md` 与 `AGENTS.md` 为准。
+
 > 2026-10-10 · 目标：dev 与安装版**共用一套库 + 同一端口**，`pnpm dev:desktop` 启动即可对着真实数据测试。
 
 ## 一、现状（实测，非推测）

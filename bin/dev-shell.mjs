@@ -45,7 +45,7 @@ if (!/^https?:\/\/[^/\s]+/i.test(serverBase)) {
   process.exit(1);
 }
 
-const hostPort = String(argValue('host-port') || process.env.YZ_SHELL_HOST_PORT || '3001');
+const hostPort = String(argValue('host-port') || process.env.YZ_SHELL_HOST_PORT || '3002');
 const forwardArgs = argv.filter((a, i) => {
   if (a.startsWith('--server-url') || a.startsWith('--host-port')) return false;
   if ((argv[i - 1] === '--server-url' || argv[i - 1] === '--host-port') && !a.startsWith('--')) return false;

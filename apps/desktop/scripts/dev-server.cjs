@@ -13,14 +13,28 @@
 //   这里写死而不读 edition.json：dev 的档位应当恒定，不该被上一次打包残留的
 //   edition.json（可能停在 lite）影响，否则会出现「刚才还好好的，模式突然没了」。
 const { spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const inst = require('../instance.cjs');
 
 const electronExe = require('electron');
 const serverDir = path.resolve(__dirname, '..', '..', 'server');
 const tsxPath = path.join(serverDir, 'node_modules', 'tsx', 'dist', 'cli.mjs');
 const watch = process.env.YZ_WATCH === '1';
+const apiPort = inst.DEV_API_PORT;
+const home = os.homedir();
+const appData = process.platform === 'win32'
+  ? process.env.APPDATA || path.join(home, 'AppData', 'Roaming')
+  : process.platform === 'darwin'
+    ? path.join(home, 'Library', 'Application Support')
+    : process.env.XDG_CONFIG_HOME || path.join(home, '.config');
+const dataDir = String(process.env.DATA_DIR || '').trim() || inst.resolveServerDataDir(appData, true);
+fs.mkdirSync(dataDir, { recursive: true });
 
 console.log('[dev-server] 版本档: pro（开发模式全量）');
+console.log(`[dev-server] 后端端口: ${apiPort}（正式版固定 ${inst.DEFAULT_API_PORT}）`);
+console.log(`[dev-server] DATA_DIR: ${dataDir}（与正式版共用 data.db）`);
 console.log(watch ? '[dev-server] 热重载: 开（YZ_WATCH=1）' : '[dev-server] 热重载: 关（需要请设 YZ_WATCH=1）');
 
 const child = spawn(electronExe, watch ? [tsxPath, 'watch', 'src/index.ts'] : [tsxPath, 'src/index.ts'], {
@@ -29,10 +43,15 @@ const child = spawn(electronExe, watch ? [tsxPath, 'watch', 'src/index.ts'] : [t
   env: {
     ...process.env,
     ELECTRON_RUN_AS_NODE: '1',
+    PORT: String(apiPort),
+    YANZHI_API_PORT: String(apiPort),
+    YANZHI_DEV_INSTANCE: '1',
+    DATA_DIR: dataDir,
     YZ_EDITION: 'pro',
     YZ_DEFAULT_EDITION: 'pro',
     // 完整桌面开发环境：computer-use 在后端本机执行；轻量壳远程后端不设此标记。
     YZ_DESKTOP_LOCAL_EXECUTION: '1',
+    YZ_AUTH_MODE: process.env.YZ_AUTH_MODE || 'multi',
     // 热重载标记：只在真 watch 时注入 —— 它是"这次重启是热重载"的分流标记，
     // 不 watch 还注入会把用户的手动重启误判成「可续的暂停」。
     ...(watch ? { YZ_HOT_RELOAD: '1' } : {}),

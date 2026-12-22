@@ -17,7 +17,7 @@
  * 做了什么:
  *   1. 依赖指纹比对：lockfile / workspace package.json 变化才 pnpm install
  *   2. 缓存指纹比对：依赖或 vite 配置变化才删 node_modules/.vite，其余情况直接复用（启动快）
- *   3. 端口治理：1420 / 3001 / 5173 被本项目 **dev 残留进程**占用时清理（3001 被已安装正式版占用则只提示，不杀）
+ *   3. 端口治理：1420 / 3002 / 5173 被本项目 **dev 残留进程**占用时清理；正式版固定 3001，不占用 dev 端口
  *   4. 就绪探测：Vite 返回 200 后才拉起 Electron，杜绝白屏
  *   5. 退出清理：Ctrl+C 或关闭时连带杀掉子进程树
  */
@@ -33,6 +33,7 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const { findStaleBuiltinPlugins } = require('../scripts/lib/dev-plugin-sync.cjs');
+const inst = require('../apps/desktop/instance.cjs');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -49,13 +50,13 @@ const CACHE_DIR = path.join(ROOT, '.workbuddy', 'dev-cache');
  *   `apps/server/data.db`（**源码目录里**）。后果：dev 与安装版各写一份库、数据互不可见；
  *   实测该库还发生过 B 树损坏（conversation/message）→ 会话接口全 500。
  *
- * ★★★ 2026-10-10 变更（用户诉求「dev 与安装版共用一套库，dev 启动就能测真实数据」）：
- *   目录**改为与安装版同名** `yan-zhi`（此前是 `yan-zhi-dev`）→
- *   dev 与安装版读写**同一份** `%APPDATA%/yan-zhi/server-data/data.db`。
- *   配套：instance.cjs 的 DEV_USERDATA_NAME / DEV_API_PORT 也同步同名同端口。
- *   ⚠️ 代价：dev 的改动**直接作用于真实数据**（用户已确认接受）；两实例不能同时启动。
+ * ★★★ 2026-12-22 现行口径：**数据库共用，端口与 Electron userData 分开**。
+ *   dev 的 DATA_DIR 固定指向 `%APPDATA%/yan-zhi/server-data`，读写正式 data.db；
+ *   Electron userData 仍用独立的 `yan-zhi-dev`，后端端口固定 3002（正式版 3001）。
+ *   同一份 data.db 仍只允许一个后端持有者，防止两个进程同时启动清理破坏真实任务。
  */
-const DEV_USERDATA_NAME = 'yan-zhi'; // 与 instance.cjs 的 DEV_USERDATA_NAME 同值（注释同步）
+const DEV_USERDATA_NAME = inst.DEV_USERDATA_NAME;
+const PROD_USERDATA_NAME = inst.DEFAULT_USERDATA_NAME;
 
 function resolveDevDataDir() {
   const explicit = (process.env.DATA_DIR || '').trim();
@@ -67,7 +68,7 @@ function resolveDevDataDir() {
       : process.platform === 'darwin'
         ? path.join(home, 'Library', 'Application Support')
         : process.env.XDG_CONFIG_HOME || path.join(home, '.config');
-  return path.join(appData, DEV_USERDATA_NAME, 'server-data');
+  return path.join(appData, PROD_USERDATA_NAME, 'server-data');
 }
 
 const DEV_DATA_DIR = resolveDevDataDir();
@@ -140,6 +141,22 @@ function releaseInstanceLock() {
     /* 已删 / 读不到 → 无需处理 */
   }
   lockHeldPath = null;
+}
+
+/**
+ * 所有后端共用同一个数据目录。端口错开后仍不能让两个后端同时打开库：
+ * 后端启动清理会把对方正在跑的任务误判为中断，后台 worker 也会双跑。
+ * 这里在拉起 Electron 前先读同库实例锁；不管是正式版还是手工 dev:server，都给明确提示。
+ */
+function liveServerDataLock() {
+  const lockPath = path.join(DEV_DATA_DIR, 'server-instance.lock');
+  try {
+    const holder = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+    if (!holder || !pidAlive(holder.pid)) return null;
+    return holder;
+  } catch {
+    return null;
+  }
 }
 
 const APPS = {
@@ -365,26 +382,26 @@ function processName(pid) {
  *     用户看到的现象就是「我都装好了，你改代码它还在变」。
  *   **把用户正在用的正式版当"残留进程"清掉，是设计错误，不是顺手。**
  *
- * 现在（2026-10-10 起）：dev 与安装版**共用 3001 与同一套库**（用户诉求：
- *   「我直接 dev 启动就能测试」）→ 两实例**不能同时运行**。端口被**正式版**占用时
- *   不杀，明确提示用户先退出正式版（见 guardProductionPort）。
- *   ⚠️ 这与 2026-09-27 的隔离口径是**反向**的：那时为了避免"dev 顶替安装版"而错开端口，
- *   现在为了"dev 能看到真实数据"而主动共用 —— 用户已确认接受这个取舍。
+ * 现行口径（2026-12-22）：dev 与安装版共用正式 data.db，但 dev 端口固定 3002、
+ * 正式版固定 3001。端口被正式版意外占用时不杀，明确提示（见 guardProductionPort）。
+ * 同一 data.db 仍保留后端实例锁，不允许两个后端同时写库。
  */
 const SAFE_TO_KILL = /^(node|electron|tsx|vite|esbuild)(\.exe)?$/i;
 
 /** 正式版进程名 —— 命中即说明用户在用安装版，绝不能杀 */
 const PRODUCTION_PROCESS = /^(yan-zhi|言智)(\.exe)?$/i;
 
-/** 本实例（开发）使用的后端端口 —— 与安装版**同端口**（共用一套库），见 apps/desktop/instance.cjs */
-const DEV_API_PORT = 3001;
+/** 本实例（开发）使用的后端端口 —— 正式版 3001 / 开发版 3002，见 apps/desktop/instance.cjs */
+const DEV_API_PORT = inst.resolveDevApiPort(process.env);
+if (DEV_API_PORT === inst.DEFAULT_API_PORT) {
+  throw new Error(`dev 端口不得与正式版相同（${inst.DEFAULT_API_PORT}）`);
+}
 
 /**
  * 目标端口被**安装版**占用时的处置：**不杀，明确提示**。
  *
  * 为什么不能杀：那是用户正在用的软件（可能正跑着任务）。杀它 = 用户的软件莫名退出。
- * 为什么必须提示：dev 与安装版现在是**同一套数据 + 同一端口**，同时跑必然互相顶替。
- *   所以提示用户**先退出正式版**，而不是像旧版那样"自动改用另一个端口"。
+ * dev 正常配置使用 3002，与正式版 3001 错开；此守卫只拦截异常占用 dev 端口的正式版进程。
  *
  * @returns true 表示端口可用（无占用 或 已成功释放 dev 残留）；false 表示被正式版占着
  */
@@ -394,7 +411,7 @@ async function guardProductionPort(port, label) {
   const prodPids = pids.filter((pid) => PRODUCTION_PROCESS.test(processName(pid)));
   if (!prodPids.length) return true;
   warn(`端口 ${port}（${label}）被**已安装的言智正式版**占用（pid=${prodPids.join(',')}）。`);
-  warn(`  → dev 与正式版现在共用同一套数据库与端口，请**先退出正式版**再启动 dev。`);
+  warn(`  → 正式版应使用 ${inst.DEFAULT_API_PORT}，请检查是否手工设置过 YANZHI_API_PORT=${port}。`);
   return false;
 }
 
@@ -420,7 +437,7 @@ async function freePort(port, label) {
 
 /**
  * 清理残留的 Electron 主进程（旧窗口）。
- * freePort 按端口杀，但旧 Electron 主窗口不占 1420/3001（它只是 loadURL 加载 vite），
+ * freePort 按端口杀，但旧 Electron 主窗口不占 1420/3002（它只是 loadURL 加载 vite），
  * 所以必须在启动新 Electron 之前按命令行特征过滤杀掉，否则重跑会叠出多个窗口，
  * 用户容易点到 pull 之前的旧窗口，误以为"代码没更新"。
  * 匹配条件：进程名是 electron，且命令行含本项目特征（apps/desktop 或 --dev 或仓库根路径）。
@@ -492,15 +509,15 @@ function waitForPort(port, timeoutMs = 90000) {
 }
 
 /**
- * 探测后端 (3001) 是否在**错误地托管打包快照**（而非静默放行）。
+ * 探测后端是否在**错误地托管打包快照**（而非静默放行）。
  *
  * ★★★ 为什么必须有（2026-10-11 事故，high）：
  *   `apps/server/src/index.ts` 的 `resolveWebDist()` 曾有"向上爬目录猜 apps 下 dist"的
  *   兜底分支 → dev 下**恰好爬中 `apps/desktop/dist`（陈旧打包快照，存在）** → 后端把旧
- *   前端托管到 3001 → **盖掉 Vite (1420)** → 窗口加载的是旧快照（`assets/index-*.js`），
+ *   前端托管到后端端口 → **盖掉 Vite (1420)** → 窗口加载的是旧快照（`assets/index-*.js`），
  *   当天所有前端修复**一个都没生效**，表现就是「浏览器工具全挂、页面越跑越卡」。
  *   ⇒ 该分支已删除（只认显式 WEB_DIST / YZ_SERVE_WEB_DIST）。本函数是**第二道防线**：
- *     启动后实测 3001 返回体，若命中"打包产物特征"（引用 `./assets/index-*.js`）而非
+ *     启动后实测后端返回体，若命中"打包产物特征"（引用 `./assets/index-*.js`）而非
  *     "Vite 特征"（引用 `/@vite/client`），立刻 warn 指路 —— 免得再靠 curl 反推。
  *
  * 非致命：探测失败（网络/解析异常）静默通过，绝不阻断启动。
@@ -548,8 +565,6 @@ function isPortOpen(port, timeoutMs = 800) {
  *  写在 userData/DevToolsActivePort 首行 —— 固定 9222 会被残留进程抢占导致抓取全灭。 */
 function readDevToolsActivePortEndpoint() {
   const home = process.env.USERPROFILE || process.env.HOME || '';
-  // ★ 2026-10-10：dev 与安装版共用 userData（DEV_USERDATA_NAME === 'yan-zhi'），
-  //   不再需要「dev 目录 + 生产目录」双候选，直接用统一目录名。
   const appData =
     process.platform === 'darwin'
       ? path.join(home, 'Library', 'Application Support')
@@ -803,6 +818,18 @@ async function main() {
   // ★ 跨智能体单实例锁：在 syncStaleBuiltinPlugins / guardProductionPort / freePort / killLingeringElectron
   //   这些破坏性动作之前先占锁，避免两套 dev 互抢端口、互杀桌面进程（见 docs/开发启动规范.md §2）。
   acquireInstanceLock();
+  if (appName === 'desktop' || appName === 'server') {
+    const backendLock = liveServerDataLock();
+    if (backendLock) {
+      warn(
+        `已有后端正在使用同一份正式库（pid=${backendLock.pid}, port=${backendLock.port || '?'}, ` +
+          `${backendLock.instance || 'unknown'}）。\n` +
+          `  数据库: ${DEV_DATA_DIR}\n` +
+          `  → 同一 data.db 只允许一个后端写入，请先退出该后端（通常是正式版）再启动 dev（开发版端口固定 ${DEV_API_PORT}）。`,
+      );
+      process.exit(1);
+    }
+  }
 
   if (appName === 'server') {
     await syncStaleBuiltinPlugins();
@@ -898,16 +925,12 @@ async function main() {
     windowsHide: true,
   });
 
-  // 开发实例与安装版**同端口**（2026-10-10 起），且共用同一套库 →
-  //   端口被正式版占用时**必须中止启动**，不能像旧版那样只警告然后继续。
-  //   ★ 为什么必须中止（实测故障）：旧实现忽略 guardProductionPort 的返回值继续跑 →
-  //     后端 listen(3001) 命中 EADDRINUSE → 进程崩溃 → 前端 SSE 全断 →
-  //     正在跑的任务全部被标 interrupted（用户看到的就是「任务执行不下去」）。
-  //     见 logs/server-error.log 的 `EADDRINUSE: address already in use 127.0.0.1:3001`。
+  // dev 固定 3002、正式版固定 3001。若正式版被手工配到 3002，仍必须中止启动：
+  // 后端 listen 命中 EADDRINUSE 会崩，前端 SSE 全断，正在跑的任务会被标 interrupted。
   if (appName === 'desktop') {
     const ok = await guardProductionPort(DEV_API_PORT, 'backend');
     if (!ok) {
-      warn('已中止启动（避免与安装版抢端口/抢库）。若要并存调试，先改端口：YANZHI_API_PORT=3002 pnpm dev:desktop');
+      warn(`已中止启动。请让正式版使用 ${inst.DEFAULT_API_PORT}，dev 使用 ${DEV_API_PORT}。`);
       process.exit(1);
     }
     await freePort(DEV_API_PORT, 'backend');
@@ -918,7 +941,7 @@ async function main() {
   if (!viteBin) throw new Error(`未找到 vite: ${app.dir}/node_modules/vite`);
   log(`启动 Vite (${app.dir}) ...`);
   // vite 的 /api 代理目标端口随实例（dev=3002）→ 把端口传进 vite 进程，
-  // 否则 vite.config.ts 只能读不到 YANZHI_API_PORT 而回落 3001（打到正式版后端）。
+  // 避免 vite.config.ts 读不到环境变量时退回正式版端口。
   start('vite', resolveNode(), [viteBin, '--host', '127.0.0.1'], path.join(ROOT, app.dir), {
     YANZHI_API_PORT: String(DEV_API_PORT),
   });
@@ -952,9 +975,8 @@ async function main() {
   }
   // ★ 开发实例标志（主进程据此区分**行为**，见 apps/desktop/instance.cjs）：
   //   YANZHI_DEV_INSTANCE → 标记为开发实例（资源加载/调试开关等走 dev 分支）
-  //   YANZHI_API_PORT     → 后端监听端口（2026-10-10 起与安装版**同端口 3001**）
-  //   ⚠️ 注意：userData 与 DATA_DIR 现在与安装版**共用**（用户诉求：dev 直接测真实数据），
-  //      所以不再有"不碰安装版"的隔离语义 —— 两实例不能同时启动。
+  //   YANZHI_API_PORT     → 后端监听端口（正式 3001 / dev 3002）
+  //   DATA_DIR            → 与安装版共用的正式 data.db；Electron userData 仍独立
   electronEnv.YANZHI_DEV_INSTANCE = '1';
   electronEnv.YANZHI_API_PORT = String(DEV_API_PORT);
   if (appName === 'shell') {
@@ -970,8 +992,8 @@ async function main() {
   //   这里下发 multi 与 rbac.getAuthMode 的新默认一致（guest 鉴权模式已停用）。
   electronEnv.YZ_AUTH_MODE = process.env.YZ_AUTH_MODE || 'multi';
   log('  env 净化: 已剥离 ELECTRON_* 变量，NODE_OPTIONS 置空');
-  log(`  实例: YANZHI_DEV_INSTANCE=1, YANZHI_API_PORT=${DEV_API_PORT}（与安装版共用 yan-zhi 数据目录与端口）`);
-  log(`  数据目录: DATA_DIR=${DEV_DATA_DIR}`);
+  log(`  实例: YANZHI_DEV_INSTANCE=1, YANZHI_API_PORT=${DEV_API_PORT}（正式版 ${inst.DEFAULT_API_PORT} / dev ${DEV_API_PORT}）`);
+  log(`  数据目录: DATA_DIR=${DEV_DATA_DIR}（与正式版共用 data.db，userData=${DEV_USERDATA_NAME} 独立）`);
 
   // 清理残留 Electron 主进程（旧窗口不占端口，freePort 杀不到；不清理会叠窗口导致看到旧界面）
   // ★ 只清 dev 自己拉起的（命令行含仓库根 / apps/desktop / --dev）；

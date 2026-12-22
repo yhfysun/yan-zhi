@@ -2,6 +2,14 @@ import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import { resolve } from 'path';
 
+const PROD_API_PORT = 3001;
+const DEV_API_PORT = 3002;
+const configuredApiPort = Number(process.env.YANZHI_API_PORT);
+const apiProxyPort = Number.isInteger(configuredApiPort) && configuredApiPort > 0 && configuredApiPort < 65536
+  && configuredApiPort !== PROD_API_PORT
+  ? configuredApiPort
+  : DEV_API_PORT;
+
 export default defineConfig({
   plugins: [
     // 关键：<webview> 是 Electron 提供的自定义元素（custom element），
@@ -36,8 +44,7 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    // /api 代理目标端口随实例（dev 编排器注入 YANZHI_API_PORT，默认 3001）。
-    // ★ 与 desktop 的 vite.config.ts 同口径 —— 写死会让 dev 端的 web 界面打到正式版后端。
+    // /api 代理目标固定走 dev 端口 3002，不得落到正式版 3001。
     proxy: {
       '/api': {
         // ★★ 必须用 127.0.0.1 而不是 localhost（2026-10-07 实测踩到）：
@@ -45,7 +52,7 @@ export default defineConfig({
         //   IPv6 是黑洞（curl -6 直接失败）→ 代理报 `AggregateError [ECONNREFUSED]`
         //   → 前端所有 /api 请求 500，但**直连 127.0.0.1:3001 完全正常**。
         //   症状极具误导性："后端明明起了，界面却全加载不出来"。
-        target: `http://127.0.0.1:${process.env.YANZHI_API_PORT || 3001}`,
+        target: `http://127.0.0.1:${apiProxyPort}`,
         changeOrigin: true,
         // 运维控制台的交互终端走 WebSocket（/api/plugin/ops-shell/term/ws）：
         // 不开这一项，dev 下 upgrade 请求不会被转发，前端只能回退到 SSE 通道。
