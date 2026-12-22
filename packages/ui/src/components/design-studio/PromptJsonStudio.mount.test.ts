@@ -198,6 +198,40 @@ describe('PromptJsonStudio', () => {
     alertSpy.mockRestore();
   });
 
+  it('模型额度暂不可用时展示恢复原因且不发无效生图请求', async () => {
+    const alertSpy = vi.spyOn(ElMessageBox, 'alert').mockResolvedValue('confirm' as any);
+    listOptionsMock.mockResolvedValue({
+      ok: true,
+      data: {
+        models: [{
+          id: 'tiancai::nano-banana',
+          platformId: 'tiancai',
+          modelId: 'nano-banana',
+          label: 'nano-banana · 天材 AI（内置）',
+          provider: '天材 AI（内置）',
+          protocol: 'web-session',
+          source: 'platform',
+          supportsTextToImage: true,
+          supportsReferenceImage: true,
+          available: false,
+          unavailableReason: '天材 AI 本小时网页会话额度已用尽（6/6），将在下一个整点自动恢复。',
+        }],
+        needsToken: false,
+        reason: '天材 AI 本小时网页会话额度已用尽（6/6），将在下一个整点自动恢复。',
+      },
+    });
+    const root = await mountStudio();
+    await Promise.resolve();
+    await nextTick();
+    expect(root.textContent).not.toContain('nano-banana · 天材 AI（内置）');
+    button(root, '一键生图').click();
+    await vi.waitFor(() => expect(alertSpy).toHaveBeenCalled());
+    expect(String(alertSpy.mock.calls[0]?.[0])).toContain('本小时网页会话额度已用尽');
+    expect(root.querySelector('.ps-image-error')?.textContent).toContain('下一个整点自动恢复');
+    expect(generateMock).not.toHaveBeenCalled();
+    alertSpy.mockRestore();
+  });
+
   it('简单模式选项单列铺满，分隔条支持拖动、键盘微调与宽度记忆', async () => {
     const root = await mountStudio({ simple: true });
     const grids = Array.from(root.querySelectorAll<HTMLElement>('.ps-field-grid'));

@@ -527,8 +527,8 @@ const displaySchema = computed<Record<string, PromptSection>>(() => {
 });
 const availableImageModels = computed(() => (
   props.referenceImageDataUrl
-    ? imageModels.value.filter((item) => item.supportsReferenceImage)
-    : imageModels.value
+    ? imageModels.value.filter((item) => item.supportsReferenceImage && item.available !== false)
+    : imageModels.value.filter((item) => item.available !== false)
 ));
 const previewItem = computed<PromptPreviewItem | null>(() => {
   const preview = activePreset.value?.preview;
@@ -757,14 +757,19 @@ async function refreshImageOptions(force = false): Promise<void> {
     );
     if (result.ok && Array.isArray(result.data.models)) {
       imageModels.value = result.data.models;
-      const compatible = props.referenceImageDataUrl
+      const compatibleAll = props.referenceImageDataUrl
         ? imageModels.value.filter((item) => item.supportsReferenceImage)
         : imageModels.value;
+      const compatible = compatibleAll.filter((item) => item.available !== false);
       if (!compatible.some((item) => item.id === selectedImageOptionId.value)) {
         selectedImageOptionId.value = compatible[0]?.id || '';
       }
-      imageUnavailableReason.value = props.referenceImageDataUrl && !compatible.length
+      imageUnavailableReason.value = props.referenceImageDataUrl && !compatibleAll.length
         ? '当前没有支持图生图的模型。请在天材 AI 中使用 nano-banana / nano-banana-pro，或配置其他支持参考图的模型。'
+        : !compatible.length
+          ? compatibleAll.find((item) => item.unavailableReason)?.unavailableReason
+            || result.data.reason
+            || '当前没有立即可用的生图模型，请稍后重试或在模型平台配置其他模型。'
         : result.data.needsToken
         ? result.data.reason
         : '';

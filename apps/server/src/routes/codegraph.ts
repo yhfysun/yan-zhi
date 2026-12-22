@@ -2,7 +2,7 @@
 // 桌面端为主：这些命令都 spawn 本机 codegraph/npx，移动端/Web 无 stdio 场景一般用不到。
 import { Router, Request, Response } from 'express';
 import { authMiddleware } from '../auth.js';
-import { resolveLauncher, cgStatus, cgInit, cgSync, cgImpact, cgAffected } from '../services/codegraph.js';
+import { resolveLauncher, cgStatus, cgInit, cgSync, cgImpact, cgAffected, cgGraph } from '../services/codegraph.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -41,6 +41,15 @@ router.get('/impact', async (req: Request, res: Response) => {
 // POST /api/codegraph/affected  body {dir, files: string[]}
 router.post('/affected', async (req: Request, res: Response) => {
   const r = await cgAffected(req.body?.dir, req.body?.files);
+  res.status(r.ok ? 200 : 400).json({ data: r });
+});
+
+// GET /api/codegraph/graph?dir=<abs>&symbol=<sym>&file=<rel>
+router.get('/graph', async (req: Request, res: Response) => {
+  const r = await cgGraph(req.query.dir, {
+    symbol: req.query.symbol,
+    file: req.query.file,
+  });
   res.status(r.ok ? 200 : 400).json({ data: r });
 });
 

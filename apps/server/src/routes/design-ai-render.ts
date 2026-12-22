@@ -156,8 +156,8 @@ router.post('/', async (req: Request, res: Response) => {
     res.status(412).json({ error: options.reason || '没有可用的生图模型，请在「模型平台」添加生图模型或登录 Codex 订阅', code: 'IMAGE_MODEL_NOT_CONFIGURED' });
     return;
   }
-  const compatibleModels = options.models.filter((option) => option.supportsReferenceImage);
-  if (!compatibleModels.length) {
+  const compatibleOptions = options.models.filter((option) => option.supportsReferenceImage);
+  if (!compatibleOptions.length) {
     errorCode = 'IMAGE_TO_IMAGE_MODEL_NOT_CONFIGURED';
     errorMessage = '当前账号只有文生图模型，没有支持参考图的图生图模型。请在天材 AI 中使用 nano-banana / nano-banana-pro，或配置其他支持图生图的模型。';
     res.status(412).json({
@@ -166,11 +166,24 @@ router.post('/', async (req: Request, res: Response) => {
     });
     return;
   }
+  const compatibleModels = compatibleOptions.filter((option) => option.available !== false);
+  if (!compatibleModels.length) {
+    const unavailableReason = compatibleOptions.find((option) => option.unavailableReason)?.unavailableReason
+      || options.reason
+      || '当前图生图模型均暂不可用，请稍后重试或配置其他支持参考图的模型。';
+    errorCode = 'IMAGE_RATE_LIMITED';
+    errorMessage = unavailableReason;
+    res.status(429).json({ error: unavailableReason, code: 'IMAGE_RATE_LIMITED' });
+    return;
+  }
   let lastError = { status: 502, code: 'IMAGE_GENERATION_FAILED', error: 'AI 效果图生成失败' };
   const blockedPlatforms = new Set<string>();
   const attempts: Array<{ label: string; status: number; code: string; error: string }> = [];
   for (const option of compatibleModels) {
     if (option.protocol === 'web-session' && blockedPlatforms.has(option.platformId)) continue;
+    provider = option.provider;
+    model = option.modelId;
+    optionId = option.id;
     const gen = await generatePromptImage({
       userId,
       prompt,
@@ -196,8 +209,14 @@ router.post('/', async (req: Request, res: Response) => {
       return;
     }
     attempts.push({ label: option.label, status: gen.status, code: gen.code, error: gen.error });
-    // 同一个网页会话平台刚超时，再换同站的第二个模型只会让用户再白等一轮。
-    if (gen.code === 'IMAGE_GENERATION_TIMEOUT') blockedPlatforms.add(option.platformId);
+    // 同站会话超时、占用或共享额度耗尽时，再换同站模型只会继续失败并浪费额度。
+    if (
+      gen.code === 'IMAGE_GENERATION_TIMEOUT'
+      || gen.code === 'IMAGE_SESSION_BUSY'
+      || /网页会话(?:本小时|今日)额度已用尽/.test(gen.error)
+    ) {
+      blockedPlatforms.add(option.platformId);
+    }
     lastError = { status: gen.status, code: gen.code, error: gen.error };
   }
   const allRateLimited = attempts.length > 0 && attempts.every((item) => (

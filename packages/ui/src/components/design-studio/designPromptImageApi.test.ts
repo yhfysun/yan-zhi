@@ -41,4 +41,17 @@ describe('designPromptImageApi', () => {
       optionId: 'p::m',
     });
   });
+
+  it('服务端 429 的结构化错误原样变为可操作提示', async () => {
+    postMock.mockResolvedValue({
+      error: '天材 AI 本小时网页会话额度已用尽（6/6），将在下一个整点自动恢复。',
+      status: 429,
+    });
+    const result = await generateDesignPromptImage({ prompt: '画一张图' });
+    expect(result).toEqual({
+      ok: false,
+      message: '天材 AI 本小时网页会话额度已用尽（6/6），将在下一个整点自动恢复。',
+      status: 429,
+    });
+  });
 });

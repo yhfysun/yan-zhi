@@ -25,6 +25,8 @@ import {
   writeAdapterBase64,
 } from './platform-files.js';
 import { joinAnyPath } from './path-any.js';
+import { parseStoredWebSessionConfig } from './web-session-config.js';
+import { getWebSessionQuotaUsage } from './web-session-chat.js';
 
 export interface PromptImageModelOption {
   id: string;
@@ -36,6 +38,14 @@ export interface PromptImageModelOption {
   source: 'codex' | 'platform';
   supportsTextToImage: boolean;
   supportsReferenceImage: boolean;
+  available?: boolean;
+  unavailableReason?: string;
+  quota?: {
+    dailyUsed: number;
+    dailyLimit: number;
+    hourlyUsed: number;
+    hourlyLimit: number;
+  };
 }
 
 export interface PromptImageOptionsResult {
@@ -61,6 +71,7 @@ export type PromptImageGenerateResult =
       status: number;
       code: string;
       error: string;
+      option?: PromptImageModelOption;
     };
 
 interface ImageModelRow {
@@ -77,6 +88,7 @@ interface ImageModelRow {
   is_builtin: number;
   is_public: number;
   user_id_platform: string;
+  headers_json: string | null;
 }
 
 function platformHasCredential(row: ImageModelRow): boolean {
@@ -104,6 +116,33 @@ export function listPromptImageOptions(
   const actorUserId = resolveDesignModelOwnerId(userId);
   const models: PromptImageModelOption[] = [];
   const scored: Array<{ option: PromptImageModelOption; score: number; order: number }> = [];
+  const quotaByPlatform = new Map<string, { available: boolean; reason?: string; quota?: PromptImageModelOption['quota'] }>();
+  const webSessionAvailability = (
+    row: ImageModelRow,
+  ): { available: boolean; reason?: string; quota?: PromptImageModelOption['quota'] } | null => {
+    if (row.protocol !== 'web-session' || row.preset_key !== 'tiancai-web') return null;
+    if (quotaByPlatform.has(row.platform_id)) return quotaByPlatform.get(row.platform_id)!;
+    const config = parseStoredWebSessionConfig(row.headers_json);
+    if (!config) {
+      const state: { available: boolean; reason?: string; quota?: PromptImageModelOption['quota'] } = { available: true };
+      quotaByPlatform.set(row.platform_id, state);
+      return state;
+    }
+    const quota = getWebSessionQuotaUsage(row.platform_id, config);
+    let reason = '';
+    if (quota.hourlyLimit > 0 && quota.hourlyUsed >= quota.hourlyLimit) {
+      reason = `天材 AI 本小时网页会话额度已用尽（${quota.hourlyUsed}/${quota.hourlyLimit}），将在下一个整点自动恢复。`;
+    } else if (quota.dailyLimit > 0 && quota.dailyUsed >= quota.dailyLimit) {
+      reason = `天材 AI 今日网页会话额度已用尽（${quota.dailyUsed}/${quota.dailyLimit}），请等待次日额度刷新或配置其他生图模型。`;
+    }
+    const state: { available: boolean; reason?: string; quota?: PromptImageModelOption['quota'] } = {
+      available: !reason,
+      ...(reason ? { reason } : {}),
+      quota,
+    };
+    quotaByPlatform.set(row.platform_id, state);
+    return state;
+  };
   const config = getDesignStudioModelConfig();
   const configuredImageId = mode === 'image-to-image'
     ? config.imageToImageModelId
@@ -143,7 +182,8 @@ export function listPromptImageOptions(
       `SELECT
          m.id AS model_row_id, m.user_id, m.platform_id, m.model_id, m.alias,
          p.name AS platform_name, p.protocol, p.api_url, p.api_key_enc,
-           p.is_builtin, p.is_public, p.preset_key, p.user_id AS user_id_platform
+           p.is_builtin, p.is_public, p.preset_key, p.user_id AS user_id_platform,
+           p.headers_json
        FROM model m
        JOIN platform p ON p.id = m.platform_id
        WHERE m.enabled = 1 AND m.visible = 1 AND m.type = 'image' AND p.llm_enabled = 1
@@ -186,6 +226,7 @@ export function listPromptImageOptions(
     const supportsReferenceImage = row.protocol === 'web-session'
       ? webSessionImageTasks.has('image-to-image') || tiancaiGptImage
       : !isAgnesImageEndpoint(row);
+    const availability = webSessionAvailability(row);
     models.push({
       id,
       platformId: row.platform_id,
@@ -196,6 +237,9 @@ export function listPromptImageOptions(
       source: 'platform',
       supportsTextToImage: true,
       supportsReferenceImage,
+      available: availability?.available ?? true,
+      ...(availability?.reason ? { unavailableReason: availability.reason } : {}),
+      ...(availability?.quota ? { quota: availability.quota } : {}),
     });
     let score = 0;
     if (configuredImageId && row.model_row_id === configuredImageId) score = -10_000;
@@ -204,6 +248,7 @@ export function listPromptImageOptions(
       else if (row.model_id === 'nano-banana-pro') score = -990;
       else score = -900;
     }
+    if (availability && !availability.available) score += 25_000;
     scored.push({ option: models[models.length - 1], score, order: order++ });
   }
 
@@ -219,6 +264,7 @@ export function listPromptImageOptions(
       if (modelId !== 'gpt-6.2-sol-wm' && configuredModelId !== modelId) continue;
       const preset = findTiancaiWebSessionModel(modelId);
       if (!preset) continue;
+      const availability = webSessionAvailability(tiancaiPlatform);
       const option: PromptImageModelOption = {
         id: `${tiancaiPlatform.platform_id}::${modelId}`,
         platformId: tiancaiPlatform.platform_id,
@@ -229,13 +275,17 @@ export function listPromptImageOptions(
         source: 'platform',
         supportsTextToImage: true,
         supportsReferenceImage: true,
+        available: availability?.available ?? true,
+        ...(availability?.reason ? { unavailableReason: availability.reason } : {}),
+        ...(availability?.quota ? { quota: availability.quota } : {}),
       };
       if (seen.has(option.id)) continue;
       seen.add(option.id);
       models.push(option);
       scored.push({
         option,
-        score: configuredModelId === modelId ? -10_000 : -900,
+        score: (configuredModelId === modelId ? -10_000 : -900)
+          + (availability && !availability.available ? 25_000 : 0),
         order: order++,
       });
     }
@@ -249,7 +299,15 @@ export function listPromptImageOptions(
     };
   }
   scored.sort((a, b) => a.score - b.score || a.order - b.order);
-  return { models: scored.map((item) => item.option), needsToken: false, reason: '' };
+  const sortedModels = scored.map((item) => item.option);
+  const firstUnavailable = sortedModels.find((item) => item.available === false);
+  return {
+    models: sortedModels,
+    needsToken: false,
+    reason: sortedModels.some((item) => item.available !== false)
+      ? ''
+      : firstUnavailable?.unavailableReason || '当前没有立即可用的生图模型，请稍后重试或配置其他模型。',
+  };
 }
 
 function cleanPrompt(value: unknown): string {
@@ -288,8 +346,8 @@ async function saveCodexImages(
   return created;
 }
 
-function friendlyGenerationError(raw: string, hasCodex: boolean): { status: number; code: string; error: string } {
-  const text = raw || '生图失败';
+export function friendlyGenerationError(raw: string, hasCodex: boolean): { status: number; code: string; error: string } {
+  const text = String(raw || '生图失败').replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
   if (/is an image model[^。\n]*\/v1\/images\/generations/i.test(text)) {
     return {
       status: 400,
@@ -297,8 +355,54 @@ function friendlyGenerationError(raw: string, hasCodex: boolean): { status: numb
       error: '当前 Agnes 图片模型不支持参考图编辑通道，请改用天材 nano-banana / nano-banana-pro 或其他支持图生图的模型。',
     };
   }
+  const localQuota = /网页会话(本小时|今日)额度已用尽（(\d+)\/(\d+)）/.exec(text);
+  if (localQuota) {
+    const windowLabel = localQuota[1] === '本小时' ? '本小时' : '今日';
+    const recovery = localQuota[1] === '本小时'
+      ? '将在下一个整点自动恢复'
+      : '请等待次日额度刷新';
+    return {
+      status: 429,
+      code: 'IMAGE_RATE_LIMITED',
+      error: `天材 AI ${windowLabel}网页会话额度已用尽（${localQuota[2]}/${localQuota[3]}），${recovery}；也可在模型平台调整额度或配置其他生图模型。`,
+    };
+  }
+  if (/正在处理上一条问题/.test(text)) {
+    return {
+      status: 429,
+      code: 'IMAGE_SESSION_BUSY',
+      error: '天材 AI 会话仍在处理上一张图片，请稍等片刻再试。',
+    };
+  }
+  const upstreamLimit = /您已经触发使用频率限制[^。]*?【([^】]+)】模型的限制为\s*(\d+)\s*次[^。]*?请等待\s*([^，。；]+?)\s*后再试/.exec(text);
+  if (upstreamLimit) {
+    return {
+      status: 429,
+      code: 'IMAGE_RATE_LIMITED',
+      error: `${upstreamLimit[1]} 模型已触发天材 AI 使用频率限制（${upstreamLimit[2]} 次），请等待 ${upstreamLimit[3]} 后再试或切换其他可用模型。`,
+    };
+  }
+  if (/限频|429|额度|quota|rate|频率限制|使用频率|次数.*(?:限制|上限|用完)|请等待.*(?:小时|分钟).*后再试/i.test(text)) {
+    const short = text.slice(0, 220);
+    return {
+      status: 429,
+      code: 'IMAGE_RATE_LIMITED',
+      error: `生图模型当前受限：${short}${text.length > 220 ? '…' : ''}`,
+    };
+  }
   if (/等待图片生成超时|网页会话.*超时|timeout|ETIMEDOUT/i.test(text)) {
-    return { status: 504, code: 'IMAGE_GENERATION_TIMEOUT', error: text };
+    return {
+      status: 504,
+      code: 'IMAGE_GENERATION_TIMEOUT',
+      error: '网页会话等待图片生成超时，请稍后重试；若持续失败，请在模型平台检查验证码或登录状态。',
+    };
+  }
+  if (/登录.*(?:失效|过期)|请先登录|会话.*登录/i.test(text)) {
+    return {
+      status: 412,
+      code: 'IMAGE_SESSION_AUTH_FAILED',
+      error: 'AI 生图网页会话登录已失效，请在模型平台重新登录或检测连接。',
+    };
   }
   if (/Key 均不可用|API Key|Token|token|fetch failed|无效|鉴权|认证|401|403/i.test(text)) {
     return {
@@ -314,10 +418,8 @@ function friendlyGenerationError(raw: string, hasCodex: boolean): { status: numb
       error: `${text}。请在「模型平台」为生图模型填写可用 API Token${hasCodex ? '' : '，或登录 Codex 订阅账号'}。`,
     };
   }
-  if (/限频|429|额度|quota|rate|频率限制|使用频率|次数.*(?:限制|上限|用完)|请等待.*(?:小时|分钟).*后再试/i.test(text)) {
-    return { status: 429, code: 'IMAGE_RATE_LIMITED', error: text };
-  }
-  return { status: 502, code: 'IMAGE_GENERATION_FAILED', error: text };
+  const concise = text.replace(/^网页会话生图失败：/, '').replace(/^天材图片生成失败：/, '').slice(0, 320);
+  return { status: 502, code: 'IMAGE_GENERATION_FAILED', error: concise || '生图失败' };
 }
 
 export async function generatePromptImage(input: {
@@ -332,19 +434,39 @@ export async function generatePromptImage(input: {
   if (!prompt) {
     return { ok: false, status: 400, code: 'PROMPT_REQUIRED', error: '当前提示词为空，无法生图' };
   }
+  const wantsReferenceImage = typeof input.referenceImageDataUrl === 'string'
+    && input.referenceImageDataUrl.trim().length > 0;
   const options = listPromptImageOptions(
     actorUserId,
-    input.referenceImageDataUrl ? 'image-to-image' : 'text-to-image',
+    wantsReferenceImage ? 'image-to-image' : 'text-to-image',
   );
-  const option = input.optionId
+  const compatible = wantsReferenceImage
+    ? options.models.filter((item) => item.supportsReferenceImage)
+    : options.models;
+  const requestedOption = input.optionId
     ? options.models.find((item) => item.id === input.optionId)
-    : options.models[0];
+    : undefined;
+  const option = requestedOption
+    || compatible.find((item) => item.available !== false)
+    || compatible.find((item) => item.unavailableReason)
+    || compatible[0];
   if (!option) {
     return {
       ok: false,
       status: 412,
       code: 'IMAGE_MODEL_NOT_CONFIGURED',
-      error: options.reason || '没有可用的生图模型，请先在模型平台配置 API Token',
+      error: wantsReferenceImage && options.models.length
+        ? '当前没有支持参考图的图生图模型，请配置支持图生图的模型'
+        : options.reason || '没有可用的生图模型，请先在模型平台配置 API Token',
+    };
+  }
+  if (option.available === false) {
+    return {
+      ok: false,
+      status: 429,
+      code: 'IMAGE_RATE_LIMITED',
+      error: option.unavailableReason || options.reason || '当前生图模型暂不可用，请稍后重试',
+      option,
     };
   }
   const size = ['1024x1024', '1024x1536', '1536x1024'].includes(String(input.size || ''))
@@ -360,6 +482,7 @@ export async function generatePromptImage(input: {
       status: 400,
       code: 'REFERENCE_IMAGE_INVALID',
       error: error instanceof Error ? error.message : '参考图格式错误',
+      option,
     };
   }
 
@@ -374,7 +497,7 @@ export async function generatePromptImage(input: {
       const created = await saveCodexImages(result.images);
       const first = created[0];
       if (!first) {
-        return { ok: false, status: 502, code: 'IMAGE_GENERATION_EMPTY', error: '生图没有返回图片' };
+        return { ok: false, status: 502, code: 'IMAGE_GENERATION_EMPTY', error: '生图没有返回图片', option };
       }
       return {
         ok: true,
@@ -389,7 +512,7 @@ export async function generatePromptImage(input: {
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      return { ok: false, ...friendlyGenerationError(message, true) };
+      return { ok: false, ...friendlyGenerationError(message, true), option };
     }
   }
 
@@ -399,6 +522,7 @@ export async function generatePromptImage(input: {
       status: 400,
       code: 'REFERENCE_IMAGE_UNSUPPORTED',
       error: '当前模型只支持文生图，不支持参考图；请换用支持图生图的模型',
+      option,
     };
   }
 
@@ -411,7 +535,11 @@ export async function generatePromptImage(input: {
     ...(referenceImage ? { images: [referenceImage] } : {}),
   });
   if (!result.ok) {
-    return { ok: false, ...friendlyGenerationError(result.error, options.models.some((item) => item.source === 'codex')) };
+    return {
+      ok: false,
+      ...friendlyGenerationError(result.error, options.models.some((item) => item.source === 'codex')),
+      option,
+    };
   }
   return {
     ok: true,

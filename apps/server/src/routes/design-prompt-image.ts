@@ -86,6 +86,11 @@ router.post('/generate', async (req: Request, res: Response) => {
     referenceImageDataUrl: referenceImageDataUrl || undefined,
   });
   if (!result.ok) {
+    if (result.option) {
+      optionId = result.option.id;
+      provider = result.option.provider;
+      model = result.option.modelId;
+    }
     errorCode = result.code;
     errorMessage = result.error;
     res.status(result.status).json({ error: result.error, code: result.code });

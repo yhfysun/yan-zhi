@@ -12,6 +12,14 @@ export interface DesignPromptImageOption {
   source: 'codex' | 'platform';
   supportsTextToImage: boolean;
   supportsReferenceImage: boolean;
+  available?: boolean;
+  unavailableReason?: string;
+  quota?: {
+    dailyUsed: number;
+    dailyLimit: number;
+    hourlyUsed: number;
+    hourlyLimit: number;
+  };
 }
 
 export interface DesignPromptImageOptions {

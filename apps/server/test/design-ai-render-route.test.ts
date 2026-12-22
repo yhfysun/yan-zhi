@@ -35,6 +35,7 @@ const I2I_MODEL = {
   source: 'platform' as const,
   supportsTextToImage: true,
   supportsReferenceImage: true,
+  available: true,
 };
 const T2I_MODEL = {
   id: 'text::only',
@@ -46,6 +47,7 @@ const T2I_MODEL = {
   source: 'platform' as const,
   supportsTextToImage: true,
   supportsReferenceImage: false,
+  available: true,
 };
 
 let server: Server;
@@ -113,6 +115,24 @@ describe('POST /api/design/ai-render', () => {
     const response = await post({ imageDataUrl: PNG_DATA_URL, prompt: '生成线稿效果图' });
     expect(response.status).toBe(412);
     expect(response.body.code).toBe('IMAGE_TO_IMAGE_MODEL_NOT_CONFIGURED');
+    expect(generateMock).not.toHaveBeenCalled();
+  });
+
+  it('图生图模型额度用尽时直接说明原因，不再发起必然失败的调用', async () => {
+    const unavailable = {
+      ...I2I_MODEL,
+      available: false,
+      unavailableReason: '天材 AI 本小时网页会话额度已用尽（6/6），将在下一个整点自动恢复。',
+    };
+    listOptionsMock.mockReturnValue({
+      models: [unavailable],
+      needsToken: false,
+      reason: unavailable.unavailableReason,
+    });
+    const response = await post({ imageDataUrl: PNG_DATA_URL, prompt: '生成效果图' });
+    expect(response.status).toBe(429);
+    expect(response.body.code).toBe('IMAGE_RATE_LIMITED');
+    expect(response.body.error).toContain('本小时网页会话额度已用尽');
     expect(generateMock).not.toHaveBeenCalled();
   });
 

@@ -8,7 +8,10 @@ import {
   saveDesignStudioModelConfig,
   validateDesignModelConfigInput,
 } from '../src/services/design-model-config.js';
-import { listPromptImageOptions } from '../src/services/design-prompt-image.js';
+import {
+  friendlyGenerationError,
+  listPromptImageOptions,
+} from '../src/services/design-prompt-image.js';
 import { ensureCodexPlatform, persistCodexSession } from '../src/services/subscription-store.js';
 
 const seededUser = db.prepare('SELECT id FROM user LIMIT 1').get() as { id?: string } | undefined;
@@ -52,6 +55,7 @@ function insertModel(input: {
 
 beforeEach(() => {
   db.prepare('DELETE FROM app_config WHERE key = ?').run(DESIGN_MODEL_CONFIG_KEY);
+  db.prepare('DELETE FROM web_session_quota_usage').run();
   db.prepare('DELETE FROM model WHERE user_id = ?').run(USER);
   db.prepare('DELETE FROM platform WHERE user_id = ?').run(USER);
 
@@ -59,6 +63,10 @@ beforeEach(() => {
     presetKey: 'tiancai-web',
     builtin: 1,
   });
+  db.prepare('UPDATE platform SET headers_json = ? WHERE id = ?').run(
+    JSON.stringify({ webSession: { preset: 'tiancai' } }),
+    'p-tiancai',
+  );
   insertModel({ id: 'm-gpt6', platformId: 'p-tiancai', modelId: 'gpt-6-thinking', type: 'llm', capabilities: ['reasoning'], default: true, created: 1 });
   insertModel({ id: 'm-gpt5mini', platformId: 'p-tiancai', modelId: 'gpt-5-mini', type: 'llm', capabilities: ['reasoning'], created: 2 });
   insertModel({ id: 'm-banana', platformId: 'p-tiancai', modelId: 'nano-banana', type: 'image', capabilities: ['image'], created: 3 });
@@ -118,6 +126,69 @@ describe('智造设计模型角色配置', () => {
       supportsReferenceImage: true,
     });
     expect(options.models.some((item) => item.modelId === 'nano-banana-pro')).toBe(true);
+  });
+
+  it('天材本小时额度用尽时模型标记不可用并给出恢复原因', () => {
+    const now = new Date();
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(now);
+    const value = (type: string) => parts.find((part) => part.type === type)?.value || '00';
+    const hourKey = `${value('year')}-${value('month')}-${value('day')}T${value('hour')}`;
+    db.prepare(
+      `INSERT INTO web_session_quota_usage
+       (platform_id, window_key, window_kind, used_count, updated_at)
+       VALUES (?, ?, 'hour', 6, ?)`,
+    ).run('p-tiancai', hourKey, Date.now());
+
+    const options = listPromptImageOptions(USER, 'image-to-image');
+    const banana = options.models.find((item) => item.modelId === 'nano-banana');
+    expect(banana).toMatchObject({
+      available: false,
+      quota: { hourlyUsed: 6, hourlyLimit: 6 },
+    });
+    expect(banana?.unavailableReason).toContain('本小时网页会话额度已用尽（6/6）');
+  });
+
+  it('上游限频先于超时分类，并压缩为可操作提示', () => {
+    const result = friendlyGenerationError(
+      '网页会话生图失败：网页会话等待图片生成超时：您已经触发使用频率限制，【nano-banana】模型的限制为5次，请等待15小时1分钟后再试，或者切换其它模型继续使用。【次数刷新机制不是国内习惯】',
+      false,
+    );
+    expect(result).toMatchObject({ status: 429, code: 'IMAGE_RATE_LIMITED' });
+    expect(result.error).toContain('nano-banana 模型已触发天材 AI 使用频率限制（5 次）');
+    expect(result.error).toContain('15小时1分钟');
+    expect(result.error).not.toContain('次数刷新机制');
+  });
+
+  it('网页会话占用与本地额度都返回可读错误', () => {
+    expect(friendlyGenerationError('网页会话生图失败：网页会话正在处理上一条问题，请等待完成后再试', false))
+      .toEqual({
+        status: 429,
+        code: 'IMAGE_SESSION_BUSY',
+        error: '天材 AI 会话仍在处理上一张图片，请稍等片刻再试。',
+      });
+    const quota = friendlyGenerationError('网页会话生图失败：网页会话本小时额度已用尽（6/6）。', false);
+    expect(quota.status).toBe(429);
+    expect(quota.error).toContain('本小时网页会话额度已用尽（6/6）');
+    expect(quota.error).toContain('下一个整点自动恢复');
+  });
+
+  it('普通网页超时保留明确根因提示，不回传整段上游日志', () => {
+    const timeout = friendlyGenerationError(
+      '网页会话等待图片生成超时：请检查页面是否出现验证码或登录失效',
+      false,
+    );
+    expect(timeout).toEqual({
+      status: 504,
+      code: 'IMAGE_GENERATION_TIMEOUT',
+      error: '网页会话等待图片生成超时，请稍后重试；若持续失败，请在模型平台检查验证码或登录状态。',
+    });
   });
 
   it('天材 GPT 模型进入生图后备队列，并可在后台显式设为图生图首选', () => {
