@@ -20,6 +20,10 @@ vi.mock('../src/services/design-image-request-log.js', () => ({
 }));
 
 import designPromptImageRoutes from '../src/routes/design-prompt-image.js';
+import { recordDesignImageRequest } from '../src/services/design-image-request-log.js';
+
+const recordRequestMock = vi.mocked(recordDesignImageRequest);
+const PNG_DATA_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
 let server: Server;
 let baseUrl = '';
@@ -40,6 +44,7 @@ beforeAll(async () => {
 beforeEach(() => {
   listOptionsMock.mockReset();
   generateMock.mockReset();
+  recordRequestMock.mockReset();
 });
 
 afterAll(async () => {
@@ -115,5 +120,32 @@ describe('/api/design/prompt-image', () => {
     expect(res.status).toBe(412);
     expect(body.code).toBe('IMAGE_MODEL_NOT_CONFIGURED');
     expect(body.error).toContain('API Token');
+  });
+
+  it('后台记录包含去掉首尾空格的提示词、参考图和尺寸', async () => {
+    generateMock.mockResolvedValue({
+      ok: true,
+      image: { url: '/api/generated/images/ref.png', mediaType: 'image/png', model: 'img' },
+      prompt: '图生图提示词',
+      option: { id: 'p1::img', platformId: 'p1', modelId: 'img', provider: 'P', label: 'Image' },
+    });
+    const res = await fetch(`${baseUrl}/api/design/prompt-image/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: '  图生图提示词  ',
+        referenceImageDataUrl: PNG_DATA_URL,
+        size: '1024x1536',
+      }),
+    });
+    expect(res.status).toBe(200);
+    await vi.waitFor(() => expect(recordRequestMock).toHaveBeenCalled());
+    expect(recordRequestMock).toHaveBeenCalledWith(expect.objectContaining({
+      taskType: 'image-to-image',
+      prompt: '图生图提示词',
+      referenceCount: 1,
+      referenceImages: [PNG_DATA_URL],
+      requestParams: { size: '1024x1536' },
+    }));
   });
 });

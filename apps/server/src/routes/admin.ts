@@ -444,7 +444,11 @@ router.get('/design-image-requests', requirePerm('admin'), (req: Request, res: R
     const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 100));
     const offset = Math.max(0, Number(req.query.offset) || 0);
     const items = db.prepare(
-      `SELECT l.*, u.username, u.display_name
+      `SELECT l.id, l.user_id, l.project_id, l.project_title, l.route, l.task_type,
+              l.prompt, l.option_id, l.provider, l.model, l.status, l.http_status,
+              l.error_code, l.error_message, l.reference_count, l.reference_bytes,
+              l.duration_ms, l.result_url, l.created_at,
+              u.username, u.display_name
        FROM design_image_request_log l
        LEFT JOIN user u ON u.id = l.user_id
        ${clause}
@@ -477,6 +481,68 @@ router.get('/design-image-requests', requirePerm('admin'), (req: Request, res: R
           imageToImage: Number(stats?.imageToImage || 0),
           textToImage: Number(stats?.textToImage || 0),
         },
+      },
+    });
+  } catch (error) {
+    bad(res, error instanceof Error ? error.message : String(error), 500);
+  }
+});
+
+router.get('/design-image-requests/:id', requirePerm('admin'), (req: Request, res: Response) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    const row = db.prepare(
+      `SELECT l.*, u.username, u.display_name
+       FROM design_image_request_log l
+       LEFT JOIN user u ON u.id = l.user_id
+       WHERE l.id = ?`,
+    ).get(id) as Record<string, any> | undefined;
+    if (!row) {
+      bad(res, '生图请求记录不存在', 404);
+      return;
+    }
+    const assets = db.prepare(
+      `SELECT position, media_type, byte_size, sha256, content
+       FROM design_image_request_asset
+       WHERE request_id = ?
+       ORDER BY position ASC`,
+    ).all(id) as Array<{
+      position: number;
+      media_type: string;
+      byte_size: number;
+      sha256: string;
+      content: Uint8Array;
+    }>;
+    let requestParams: Record<string, unknown> | null = null;
+    if (typeof row.request_params_json === 'string' && row.request_params_json.trim()) {
+      try {
+        const parsed = JSON.parse(row.request_params_json);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          requestParams = parsed as Record<string, unknown>;
+        }
+      } catch { /* 兼容损坏的旧 JSON，不影响详情主体 */ }
+    }
+    const base = { ...row };
+    delete base.request_params_json;
+    const referenceImages = assets.map((asset) => {
+      const mediaType = /^image\/(?:png|jpeg|webp)$/i.test(String(asset.media_type))
+        ? String(asset.media_type).toLowerCase()
+        : 'image/png';
+      const bytes = Buffer.from(asset.content);
+      return {
+        position: Number(asset.position) || 0,
+        media_type: mediaType,
+        bytes: Number(asset.byte_size) || bytes.length,
+        sha256: String(asset.sha256 || ''),
+        data_url: `data:${mediaType};base64,${bytes.toString('base64')}`,
+      };
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      data: {
+        ...base,
+        request_params: requestParams,
+        reference_images: referenceImages,
       },
     });
   } catch (error) {

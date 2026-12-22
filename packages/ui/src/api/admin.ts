@@ -37,6 +37,13 @@ export interface AdminOrg {
 export interface AdminRole { id: string; name: string; parent_id: string | null; is_system: number; remark: string | null; permission_count?: number }
 export interface RoleBinding { role_id: string; permission_id: string }
 export interface PermissionDef { id: string; name: string; parent: string | null }
+export interface AdminDesignImageRequestImage {
+  position: number;
+  media_type: string;
+  bytes: number;
+  sha256: string;
+  data_url: string;
+}
 export interface AdminDesignImageRequest {
   id: string;
   user_id: string;
@@ -56,6 +63,8 @@ export interface AdminDesignImageRequest {
   error_message?: string | null;
   reference_count: number;
   reference_bytes: number;
+  reference_images?: AdminDesignImageRequestImage[];
+  request_params?: Record<string, unknown> | null;
   duration_ms: number;
   result_url?: string | null;
   created_at: number;
@@ -131,6 +140,12 @@ export const adminApi = {
       total: number;
       stats: { total: number; success: number; failed: number; imageToImage: number; textToImage: number };
     }>(`/admin/design-image-requests${query.toString() ? `?${query}` : ''}`);
+    return 'data' in r ? r.data : null;
+  },
+  async designImageRequest(id: string) {
+    const r = await api.get<AdminDesignImageRequest>(
+      `/admin/design-image-requests/${encodeURIComponent(id)}`,
+    );
     return 'data' in r ? r.data : null;
   },
 };

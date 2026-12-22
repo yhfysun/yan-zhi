@@ -20,6 +20,9 @@ vi.mock('../src/services/design-image-request-log.js', () => ({
 }));
 
 import designAiRenderRoutes from '../src/routes/design-ai-render.js';
+import { recordDesignImageRequest } from '../src/services/design-image-request-log.js';
+
+const recordRequestMock = vi.mocked(recordDesignImageRequest);
 
 const PNG_DATA_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 const I2I_MODEL = {
@@ -64,6 +67,7 @@ beforeAll(async () => {
 beforeEach(() => {
   listOptionsMock.mockReset();
   generateMock.mockReset();
+  recordRequestMock.mockReset();
   listOptionsMock.mockReturnValue({ models: [I2I_MODEL], needsToken: false, reason: '' });
   generateMock.mockResolvedValue({
     ok: true,
@@ -198,5 +202,27 @@ describe('POST /api/design/ai-render', () => {
     expect(response.status).toBe(200);
     expect(generateMock.mock.calls[0][0].prompt).toBe('用户手工修改后的最终提示词');
     expect(generateMock.mock.calls[0][0].referenceImageDataUrl).toBe(PNG_DATA_URL);
+  });
+
+  it('后台记录包含实际发送的文字、参考图和生成参数', async () => {
+    const response = await post({
+      imageDataUrl: PNG_DATA_URL,
+      expressionKind: 'render-3d',
+      promptConfig: { presetId: 'modern-villa', fidelity: 'strict' },
+      promptOverride: '发送给模型的完整提示词',
+      size: '1536x1024',
+    });
+    expect(response.status).toBe(200);
+    await vi.waitFor(() => expect(recordRequestMock).toHaveBeenCalled());
+    expect(recordRequestMock).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: '发送给模型的完整提示词',
+      referenceCount: 1,
+      referenceImages: [PNG_DATA_URL],
+      requestParams: expect.objectContaining({
+        size: '1536x1024',
+        expressionKind: 'render-3d',
+        presetId: 'modern-villa',
+      }),
+    }));
   });
 });

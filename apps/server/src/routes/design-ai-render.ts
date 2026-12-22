@@ -41,6 +41,8 @@ router.post('/', async (req: Request, res: Response) => {
   const presetId = typeof body.stylePreset === 'string' ? body.stylePreset.trim() : '';
   const extraPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
   const size = typeof body.size === 'string' ? body.size.trim() : '';
+  // 尺寸交给生图模型自己决定：只有调用方显式传了受支持的值才透传，否则不限制。
+  const genSize = ['1024x1024', '1024x1536', '1536x1024'].includes(size) ? size : '';
   const expressionKind = typeof body.expressionKind === 'string' ? body.expressionKind.trim() : '';
   const rawPromptConfig = body.promptConfig && typeof body.promptConfig === 'object' && !Array.isArray(body.promptConfig)
     ? body.promptConfig as Partial<DesignPromptConfig>
@@ -67,6 +69,12 @@ router.post('/', async (req: Request, res: Response) => {
       errorMessage,
       referenceCount: imageDataUrl ? 1 : 0,
       referenceBytes: base64Bytes,
+      referenceImages: imageDataUrl ? [imageDataUrl] : [],
+      requestParams: {
+        size: genSize || '1024x1024',
+        expressionKind: expressionKind || undefined,
+        presetId: (rawPromptConfig?.presetId || presetId) || undefined,
+      },
       durationMs: Date.now() - startedAt,
       resultUrl,
     });
@@ -138,8 +146,6 @@ router.post('/', async (req: Request, res: Response) => {
     return;
   }
   loggedPrompt = prompt;
-  // 尺寸交给生图模型自己决定：只有调用方显式传了受支持的值才透传，否则不限制。
-  const genSize = ['1024x1024', '1024x1536', '1536x1024'].includes(size) ? size : '';
 
   // 这是图生图任务：先按能力筛选，只在支持参考图的模型间降级。
   // 纯文生图模型不能拿来冒充“按线稿生成”，否则房间、门窗和布局约束会全部丢失。

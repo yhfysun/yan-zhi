@@ -9335,9 +9335,19 @@ db.exec(`
     error_message TEXT,
     reference_count INTEGER NOT NULL DEFAULT 0,
     reference_bytes INTEGER NOT NULL DEFAULT 0,
+    request_params_json TEXT,
     duration_ms INTEGER NOT NULL DEFAULT 0,
     result_url TEXT,
     created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS design_image_request_asset (
+    request_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    media_type TEXT NOT NULL,
+    byte_size INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    content BLOB NOT NULL,
+    PRIMARY KEY (request_id, position)
   );
   CREATE INDEX IF NOT EXISTS idx_design_image_request_created ON design_image_request_log(created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_design_image_request_user ON design_image_request_log(user_id, created_at DESC);
@@ -9452,6 +9462,7 @@ for (const sql of [
   'ALTER TABLE promo_support_session ADD COLUMN intent_reason TEXT',
   'ALTER TABLE promo_support_session ADD COLUMN next_action TEXT',
   'ALTER TABLE promo_support_session ADD COLUMN recommended_services_json TEXT NOT NULL DEFAULT \'[]\'',
+  'ALTER TABLE design_image_request_log ADD COLUMN request_params_json TEXT',
 ]) {
   try { db.exec(sql); } catch { /* 列已存在 */ }
 }

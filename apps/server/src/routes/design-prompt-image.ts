@@ -35,6 +35,10 @@ router.post('/generate', async (req: Request, res: Response) => {
   const referenceImageDataUrl = typeof body.referenceImageDataUrl === 'string'
     ? body.referenceImageDataUrl
     : '';
+  const requestedSize = typeof body.size === 'string' ? body.size.trim() : '';
+  const size = ['1024x1024', '1024x1536', '1536x1024'].includes(requestedSize)
+    ? requestedSize
+    : '1024x1024';
   let provider = '';
   let model = '';
   let optionId = typeof body.optionId === 'string' ? body.optionId.trim() : '';
@@ -52,7 +56,7 @@ router.post('/generate', async (req: Request, res: Response) => {
       projectTitle: typeof body.projectTitle === 'string' ? body.projectTitle : undefined,
       route: '/api/design/prompt-image/generate',
       taskType: referenceImageDataUrl.trim() ? 'image-to-image' : 'text-to-image',
-      prompt,
+      prompt: prompt.trim(),
       optionId,
       provider,
       model,
@@ -62,6 +66,8 @@ router.post('/generate', async (req: Request, res: Response) => {
       errorMessage,
       referenceCount: referenceImageDataUrl.trim() ? 1 : 0,
       referenceBytes: base64Bytes,
+      referenceImages: referenceImageDataUrl.trim() ? [referenceImageDataUrl] : [],
+      requestParams: { size },
       durationMs: Date.now() - startedAt,
       resultUrl,
     });
