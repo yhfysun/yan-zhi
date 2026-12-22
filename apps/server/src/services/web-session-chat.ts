@@ -307,6 +307,13 @@ async function selectTiancaiModel(page: Page, config: WebSessionConfig, modelId:
   if (!preset) return;
   const trigger = await firstVisible(page, config.selectors.modelTrigger);
   if (!trigger) throw new Error('网页会话未找到模型切换按钮');
+  const currentLabel = (await trigger.innerText().catch(() => ''))
+    .replace(/^GPT-/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  const wantedLabel = preset.label.replace(/^GPT-/i, '').trim().toLowerCase();
+  if (currentLabel && currentLabel.includes(wantedLabel)) return;
   await trigger.click({ force: true });
   await page.waitForTimeout(600);
 
@@ -784,7 +791,11 @@ export async function generateWebSessionImage(
     consumeWebSessionQuota(platformId, config);
     await submitPrompt(page, config);
 
-    const deadline = Date.now() + config.responseTimeoutMs;
+    const deadline = Date.now() + (
+      isTiancaiGptImageModel(modelId)
+        ? Math.max(config.responseTimeoutMs, 300_000)
+        : config.responseTimeoutMs
+    );
     const pageErrorPattern = /(登录.*(?:失效|过期)|请先登录|积分不足|额度.*(?:不足|用尽)|触发.*(?:频率|使用).*限制|次数.*(?:限制|上限|用完)|限制为\s*\d+\s*次|请等待.*(?:小时|分钟).*后再试|生成失败|无法生成|暂不支持.*(?:图片|上传|生成)|上传失败|图片.*(?:违规|格式错误))/i;
     let lastAssistantText = '';
     let pageErrorSince = 0;

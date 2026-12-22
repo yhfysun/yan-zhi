@@ -124,7 +124,12 @@ describe('智造设计模型角色配置', () => {
     insertModel({ id: 'm-gpt62-image', platformId: 'p-tiancai', modelId: 'gpt-6.2-sol-wm', type: 'llm', capabilities: ['reasoning'], created: 2 });
     insertModel({ id: 'm-gpt56-image', platformId: 'p-tiancai', modelId: 'gpt-5-6-pro', type: 'llm', capabilities: ['reasoning'], created: 2 });
     const options = listPromptImageOptions(USER, 'image-to-image').models;
-    expect(options.some((item) => item.modelId === 'gpt-6.2-sol-wm')).toBe(false);
+    const ids = options.map((item) => item.modelId);
+    expect(ids.indexOf('gpt-6.2-sol-wm')).toBeGreaterThan(ids.indexOf('nano-banana-pro'));
+    expect(options.find((item) => item.modelId === 'gpt-6.2-sol-wm')).toMatchObject({
+      protocol: 'web-session',
+      supportsReferenceImage: true,
+    });
 
     const validation = validateDesignModelConfigInput(USER, {
       imageToImageModelId: 'm-gpt62-image',
@@ -132,11 +137,7 @@ describe('智造设计模型角色配置', () => {
     expect(validation.ok).toBe(true);
     if (!validation.ok) return;
     saveDesignStudioModelConfig(validation.config);
-    expect(listPromptImageOptions(USER, 'image-to-image').models[0]).toMatchObject({
-      modelId: 'gpt-6.2-sol-wm',
-      protocol: 'web-session',
-      supportsReferenceImage: true,
-    });
+    expect(listPromptImageOptions(USER, 'image-to-image').models[0].modelId).toBe('gpt-6.2-sol-wm');
   });
 
   it('已连接 Codex 订阅时默认优先使用 GPT Image 2，而不是 Nano Banana', () => {
