@@ -22,12 +22,13 @@ const defs = [
   { key: 'visual-learning', label: '视觉学习模式', desc: 'vk' },
   { key: 'career', label: '求职工作台', desc: 'l' },
   { key: 'game-studio', label: '游戏工作室', desc: 'm' },
+  { key: 'video-commerce', label: '带货视频', desc: 'commerce' },
 ];
 
 describe('mode menu grouping', () => {
   it('uses one fixed product order for top-level entries', () => {
     const groups = groupModeDefs(defs as never);
-    expect(groups.map((group) => group.label)).toEqual(['办公', '直播模式', '工作', '学习', '娱乐']);
+    expect(groups.map((group) => group.label)).toEqual(['办公与运营', '专业工作', '学习与职业', '创意与娱乐']);
   });
 
   it('keeps every mode reachable exactly once', () => {
@@ -36,12 +37,12 @@ describe('mode menu grouping', () => {
     expect(keys.sort()).toEqual(defs.map((def) => def.key).sort());
   });
 
-  it('keeps live as a direct entry and folds shop into work', () => {
+  it('folds office/live/shop/commerce into operations and keeps professional work separate', () => {
     const groups = groupModeDefs(defs as never);
-    expect(groups[0].label).toBe('办公');
-    expect(groups[1]).toMatchObject({ label: '直播模式', modes: [{ key: 'live' }] });
-    const work = groups.find((group) => group.label === '工作');
-    expect(work?.modes.map((mode) => mode.key)).toContain('shop');
+    expect(groups[0].label).toBe('办公与运营');
+    expect(groups[0].modes.map((mode) => mode.key)).toEqual(['office', 'live', 'shop', 'video-commerce']);
+    const work = groups.find((group) => group.label === '专业工作');
+    expect(work?.modes.map((mode) => mode.key)).not.toContain('shop');
     expect(work?.modes.map((mode) => mode.key)).toContain('cnc-studio');
     expect(work?.modes.map((mode) => mode.key)).toContain('electronics-studio');
     expect(groups.some((group) => group.label === '生活')).toBe(false);
@@ -50,7 +51,7 @@ describe('mode menu grouping', () => {
   it('does not reorder groups when the page changes', () => {
     const base = groupModeDefs(defs as never).map((group) => group.label);
     expect(base).toEqual(groupModeDefs(defs as never).map((group) => group.label));
-    expect(base).toEqual(['办公', '直播模式', '工作', '学习', '娱乐']);
+    expect(base).toEqual(['办公与运营', '专业工作', '学习与职业', '创意与娱乐']);
   });
 
   it('drops empty groups', () => {

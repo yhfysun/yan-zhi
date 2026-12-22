@@ -668,6 +668,7 @@ const moreItems = computed<HoverMenuItem[]>(() => [
       { key: 'ontologies', label: '本体管理', icon: Share, path: '/ontologies', desc: '数据本体建模' },
       { key: 'sql-console', label: 'SQL 控制台', icon: Operation, path: '/sql-console', desc: '查询与探索' },
       { key: 'page-assets', label: '页面资产', icon: Monitor, path: '/page-assets', desc: '页面契约 · 爬取数据集' },
+      { key: 'memory', label: '记忆管理', icon: Memo, path: '/memory', desc: '长期记忆与检索治理' },
     ],
   }, 'data'),
   mergeIntoGroup({
@@ -682,25 +683,35 @@ const moreItems = computed<HoverMenuItem[]>(() => [
   }, 'connection'),
   // 插件声明的新分组（如 ops-shell 的「运维」），排在连接组之后
   ...pluginNewGroups.value.map((g) => ({ key: g.key, label: g.label, icon: Box, children: g.items })),
-  // 远程控制入口：remote-control 插件启用才有（控制端页 /remote，给手机/浏览器远控本机；
-  // 本机点开也可当控制端去控别的电脑）
-  ...(rcPluginEnabled.value
-    ? [{ key: 'remote-control', label: '远程控制', icon: Monitor, path: '/remote', desc: '手机 / 浏览器观看并操作本机' }]
-    : []),
-  { key: 'divider-memory', label: '', divider: true },
-  { key: 'team', label: '团队工作台', icon: Cpu, path: '/team', desc: '团队资源、额度、节点与远程任务' },
-  { key: 'memory', label: '记忆管理', icon: Memo, path: '/memory' },
-  { key: 'plugins', label: '插件管理', icon: Box, path: '/plugins' },
-  ...pluginWindowMenus.value,
-  { key: 'license-manage', label: '授权管理', icon: Key, path: '/license-manage' },
-  // 平台管理只给内置超级管理员；企业管理员只在“更多”里看到自己的企业空间入口。
+  {
+    key: 'group-collaboration',
+    label: '协作与设备',
+    icon: Cpu,
+    children: [
+      { key: 'team', label: '团队工作台', icon: Cpu, path: '/team', desc: '团队资源、额度、节点与远程任务' },
+      ...(rcPluginEnabled.value
+        ? [{ key: 'remote-control', label: '远程控制', icon: Monitor, path: '/remote', desc: '手机 / 浏览器观看并操作本机' }]
+        : []),
+    ],
+  },
+  {
+    key: 'group-extensions',
+    label: '应用与扩展',
+    icon: Box,
+    children: [
+      { key: 'plugins', label: '插件管理', icon: Box, path: '/plugins', desc: '安装、启用与配置插件' },
+      ...pluginWindowMenus.value,
+    ],
+  },
+  // 管理入口统一收进“管理与授权”：授权始终保留，平台/企业后台按角色追加。
   ...(authStore.isSuperAdmin
     ? [
         {
           key: 'group-admin',
-          label: '平台管理',
+          label: '管理与授权',
           icon: Setting,
           children: [
+            { key: 'license-manage', label: '授权管理', icon: Key, path: '/license-manage', desc: '授权码、版本档与许可状态' },
             { key: 'admin-workspaces', label: '企业管理', icon: Cpu, path: '/admin/workspaces', desc: '所有企业空间与登录页' },
             { key: 'admin-workspace', label: '当前企业设置', icon: Setting, path: '/admin/workspace', desc: '当前企业品牌、模块与成员' },
             { key: 'admin-custom-requests', label: '推广中心', icon: Promotion, path: '/admin/custom-requests', desc: '定制表单与售前聊天线索' },
@@ -716,12 +727,24 @@ const moreItems = computed<HoverMenuItem[]>(() => [
         },
       ]
     : authStore.isTenantAdmin
-      ? [{ key: 'workspace-admin', label: '企业空间', icon: Setting, path: '/admin/workspace', desc: '企业品牌、功能模块与成员' }]
-      : []),
+      ? [{
+          key: 'group-admin',
+          label: '管理与授权',
+          icon: Setting,
+          children: [
+            { key: 'license-manage', label: '授权管理', icon: Key, path: '/license-manage', desc: '授权码、版本档与许可状态' },
+            { key: 'workspace-admin', label: '企业空间', icon: Setting, path: '/admin/workspace', desc: '企业品牌、功能模块与成员' },
+          ],
+        }]
+      : [{ key: 'license-manage', label: '授权管理', icon: Key, path: '/license-manage' }]),
   ...(pluginMenus.value.length
     ? [
-        { key: 'divider-plugins', label: '', divider: true },
-        ...pluginMenus.value.map((m) => ({ ...m })),
+        {
+          key: 'group-plugin-pages',
+          label: '插件入口',
+          icon: Box,
+          children: pluginMenus.value.map((m) => ({ ...m })),
+        },
       ]
     : []),
 ].map(markActiveMenu));

@@ -9,18 +9,17 @@ export interface ModeGroup {
 }
 
 /**
- * 模式归组：顶栏菜单按「办公 / 直播 / 工作 / 学习 / 娱乐」固定收口。
+ * 模式归组：顶栏菜单按「办公与运营 / 专业工作 / 学习与职业 / 创意与娱乐」固定收口。
  *
  * ★ 分类是**用户视角**的，不是能力领域视角。
  * ★ 顺序是产品导航契约：不允许根据当前模式重排，否则用户每次切换页面都要重新找入口。
- *   办公与直播是独立一级入口；工作、学习、娱乐收纳其余模式。
+ *   不再把办公、直播、带货视频拆成多个孤立平铺项，避免模式越多菜单越长。
  */
 const GROUP_ORDER: Array<{ key: string; label: string; modes: string[] }> = [
-  { key: 'office', label: '办公', modes: ['office'] },
-  { key: 'live', label: '直播模式', modes: ['live'] },
-  { key: 'work', label: '工作', modes: ['dev', 'embedded', 'ops', 'sec', 'wf', 'rpa', 'design-studio', 'cnc-studio', 'electronics-studio', 'shop'] },
-  { key: 'study', label: '学习', modes: ['learning', 'visual-learning', 'career'] },
-  { key: 'fun', label: '娱乐', modes: ['novel', 'director', 'clip', 'game-studio'] },
+  { key: 'operations', label: '办公与运营', modes: ['office', 'live', 'shop', 'video-commerce'] },
+  { key: 'work', label: '专业工作', modes: ['dev', 'embedded', 'ops', 'sec', 'wf', 'rpa', 'design-studio', 'cnc-studio', 'electronics-studio'] },
+  { key: 'study', label: '学习与职业', modes: ['learning', 'visual-learning', 'career'] },
+  { key: 'fun', label: '创意与娱乐', modes: ['novel', 'director', 'clip', 'game-studio'] },
 ];
 
 /**
