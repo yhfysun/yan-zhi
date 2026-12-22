@@ -80,7 +80,7 @@ describe('游戏窗 scope', () => {
 
   it('★★★ 分析结果落进「页面对话」，不再开浮窗（2026-12-20 用户口径）', () => {
     // 结果作为一条 assistant 消息进对话，用户能就地追问，画面不被遮挡
-    expect(GAME_BAR).toContain('pageChat.note(id, formatAnalysisMarkdown(out))');
+    expect(GAME_BAR).toContain('pageChat.note(tabId, formatAnalysisMarkdown(out))');
     expect(GAME_ANALYSIS).toContain('export function formatAnalysisMarkdown');
     expect(GAME_ANALYSIS).toContain('开始代玩');   // 消息里给下一步入口
     // 浮窗层彻底移除（曾经与对话栏抢位置、盖住游戏画面）

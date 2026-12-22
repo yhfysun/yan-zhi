@@ -158,13 +158,13 @@ defineExpose({ focus: () => ed.value?.focus(), clear: () => { if (ed.value) ed.v
 </script>
 
 <style scoped>
-.rc { border: 1px solid var(--el-border-color); border-radius: 8px; background: #ffffff; }
+.rc { border: 1px solid var(--el-border-color); border-radius: 8px; background: var(--color-surface); }
 .rc-bar { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; padding: 6px 8px; border-bottom: 1px solid var(--el-border-color-lighter); background: #f2f3f5; border-radius: 8px 8px 0 0; }
 .rc-b { border: none; background: transparent; cursor: pointer; color: var(--el-text-color-regular); font-size: 13px; padding: 3px 7px; border-radius: 6px; line-height: 1; }
 .rc-b:hover { background: var(--el-fill-color); }
 .rc-sep { width: 1px; height: 16px; background: var(--el-border-color); margin: 0 4px; }
 .rc-tpl-wrap { position: relative; }
-.rc-menu { position: absolute; top: calc(100% + 4px); right: 0; left: auto; z-index: 30; min-width: 168px; max-width: 280px; background: #ffffff; border: 1px solid var(--el-border-color); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.18); padding: 4px; margin-top: 4px; }
+.rc-menu { position: absolute; top: calc(100% + 4px); right: 0; left: auto; z-index: 30; min-width: 168px; max-width: 280px; background: var(--color-surface); border: 1px solid var(--el-border-color); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.18); padding: 4px; margin-top: 4px; }
 .rc-mi { padding: 7px 10px; font-size: 13px; color: var(--el-text-color-regular); border-radius: 6px; cursor: pointer; white-space: nowrap; }
 .rc-mi:hover { background: var(--el-fill-color); }
 .rc-set { color: var(--el-color-primary); }
@@ -190,7 +190,7 @@ defineExpose({ focus: () => ed.value?.focus(), clear: () => { if (ed.value) ed.v
 .rc-pop-set { flex-direction: column; align-items: stretch; gap: 8px; }
 .rc-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--el-text-color-secondary); }
 .rc-row span { width: 92px; flex: none; }
-.rc-in { flex: 1; border: 1px solid var(--el-border-color); border-radius: 6px; padding: 6px 8px; font-size: 13px; background: #ffffff; color: var(--el-text-color-primary); outline: none; }
+.rc-in { flex: 1; border: 1px solid var(--el-border-color); border-radius: 6px; padding: 6px 8px; font-size: 13px; background: var(--color-surface); color: var(--el-text-color-primary); outline: none; }
 .rc-in:focus { border-color: var(--el-color-primary); }
 .rc-btn { border: none; background: var(--el-color-primary); color: #fff; border-radius: 6px; padding: 6px 12px; font-size: 13px; cursor: pointer; }
 .rc-ghost { background: transparent; color: var(--el-text-color-secondary); }

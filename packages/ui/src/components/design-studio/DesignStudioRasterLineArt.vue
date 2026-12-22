@@ -819,7 +819,7 @@ onBeforeUnmount(() => window.removeEventListener('paste', onWindowPaste));
   max-height: 54vh;
   object-fit: contain;
   border-radius: 4px;
-  background: #fff;
+  background: var(--color-surface);
 }
 
 .raster-svg-stage :deep(svg) {
@@ -828,7 +828,7 @@ onBeforeUnmount(() => window.removeEventListener('paste', onWindowPaste));
   max-height: 54vh;
   min-height: 280px;
   border-radius: 4px;
-  background: #fff;
+  background: var(--color-surface);
   box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
 }
 

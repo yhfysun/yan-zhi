@@ -281,6 +281,7 @@ import { useWorkspaceFiles } from '../../composables/office/useWorkspaceFiles';
 import { useResizable } from '../../composables/useResizable';
 import { officeSelectedFile } from '../../stores/officeWorkbench';
 import { formOf, setForm, setMode } from '../../stores/mode';
+import { conversationVisibleInMode } from '../../utils/task-mode-visibility';
 import { useAgentStore } from '../../stores/agent';
 import { API_BASE, buildRequestHeaders } from '../../api/client';
 import { useChat } from '../../composables/chat/useChat';
@@ -402,7 +403,7 @@ const fileSub = computed(() => {
 });
 
 const officeTasks = computed(() => [...(chat.store?.conversations || [])]
-  .filter((task) => (task.mode || 'office') === 'office')
+  .filter((task) => conversationVisibleInMode(task, 'office'))
   .filter((task) => !task.archivedAt && !task.deletedAt && task.source !== 'browser-page')
   .sort((a, b) => Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0)));
 const runningOfficeTasks = computed(() =>

@@ -42,6 +42,8 @@ import { useSettingsStore } from '../stores/settings';
 import { useCodeStore } from '../stores/code';
 import AppStatusBar from './AppStatusBar.vue';
 
+const SOURCE = readFileSync(resolve(__dirname, 'AppStatusBar.vue'), 'utf8');
+
 async function settle(times = 6): Promise<void> {
   for (let i = 0; i < times; i++) await nextTick();
   await new Promise((r) => setTimeout(r, 0));
@@ -145,6 +147,10 @@ describe('AppStatusBar · 当前上下文随模式换口径', () => {
     expect(text).toContain('当前');
     expect(text).toContain('myshop');
     app.unmount();
+  });
+
+  it('左下角项目上下文固定为状态栏 11px 字号，不继承下拉控件默认大字', () => {
+    expect(SOURCE).toMatch(/\.st-item\s*\{[\s\S]*?font-size:\s*11px/);
   });
 
   it('办公模式：工作区 = 工作目录名', async () => {

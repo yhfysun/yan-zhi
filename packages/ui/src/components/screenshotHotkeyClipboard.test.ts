@@ -23,7 +23,7 @@ describe('截图确认 → 系统剪贴板', () => {
 
   it('快捷键来源只进剪贴板、不追加附件；按钮来源仍走原附件流程', () => {
     const at = INPUT.indexOf('async function startScreenshot');
-    const body = INPUT.slice(at, at + 2200);
+    const body = INPUT.slice(at, at + 5000);
     const copyAt = body.indexOf('writeImage');
     const hotkeyBranch = body.indexOf('if (fromHotkey)');
     const addAt = body.indexOf('addFiles(');
@@ -60,7 +60,7 @@ describe('冻结帧：hover 弹窗也能截进去', () => {
 
   it('确认时从冻结帧裁剪，而不是重新抓实时屏幕', () => {
     const at = MAIN.indexOf('function requestCompose');
-    const body = MAIN.slice(at, at + 900);
+    const body = MAIN.slice(at, at + 2600);
     expect(body).toContain('s.baseImage');
     expect(body).toMatch(/if \(!cap\)/);
   });

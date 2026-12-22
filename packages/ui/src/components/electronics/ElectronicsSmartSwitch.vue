@@ -630,7 +630,7 @@ onMounted(() => {
   height: 24px;
   display: block;
   border-radius: 50%;
-  background: #fff;
+  background: var(--color-surface);
   box-shadow: 0 2px 6px rgba(25, 42, 50, 0.28);
   transition: transform 180ms ease;
 }

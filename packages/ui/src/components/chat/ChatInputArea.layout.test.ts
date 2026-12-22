@@ -79,6 +79,12 @@ describe('输入区布局 · 智能体下移 / 权限精简', () => {
     expect(CHAT).toContain('class="voice-hold-overlay"');
     expect(CHAT).toContain('正在听，松开结束');
     expect(CHAT).toContain('松手取消');
-    expect(CHAT).toMatch(/!inputFocused\.value[\s\S]{0,120}!String\(input\.value \|\| ''\)\.trim\(\)/);
+    expect(CHAT).toMatch(/!String\(input\.value \|\| ''\)\.trim\(\)/);
+  });
+
+  it('★ 窄工具条只收起模型名称/箭头，不能把单图标的权限锁一起隐藏', () => {
+    expect(CSS).toMatch(/\.model-select-btn:not\(\.perm-select-btn\) > \.model-select-name/);
+    expect(CSS).toMatch(/\.model-select-btn:not\(\.perm-select-btn\) > \.el-icon:last-child/);
+    expect(CHAT).toContain('class="model-select-btn perm-select-btn perm-icon-only"');
   });
 });

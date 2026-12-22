@@ -2471,8 +2471,8 @@
     width: 30px; height: 30px; padding: 0; gap: 0;
     justify-content: center; border-radius: 50%;
   }
-  .model-select-btn > .model-select-name,
-  .model-select-btn > .el-icon:last-child { display: none; }
+  .model-select-btn:not(.perm-select-btn) > .model-select-name,
+  .model-select-btn:not(.perm-select-btn) > .el-icon:last-child { display: none; }
   .agent-trigger { max-width: 110px; }
 }
 @container inputbar (max-width: 400px) {
@@ -3130,8 +3130,8 @@
     justify-content: center;
     border-radius: 50%;
   }
-  .input-toolbar .model-select-btn .model-select-name,
-  .input-toolbar .model-select-btn > .el-icon:last-child {
+  .input-toolbar .model-select-btn:not(.perm-select-btn) .model-select-name,
+  .input-toolbar .model-select-btn:not(.perm-select-btn) > .el-icon:last-child {
     display: none;
   }
   /* 任务运行中：当前智能体已由任务卡展示，输入区不再重复占一整行。 */

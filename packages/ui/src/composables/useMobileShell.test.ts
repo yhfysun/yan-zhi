@@ -21,7 +21,7 @@ let currentPlatform: string = 'web';
 /** getPlatformAdapter 是否应抛错（模拟适配器未初始化）。 */
 let adapterThrows = false;
 
-vi.mock('@yan-zhi/core', () => ({
+vi.mock('@yan-zhi/core/platform/types', () => ({
   getPlatformAdapter: () => {
     if (adapterThrows) throw new Error('PlatformAdapter 未初始化');
     return { platform: currentPlatform };

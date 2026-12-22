@@ -2,6 +2,7 @@
 import { createApp, nextTick, type App } from 'vue';
 import { createMemoryHistory, createRouter, type Router } from 'vue-router';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { VISUAL_LEARNING_SCENES } from '@yan-zhi/shared';
 import VisualLearningWorkbench from './VisualLearningWorkbench.vue';
 
 describe('VisualLearningWorkbench', () => {
@@ -39,7 +40,7 @@ describe('VisualLearningWorkbench', () => {
   it('renders the visual learning mode as an independent embedded workbench', async () => {
     await mountWorkbench();
     expect(host.querySelector('[data-visual-mode]')?.classList.contains('is-embedded')).toBe(true);
-    expect(host.querySelectorAll('[data-visual-scene]')).toHaveLength(12);
+    expect(host.querySelectorAll('[data-visual-scene]')).toHaveLength(VISUAL_LEARNING_SCENES.length);
     expect(host.querySelector('[data-visual-close]')).toBeNull();
   });
 

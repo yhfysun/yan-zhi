@@ -873,12 +873,13 @@ const isWebviewEngine = computed(() => isElectron && browserEngine.value === 'we
 const chromeMirrorActive = ref(false);
 const chromeMirrorTabId = ref('');
 const chromeMirrorSrc = ref('');
-let chromeMirrorTimer: ReturnType<typeof setInterval> | null = null;
+let chromeMirrorTimer: (() => void) | null = null;
 
 async function startChromeMirror() {
   chromeMirrorActive.value = true;
   // Poll screenshot every 1.5s from the server bridge
-  chromeMirrorTimer = setInterval(async () => {
+  if (chromeMirrorTimer) chromeMirrorTimer();
+  chromeMirrorTimer = startVisiblePolling(async () => {
     try {
       const res = await fetch('/api/browser/action', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -887,12 +888,12 @@ async function startChromeMirror() {
       const body = await res.json();
       if (body?.data?.result?.data) chromeMirrorSrc.value = `data:image/jpeg;base64,${body.data.result.data}`;
     } catch { /* ignore */ }
-  }, 1500);
+  }, { intervalMs: 1500 });
 }
 function stopChromeMirror() {
   chromeMirrorActive.value = false;
   chromeMirrorSrc.value = '';
-  if (chromeMirrorTimer) { clearInterval(chromeMirrorTimer); chromeMirrorTimer = null; }
+  if (chromeMirrorTimer) { chromeMirrorTimer(); chromeMirrorTimer = null; }
 }
 async function disconnectChrome() {
   stopChromeMirror();

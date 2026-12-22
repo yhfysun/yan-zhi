@@ -57,6 +57,7 @@ import { useChatStore, useSpaceStore } from '../../stores';
 import { useChat } from '../../composables/chat/useChat';
 import { activeMode, setMode, modeRoute, visibleModeDefs } from '../../stores/mode';
 import { api } from '../../api/client';
+import { conversationVisibleInMode, visibleTaskSpaceIds } from '../../utils/task-mode-visibility';
 
 const props = defineProps<{ visible: boolean }>();
 const emit = defineEmits<{ (e: 'update:visible', v: boolean): void }>();
@@ -140,6 +141,8 @@ const commandItems = computed<PaletteItem[]>(() => {
 const taskItems = computed<PaletteItem[]>(() => {
   const q = query.value.trim().toLowerCase();
   return chatStore.conversations
+    .filter((c) => conversationVisibleInMode(c, activeMode.value))
+    .filter((c) => !c.archivedAt && !c.deletedAt)
     .filter((c) => !q || (c.title || '').toLowerCase().includes(q))
     .slice(0, 8)
     .map((c) => ({
@@ -154,7 +157,9 @@ const taskItems = computed<PaletteItem[]>(() => {
 /** 空间：按名称过滤 */
 const spaceItems = computed<PaletteItem[]>(() => {
   const q = query.value.trim().toLowerCase();
+  const visibleIds = visibleTaskSpaceIds(spaceStore.spaces, chatStore.conversations, activeMode.value);
   return spaceStore.spaces
+    .filter((s) => visibleIds.has(s.id))
     .filter((s) => !q || (s.name || '').toLowerCase().includes(q))
     .slice(0, 6)
     .map((s) => ({

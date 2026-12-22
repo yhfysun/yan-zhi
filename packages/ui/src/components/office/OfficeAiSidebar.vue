@@ -72,6 +72,7 @@ import { MessageSquare } from 'lucide-vue-next';
 import { useChat } from '../../composables/chat/useChat';
 import { setOfficePanel } from '../../stores/officeWorkbench';
 import { setMode } from '../../stores/mode';
+import { conversationVisibleInMode } from '../../utils/task-mode-visibility';
 import ChatSidebar from '../chat/ChatSidebar.vue';
 
 const route = useRoute();
@@ -150,7 +151,7 @@ function resizeRecentWithKeyboard(event: KeyboardEvent): void {
 }
 
 const recentTasks = computed(() => [...(chat.store.conversations || [])]
-  .filter((task) => !task.archivedAt && !task.deletedAt)
+  .filter((task) => !task.archivedAt && !task.deletedAt && conversationVisibleInMode(task, 'office'))
   .sort((a, b) => Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0)));
 const visibleRecentTasks = computed(() => recentTasks.value.slice(0, recentTaskLimit.value));
 const remainingRecentTasks = computed(() => Math.max(0, recentTasks.value.length - visibleRecentTasks.value.length));

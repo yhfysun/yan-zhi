@@ -733,7 +733,7 @@ import type { Conversation } from '@yan-zhi/shared';
 // 来源标记的白名单常量取自 core（别在模板里写 'browser-page' 字面量）
 import { CONV_SOURCE_BROWSER_PAGE } from '@yan-zhi/core';
 import { useChat } from '../../composables/chat/useChat';
-import { activeMode, setMode, allModeDefs, isModeAvailable } from '../../stores/mode';
+import { activeMode, allModeDefs, isModeAvailable } from '../../stores/mode';
 import { setOfficePanel } from '../../stores/officeWorkbench';
 import { useTaskRowActions } from '../../composables/useTaskRowActions';
 import { bindLongPress } from '../../composables/useLongPress';
@@ -864,9 +864,9 @@ const rows = useTaskRowActions();
 
 function activateConversation(conv: Conversation | null): void {
   if (!conv) return;
-  setOfficePanel('ai');
-  setMode('office');
   rows.activate(conv);
+  if (activeMode.value !== 'office') return;
+  setOfficePanel('ai');
   if (route.name !== 'chat' && route.name !== 'chat-detail') void router.push('/chat');
 }
 
@@ -908,9 +908,9 @@ const editingChildOf = computed(() => {
 /** 「移动到空间」列表：父目录在前、子目录缩进跟随（与侧栏层级一致，避免平铺看不出归属） */
 const moveSpaceList = computed(() => {
   const out: Array<{ id: string; name: string; child: boolean }> = [];
-  for (const p of spaceStore.rootSpaces) {
+  for (const p of visibleRootSpaces.value) {
     out.push({ id: p.id, name: p.name, child: false });
-    for (const c of spaceStore.childSpacesOf(p.id)) out.push({ id: c.id, name: c.name, child: true });
+    for (const c of visibleChildSpacesOf(p.id)) out.push({ id: c.id, name: c.name, child: true });
   }
   return out;
 });
@@ -931,11 +931,13 @@ const convSheetActions = computed<ActionSheetAction[]>(() => {
   );
   // 归档（2026-10-16）：归档后只读，恢复后才能继续，所以入口放在「删除」之前
   list.push({ key: 'archive', label: '归档' });
-  if (spaceStore.spaces.length === 0) {
+  if (moveSpaceList.value.length === 0) {
     list.push({ key: 'no-space', label: '暂无空间，请先创建', disabled: true });
   } else {
     list.push({ key: 'move:null', label: '移动到：未归类' });
-    for (const sp of spaceStore.spaces) list.push({ key: `move:${sp.id}`, label: `移动到：${sp.name}` });
+    for (const sp of moveSpaceList.value) {
+      list.push({ key: `move:${sp.id}`, label: `移动到：${sp.child ? '子目录 · ' : ''}${sp.name}` });
+    }
   }
   list.push({ key: 'delete', label: '删除', danger: true });
   return list;

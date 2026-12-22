@@ -55,7 +55,7 @@
             @click.stop
             @change="toggleSelectAllInGroup(grp.id)"
           />
-          <span class="tls-count">{{ grp.convs.length }}</span>
+          <span class="tls-count">{{ groupCount(grp) }}</span>
           <!-- 组头「新建任务」入口（2026-10-23 实报：运维的工作目录/未归类组头没有新建任务按钮）。
                与办公侧栏组头行尾 +（chat.css .tree-add-icon）同交互：hover 显示、@click.stop 不触发折叠。
                置顶组是虚拟分组不提供；未归类（__root__）新建进 null；真实空间组新建进该空间。 -->
@@ -69,6 +69,77 @@
         </div>
 
         <div v-show="!collapsed[grp.id]" class="tls-children">
+          <!-- 一级子目录（与办公侧栏同层级）：父目录下先展示子目录，再展示直属任务 -->
+          <div
+            v-for="child in grp.children || []"
+            :key="child.id"
+            class="tls-group tls-subgroup"
+            :data-group-id="child.id"
+          >
+            <div class="tls-group-head" @click="toggleGroup(child.id)" @dblclick="onGroupDblClick(child.id)">
+              <el-icon class="tls-caret" :class="{ expanded: !collapsed[child.id] }"><CaretRight /></el-icon>
+              <el-icon class="tls-group-icon"><FolderOpened /></el-icon>
+              <span class="tls-group-label" :title="child.title">{{ child.title }}</span>
+              <el-checkbox
+                v-if="batchMode"
+                class="tls-select-all"
+                :model-value="groupSelectState(child.id).checked"
+                :indeterminate="groupSelectState(child.id).indeterminate"
+                @click.stop
+                @change="toggleSelectAllInGroup(child.id)"
+              />
+              <span class="tls-count">{{ groupCount(child) }}</span>
+              <span
+                class="tls-group-add"
+                role="button"
+                title="在此目录新建任务"
+                @click.stop="newChatInGroup(child.id)"
+              ><el-icon :size="12"><Plus /></el-icon></span>
+            </div>
+            <div v-show="!collapsed[child.id]" class="tls-children">
+              <button
+                v-for="c in child.convs"
+                :key="c.id"
+                type="button"
+                class="tls-item"
+                :class="{
+                  active: c.id === (props.activeConvId || chatStore.currentConvId) && !batchMode,
+                  pinned: c.pinned,
+                  selecting: batchMode,
+                }"
+                :title="c.title || '新任务'"
+                @click="onRowClick(c)"
+                @contextmenu.prevent.stop="onRowCtx($event, c)"
+                v-on="bindLongPress((ev) => onRowCtx(ev, c))"
+              >
+                <el-checkbox
+                  v-if="batchMode"
+                  class="tls-check"
+                  :model-value="selectedConvIds.has(c.id)"
+                  @click.stop
+                  @change="toggleConvSelect(c.id)"
+                />
+                <el-icon v-if="c.pinned" class="tls-pin"><StarFilled /></el-icon>
+                <span class="tls-dot" v-else-if="!batchMode"></span>
+                <span v-if="!batchMode && chatStore.isConvStreaming(c.id)" class="conv-run-badge" title="运行中"></span>
+                <el-tooltip v-if="c.source === BROWSER_PAGE_SOURCE" content="来自浏览器页面对话（在浏览器面板「历史」里打开 / 删除）" placement="top">
+                  <span class="conv-src-badge">页面</span>
+                </el-tooltip>
+                <span v-if="renamingId !== c.id" class="tls-label">{{ c.title || '新任务' }}</span>
+                <el-input
+                  v-else
+                  v-model="renamingTitle"
+                  size="small"
+                  class="tls-rename"
+                  @click.stop
+                  @blur="rows.commitRename"
+                  @keydown.enter.prevent="rows.commitRename"
+                  @keydown.esc.prevent="rows.cancelRename"
+                />
+              </button>
+              <div v-if="!child.convs.length" class="tls-empty">暂无任务</div>
+            </div>
+          </div>
           <button
             v-for="c in grp.convs"
             :key="c.id"
@@ -111,7 +182,7 @@
               @keydown.esc.prevent="rows.cancelRename"
             />
           </button>
-          <div v-if="!grp.convs.length" class="tls-empty">暂无任务</div>
+          <div v-if="!grp.convs.length && !(grp.children || []).length" class="tls-empty">暂无任务</div>
         </div>
       </div>
 
@@ -191,11 +262,11 @@
           <el-icon><Rank /></el-icon>移动到空间
           <el-icon class="submenu-arrow"><ArrowRight /></el-icon>
           <ul class="ctx-submenu">
-            <li v-if="spaceStore.spaces.length === 0" class="disabled-hint">暂无空间，请先创建</li>
+            <li v-if="visibleMoveSpaces.length === 0" class="disabled-hint">暂无空间，请先创建</li>
             <li @click="onRowMenuMove(null)">
               <el-icon><Close /></el-icon>未归类
             </li>
-            <li v-for="sp in spaceStore.spaces" :key="sp.id" @click="onRowMenuMove(sp.id)">
+            <li v-for="sp in visibleMoveSpaces" :key="sp.id" @click="onRowMenuMove(sp.id)">
               <el-icon><FolderOpened /></el-icon>{{ sp.name }}
             </li>
           </ul>
@@ -209,11 +280,11 @@
     <!-- 行内「移动」按钮的空间选择浮层：与右键菜单「移动到空间」子菜单同列表、同一 moveTo 流程 -->
     <Teleport to="body">
       <ul v-if="rows.moveMenu.visible" ref="moveMenuEl" class="ctx-menu" :style="{ top: rows.moveMenu.y + 'px', left: rows.moveMenu.x + 'px' }">
-        <li v-if="spaceStore.spaces.length === 0" class="disabled-hint">暂无空间，请先创建</li>
+        <li v-if="visibleMoveSpaces.length === 0" class="disabled-hint">暂无空间，请先创建</li>
         <li @click="rows.pickMoveTarget(null)">
           <el-icon><Close /></el-icon>未归类
         </li>
-        <li v-for="sp in spaceStore.spaces" :key="sp.id" @click="rows.pickMoveTarget(sp.id)">
+        <li v-for="sp in visibleMoveSpaces" :key="sp.id" @click="rows.pickMoveTarget(sp.id)">
           <el-icon><FolderOpened /></el-icon>{{ sp.name }}
         </li>
       </ul>
@@ -270,6 +341,8 @@ import {
 import { useChatStore } from '../../stores/chat';
 import { useChat } from '../../composables/chat/useChat';
 import { useCodeStore } from '../../stores/code';
+import { activeMode } from '../../stores/mode';
+import { conversationVisibleInMode, visibleTaskSpaceSubtreeIds } from '../../utils/task-mode-visibility';
 import { useTaskRowActions } from '../../composables/useTaskRowActions';
 import { bindLongPress } from '../../composables/useLongPress';
 import { placeMenuAfterRender } from '../../composables/useMenuPlacement';
@@ -318,7 +391,7 @@ const {
   batchMode, selectedConvIds, renamingId, renamingTitle,
   openTreeMenu, treeMenu, treeMenuNewTask, treeMenuNewSpace, closeTreeMenu,
   enterBatchSelect, exitBatchMode, toggleBatchMode, toggleConvSelect, batchDeleteConvs,
-  spaceStore, startNewChat, selectSpaceAndSyncDir,
+  startNewChat, selectSpaceAndSyncDir, visibleRootSpaces, visibleChildSpacesOf,
   showSpaceEdit, spaceEditForm, saveSpaceEdit,
   archiveConv,
 } = chat;
@@ -336,13 +409,35 @@ const moveMenuEl = ref<HTMLElement | null>(null);
 
 const effSpaceId = computed(() => (props.spaceId === undefined ? codeStore.projectSpaceId : props.spaceId));
 
+/** 当前模式下可见的目录（父目录 + 一级子目录），供任务树和“移动到空间”共用。 */
+const visibleMoveSpaces = computed(() => {
+  const out: any[] = [];
+  for (const sp of visibleRootSpaces.value) {
+    out.push(sp);
+    for (const child of visibleChildSpacesOf(sp.id)) out.push(child);
+  }
+  return out;
+});
+const visibleSpaceIdSet = computed(() => new Set(visibleMoveSpaces.value.map((sp: any) => sp.id)));
+const scopedSpaceIdSet = computed(() => visibleTaskSpaceSubtreeIds(
+  visibleMoveSpaces.value,
+  effSpaceId.value,
+  visibleSpaceIdSet.value,
+));
+
 const convs = computed(() => {
   const sid = effSpaceId.value;
   // ★ 生命周期兜底（2026-10-16，与 ChatSidebar 同口径）：后端已按 scope=active 过滤，
   //   这里再排一遍是防旧缓存/别处写入把归档/回收站会话带进 store.conversations。
   //   两处 UI 若口径不一致，会出现「侧栏没有、工作台还在」的灵异列表。
-  const list = (sid ? chatStore.conversations.filter((c) => c.spaceId === sid) : chatStore.conversations)
-    .filter((c) => !c.archivedAt && !c.deletedAt);
+  // ★ 模式隔离（与 ChatSidebar 共用同一纯函数）：只显示当前模式主归属或 modes 显式授权的会话；
+  //   目录也只在当前模式可见时才进入分组，避免其它模式的目录和空任务串进本模式。
+  let list = sid
+    ? chatStore.conversations.filter((c) => !!c.spaceId && scopedSpaceIdSet.value.has(c.spaceId))
+    : chatStore.conversations.filter((c) => !c.spaceId || visibleSpaceIdSet.value.has(c.spaceId));
+  list = list
+    .filter((c) => !c.archivedAt && !c.deletedAt)
+    .filter((c) => conversationVisibleInMode(c, activeMode.value));
   // 置顶在前，其余按更新时间倒序（与侧栏一致的时间语义）
   // ★ 本组件没有搜索框，因此**不消费** useChat 的全局 search：
   //   那是 useChat 的单例状态，办公侧栏搜过之后切到运维/安全会残留过滤，
@@ -353,7 +448,7 @@ const convs = computed(() => {
   });
 });
 
-/** 分组：spaceId 固定（如开发模式）时单组；传 null（运维/安全）时按空间分组 */
+/** 分组：固定 spaceId 时只展示该目录子树；传 null 时展示当前模式的置顶 + 未归类 + 目录树。 */
 const groups = computed(() => {
   const sid = effSpaceId.value;
 
@@ -371,26 +466,32 @@ const groups = computed(() => {
   const pinnedConvs = sid ? [] : convs.value.filter((c) => !!c.pinned);
   const unpinned = (list: any[]) => list.filter((c) => !!c.pinned === false);
 
+  const makeSpaceGroup = (sp: any) => ({
+    id: sp.id,
+    title: sp.name,
+    icon: FolderOpened,
+    convs: unpinned(convs.value.filter((c) => c.spaceId === sp.id)),
+    children: visibleChildSpacesOf(sp.id).map((child: any) => ({
+      id: child.id,
+      title: child.name,
+      icon: FolderOpened,
+      convs: unpinned(convs.value.filter((c) => c.spaceId === child.id)),
+    })),
+  });
+
   if (sid) {
-    const sp = spaceStore.spaces.find((s) => s.id === sid);
-    return [{ id: sid, title: sp?.name || '当前目录', icon: FolderOpened, convs: convs.value }];
+    const sp = visibleMoveSpaces.value.find((item: any) => item.id === sid);
+    return sp ? [makeSpaceGroup(sp)] : [];
   }
-  // 全部模式：置顶 + 未归类 + 各空间
-  const out: Array<{ id: string; title: string; icon: any; convs: any[] }> = [];
+  // 全部当前模式目录：置顶 + 未归类 + 顶层目录（每个目录带一级子目录）
+  const out: Array<{ id: string; title: string; icon: any; convs: any[]; children?: any[] }> = [];
   // 置顶组只在有置顶项时插入（无置顶不占位 —— 契合"极简、不加多余元素"的一贯要求）
   if (pinnedConvs.length > 0) {
     out.push({ id: '__pinned__', title: '置顶', icon: Star, convs: pinnedConvs });
   }
   const rootList = unpinned(convs.value.filter((c) => !c.spaceId));
   out.push({ id: '__root__', title: '未归类', icon: ChatDotRound, convs: rootList });
-  for (const sp of spaceStore.spaces) {
-    out.push({
-      id: sp.id,
-      title: sp.name,
-      icon: FolderOpened,
-      convs: unpinned(convs.value.filter((c) => c.spaceId === sp.id)),
-    });
-  }
+  for (const sp of visibleRootSpaces.value) out.push(makeSpaceGroup(sp));
   return out;
 });
 
@@ -404,7 +505,7 @@ function toggleGroup(id: string) {
  *  只对真实空间组生效（__pinned__/__root__ 不是空间，忽略）。 */
 function onGroupDblClick(id: string) {
   if (id === '__pinned__' || id === '__root__') return;
-  const sp = spaceStore.spaces.find((s) => s.id === id);
+  const sp = visibleMoveSpaces.value.find((s: any) => s.id === id);
   if (!sp) return;
   // 双击先触发两次 click（两次 toggleGroup 互相抵消），再确保展开收尾，消除抖动
   if (collapsed.value[id]) toggleGroup(id);
@@ -435,15 +536,32 @@ const visibleGroups = computed(() => {
   );
 });
 
+function findGroup(id: string, list: any[] = groups.value): any {
+  for (const group of list) {
+    if (group.id === id) return group;
+    const child = (group.children || []).find((item: any) => item.id === id);
+    if (child) return child;
+  }
+  return null;
+}
+
+function convsInGroup(group: any): any[] {
+  return [...(group?.convs || []), ...((group?.children || []).flatMap((child: any) => child.convs || []))];
+}
+
+function groupCount(group: any): number {
+  return convsInGroup(group).length;
+}
+
 function groupSelectState(id: string) {
-  const list = groups.value.find((g) => g.id === id)?.convs || [];
+  const list = convsInGroup(findGroup(id));
   if (!list.length) return { checked: false, indeterminate: false };
   let sel = 0;
   for (const c of list) if (selectedConvIds.value.has(c.id)) sel++;
   return { checked: sel === list.length, indeterminate: sel > 0 && sel < list.length };
 }
 function toggleSelectAllInGroup(id: string) {
-  const list = groups.value.find((g) => g.id === id)?.convs || [];
+  const list = convsInGroup(findGroup(id));
   const allSel = list.length > 0 && list.every((c) => selectedConvIds.value.has(c.id));
   const next = new Set(selectedConvIds.value);
   if (allSel) for (const c of list) next.delete(c.id);
@@ -452,7 +570,7 @@ function toggleSelectAllInGroup(id: string) {
 }
 
 function batchSelectAllHere() {
-  selectedConvIds.value = new Set(convs.value.map((c) => c.id));
+  selectedConvIds.value = new Set(visibleGroups.value.flatMap((g) => convsInGroup(g).map((c) => c.id)));
 }
 
 function onRowClick(c: any) {
@@ -566,11 +684,11 @@ const rowSheetActions = computed<ActionSheetAction[]>(() => {
     { key: 'continue', label: '新任务继续' },
     { key: 'archive', label: '归档' },
   );
-  if (spaceStore.spaces.length === 0) {
+  if (visibleMoveSpaces.value.length === 0) {
     list.push({ key: 'no-space', label: '暂无空间，请先创建', disabled: true });
   } else {
     list.push({ key: 'move:null', label: '移动到：未归类' });
-    for (const sp of spaceStore.spaces) list.push({ key: `move:${sp.id}`, label: `移动到：${sp.name}` });
+    for (const sp of visibleMoveSpaces.value) list.push({ key: `move:${sp.id}`, label: `移动到：${sp.name}` });
   }
   list.push({ key: 'delete', label: '删除', danger: true });
   return list;
@@ -753,6 +871,12 @@ onBeforeUnmount(() => {
 .tls-select-all { flex-shrink: 0; height: auto; margin-right: 2px; }
 
 .tls-children { padding-left: 6px; }
+.tls-subgroup {
+  margin-left: 8px;
+  padding-left: 4px;
+  border-left: 1px solid var(--el-border-color-lighter, var(--color-border));
+}
+.tls-subgroup > .tls-children { padding-left: 4px; }
 
 /* ===== 任务行 ===== */
 .tls-item {

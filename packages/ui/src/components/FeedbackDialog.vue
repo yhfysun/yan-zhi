@@ -318,7 +318,7 @@ watch(
 .fb-tabs button.active {
   background: var(--color-surface);
   color: var(--color-text);
-  box-shadow: 0 1px 5px rgba(15, 23, 42, 0.12);
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.12);
 }
 
 .fb-body {
@@ -376,7 +376,7 @@ watch(
   place-items: center;
   border: 0;
   border-radius: 50%;
-  background: rgba(15, 23, 42, 0.76);
+  background: rgba(0, 0, 0, 0.76);
   color: #fff;
   cursor: pointer;
 }
@@ -388,7 +388,7 @@ watch(
   left: 0;
   overflow: hidden;
   padding: 14px 6px 4px;
-  background: linear-gradient(transparent, rgba(15, 23, 42, 0.78));
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.78));
   color: #fff;
   font-size: 10px;
   text-overflow: ellipsis;

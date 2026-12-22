@@ -1,7 +1,8 @@
 # dev 与安装版数据库合并方案
 
-> 现行口径更新（2026-12-22）：数据库继续共用 `%APPDATA%/yan-zhi/server-data/data.db`，
-> 但端口已重新拆开为正式 `3001` / dev `3002`，dev Electron userData 也改回独立的 `yan-zhi-dev`。
+> 现行口径更新（2026-12-22）：dev 默认使用独立 `%APPDATA%/yan-zhi-dev/server-data/data.db`、
+> 独立 userData 和端口 `3002`，可与正式版 `3001` 同时运行。确需让 dev 直连正式库时显式设置
+> `YANZHI_DEV_SHARE_DB=1`，此时两边共用 `%APPDATA%/yan-zhi/server-data/data.db`，仍禁止两个后端并发持有。
 > 本文下方“端口统一 3001 / userData 共用”的记录仅保留为历史执行档案；启动规则以
 > `docs/开发启动规范.md` 与 `AGENTS.md` 为准。
 

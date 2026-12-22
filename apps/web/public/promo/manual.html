@@ -238,9 +238,10 @@
 
             <h3>3.8 开发版与安装版并行</h3>
             <ol class="manual-steps">
-              <li>安装版与开发版使用独立窗口状态：安装版在 <code>%APPDATA%/yan-zhi</code>，开发版在 <code>%APPDATA%/yan-zhi-dev</code>。</li>
+              <li>安装版与开发版默认完全隔离：安装版在 <code>%APPDATA%/yan-zhi</code>，开发版在 <code>%APPDATA%/yan-zhi-dev</code>，窗口状态和数据库均独立，可同时运行。</li>
               <li>安装版后端固定 <code>3001</code>，开发版后端固定 <code>3002</code>；开发版 Vite 代理不得回落到正式端口。</li>
-              <li>两边默认共用 <code>%APPDATA%/yan-zhi/server-data/data.db</code>，同一数据库只允许一个后端持有；需要同时运行两套完整后端时，为开发版设置独立 <code>DATA_DIR</code>。</li>
+              <li>需要让开发版直连正式库时显式设置 <code>YANZHI_DEV_SHARE_DB=1</code>；共享模式必须先退出安装版后端。</li>
+              <li>全部模式的任务与目录默认隔离并按“目录 → 子目录 → 任务”树形显示；固定项目、命令面板、移动空间、归档/回收站计数与自动同步子目录遵循同一规则，只有显式加入另一个模式才跨模式出现。</li>
             </ol>
           </section>
 

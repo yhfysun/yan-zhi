@@ -211,6 +211,7 @@ import { useResizable } from '../../composables/useResizable';
 import { useMobileShell } from '../../composables/useMobileShell';
 import { usePlatform } from '../../composables/usePlatform';
 import { activeMode, leadOf, setLead, type LeadMode } from '../../stores/mode';
+import { conversationVisibleInMode } from '../../utils/task-mode-visibility';
 import { setWorkbenchContext } from '../../stores/workbenchContext';
 import ShopSidebar from './shop/ShopSidebar.vue';
 import ShopToolbar from './shop/ShopToolbar.vue';
@@ -324,7 +325,14 @@ const currentModelLabel = computed(() => {
 const projectWorkspaceDir = computed(() => (
   chat.hasWorkspaceDir.value ? chat.workspaceDir.value : ''
 ));
-const shopProjects = computed(() => buildShopProjects(chatStore.conversations));
+const shopVisibleConversations = computed(() =>
+  chatStore.conversations.filter((conv) =>
+    !conv.archivedAt
+    && !conv.deletedAt
+    && conversationVisibleInMode(conv, 'shop'),
+  ),
+);
+const shopProjects = computed(() => buildShopProjects(shopVisibleConversations.value));
 
 /** 店铺模式与聊天页共用同一个应用级浏览器预览；关闭时只折叠，不卸载 BrowserPanel。 */
 function openShopBrowserPreview(): void {
@@ -373,13 +381,13 @@ function syncProjectFromCurrentConversation(): void {
   // A new task starts as a draft with no conversation. Keep the current shop
   // project mounted so the next message inherits its resources and setup data.
   if (!id) return;
-  const conv = chatStore.conversations.find((c) => c.id === id);
+  const conv = shopVisibleConversations.value.find((c) => c.id === id);
   if (!conv) return;
   activeProjectId.value = shopProjectIdOfConversation(conv);
 }
 
 watch(() => chatStore.currentConvId, syncProjectFromCurrentConversation, { immediate: true });
-watch(() => chatStore.conversations, syncProjectFromCurrentConversation);
+watch(() => shopVisibleConversations.value, syncProjectFromCurrentConversation);
 
 // ===== 开店向导：资料按项目持久化，空项目先存草稿 =====
 const SETUP_STORAGE_PREFIX = 'yanzhi:shop-setup:';
@@ -425,7 +433,7 @@ function toggleSetupStep(id: ShopSetupStepId, done: boolean): void {
 const projectConns = computed(() =>
   shopConnections.value.filter((c) => (c.projectId || '') === activeProjectId.value));
 const activeProjectTasks = computed(() =>
-  shopProjectTasks(chatStore.conversations, activeProjectId.value).map((conv) => ({
+  shopProjectTasks(shopVisibleConversations.value, activeProjectId.value).map((conv) => ({
     id: conv.id,
     title: conv.title,
     running: chatStore.isConvStreaming(conv.id),
@@ -510,7 +518,7 @@ const checking = ref(false);
 // ===== 项目/店铺切换 =====
 async function switchProject(id: string): Promise<void> {
   const currentBelongsToProject = !!chatStore.currentConvId
-    && shopProjectTasks(chatStore.conversations, id).some((c) => c.id === chatStore.currentConvId);
+    && shopProjectTasks(shopVisibleConversations.value, id).some((c) => c.id === chatStore.currentConvId);
   if (id === activeProjectId.value && currentBelongsToProject) return;
   if (id !== activeProjectId.value) {
     selectShop('');
@@ -519,7 +527,7 @@ async function switchProject(id: string): Promise<void> {
     if (first) selectShop(first.id);
   }
   if (!id) return;
-  const latestTask = shopProjectTasks(chatStore.conversations, id)[0];
+  const latestTask = shopProjectTasks(shopVisibleConversations.value, id)[0];
   if (latestTask) {
     try { await chat.selectConv(latestTask.id); } catch { /* 会话可能已删：保持空项目 */ }
   }
@@ -635,7 +643,7 @@ async function deleteProject(p: { id: string; title?: string }): Promise<void> {
   } catch { return; }
   const err = await reassignProject(p.id);
   if (err) { ElMessage.error(err); return; }
-  const taskIds = shopProjectTasks(chatStore.conversations, p.id).map((c) => c.id);
+  const taskIds = shopProjectTasks(shopVisibleConversations.value, p.id).map((c) => c.id);
   for (const taskId of taskIds.length ? taskIds : [p.id]) {
     await chatStore.deleteConversation(taskId);
   }
@@ -785,7 +793,7 @@ onMounted(async () => {
   try {
     await chatStore.loadConversations();
     if (!chatStore.currentConvId && shopProjects.value.length) {
-      const latestTask = shopProjectTasks(chatStore.conversations, shopProjects.value[0].id)[0];
+      const latestTask = shopProjectTasks(shopVisibleConversations.value, shopProjects.value[0].id)[0];
       if (latestTask) await chat.selectConv(latestTask.id);
     }
   } catch { /* 会话列表拉不到不影响资源管理 */ }

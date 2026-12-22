@@ -1537,7 +1537,7 @@ onMounted(() => {
   max-height: 58vh;
   object-fit: contain;
   border-radius: 4px;
-  background: #fff;
+  background: var(--color-surface);
   box-shadow: 0 8px 30px rgb(0 0 0 / 12%);
 }
 

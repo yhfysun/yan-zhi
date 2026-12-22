@@ -180,15 +180,26 @@ describe('目录解析：状态隔离，大文件缓存共用', () => {
     assert.strictEqual(d.seedFrom, null, '生产实例不应从任何地方引导复制');
   });
 
-  test('★ 开发实例：UI userData 独立，共享目录仍指向生产的 yan-zhi', () => {
+  test('★ 开发实例：UI userData 与 data.db 默认独立，可与安装版同时运行', () => {
     const d = inst.resolveUserDataDirs(APP_DATA, true);
     assert.strictEqual(d.userData, path.join(APP_DATA, 'yan-zhi-dev'));
     assert.strictEqual(d.shared, path.join(APP_DATA, 'yan-zhi'));
     assert.strictEqual(d.seedFrom, path.join(APP_DATA, 'yan-zhi'));
     assert.strictEqual(
       inst.resolveServerDataDir(APP_DATA, true),
+      path.join(APP_DATA, 'yan-zhi-dev', 'server-data'),
+      'dev 默认 DATA_DIR 必须独立，才能与安装版同时运行',
+    );
+  });
+
+  test('★ 显式 YANZHI_DEV_SHARE_DB=1 时才共享正式 data.db', () => {
+    assert.strictEqual(
+      inst.resolveServerDataDir(APP_DATA, true, null, { YANZHI_DEV_SHARE_DB: '1' }),
       path.join(APP_DATA, 'yan-zhi', 'server-data'),
-      'dev 的 DATA_DIR 必须指向正式库',
+    );
+    assert.strictEqual(
+      inst.resolveServerDataDir(APP_DATA, true, null, { YANZHI_DEV_SHARE_DB: '0' }),
+      path.join(APP_DATA, 'yan-zhi-dev', 'server-data'),
     );
   });
 
@@ -196,7 +207,7 @@ describe('目录解析：状态隔离，大文件缓存共用', () => {
     assert.strictEqual(inst.sharedDataName(), 'yan-zhi');
   });
 
-  test('生产与 dev 的正式数据库目录相同，但生产仍按自身 userData 组装', () => {
+  test('生产仍按自身 userData 组装正式数据库目录', () => {
     assert.strictEqual(
       inst.resolveServerDataDir(APP_DATA, false),
       path.join(APP_DATA, 'yan-zhi', 'server-data'),

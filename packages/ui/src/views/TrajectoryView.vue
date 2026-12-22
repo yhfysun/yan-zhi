@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <div class="traj-page" :class="{ 'is-embedded': embedded }">
     <!-- 头部：仅抽屉（全屏）模式需要。内嵌时标题/用户/模型聊天顶栏已给过，
          搜索与导出并进维度那一行 → 整行去掉，省出一行高度（用户实反馈）。 -->
@@ -1020,7 +1020,7 @@ onMounted(load);
 .td-sec { display: flex; flex-direction: column; }
 .td-sec-t { font-size: 11px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--color-text-secondary); margin-bottom: 6px; }
 @media (max-width: 1180px) {
-  .tv-detail { position: absolute; right: 0; top: 0; bottom: 0; width: 360px; z-index: 6; box-shadow: -6px 0 20px rgba(15,23,42,.12); }
+  .tv-detail { position: absolute; right: 0; top: 0; bottom: 0; width: 360px; z-index: 6; box-shadow: -6px 0 20px rgba(0, 0, 0,.12); }
 }
 
 @media (max-width: 767px) {

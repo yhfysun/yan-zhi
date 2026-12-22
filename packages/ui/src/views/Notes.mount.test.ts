@@ -21,6 +21,23 @@ import { planChipState, planChipLabel, toLocalInputValue, fromLocalInputValue } 
 
 const QUICK_TEST_TEMPLATES = [
   {
+    id: 'template.note',
+    name: '每日笔记',
+    description: '普通文字记录',
+    icon: 'NotebookPen',
+    tone: 'blue',
+    kind: 'note',
+    titleField: 'title',
+    contentField: 'content',
+    builtin: true,
+    createdAt: 0,
+    updatedAt: 0,
+    fields: [
+      { key: 'title', label: '标题', type: 'text', required: true, placeholder: '写个标题' },
+      { key: 'content', label: '正文', type: 'textarea', rows: 3, width: 'full' },
+    ],
+  },
+  {
     id: 'template.task',
     name: '任务计划',
     description: '待办、时间、优先级和提醒',
@@ -450,48 +467,39 @@ describe('主区形态三态（编辑 / 双栏 / 查看，2026-11-15 用户定�
 })
 
 describe('交互参数', () => {
-  it('★ 移动模板入口：选「任务计划」后创建 kind=plan 的结构化记录', async () => {
+  it('★ 移动模板入口隐藏已迁移到效率中心的任务与支出模板', async () => {
     await mountQuickCreate()
-    const taskTemplate = [...document.querySelectorAll('.nqc-template')]
-      .find((button) => button.textContent?.includes('任务计划')) as HTMLButtonElement
-    expect(taskTemplate).toBeTruthy()
-    taskTemplate.click()
-    await nextTick()
-    const title = document.querySelector('.nqc-title-field input') as HTMLInputElement
-    title.value = '整理货架'
-    title.dispatchEvent(new Event('input'))
-    await nextTick()
-    const save = document.querySelector('.nqc-primary') as HTMLButtonElement
-    save.click()
-    await vi.waitFor(() => {
-      const call = state.postCalls.find((c) => c.url.includes('/notes/notes') && (c.body as { kind?: string })?.kind === 'plan')
-      expect(call).toBeTruthy()
-      expect((call!.body as { templateId: string }).templateId).toBe('template.task')
-      expect((call!.body as { data: { title: string } }).data.title).toBe('整理货架')
-    })
+    const names = [...document.querySelectorAll('.nqc-template')]
+      .map((button) => button.textContent || '')
+      .join(' ')
+    expect(names).toContain('每日笔记')
+    expect(names).not.toContain('任务计划')
+    expect(names).not.toContain('记支出')
   })
 
-  it('★ 移动模板入口：支出表单金额与分类写入 data，普通账本记录 kind=note', async () => {
+  it('★ 移动模板入口：普通笔记模板创建 kind=note 的记录', async () => {
     await mountQuickCreate()
-    const expenseTemplate = [...document.querySelectorAll('.nqc-template')]
-      .find((button) => button.textContent?.includes('记支出')) as HTMLButtonElement
-    expenseTemplate.click()
+    const noteTemplate = [...document.querySelectorAll('.nqc-template')]
+      .find((button) => button.textContent?.includes('每日笔记')) as HTMLButtonElement
+    expect(noteTemplate).toBeTruthy()
+    noteTemplate.click()
     await nextTick()
-    const amount = document.querySelector('.ntf-amount input') as HTMLInputElement
-    amount.value = '28.5'
-    amount.dispatchEvent(new Event('input'))
-    const food = [...document.querySelectorAll('.ntf-option')]
-      .find((button) => button.textContent?.trim() === '餐饮') as HTMLButtonElement
-    food.click()
+    const title = document.querySelector('.nqc-title-field input') as HTMLInputElement
+    title.value = '随手记'
+    title.dispatchEvent(new Event('input'))
+
+    const content = document.querySelector('.nqc-content-field textarea') as HTMLTextAreaElement
+    content.value = '今天的记录'
+    content.dispatchEvent(new Event('input'))
     await nextTick()
     const save = document.querySelector('.nqc-primary') as HTMLButtonElement
     save.click()
     await vi.waitFor(() => {
       const call = state.postCalls.find((c) => c.url.includes('/notes/notes') && (c.body as { kind?: string })?.kind === 'note')
       expect(call).toBeTruthy()
-      expect((call!.body as { templateId: string }).templateId).toBe('template.expense')
-      expect((call!.body as { data: { amount: number; category: string } }).data)
-        .toMatchObject({ amount: 28.5, category: 'food' })
+      expect((call!.body as { templateId: string }).templateId).toBe('template.note')
+      expect((call!.body as { data: { title: string; content: string } }).data)
+        .toMatchObject({ title: '随手记', content: '今天的记录' })
     })
   })
 

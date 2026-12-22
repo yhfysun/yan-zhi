@@ -93,7 +93,11 @@ router.post('/', (req: Request, res: Response) => {
   const now = Date.now();
   const executionProfile = executionProfileForRequest(isLoopbackRequest(req));
   const hosted = isHostedNetworkProfile(executionProfile);
-  const modesArr = normalizeModes(modes);
+  let modesArr = normalizeModes(modes);
+  if ((!modesArr || modesArr.length === 0) && parentId) {
+    const parent = db.prepare('SELECT modes_json FROM space WHERE id = ? AND user_id = ?').get(String(parentId), userId) as any;
+    modesArr = parseJsonArray(parent?.modes_json);
+  }
   const dirsArr = hosted ? null : normalizeDirs(dirs);
   db.prepare(
     'INSERT INTO space (id, user_id, name, dir_path, description, parent_id, sort_order, modes_json, dirs_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',

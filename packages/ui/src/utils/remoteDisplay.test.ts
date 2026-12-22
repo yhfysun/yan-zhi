@@ -48,7 +48,7 @@ describe('显示器清单：控制端可主动刷新', () => {
   it('★ 显示器行在会话中恒可见（不再被 displays.length > 1 挡在门外）', () => {
     // 电脑会话里恒可见；安卓镜像会话没有「显示器」概念，按来源隐藏
     expect(CLIENT).toMatch(
-      /<div v-if="phase === 'live' && linkKind !== 'android'" class="rc-sheet-row">\s*\n\s*<span class="rc-sheet-label">显示器<\/span>/,
+      /<div v-if="phase === 'live' && linkKind !== 'android'" class="rc-sheet-row[^"]*">\s*\n\s*<span class="rc-sheet-label">显示器<\/span>/,
     );
     // 顶栏下拉仍要求 >1，但窄屏不能被压成看不见
     expect(CLIENT).toMatch(/\.rc-select-disp \{ max-width: 44vw; min-width: 84px; \}/);

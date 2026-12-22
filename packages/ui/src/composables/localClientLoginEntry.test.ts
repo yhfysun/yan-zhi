@@ -54,7 +54,7 @@ describe('本机单机端判定：必须覆盖桌面 + 移动两端', () => {
     const fn = AUTH.slice(AUTH.indexOf('function loadUser('));
     const body = fn.slice(0, fn.indexOf('async function login('));
     expect(body, '★★ loadUser 仍只对桌面端取 guest（移动端 user 恒 null → 渲染登录入口）')
-      .toMatch(/if \(isLocalClient\)/);
+      .toMatch(/if \(isLocalClient(?:\s*&&[^)]*)?\)/);
     expect(body, '★ 未再直接以 isElectron 判定身份来源').not.toMatch(/if \(isElectron\)/);
     expect(body, '★ 取 guest 的分支不见了').toMatch(/\/auth\/guest/);
   });
@@ -68,7 +68,7 @@ describe('三处身份区：本机单机端不得渲染「登录入口」', () =
       .not.toMatch(/mobile-user-avatar is-local/);
     // 登录按钮必须显式排除本机单机端（只有云端 Web 落到）
     expect(APP, '★★ 登录按钮未排除本机单机端')
-      .toMatch(/<button v-else-if="!isLocalClient" class="mobile-user-avatar"[^>]*@click="\$router\.push\('\/login'\)"/);
+      .toMatch(/<button v-else-if="!isLocalClient[^"]*" class="mobile-user-avatar"[^>]*@click="\$router\.push\('\/login'\)"/);
     // 不得存在无条件渲染的顶栏登录按钮（本机单机端会落到它）
     expect(APP, '★★ 存在兜底 v-else 登录按钮（本机单机端会落到它）')
       .not.toMatch(/<button v-else class="mobile-user-avatar"/);
@@ -77,10 +77,10 @@ describe('三处身份区：本机单机端不得渲染「登录入口」', () =
   });
 
   it('★★ ChatTopbar：移动端登录链接必须排除本机单机端', () => {
-    expect(TOPBAR, '★★ ChatTopbar 缺本机身份分支').toMatch(/isMobile && isLocalClient/);
+    expect(TOPBAR, '★★ ChatTopbar 缺本机身份分支').toMatch(/isMobile && \(isLocalClient \|\| authStore\.isPersonalEdition\)/);
     // 登录 router-link 只能落在 Web 的 v-else-if
     const loginIdx = TOPBAR.indexOf('to="/login"');
-    const localIdx = TOPBAR.indexOf('isMobile && isLocalClient');
+    const localIdx = TOPBAR.indexOf('isMobile && (isLocalClient || authStore.isPersonalEdition)');
     expect(localIdx, '★ 本机分支必须排在登录链接之前（否则前者不生效）')
       .toBeGreaterThan(-1);
     expect(localIdx, '★★ 顺序反了：登录分支会先命中').toBeLessThan(loginIdx);
@@ -88,7 +88,7 @@ describe('三处身份区：本机单机端不得渲染「登录入口」', () =
 
   it('★★ SideNav：两处登录入口（竖排侧栏 + Web dock）都要排除本机单机端', () => {
     const loginEntries = SIDENAV.match(/push\('\/login'\)/g) || [];
-    const localBranches = SIDENAV.match(/v-else-if="isLocalClient"/g) || [];
+    const localBranches = SIDENAV.match(/v-else-if="isLocalClient(?:\s*\|\|[^"]*)?"/g) || [];
     expect(loginEntries.length, '★ 登录入口数量变了，复核是否有新增未覆盖的入口')
       .toBeGreaterThanOrEqual(2);
     expect(localBranches.length, `★★ 本机分支有 ${localBranches.length} 处，应 ≥ 登录入口数 ${loginEntries.length}`)

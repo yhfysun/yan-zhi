@@ -122,7 +122,7 @@ describe('NovelWorkbench', () => {
     expect(LIBRARY).toContain('onFoundationWheel');
     expect(LIBRARY).toContain('novel-mini-button');
     expect(ADAPT).toContain('.nad-dialog');
-    expect(ADAPT).toContain('background: #ffffff');
+    expect(ADAPT).toContain('background: var(--color-surface)');
   });
 
   it('gives the AI lead a distinct entry screen instead of the human library', () => {

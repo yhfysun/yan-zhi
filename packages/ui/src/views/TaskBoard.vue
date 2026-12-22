@@ -548,8 +548,7 @@
       </div>
       <div class="tb-form-row">
         <el-select v-model="issueForm.status" size="small" class="tb-filter">
-          <el-option label="待立项" value="backlog" />
-          <el-option label="等待认领" value="todo" />
+          <el-option v-for="c in BOARD_COLUMNS" :key="c.key" :label="c.label" :value="c.key" />
         </el-select>
         <el-select v-model="issueForm.priority" size="small" class="tb-filter">
           <el-option v-for="(label, key) in BOARD_PRIORITY_LABELS" :key="key" :label="label" :value="key" />

@@ -26,6 +26,19 @@ function normDir(p?: string | null): string {
   return p.replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
 }
 
+/** 目录归属模式：NULL/空数组沿用全仓旧数据口径，只归 office。 */
+function modesOf(raw: unknown): string[] {
+  if (typeof raw !== 'string' || !raw.trim()) return ['office'];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return ['office'];
+    const cleaned = parsed.filter((item): item is string => typeof item === 'string' && !!item.trim());
+    return cleaned.length ? Array.from(new Set(cleaned)) : ['office'];
+  } catch {
+    return ['office'];
+  }
+}
+
 /** 取某类型的子任务线（运行时权威 = task_type 表；库里没有再用内置补）。
  *  id=parent（独立「父任务」）→ 子线 = 全部具体类型（父容器语义，用户任选）。 */
 function childLinesOf(parentTypeId: string, userId: string): Array<{ id: string; label: string }> {
@@ -69,6 +82,7 @@ export async function syncSpaceSubdirs(userId: string, spaceId: string): Promise
   const parent = db.prepare('SELECT * FROM space WHERE id = ? AND user_id = ?').get(spaceId, userId) as any;
   if (!parent) throw new Error('空间不存在');
   if (!parent.dir_path) throw new Error('该空间未绑定本地目录，无法同步子目录');
+  const parentModes = modesOf(parent.modes_json);
 
   let entries: fs.Dirent[] = [];
   try {
@@ -99,10 +113,19 @@ export async function syncSpaceSubdirs(userId: string, spaceId: string): Promise
     const existing = byDir.get(key);
     if (existing) {
       if (existing.id === parent.id) continue;                      // 自己不收自己
-      if (existing.parent_id === parent.id) continue;               // 已是本空间子空间 → 零副作用
+      if (existing.parent_id === parent.id) {
+        // 老数据子目录可能在建 modes_json 之前生成（NULL → office）；同步一次时补齐继承关系。
+        const childModes = Array.from(new Set([...modesOf(existing.modes_json), ...parentModes]));
+        if (JSON.stringify(childModes) !== JSON.stringify(modesOf(existing.modes_json))) {
+          db.prepare('UPDATE space SET modes_json = ?, updated_at = ? WHERE id = ?')
+            .run(JSON.stringify(childModes), now, existing.id);
+        }
+        continue;
+      }
       if (existing.parent_id) continue;                             // 已挂在别的父空间下 → 不抢
-      db.prepare('UPDATE space SET parent_id = ?, updated_at = ? WHERE id = ?')
-        .run(parent.id, now, existing.id);
+      const childModes = Array.from(new Set([...modesOf(existing.modes_json), ...parentModes]));
+      db.prepare('UPDATE space SET parent_id = ?, modes_json = ?, updated_at = ? WHERE id = ?')
+        .run(parent.id, JSON.stringify(childModes), now, existing.id);
       adopted.push(existing.name || ent.name);
       continue;
     }
@@ -110,10 +133,10 @@ export async function syncSpaceSubdirs(userId: string, spaceId: string): Promise
     // 没有对应空间 → 新建子空间；task_type 留空 = 不建资源骨架（用户选了类型才建）
     const id = uuid();
     db.prepare(
-      `INSERT INTO space (id, user_id, name, dir_path, description, task_type, parent_id, sort_order, created_at, updated_at)
-       VALUES (?, ?, ?, ?, NULL, NULL, ?, 0, ?, ?)`,
-    ).run(id, userId, ent.name, childAbs, parent.id, now, now);
-    byDir.set(key, { id, parent_id: parent.id });
+      `INSERT INTO space (id, user_id, name, dir_path, description, task_type, parent_id, sort_order, modes_json, created_at, updated_at)
+       VALUES (?, ?, ?, ?, NULL, NULL, ?, 0, ?, ?, ?)`,
+    ).run(id, userId, ent.name, childAbs, parent.id, JSON.stringify(parentModes), now, now);
+    byDir.set(key, { id, parent_id: parent.id, modes_json: JSON.stringify(parentModes) });
     created.push(ent.name);
   }
 

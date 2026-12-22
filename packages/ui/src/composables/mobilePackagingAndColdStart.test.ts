@@ -48,9 +48,13 @@ describe('①a APK 图标契约（不依赖生成产物，恒跑）', () => {
     const pkg = JSON.parse(readRoot('apps/mobile/package.json'));
     expect(pkg.scripts['icons:android'], '缺少 icons:android 脚本').toBeTruthy();
     // ★ 关键：build:android 必须**先**生成图标再 cap sync，否则打出来的还是旧图
-    const ba: string = pkg.scripts['build:android'];
+    const entry: string = pkg.scripts['build:android'];
+    const ba = entry.includes('build-android-slim.cjs')
+      ? readRoot('apps/mobile/scripts/build-android-slim.cjs')
+      : entry;
     expect(ba, 'build:android 未调用图标生成').toContain('gen-android-icons.cjs');
-    expect(ba.indexOf('gen-android-icons.cjs'), '图标生成必须在 vite build 之前').toBeLessThan(ba.indexOf('vite build'));
+    expect(ba.indexOf('gen-android-icons.cjs'), '图标生成必须在移动前端构建之前')
+      .toBeLessThan(ba.indexOf('build-mobile-web.cjs'));
   });
 
   it('★ 脚手架默认的 vector（会盖住位图）必须已删除', () => {

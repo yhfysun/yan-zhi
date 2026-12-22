@@ -1485,7 +1485,7 @@ async function submitUrlConnector() {
 .market-share { padding-top: 4px; border-top: 1px dashed var(--glass-border, #e7e4dc); margin-top: 8px; }
 .market-steps { margin: 4px 0 4px 18px; padding: 0; }
 .market-steps li { font-size: 12px; line-height: 1.7; color: var(--color-text-secondary); }
-.logo-github { background: rgba(15, 23, 42, 0.08); }
+.logo-github { background: rgba(0, 0, 0, 0.08); }
 .logo-notion { background: rgba(30, 30, 30, 0.08); }
 .logo-sentry { background: rgba(99, 91, 255, 0.12); color: #635bff; }
 .logo-linear { background: rgba(90, 89, 255, 0.12); color: #5e6ad2; }

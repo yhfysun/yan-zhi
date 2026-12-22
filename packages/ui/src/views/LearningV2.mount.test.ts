@@ -1306,7 +1306,7 @@ describe('LearningV2', () => {
   it('restores the latest learning-mode conversation without reusing another mode', () => {
     const view = readFileSync(resolve(__dirname, 'LearningV2.vue'), 'utf8');
 
-    expect(view).toContain("conversation.mode === 'learning'");
+    expect(view).toContain("conversationVisibleInMode(conversation, 'learning')");
     expect(view).toContain('async function restoreLearningConversation()');
     expect(view).toContain('await chat.selectConv(latest.id)');
     expect(view).toContain('<LearningConversationRail');

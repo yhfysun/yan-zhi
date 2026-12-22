@@ -15,10 +15,15 @@ describe('资讯中心导航接线', () => {
   it('移动端资讯位于学习右侧、我的左侧', () => {
     const sideNav = read('components/SideNav.vue');
     const start = sideNav.indexOf('const mobilePrimaryItems');
-    const mobileBlock = sideNav.slice(start, sideNav.indexOf(']);', start));
-    const learning = mobileBlock.indexOf("label: '学习'");
-    const news = mobileBlock.indexOf("label: '资讯'");
-    const me = mobileBlock.indexOf("label: '我的'");
+    const nextSection = sideNav.indexOf('const mobileSecondaryItems', start);
+    const mobileBlock = sideNav.slice(start, nextSection > start ? nextSection : undefined);
+    const branch = mobileBlock.slice(
+      mobileBlock.indexOf('if (canEfficiency || canLearning || canNews)'),
+      mobileBlock.indexOf('return [\n      workItem,\n      {\n        key: \'models\'', mobileBlock.indexOf('if (canEfficiency || canLearning || canNews)')),
+    );
+    const learning = branch.indexOf("label: '学习'");
+    const news = branch.indexOf("label: '资讯'");
+    const me = branch.lastIndexOf('meItem');
     expect(learning).toBeGreaterThan(0);
     expect(news).toBeGreaterThan(learning);
     expect(me).toBeGreaterThan(news);

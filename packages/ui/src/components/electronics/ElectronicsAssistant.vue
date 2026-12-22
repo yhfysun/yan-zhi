@@ -44,6 +44,7 @@ import { computed, onBeforeUnmount, onMounted, watch } from 'vue';
 import { Cpu, Focus, ShieldAlert, Sparkles, Wrench } from 'lucide-vue-next';
 import { useChat } from '../../composables/chat/useChat';
 import { useChatStore } from '../../stores/chat';
+import { conversationVisibleInMode } from '../../utils/task-mode-visibility';
 import ChatInputArea from '../chat/ChatInputArea.vue';
 import ChatMessageList from '../chat/ChatMessageList.vue';
 
@@ -127,10 +128,14 @@ watch(
       chatStore.currentConvId = '';
       return;
     }
-    if (!current.mode || current.mode === 'electronics-studio') return;
+    if (conversationVisibleInMode(current, 'electronics-studio')) return;
     const conversation = [...chatStore.conversations]
       .reverse()
-      .find((item) => (item as { mode?: string }).mode === 'electronics-studio');
+      .find((item) =>
+        !item.archivedAt
+        && !item.deletedAt
+        && conversationVisibleInMode(item, 'electronics-studio'),
+      );
     if (conversation) void chat.selectConv(conversation.id);
     else chatStore.currentConvId = '';
   },

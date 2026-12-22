@@ -1139,7 +1139,7 @@ onBeforeUnmount(() => {
   object-fit: contain;
   border: 1px solid var(--color-border);
   border-radius: 6px;
-  background: #fff;
+  background: var(--color-surface);
 }
 
 .ps-reference-card div {
@@ -1385,7 +1385,7 @@ onBeforeUnmount(() => {
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--color-surface);
   transition: transform 120ms ease;
 }
 

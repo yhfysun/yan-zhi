@@ -30,11 +30,12 @@ const appData = process.platform === 'win32'
     ? path.join(home, 'Library', 'Application Support')
     : process.env.XDG_CONFIG_HOME || path.join(home, '.config');
 const dataDir = String(process.env.DATA_DIR || '').trim() || inst.resolveServerDataDir(appData, true);
+const sharesDb = String(process.env.YANZHI_DEV_SHARE_DB || '') === '1';
 fs.mkdirSync(dataDir, { recursive: true });
 
 console.log('[dev-server] 版本档: pro（开发模式全量）');
 console.log(`[dev-server] 后端端口: ${apiPort}（正式版固定 ${inst.DEFAULT_API_PORT}）`);
-console.log(`[dev-server] DATA_DIR: ${dataDir}（与正式版共用 data.db）`);
+console.log(`[dev-server] DATA_DIR: ${dataDir}（${sharesDb ? '共享正式 data.db' : '开发版独立 data.db，可与安装版同时运行'}）`);
 console.log(watch ? '[dev-server] 热重载: 开（YZ_WATCH=1）' : '[dev-server] 热重载: 关（需要请设 YZ_WATCH=1）');
 
 const child = spawn(electronExe, watch ? [tsxPath, 'watch', 'src/index.ts'] : [tsxPath, 'src/index.ts'], {

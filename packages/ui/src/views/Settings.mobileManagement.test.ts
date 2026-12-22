@@ -39,7 +39,7 @@ describe('移动设置 · 模型与智能管理入口', () => {
   });
 
   it('移动二级分组隐藏首层快捷宫格，避免设置子页重复铺入口', () => {
-    expect(SOURCE).toContain('<div v-if="!pageShell" class="yz-quick-grid">');
+    expect(SOURCE).toContain('<div v-if="!pageShell && tab !== \'pet\'" class="yz-quick-grid">');
   });
 
   it('三个管理页面未被 Capacitor 重功能路由名单拦截', () => {
@@ -58,7 +58,7 @@ describe('移动设置 · 模型与智能管理入口', () => {
     expect(APP).toContain('aria-label="返回设置"');
     expect(APP).toContain('.platform-mobile.is-mobile-settings-child .page-frame > .pf-header .pf-heading');
     expect(APP, '设置子页不能连 PageFrame 操作按钮一起隐藏')
-      .toContain('.page-frame > .pf-header:not(:has(.pf-actions))');
+      .toContain('.page-frame > .pf-header:not(.has-actions):not(.has-back)');
     expect(SIDE_NAV).toMatch(/isActive\('\/settings'\) \|\| settingsChildActive/);
   });
 

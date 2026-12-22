@@ -67,6 +67,7 @@ import {
 } from 'lucide-vue-next';
 import { useChat } from '../../composables/chat/useChat';
 import { useChatStore } from '../../stores/chat';
+import { conversationVisibleInMode } from '../../utils/task-mode-visibility';
 import ChatInputArea from '../chat/ChatInputArea.vue';
 import ChatMessageList from '../chat/ChatMessageList.vue';
 import {
@@ -121,10 +122,14 @@ watch(
       | { mode?: string }
       | undefined;
     if (current) {
-      if (!current.mode || current.mode === 'cnc-studio') return;
+      if (conversationVisibleInMode(current, 'cnc-studio')) return;
       const cncConversation = [...chatStore.conversations]
         .reverse()
-        .find((item) => (item as { mode?: string }).mode === 'cnc-studio');
+        .find((item) =>
+          !item.archivedAt
+          && !item.deletedAt
+          && conversationVisibleInMode(item, 'cnc-studio'),
+        );
       if (cncConversation) void chat.selectConv(cncConversation.id);
       else chatStore.currentConvId = '';
       return;

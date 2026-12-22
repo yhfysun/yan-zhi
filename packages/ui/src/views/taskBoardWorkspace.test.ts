@@ -24,14 +24,14 @@ describe('任务看板（议题层）接线', () => {
     expect(sidebar).toContain('@click="openTaskBoard"');
   });
 
-  it('不进 office 侧栏白名单（看板要整页宽度，且那两个数组有字面量断言）', () => {
-    expect(app).not.toContain('/task-board');
+  it('作为独立整页路由登记，只在手机壳按标题页处理', () => {
+    expect(app).toContain("'/task-board'");
     expect(topbar).not.toContain('/task-board');
   });
 
-  it('store 带乐观锁与 409 处理', () => {
-    expect(store).toContain('expectedVersion');
-    expect(store).toContain('409');
+  it('store 带乐观锁版本参数并把冲突错误透传给页面', () => {
+    expect(store).toContain('version?: number');
+    expect(store).toContain("throw new Error((result as { error?: string }).error || '看板请求失败')");
     expect(store).toContain('/task-board/stream');
   });
 

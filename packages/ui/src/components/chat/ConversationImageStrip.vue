@@ -131,7 +131,7 @@ watch(() => props.files.map((f) => f.id).join('|'), () => {
 .cis-idx {
   position: absolute; right: 4px; bottom: 3px; min-width: 15px; padding: 0 4px;
   font-size: 10px; line-height: 15px; text-align: center; border-radius: 5px;
-  background: rgba(15, 23, 42, .55); color: #fff; font-variant-numeric: tabular-nums;
+  background: rgba(0, 0, 0, .55); color: #fff; font-variant-numeric: tabular-nums;
 }
 .cis-cell.on .cis-idx { background: var(--cis-sel); color: #04231a; font-weight: 700; }
 .cis-cell.gone { display: none; }

@@ -4840,7 +4840,7 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   display: block;
   object-fit: contain;
   border-radius: 7px;
-  background: #fff;
+  background: var(--color-surface);
 }
 
 :global(.qs-hover-preview footer) {
@@ -5198,7 +5198,7 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   place-items: center;
   padding: 22px;
   overflow: auto;
-  background: #fff;
+  background: var(--color-surface);
 }
 
 .ds-gallery-lineart :deep(svg) {
@@ -5698,7 +5698,7 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   aspect-ratio: 4 / 3;
   display: block;
   object-fit: cover;
-  background: #fff;
+  background: var(--color-surface);
 }
 
 .ds-simple-results .ds-simple-result-open span {

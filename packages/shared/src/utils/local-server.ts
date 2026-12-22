@@ -6,10 +6,10 @@
 //   开发编排器把「正在运行的正式版」列入可杀名单并强杀、再用自己的后端占用同一个 3001，
 //   于是安装版窗口前端虽旧，所有 /api 请求却打到了开发版后端。
 //
-// 现行口径（2026-12-22）：**共用正式数据库，端口与 Electron userData 分开**。
+// 现行口径（2026-12-22）：dev 默认使用独立 userData 与独立 data.db，可与安装版同时运行。
 //   · dev 后端固定 3002，正式后端固定 3001，dev 前端不会串到正式后端；
-//   · DATA_DIR 同指 `%APPDATA%/yan-zhi/server-data`，dev 看到的就是真实 data.db；
-//   · 同一份 data.db 仍只允许一个后端写入，启动 dev 前需退出正式版后端。
+//   · 设置 YANZHI_DEV_SHARE_DB=1 时 DATA_DIR 才改指 `%APPDATA%/yan-zhi/server-data`；
+//   · 共享模式下同一份 data.db 仍只允许一个后端写入。
 //
 // 仍然守住的老约束：**前端不得把端口写死** —— 一律经
 //   ① `window.electronAPI.apiPort`（主进程 additionalArguments 下发，权威）

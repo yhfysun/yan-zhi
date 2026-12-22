@@ -87,7 +87,7 @@ function submit(): void {
   overflow: hidden;
   border: 1px solid #d6dae2;
   border-radius: var(--radius-lg);
-  background: #ffffff;
+  background: var(--color-surface);
   box-shadow: var(--shadow-3);
   color: #1f2430;
 }

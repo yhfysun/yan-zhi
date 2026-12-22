@@ -14,6 +14,7 @@ const issue = {
   id: 'i1',
   projectId: 'p1',
   userId: 'u1',
+  number: 1,
   identifier: 'YZ-1',
   title: '示例议题',
   description: '需求说明',
@@ -29,6 +30,9 @@ const issue = {
   workspacePath: null,
   gitBranch: null,
   worktreePath: null,
+  issueType: 'task',
+  assignees: [],
+  parentIssueId: null,
   claimedAt: null,
   archived: false,
   createdAt: 0,
@@ -54,6 +58,7 @@ vi.mock('../api/client', () => ({
   buildRequestHeaders: () => ({}),
   api: {
     get: vi.fn(async (p: string) => {
+      if (p.startsWith('/task-board/projects/') && p.endsWith('/issues')) return { data: [issue] };
       if (p.startsWith('/task-board/projects')) return { data: [project] };
       if (p.includes('/attachments')) return { data: [] };
       if (p.startsWith('/task-board/issues/')) {
@@ -61,8 +66,11 @@ vi.mock('../api/client', () => ({
           data: {
             issue,
             comments: [],
-            relations: { parent: [], children: [], blockedBy: [], blocks: [], related: [] },
+            relations: { parent: [], blockedBy: [] },
+            attachments: [],
             activity: [],
+            approvals: [],
+            bugs: [],
           },
         };
       }
@@ -113,11 +121,12 @@ afterEach(() => {
 });
 
 describe('TaskBoard 挂载', () => {
-  it('渲染七列与卡片', async () => {
+  it('渲染有效状态列与卡片', async () => {
     const el = await mountBoard();
-    for (const label of ['待立项', '等待认领', '处理中', '等你确认', '遇到阻碍', '完成', '取消']) {
+    for (const label of ['等待认领', '处理中', '等你确认', '遇到阻碍', '完成']) {
       expect(el.textContent).toContain(label);
     }
+    expect(el.textContent).not.toContain('待立项');
     expect(el.textContent).toContain('示例议题');
     expect(el.textContent).toContain('YZ-1');
   });

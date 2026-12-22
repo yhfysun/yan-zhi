@@ -8,7 +8,8 @@
 //     ② **userData**：localStorage / 密钥 / 单实例锁互相污染，开发窗口会被正式版顶掉。
 //     ③ **数据库**：dev 曾落到 apps/server/data.db，看不到用户真实数据。
 //
-// 现行口径（2026-12-22）：**数据库共用，端口与 Electron userData 分开**。
+// 现行口径（2026-12-22）：开发版默认使用独立 userData 与独立 data.db，可与安装版同时运行。
+// 确需在开发版直连正式数据时显式设置 YANZHI_DEV_SHARE_DB=1（此时同一 data.db 仍只允许一个后端）。
 // 凡是「按实例而异」的东西只能从这里取，
 // 各处（main.cjs / preload.cjs / dev.mjs）一律引用，不再各自硬编码。
 //
@@ -33,10 +34,9 @@ const DEFAULT_USERDATA_NAME = 'yan-zhi';
 /**
  * 开发实例的 Electron userData 目录名。
  *
- * 数据库是唯一共用项：dev 的 DATA_DIR 显式指向正式目录
- * `%APPDATA%/yan-zhi/server-data`。localStorage、keyring、日志和 Electron 单实例锁
- * 留在独立的 `yan-zhi-dev`，避免开发窗口与安装版互相顶掉；首次启动仍会从正式
- * userData 引导一份小体积 UI 状态。
+ * 默认数据库与 UI 状态都留在独立的 `yan-zhi-dev`，可与安装版并行。
+ * 只有显式设置 YANZHI_DEV_SHARE_DB=1 时，dev 的 DATA_DIR 才指向正式目录
+ * `%APPDATA%/yan-zhi/server-data`；这条模式仍受后端实例锁单写保护。
  */
 const DEV_USERDATA_NAME = 'yan-zhi-dev';
 
@@ -208,12 +208,14 @@ function resolveUserDataDirs(appDataPath, isDev, identity = null) {
  * 后端数据库所在目录。
  *
  * 生产：<实例 userData>/server-data。
- * 开发：仍指向正式全模式包的 <yan-zhi>/server-data，即与安装版共用同一份 data.db。
+ * 开发：默认 <yan-zhi-dev>/server-data（独立库，可与安装版并行）；
+ *       设置 YANZHI_DEV_SHARE_DB=1 时改用正式 <yan-zhi>/server-data。
  * 模式专包不参与 dev 口径。
  */
-function resolveServerDataDir(appDataPath, isDev, identity = null) {
+function resolveServerDataDir(appDataPath, isDev, identity = null, env = process.env) {
   const dirs = resolveUserDataDirs(appDataPath, isDev, identity);
-  const base = isDev ? dirs.shared : dirs.userData;
+  const shareDevDb = String(env?.YANZHI_DEV_SHARE_DB || '') === '1';
+  const base = isDev ? (shareDevDb ? dirs.shared : dirs.userData) : dirs.userData;
   return path.join(base, 'server-data');
 }
 

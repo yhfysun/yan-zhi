@@ -603,6 +603,7 @@ import ChatInputArea from '../components/chat/ChatInputArea.vue';
 import ChatDialogs from '../components/chat/ChatDialogs.vue';
 import { useChat } from '../composables/chat/useChat';
 import { activeMode, leadOf, type LeadMode } from '../stores/mode';
+import { conversationVisibleInMode } from '../utils/task-mode-visibility';
 import { useComputerUseStore } from '../stores/computer-use';
 
 const BrowserPanel = defineAsyncComponent(() => import('../components/BrowserPanel.vue'));
@@ -1057,7 +1058,9 @@ async function openBuilder(): Promise<void> {
     // 复用本工作台已开的 Builder 会话，避免每次点按钮都堆一条空会话。
     // 会话归属由 createConversation 取 activeMode（此时 = rpa）落库，不另传 mode。
     let convId = builderConvId.value;
-    if (!convId || !chatStore.conversations.some((c) => c.id === convId)) {
+    if (!convId || !chatStore.conversations.some((c) =>
+      c.id === convId && conversationVisibleInMode(c, 'rpa'),
+    )) {
       convId = await chatStore.createConversation('新建自动化脚本', {
         agentId: 'a_builtin_rpa_builder',
       });

@@ -592,7 +592,14 @@ onBeforeUnmount(() => {
   overflow: hidden;
   white-space: nowrap;
 }
-.st-item { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.st-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1;
+}
 .st-item strong { color: var(--color-text); font-size: 11px; font-weight: 650; }
 .st-item b {
   overflow: hidden;

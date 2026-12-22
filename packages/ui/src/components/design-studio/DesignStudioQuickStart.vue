@@ -237,7 +237,7 @@ onBeforeUnmount(() => {
 .qs-load-more { width: 100%; min-height: 34px; border: 1px solid var(--color-border); border-radius: 8px; color: var(--color-text-secondary); background: var(--color-surface); font-size: 12px; cursor: pointer; }
 .qs-load-more:hover, .qs-load-more:focus-visible { color: var(--color-primary); border-color: var(--color-primary); outline: none; }
 .qs-hover-preview { position: fixed; z-index: 9000; padding: 10px; border: 1px solid rgb(255 255 255 / 14%); border-radius: 12px; color: #e5edf6; background: #111827; box-shadow: 0 18px 50px rgb(0 0 0 / 38%); pointer-events: none; }
-.qs-hover-preview img { width: 100%; max-height: 410px; display: block; object-fit: contain; border-radius: 7px; background: #fff; }
+.qs-hover-preview img { width: 100%; max-height: 410px; display: block; object-fit: contain; border-radius: 7px; background: var(--color-surface); }
 .qs-hover-placeholder { height: 280px; display: grid; place-items: center; color: #94a3b8; background: #0b1017; font-size: 12px; }
 .qs-hover-preview footer { display: flex; flex-direction: column; gap: 3px; padding: 9px 3px 2px; }
 .qs-hover-preview strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }

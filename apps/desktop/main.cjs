@@ -695,9 +695,9 @@ ipcMain.handle('desktop-capability:stop', async () => {
 // 这里显式固定为 %APPDATA%\yan-zhi，首次启动时把历史目录整体搬入，
 // 避免升级后数据库、本地模型"全丢"。必须在 ready 前执行。
 //
-// ★★★ 2026-12-22 现行口径：**数据库共用，Electron userData 分开**。
-//   dev 的数据库目录显式指向正式 `%APPDATA%/yan-zhi/server-data`；
-//   localStorage / keyring / 日志 / 单实例锁留在 `%APPDATA%/yan-zhi-dev`。
+// ★★★ 2026-12-22 现行口径：dev 默认使用独立的 `%APPDATA%/yan-zhi-dev/server-data`
+//   与 `%APPDATA%/yan-zhi-dev` userData，可与安装版同时运行；
+//   设置 YANZHI_DEV_SHARE_DB=1 时才把 DATA_DIR 指向正式 `%APPDATA%/yan-zhi/server-data`。
 //   models / bin 照旧共用，避免重复下载 GB 级模型。
 // ============================================================
 (function migrateUserDataDir() {
@@ -1971,8 +1971,8 @@ let mcpChildSeq = 0;
  *    `apps/server/`（**源码目录**）建库。后果：
  *      ① dev 与安装版各写一份库，数据互不可见；
  *      ② 实测该库发生过 B 树损坏（conversation/message 两棵树）→ 会话接口全 500。
- *    ★ 2026-12-22：dev 的数据库目录固定跟随正式全模式包，
- *      即 `%APPDATA%/yan-zhi/server-data`。独立的是 Electron userData，不是 data.db。
+ *    ★ 2026-12-22：dev 默认使用自己的 `%APPDATA%/yan-zhi-dev/server-data`；
+ *      YANZHI_DEV_SHARE_DB=1 时才跟随正式全模式包的 server-data。
  *  ★ 显式传入的 DATA_DIR（bin/dev.mjs 下发）优先，避免 Electron 与裸 server 两条
  *    启动路径拿到不同的目录。 */
 function ensureServerDataDir() {

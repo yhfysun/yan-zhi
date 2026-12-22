@@ -32,8 +32,8 @@ describe('内置应用使用说明', () => {
     ]) {
       expect(APP_GUIDE_DOCS.some((doc) => doc.name === name)).toBe(true);
     }
-    // v9（2026-12-22）：补充资源保护、网络恢复、阅读列、MG/AI 动画和 dev/安装版并行边界
-    expect(APP_GUIDE_VERSION).toBe(9);
+    // v10（2026-12-22）：补充任务/目录模式隔离和 dev/安装版默认独立库
+    expect(APP_GUIDE_VERSION).toBe(10);
     expect(allContent).toContain('桌面端当前提供 20 个产品模式');
     expect(allContent).toContain('pro 为全部 20 项模式');
     expect(allContent).not.toContain('17 个产品模式');
@@ -60,13 +60,14 @@ describe('内置应用使用说明', () => {
     expect(allContent).toContain('https://vigorduovex.xyz/promo/');
     expect(allContent).toContain('平台内置、默认及他人公开/ACL 授权智能体均为只读');
     expect(allContent).toContain('连续使用达到阈值后会触发休息提醒');
-    expect(allContent).toContain('安装版后端 3001、开发版后端 3002');
+    expect(allContent).toContain('后端端口分别为 3001 / 3002');
     expect(allContent).toContain('560～1120px');
     expect(allContent).toContain('资源压力保护与网络恢复');
     expect(allContent).toContain('等待网络恢复');
     expect(allContent).toContain('信息类MG解说');
     expect(allContent).toContain('AI动画创作');
     expect(allContent).toContain('生图请求记录');
+    expect(allContent).toContain('固定项目筛选、全局命令面板、移动空间菜单、归档/回收站计数和自动同步子目录');
     expect(allContent).not.toContain('应用自动沉淀三层记忆');
   });
 

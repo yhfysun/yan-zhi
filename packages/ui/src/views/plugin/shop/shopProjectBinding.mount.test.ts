@@ -179,6 +179,7 @@ beforeEach(() => {
     {
       id: 'p_shop',
       title: '家居店铺',
+      mode: 'shop',
       mcpServerIds: [],
       skillIds: [],
       pinned: false,
@@ -188,6 +189,7 @@ beforeEach(() => {
     {
       id: 'c_latest',
       title: '开店资料',
+      mode: 'shop',
       mcpServerIds: [],
       skillIds: [],
       pinned: false,

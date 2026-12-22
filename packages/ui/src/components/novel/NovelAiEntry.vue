@@ -5,6 +5,7 @@ import type { StoryFoundationBook, StoryProject } from '@yan-zhi/shared';
 import { useChat } from '../../composables/chat/useChat';
 import { useAgentStore } from '../../stores/agent';
 import { useChatStore } from '../../stores/chat';
+import { conversationVisibleInMode } from '../../utils/task-mode-visibility';
 import ChatInputArea from '../chat/ChatInputArea.vue';
 import ChatMessageList from '../chat/ChatMessageList.vue';
 import ChatSidebar from '../chat/ChatSidebar.vue';
@@ -46,11 +47,14 @@ watch(
   () => chatStore.conversations.length,
   () => {
     const current = chatStore.conversations.find((item) => item.id === chatStore.currentConvId);
-    const currentMode = (current as { mode?: string } | undefined)?.mode;
-    if (currentMode && currentMode !== 'novel') return;
+    if (current && !conversationVisibleInMode(current, 'novel')) return;
     const novelConv = [...chatStore.conversations]
       .reverse()
-      .find((item) => (item as { mode?: string }).mode === 'novel');
+      .find((item) =>
+        !item.archivedAt
+        && !item.deletedAt
+        && conversationVisibleInMode(item, 'novel'),
+      );
     if (novelConv) void chat.selectConv(novelConv.id);
   },
   { immediate: true },

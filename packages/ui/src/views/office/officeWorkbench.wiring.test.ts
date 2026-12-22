@@ -101,7 +101,7 @@ describe('P2-1 办公工作台骨架', () => {
     expect(PET_SETTINGS).toContain('<Settings embedded pane="pet"');
     expect(PET_SETTINGS).not.toContain('宠物伴星');
     expect(PET_SETTINGS).not.toContain('pet-settings-page-head');
-    expect(SETTINGS).toMatch(/v-if="tab !== 'pet'/);
+    expect(SETTINGS).toMatch(/tab !== 'pet'/);
     expect(OFFICE_AI).not.toMatch(/pet\?\.toggle/);
   });
 

@@ -47,9 +47,14 @@ vi.mock('../stores', () => {
     costOf: () => 0, applyCostEvent: vi.fn(), applyNoticeEvent: vi.fn(),
     dismissNotice: vi.fn(), activeNotice: () => null, resetNoticeView: vi.fn(),
   };
+  const taskBudget = {
+    globalConfig: null,
+    loadGlobal: vi.fn(async () => {}),
+    saveGlobal: vi.fn(async () => true),
+  };
   return {
     useSettingsStore: () => settings, usePlatformStore: () => platform, useModelPoolStore: () => pool,
-    useCostStore: () => cost,
+    useCostStore: () => cost, useTaskBudgetStore: () => taskBudget,
   };
 });
 vi.mock('../stores/plugin', () => ({

@@ -57,12 +57,11 @@ describe('dev 模式必须注入 DATA_DIR（否则库落到源码目录）', () 
     }
   });
 
-  test('① bin/dev.mjs：DEV_DATA_DIR 指向正式 yan-zhi/server-data', () => {
+  test('① bin/dev.mjs：DEV_DATA_DIR 默认走独立 yan-zhi-dev/server-data', () => {
     const src = strip(read('bin/dev.mjs'));
     assert.match(src, /const\s+DEV_DATA_DIR\s*=/, '★ 未定义 DEV_DATA_DIR');
-    assert.match(src, /PROD_USERDATA_NAME\s*=\s*inst\.DEFAULT_USERDATA_NAME/, '★ 正式目录必须取 instance.cjs');
-    assert.match(src, /path\.join\(appData,\s*PROD_USERDATA_NAME,\s*'server-data'\)/, '★ dev DATA_DIR 必须指向正式库');
-    assert.match(src, /'server-data'/, '★ DATA_DIR 应含 server-data 子目录（与安装版布局一致）');
+    assert.match(src, /inst\.resolveServerDataDir\(appData,\s*true\)/, '★ dev DATA_DIR 必须走 instance.cjs 统一口径');
+    assert.match(src, /DEV_USERDATA_NAME\s*=\s*inst\.DEV_USERDATA_NAME/, '★ dev userData 名必须取 instance.cjs');
   });
 
   test('② apps/server/scripts/dev.cjs：spawn env 传了 DATA_DIR', () => {
@@ -87,14 +86,14 @@ describe('dev 模式必须注入 DATA_DIR（否则库落到源码目录）', () 
     assert.match(body, /return\s+dataDir/, '★ 必须返回 dataDir');
   });
 
-  test('③ apps/desktop/main.cjs：dev 无显式 DATA_DIR 时仍指向正式库', () => {
+  test('③ apps/desktop/main.cjs：dev 无显式 DATA_DIR 时走独立库默认值', () => {
     const src = strip(read('apps/desktop/main.cjs'));
     const i = src.indexOf('function ensureServerDataDir');
     const body = src.slice(i, i + 1800);
     assert.match(
       body,
       /inst\.resolveServerDataDir\(app\.getPath\('appData'\),\s*true,\s*APP_IDENTITY\)/,
-      '★ dev 的 server-data 必须解析到正式 yan-zhi 目录，不能落回 yan-zhi-dev',
+      '★ dev 的 server-data 必须走 instance.cjs，默认独立、显式开关才共享正式库',
     );
   });
 

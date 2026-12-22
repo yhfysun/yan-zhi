@@ -14,9 +14,14 @@ const ts = require('typescript');
 const REPO = path.join(__dirname, '..', '..', '..');
 const BUILTIN = path.join(REPO, 'apps', 'server', 'plugins', 'builtin');
 const CATALOG = JSON.parse(fs.readFileSync(path.join(REPO, 'build', 'plugins.catalog.json'), 'utf8'));
+const BUILD_PLUGINS_SRC = fs.readFileSync(path.join(REPO, 'apps', 'desktop', 'scripts', 'build-plugins.mjs'), 'utf8');
 const BUNDLED = Object.entries(CATALOG.plugins)
   .filter(([, entry]) => entry.frontendBundle && (entry.frontendViews || []).length)
   .map(([id]) => id);
+
+test('插件前端生产构建启用 esbuild 压缩（降低包体与安装耗时）', () => {
+  assert.match(BUILD_PLUGINS_SRC, /minify:\s*'esbuild'/);
+});
 
 function bundleFiles(dir) {
   return fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.mjs')) : [];

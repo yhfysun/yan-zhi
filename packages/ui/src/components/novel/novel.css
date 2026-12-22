@@ -2457,7 +2457,7 @@ body.novel-writing-active .platform-mobile .novel-root {
   overflow: hidden;
   border: 1px solid #d6dae2;
   border-radius: var(--radius-lg);
-  background: #ffffff;
+  background: var(--color-surface);
   box-shadow: var(--shadow-3);
   color: #1f2430;
 }
@@ -2514,7 +2514,7 @@ body.novel-writing-active .platform-mobile .novel-root {
   border: 1px solid #d6dae2;
   border-radius: var(--radius-sm);
   outline: none;
-  background: #ffffff;
+  background: var(--color-surface);
   color: #1f2430;
   font: inherit;
   line-height: var(--line-height-reading);
@@ -2539,7 +2539,7 @@ body.novel-writing-active .platform-mobile .novel-root {
   place-items: center;
   border: 1px solid #d6dae2;
   border-radius: var(--radius-sm);
-  background: #ffffff;
+  background: var(--color-surface);
   color: #5b6472;
   cursor: pointer;
 }
@@ -2559,7 +2559,7 @@ body.novel-writing-active .platform-mobile .novel-root {
   padding: 0 var(--space-4);
   border: 1px solid #d6dae2;
   border-radius: var(--radius-sm);
-  background: #ffffff;
+  background: var(--color-surface);
   color: #1f2430;
   cursor: pointer;
 }

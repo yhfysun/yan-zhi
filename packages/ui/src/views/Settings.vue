@@ -33,7 +33,7 @@
       <!-- 「设置」大标题已统一去掉（用户拍板）：tab 栏本身就是页头，标题只占一行高度；
            宠物 tab 此前就不显示标题，其余 tab 保持一致后高度也省出来了。 -->
       <!-- 功能入口九宫格只在非移动外壳首层显示；进入二级分组后不能再占内容区。 -->
-      <div v-if="!pageShell" class="yz-quick-grid">
+      <div v-if="!pageShell && tab !== 'pet'" class="yz-quick-grid">
         <button v-for="q in visibleQuickLinks" :key="q.path" class="yz-quick" @click="$router.push(q.path)">
           <span class="yz-quick-t">{{ q.label }}</span>
           <span class="yz-quick-d">{{ q.desc }}</span>

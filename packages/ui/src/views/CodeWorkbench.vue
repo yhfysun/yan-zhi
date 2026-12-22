@@ -187,6 +187,7 @@ import { PanelRight } from 'lucide-vue-next';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useCodeStore, setCodeModeActive } from '../stores/code';
 import { activeMode, leadOf, setLead, type LeadMode } from '../stores/mode';
+import { conversationVisibleInMode, visibleTaskSpaceIds, visibleTaskSpaceSubtreeIds } from '../utils/task-mode-visibility';
 import { useChatStore } from '../stores/chat';
 import { useSpaceStore } from '../stores/space';
 import { useGitStore, probeGitRepo, shouldSkipGitRead } from '../stores/git';
@@ -470,9 +471,23 @@ function toggleTaskDropdown(e: MouseEvent) {
   }
   taskDropdownOpen.value = !taskDropdownOpen.value;
 }
-const currentSpaceConvs = computed(() =>
-  chatStore.conversations.filter((c) => c.spaceId === code.projectSpaceId),
+const codeVisibleSpaceIds = computed(() =>
+  visibleTaskSpaceIds(spaceStore.spaces, chatStore.conversations, activeMode.value),
 );
+const currentSpaceConvs = computed(() => {
+  const scopedIds = visibleTaskSpaceSubtreeIds(
+    spaceStore.spaces,
+    code.projectSpaceId,
+    codeVisibleSpaceIds.value,
+  );
+  return chatStore.conversations.filter((c) =>
+    !!c.spaceId
+    && scopedIds.has(c.spaceId)
+    && !c.archivedAt
+    && !c.deletedAt
+    && conversationVisibleInMode(c, activeMode.value),
+  );
+});
 function selectTask(id: string) {
   void chat.selectConv(id);
   taskDropdownOpen.value = false;
@@ -493,7 +508,7 @@ watch(taskDropdownOpen, (open) => {
 async function syncProjectSpace() {
   if (!code.projectDir) { code.setProjectSpaceId(null); return; }
   try {
-    const sid = await spaceStore.findOrCreateByDirPath(code.projectDir);
+    const sid = await spaceStore.findOrCreateByDirPath(code.projectDir, activeMode.value);
     code.setProjectSpaceId(sid);
   } catch { /* ignore */ }
 }
@@ -502,8 +517,15 @@ let suppressProjectAutoOpen = false;
 
 function latestTaskForCodeProject(spaceId: string | null): any | undefined {
   if (!spaceId) return undefined;
+  const scopedIds = visibleTaskSpaceSubtreeIds(spaceStore.spaces, spaceId, codeVisibleSpaceIds.value);
   return chatStore.conversations
-    .filter((conv) => conv.spaceId === spaceId)
+    .filter((conv) =>
+      !!conv.spaceId
+      && scopedIds.has(conv.spaceId)
+      && !conv.archivedAt
+      && !conv.deletedAt
+      && conversationVisibleInMode(conv, activeMode.value),
+    )
     .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
 }
 

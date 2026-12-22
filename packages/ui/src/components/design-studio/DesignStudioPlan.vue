@@ -2607,11 +2607,11 @@ defineExpose({ resetView, focusTarget, deleteSelection, nudgeSelection, captureS
 .plan-editable-line {
   width: 100%;
   height: 100%;
-  background: #ffffff;
+  background: var(--color-surface);
 }
 
 .plan-editable-line :deep(.ela-canvas) {
-  background: #ffffff;
+  background: var(--color-surface);
 }
 
 .plan-viewport:focus-visible {

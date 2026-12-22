@@ -312,7 +312,7 @@
                   <span class="wf-conv-new"><el-icon :size="12"><Plus /></el-icon>新建任务</span>
                 </el-dropdown-item>
                 <el-dropdown-item
-                  v-for="c in chat.store.conversations"
+                  v-for="c in workflowConversations"
                   :key="c.id"
                   :command="c.id"
                   :divided="false"
@@ -354,7 +354,8 @@ import { useWorkflowStore } from '../stores/workflow';
 import type { WorkflowAgentItem, WorkflowRunItem, OverridableNodeDef, PreflightIssue } from '../stores/workflow';
 import { usePlatformStore } from '../stores/platform';
 import { useAgentStore } from '../stores/agent';
-import { leadOf, setLead, type LeadMode } from '../stores/mode';
+import { activeMode, leadOf, setLead, type LeadMode } from '../stores/mode';
+import { conversationVisibleInMode } from '../utils/task-mode-visibility';
 import { setWorkbenchContext } from '../stores/workbenchContext';
 import { useResizable } from '../composables/useResizable';
 import { useChat } from '../composables/chat/useChat';
@@ -495,6 +496,13 @@ const currentConvTitle = computed(() => {
   const c = chat.store.conversations.find((x: { id: string }) => x.id === chat.store.currentConvId);
   return c?.title || (chat.store.currentConvId ? '未命名任务' : '新建任务');
 });
+const workflowConversations = computed(() =>
+  chat.store.conversations.filter((c) =>
+    !c.archivedAt
+    && !c.deletedAt
+    && conversationVisibleInMode(c, activeMode.value),
+  ),
+);
 
 async function onConvCommand(cmd: string) {
   if (cmd === '__new__') {

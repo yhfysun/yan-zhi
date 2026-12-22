@@ -92,6 +92,7 @@ import ChatMessageList from '../components/chat/ChatMessageList.vue';
 import ChatInputArea from '../components/chat/ChatInputArea.vue';
 import { listStoredLearningContentPacks } from '../components/learning/v2/content-packs-storage';
 import { activeMode, leadOf, setLead, type LeadMode } from '../stores/mode';
+import { conversationVisibleInMode } from '../utils/task-mode-visibility';
 import { useAgentStore } from '../stores/agent';
 import { useChat } from '../composables/chat/useChat';
 import {
@@ -312,7 +313,7 @@ const chat = useChat();
 const agentStore = useAgentStore();
 const learningConversations = computed(() =>
   chat.store.conversations.filter((conversation) =>
-    conversation.mode === 'learning'
+    conversationVisibleInMode(conversation, 'learning')
     && !conversation.archivedAt
     && !conversation.deletedAt,
   ),

@@ -308,7 +308,7 @@ function tagLabel(tag: string): string {
   border: 1px solid #d6ddd8;
   border-radius: 6px;
   color: #6b7872;
-  background: #fff;
+  background: var(--color-surface);
   font-size: 10px;
   font-weight: 700;
 }
@@ -327,7 +327,7 @@ function tagLabel(tag: string): string {
   padding: 10px 12px;
   border: 1px solid #dce2de;
   border-radius: 8px;
-  background: #fff;
+  background: var(--color-surface);
 }
 
 .kg-progress span,
@@ -356,7 +356,7 @@ function tagLabel(tag: string): string {
   min-width: 0;
   border: 1px solid #dce2de;
   border-radius: 8px;
-  background: #fff;
+  background: var(--color-surface);
 }
 
 .kg-load { padding: 14px; }

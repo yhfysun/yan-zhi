@@ -756,7 +756,7 @@ watch(activeTab, (tab) => {
   font-size: 20px;
   font-weight: 800;
 }
-.ws-logo-preview img { width: 100%; height: 100%; display: block; object-fit: contain; background: #fff; }
+.ws-logo-preview img { width: 100%; height: 100%; display: block; object-fit: contain; background: var(--color-surface); }
 .ws-logo-controls { min-width: 0; flex: 1; }
 .ws-logo-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .ws-logo-buttons :deep(.el-button + .el-button) { margin-left: 0; }
@@ -835,7 +835,7 @@ watch(activeTab, (tab) => {
   font-size: 19px;
   font-weight: 800;
 }
-.lp-logo img { width: 100%; height: 100%; object-fit: contain; background: #fff; }
+.lp-logo img { width: 100%; height: 100%; object-fit: contain; background: var(--color-surface); }
 .lp-card h3 { margin: 0 0 5px; font-size: 16px; color: var(--color-text); }
 .lp-card p { min-height: 34px; margin: 0 0 14px; color: var(--color-text-secondary); font-size: 11px; line-height: 1.5; }
 .lp-field { height: 32px; margin: 8px 0; padding: 0 10px; display: flex; align-items: center; border: 1px solid var(--color-border); border-radius: 8px; color: var(--color-text-tertiary); font-size: 11px; }

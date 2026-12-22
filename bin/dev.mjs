@@ -50,13 +50,13 @@ const CACHE_DIR = path.join(ROOT, '.workbuddy', 'dev-cache');
  *   `apps/server/data.db`（**源码目录里**）。后果：dev 与安装版各写一份库、数据互不可见；
  *   实测该库还发生过 B 树损坏（conversation/message）→ 会话接口全 500。
  *
- * ★★★ 2026-12-22 现行口径：**数据库共用，端口与 Electron userData 分开**。
- *   dev 的 DATA_DIR 固定指向 `%APPDATA%/yan-zhi/server-data`，读写正式 data.db；
- *   Electron userData 仍用独立的 `yan-zhi-dev`，后端端口固定 3002（正式版 3001）。
- *   同一份 data.db 仍只允许一个后端持有者，防止两个进程同时启动清理破坏真实任务。
+ * ★★★ 2026-12-22 现行口径：dev 默认使用 `yan-zhi-dev` 独立 userData 和独立 data.db，
+ *   后端端口 3002（正式版 3001），因此可与安装版同时运行。
+ *   显式设置 YANZHI_DEV_SHARE_DB=1 时才读写正式 `%APPDATA%/yan-zhi/server-data/data.db`；
+ *   共享模式仍只允许一个后端持有者，避免两个进程同时启动清理破坏真实任务。
  */
 const DEV_USERDATA_NAME = inst.DEV_USERDATA_NAME;
-const PROD_USERDATA_NAME = inst.DEFAULT_USERDATA_NAME;
+const DEV_SHARES_DB = String(process.env.YANZHI_DEV_SHARE_DB || '') === '1';
 
 function resolveDevDataDir() {
   const explicit = (process.env.DATA_DIR || '').trim();
@@ -68,7 +68,7 @@ function resolveDevDataDir() {
       : process.platform === 'darwin'
         ? path.join(home, 'Library', 'Application Support')
         : process.env.XDG_CONFIG_HOME || path.join(home, '.config');
-  return path.join(appData, PROD_USERDATA_NAME, 'server-data');
+  return inst.resolveServerDataDir(appData, true);
 }
 
 const DEV_DATA_DIR = resolveDevDataDir();
@@ -993,7 +993,7 @@ async function main() {
   electronEnv.YZ_AUTH_MODE = process.env.YZ_AUTH_MODE || 'multi';
   log('  env 净化: 已剥离 ELECTRON_* 变量，NODE_OPTIONS 置空');
   log(`  实例: YANZHI_DEV_INSTANCE=1, YANZHI_API_PORT=${DEV_API_PORT}（正式版 ${inst.DEFAULT_API_PORT} / dev ${DEV_API_PORT}）`);
-  log(`  数据目录: DATA_DIR=${DEV_DATA_DIR}（与正式版共用 data.db，userData=${DEV_USERDATA_NAME} 独立）`);
+  log(`  数据目录: DATA_DIR=${DEV_DATA_DIR}（${DEV_SHARES_DB ? '共享正式 data.db，需退出安装版后端' : '开发版独立 data.db，可与安装版同时运行'}；userData=${DEV_USERDATA_NAME} 独立）`);
 
   // 清理残留 Electron 主进程（旧窗口不占端口，freePort 杀不到；不清理会叠窗口导致看到旧界面）
   // ★ 只清 dev 自己拉起的（命令行含仓库根 / apps/desktop / --dev）；

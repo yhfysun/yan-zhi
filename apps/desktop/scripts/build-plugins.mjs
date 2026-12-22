@@ -481,7 +481,8 @@ async function buildFrontend(entry, pkgDir, tempDir) {
       outDir: path.join(pkgDir, 'frontend'),
       emptyOutDir: true,
       target: 'es2022',
-      minify: false,
+      // 插件前端给最终用户加载，压缩后显著减少安装包与磁盘写入（此前面向调试保留未压缩）。
+      minify: 'esbuild',
       rollupOptions: {
         external: (id) => externals.includes(id) || id.startsWith('yz://shared/'),
         output: {

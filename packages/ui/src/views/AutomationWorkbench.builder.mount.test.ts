@@ -19,11 +19,11 @@ vi.mock('vue-router', () => {
 });
 
 vi.mock('../stores/chat', () => {
-  const conversations: Array<{ id: string }> = [];
+  const conversations: Array<{ id: string; mode: string }> = [];
   const state = { seq: 0 };
   const createConversation = vi.fn(async () => {
     const id = `c_builder_${++state.seq}`;
-    conversations.push({ id });
+    conversations.push({ id, mode: 'rpa' });
     return id;
   });
   return {

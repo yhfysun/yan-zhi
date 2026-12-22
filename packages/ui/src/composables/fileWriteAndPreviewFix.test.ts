@@ -27,6 +27,7 @@ const TASK_MGR = readRepo('apps/server/src/llm-task-manager.ts');
 const ARTIFACT_DIR = readRepo('apps/server/src/services/artifact-dir.ts');
 const INDEX = readRepo('apps/server/src/index.ts');
 const FILES_ROUTE = readRepo('apps/server/src/routes/files.ts');
+const PLATFORM_FILES = readRepo('apps/server/src/services/platform-files.ts');
 const FILE_PREVIEW = readRepo('packages/ui/src/components/FilePreview.vue');
 
 describe('① file_write 的路径必须由代码决定，不能靠模型传', () => {
@@ -125,15 +126,13 @@ describe('② 生成的图片/文件预览必须能找回（产物根漂移）',
     const code = strip(INDEX);
     const i = code.indexOf('/api/generated/:kind/:conversationId/:name');
     expect(i).toBeGreaterThan(0);
-    const block = code.slice(i, i + 3000);
-    expect(block, '★ 静态路由缺少跨根探测').toMatch(/findArtifactFileAcrossRoots/);
-    // 顺序：先规范目录，再跨根，最后登记路径
-    const idxNorm = block.indexOf('findArtifactFileInDirs');
-    const idxCross = block.indexOf('findArtifactFileAcrossRoots');
-    const idxReg = block.indexOf('resolveRegisteredFilePath');
-    expect(idxNorm, '缺按当前根的规范查找').toBeGreaterThan(0);
-    expect(idxCross, '★ 跨根探测应排在规范查找之后').toBeGreaterThan(idxNorm);
+    const block = code.slice(i, i + 4500);
+    expect(block, '★ 静态路由缺少跨根探测').toMatch(/findArtifactFileAcrossRootsOnSurface/);
+    const idxCross = block.indexOf('findArtifactFileAcrossRootsOnSurface');
+    const idxReg = block.indexOf('resolveRegisteredArtifactFileOnSurface');
+    expect(idxCross, '★ 跨根探测缺失').toBeGreaterThan(0);
     expect(idxReg, '★ 登记路径兜底应排最后').toBeGreaterThan(idxCross);
+    expect(strip(PLATFORM_FILES), '跨根实现内部必须先按当前根规范查找').toMatch(/findArtifactFileInDirsOnSurface\(/);
   });
 
   it('★★ 读取要**信任登记路径**（方案 B）', () => {
@@ -191,15 +190,17 @@ describe('② 生成的图片/文件预览必须能找回（产物根漂移）',
     const i = code.indexOf("'/:id/file-path'");
     expect(i, '未找到该路由').toBeGreaterThan(0);
     const block = code.slice(i, i + 2200);
-    expect(block, '接口未做跨根探测').toMatch(/findArtifactFileAcrossRoots/);
-    expect(block, '接口未做登记路径兜底').toMatch(/resolveRegisteredFilePath/);
-    // 必须真的返回 path（前端靠它重读）—— ★ 两处成功返回都要带 path
-    //  （跨根命中 + 登记路径命中各一处；变异测试证明只断言一次时，改掉另一处会漏判）
-    const pathReturns = (block.match(/res\.json\(\{\s*data:\s*\{\s*path/g) || []).length;
-    expect(pathReturns, '★ 至少两处成功返回都必须带 path').toBeGreaterThanOrEqual(2);
+    expect(block, '接口未复用统一文件定位链').toContain('findFileForConversation(cid, name, userId)');
     expect(block, '接口未返回 path 字段').toMatch(/res\.json\(\{\s*data:\s*\{\s*path/);
     // 找不到时要 404（前端据此报错，不能静默空返回）
     expect(block, '找不到时未返回 404').toMatch(/status\(404\)/);
+    const helperAt = code.indexOf('async function findFileForConversation');
+    expect(helperAt, '缺少统一文件定位链').toBeGreaterThan(0);
+    const helper = code.slice(helperAt, helperAt + 1800);
+    const crossAt = helper.indexOf('findArtifactFileAcrossRoots');
+    const registeredAt = helper.indexOf('resolveRegisteredFilePath');
+    expect(crossAt, '统一定位链缺跨根探测').toBeGreaterThan(0);
+    expect(registeredAt, '统一定位链缺登记路径兜底').toBeGreaterThan(crossAt);
   });
 
   it('★ 前端错误信息要能指导用户（区分"文件找不到"）', () => {

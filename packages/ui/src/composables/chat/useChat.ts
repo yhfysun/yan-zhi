@@ -54,6 +54,7 @@ import { useBrowserStore } from '../../stores/browser';
 import { formatAnnotationBlock, captureAnnotationScreenshot, hasStashedAnnotations, takeStashedAnnotations } from '../../utils/browser-annotation-message';
 import { annotationsForPage, withAnnotationStatus } from '../../utils/browser-annotation';
 import { activeMode, isFixedAgentMode } from '../../stores/mode';
+import { conversationVisibleInMode, spaceVisibleInMode, visibleTaskSpaceIds } from '../../utils/task-mode-visibility';
 import { officeAiSidebarCollapsed } from '../../stores/officeWorkbench';
 import { useIsMobile } from '../useIsMobile';
 import { usePlatform } from '../usePlatform';
@@ -1107,7 +1108,7 @@ function createChat() {  const router = useRouter();
     // 店铺运营：目录绑定到稳定项目及其全部任务，**不动全局**（否则会串到办公项目）
     if (activeMode.value === 'shop') {
       try {
-        const spaceId = await spaceStore.findOrCreateByDirPath(path);
+        const spaceId = await spaceStore.findOrCreateByDirPath(path, 'shop');
         spaceStore.selectSpace(spaceId);
         const projectId = activeShopProjectId();
         for (const conv of shopProjectConversations(projectId)) {
@@ -1700,11 +1701,7 @@ function createChat() {  const router = useRouter();
     // ★ 2026-12-13「任务跨模式」：会话可归属多个模式（mode 主归属 + modes 额外可见），
     //   任一命中当前模式即显示。
     const mode = activeMode.value;
-    list = list.filter((c) => {
-      const cm = (c as { mode?: string; modes?: string[] });
-      if ((cm.mode || 'office') === mode) return true;
-      return Array.isArray(cm.modes) && cm.modes.includes(mode);
-    });
+    list = list.filter((c) => conversationVisibleInMode(c, mode));
     if (!search.value.trim()) return list;
     const q = search.value.trim().toLowerCase();
     return list.filter((c) => c.title.toLowerCase().includes(q));
@@ -1740,16 +1737,18 @@ function createChat() {  const router = useRouter();
   // ★ 目录按模式隔离（2026-12-13 用户实报「小说模式把办公目录也列进来了」）：
   //   space 现在带 modes（可见模式数组，空 → office）。侧栏只渲染**当前模式可见**的目录。
   //   一个目录可归属多个模式 → 在这些模式的侧栏都出现（跨模式显示）。
-  function spaceVisibleInMode(sp: { modes?: string[] }, mode: string): boolean {
-    const ms = sp.modes && sp.modes.length ? sp.modes : ['office'];
-    return ms.includes(mode);
-  }
-  /** 当前模式可见的顶层目录（替代裸 spaceStore.rootSpaces 渲染） */
+  /** 当前模式可见目录 ID（显式 modes + 当前模式任务所在目录及其父目录） */
+  const visibleSpaceIdSet = computed(() => visibleTaskSpaceIds(
+    spaceStore.spaces,
+    store.conversations,
+    activeMode.value,
+  ));
+  /** 当前模式可见的顶层目录（显式 modes + 当前模式任务所在目录及其父目录） */
   const visibleRootSpaces = computed(() =>
-    spaceStore.rootSpaces.filter((sp) => spaceVisibleInMode(sp, activeMode.value)));
+    spaceStore.rootSpaces.filter((sp) => visibleSpaceIdSet.value.has(sp.id)));
   /** 某父目录下、当前模式可见的子目录 */
   function visibleChildSpacesOf(parentId: string) {
-    return spaceStore.childSpacesOf(parentId).filter((sp) => spaceVisibleInMode(sp, activeMode.value));
+    return spaceStore.childSpacesOf(parentId).filter((sp) => visibleSpaceIdSet.value.has(sp.id));
   }
   /** 空间折叠状态（持久化到 localStorage） */
   const SPACE_COLLAPSE_KEY = 'yz_space_collapsed';
@@ -2384,7 +2383,8 @@ function createChat() {  const router = useRouter();
    */
   async function resolveSpaceForNewConv(): Promise<string | undefined> {
     const picked = spaceStore.currentSpaceId;
-    if (picked && spaceStore.spaces.some((s) => s.id === picked)) return picked;
+    const pickedSpace = picked ? spaceStore.spaces.find((s) => s.id === picked) : undefined;
+    if (pickedSpace && spaceVisibleInMode(pickedSpace, activeMode.value)) return pickedSpace.id;
     return await ensureWorkspaceSpace();
   }
 
@@ -2395,12 +2395,13 @@ function createChat() {  const router = useRouter();
     try {
       const norm = wd.replace(/[\\/]+$/, '');
       const existed = spaceStore.spaces.find((s) => s.dirPath && s.dirPath.replace(/[\\/]+$/, '') === norm);
-      if (existed) return existed.id;
-      const sep = wd.includes('/') ? '/' : '\\';
-      const baseName = wd.split(sep).filter(Boolean).pop() || wd;
-      const newId = await spaceStore.createSpace({ name: baseName, dirPath: wd });
-      spaceStore.selectSpace(newId);
-      ElMessage.success(`已为工作目录创建空间「${baseName}」`);
+      const newId = await spaceStore.findOrCreateByDirPath(wd, activeMode.value);
+      if (!existed) {
+        spaceStore.selectSpace(newId);
+        const sep = wd.includes('/') ? '/' : '\\';
+        const baseName = wd.split(sep).filter(Boolean).pop() || wd;
+        ElMessage.success(`已为工作目录创建空间「${baseName}」`);
+      }
       return newId;
     } catch (e: any) {
       console.warn('[Chat] 自动创建工作目录空间失败:', e);

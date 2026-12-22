@@ -57,7 +57,7 @@
   flex: none;
   border: 1px solid #ddd1d6;
   border-radius: 6px;
-  background: #fff;
+  background: var(--color-surface);
   color: #76676d;
   font-size: 10px;
   font-weight: 700;
@@ -77,7 +77,7 @@
   padding: 10px 12px;
   border: 1px solid #e1d9dc;
   border-radius: 8px;
-  background: #fff;
+  background: var(--color-surface);
 }
 
 .rkg-progress span,
@@ -130,7 +130,7 @@
   min-width: 0;
   border: 1px solid #e1d9dc;
   border-radius: 8px;
-  background: #fff;
+  background: var(--color-surface);
 }
 
 .rkg-measure,

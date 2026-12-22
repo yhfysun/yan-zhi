@@ -118,13 +118,20 @@ export const useSpaceStore = defineStore('space', () => {
     return id;
   }
 
-  /** 按 dirPath 查找空间，找不到则创建。返回 spaceId */
-  async function findOrCreateByDirPath(dirPath: string): Promise<string> {
+  /** 按 dirPath 查找空间，找不到则创建；在另一模式显式打开同一目录时把它加入该模式可见列表。 */
+  async function findOrCreateByDirPath(dirPath: string, mode = 'office'): Promise<string> {
     const norm = dirPath.replace(/[\\/]+$/, '');
+    const targetMode = String(mode || '').trim() || 'office';
     const existing = spaces.value.find((s) => s.dirPath && s.dirPath.replace(/[\\/]+$/, '') === norm);
-    if (existing) return existing.id;
+    if (existing) {
+      const currentModes = Array.isArray(existing.modes) && existing.modes.length ? existing.modes : ['office'];
+      if (!currentModes.includes(targetMode)) {
+        await updateSpace(existing.id, { modes: [...new Set([...currentModes, targetMode])] });
+      }
+      return existing.id;
+    }
     const name = norm.split(/[\\/]/).filter(Boolean).pop() || '项目';
-    return createSpace({ name, dirPath });
+    return createSpace({ name, dirPath, modes: [targetMode] });
   }
 
   async function updateSpace(id: string, patch: { name?: string; dirPath?: string; description?: string; sortOrder?: number; taskType?: string | null; taskConfigJson?: string | null; parentId?: string | null; modes?: string[]; dirs?: string[] }) {

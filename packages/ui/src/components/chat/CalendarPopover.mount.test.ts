@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createApp, h, nextTick } from 'vue';
+import { createPinia } from 'pinia';
 
 vi.mock('../../api/client', () => ({
   API_BASE: '',
@@ -23,10 +24,11 @@ vi.mock('../../api/client', () => ({
 }));
 // 定时任务 store 直接给空表，避开全局副作用与真实拉取
 vi.mock('../../stores/scheduledTask', () => ({
-  useScheduledTaskStore: () => ({ tasks: [] }),
+  useScheduledTaskStore: () => ({ tasks: [], loadTasks: vi.fn(async () => {}) }),
 }));
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn(() => Promise.resolve()) }),
+  useRoute: () => ({ query: {} }),
 }));
 
 import ElementPlus from 'element-plus';
@@ -34,6 +36,7 @@ import * as Icons from '@element-plus/icons-vue';
 import CalendarPopover from './CalendarPopover.vue';
 
 const SRC = readFileSync(resolve(__dirname, 'CalendarPopover.vue'), 'utf8');
+const CORE = readFileSync(resolve(__dirname, '../calendar/calendar-core.ts'), 'utf8');
 
 /** 固定时刻：本地 2026-12-13 09:30 → 时钟应显示 09:30 */
 const NOW = new Date(2026, 11, 13, 9, 30).getTime();
@@ -51,6 +54,7 @@ async function mount(): Promise<{ app: ReturnType<typeof createApp>; host: HTMLE
   document.body.appendChild(host);
   const app = createApp({ render: () => h(CalendarPopover as never, { now: NOW }) });
   app.use(ElementPlus);
+  app.use(createPinia());
   for (const [name, comp] of Object.entries(Icons)) app.component(name, comp as never);
   app.mount(host);
   await settle();
@@ -103,16 +107,17 @@ describe('CalendarPopover · 源码契约（防退化）', () => {
   });
 
   it('农历/宜忌/干支/生肖/节气/节日都来自 lunar-javascript 的 Solar，不自造历法', () => {
-    expect(SRC).toMatch(/import \{ Solar \} from 'lunar-javascript'/);
-    expect(SRC).toMatch(/Solar\.fromYmd\(/);
-    expect(SRC).toMatch(/getDayYi\(\)/);
-    expect(SRC).toMatch(/getDayJi\(\)/);
-    expect(SRC).toMatch(/getYearInGanZhi\(\)/);
-    expect(SRC).toMatch(/getYearShengXiao\(\)/);
+    expect(SRC).toContain("from '../calendar/calendar-core'");
+    expect(CORE).toMatch(/import \{ Solar \} from 'lunar-javascript'/);
+    expect(CORE).toMatch(/Solar\.fromYmd\(/);
+    expect(CORE).toMatch(/getDayYi\(\)/);
+    expect(CORE).toMatch(/getDayJi\(\)/);
+    expect(CORE).toMatch(/getYearInGanZhi\(\)/);
+    expect(CORE).toMatch(/getYearShengXiao\(\)/);
   });
 
-  it('新建计划深链到笔记「计划」表单（/notes?plan=），不在弹层内重复那份表单', () => {
-    expect(SRC).toMatch(/path: '\/notes', query: \{ plan: key \}/);
+  it('新建计划深链到效率任务页，不在弹层内重复那份表单', () => {
+    expect(SRC).toMatch(/path: '\/efficiency', query: \{ tab: 'tasks' \}/);
     // 不应在弹层里塞一个完整的计划新建字段（title/时间输入等）——只做入口
     expect(SRC).not.toMatch(/<input[^>]+placeholder="[^"]*(任务名|计划名)/);
   });

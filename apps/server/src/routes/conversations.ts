@@ -95,14 +95,20 @@ router.get('/', (req: Request, res: Response) => {
 // ★ 必须在 /:id 之前注册，否则会被当成会话 id。
 router.get('/counts', (req: Request, res: Response) => {
   const userId = req.user!.userId;
+  const mode = typeof req.query.mode === 'string' ? req.query.mode : '';
+  const modeSql = mode && isValidMode(mode)
+    ? ` AND (COALESCE(NULLIF(mode, ''), 'office') = ? OR instr(COALESCE(modes_json, ''), '"' || ? || '"') > 0)`
+    : '';
+  const params: unknown[] = [userId];
+  if (modeSql) params.push(mode, mode);
   const row = db.prepare(
     `SELECT
        SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END) AS trashed,
        SUM(CASE WHEN deleted_at IS NULL AND archived_at IS NOT NULL THEN 1 ELSE 0 END) AS archived,
        -- 页面对话：只说"收起来了多少条"，供侧栏开关打角标用（回收/归档的不算，它们有自己的去处）
        SUM(CASE WHEN deleted_at IS NULL AND archived_at IS NULL AND source = '${CONV_SOURCE_BROWSER_PAGE}' THEN 1 ELSE 0 END) AS page_sessions
-     FROM conversation WHERE user_id = ?`,
-  ).get(userId) as any;
+     FROM conversation WHERE user_id = ?${modeSql}`,
+  ).get(...params) as any;
   res.json({
     data: {
       archived: Number(row?.archived || 0),

@@ -63,6 +63,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Focus, Ruler, ScanSearch, Sparkles, SwatchBook } from 'lucide-vue-next';
 import { useChat } from '../../composables/chat/useChat';
 import { useChatStore } from '../../stores/chat';
+import { conversationVisibleInMode } from '../../utils/task-mode-visibility';
 import { api } from '../../api/client';
 import ChatInputArea from '../chat/ChatInputArea.vue';
 import ChatMessageList from '../chat/ChatMessageList.vue';
@@ -123,11 +124,14 @@ watch(
       | { mode?: string }
       | undefined;
     if (current) {
-      const currentMode = current.mode;
-      if (!currentMode || currentMode === 'design-studio') return;
+      if (conversationVisibleInMode(current, 'design-studio')) return;
       const designConversation = [...chatStore.conversations]
         .reverse()
-        .find((item) => (item as { mode?: string }).mode === 'design-studio');
+        .find((item) =>
+          !item.archivedAt
+          && !item.deletedAt
+          && conversationVisibleInMode(item, 'design-studio'),
+        );
       if (designConversation) void chat.selectConv(designConversation.id);
       else chatStore.currentConvId = '';
       return;

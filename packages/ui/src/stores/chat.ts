@@ -35,6 +35,7 @@ import { applyInlineDataViews, saveInlineDataView } from '../utils/inline-data-v
 import { useAuthStore } from './auth';
 // 会话按模式隔离：loadConversations / createConversation 都要知道"当前在哪个模式"
 import { activeMode, modeDefOf } from './mode';
+import { spaceVisibleInMode } from '../utils/task-mode-visibility';
 import { latestTransitionFor } from './modeTransitions';
 // 历史窗口不变量（裁剪保留轮头 + 裁剪后游标对齐），纯函数，见该文件顶部注释
 import { trimStartIndex, syncPagingAfterTrim } from './history-window';
@@ -1696,10 +1697,11 @@ async function loadConversations(scope: 'active' | 'archived' | 'trashed' | 'all
     };
     const rows = await adapter.db.query<any>(
       `SELECT * FROM conversation
-       WHERE COALESCE(NULLIF(mode, ''), 'office') = ? AND ${LOCAL_LIFECYCLE[scope] ?? LOCAL_LIFECYCLE.active}
+       WHERE (COALESCE(NULLIF(mode, ''), 'office') = ? OR instr(COALESCE(modes_json, ''), '"' || ? || '"') > 0)
+         AND ${LOCAL_LIFECYCLE[scope] ?? LOCAL_LIFECYCLE.active}
          ${showPageConvs.value ? '' : `AND ${excludeSourceClause(CONV_SOURCE_BROWSER_PAGE)}`}
        ORDER BY pinned DESC, updated_at DESC`,
-      [mode],
+      [mode, mode],
     );
     conversations.value = rows.map(rowToConv);
   }
@@ -1796,12 +1798,15 @@ async function loadConversations(scope: 'active' | 'archived' | 'trashed' | 'all
   async function loadLifecycleCounts() {
     if (!isServerMode()) {
       const adapter = getPlatformAdapter();
+      const mode = activeMode.value;
       const rows = await adapter.db.query<any>(
         `SELECT
            SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END) AS trashed,
            SUM(CASE WHEN deleted_at IS NULL AND archived_at IS NOT NULL THEN 1 ELSE 0 END) AS archived,
            SUM(CASE WHEN deleted_at IS NULL AND archived_at IS NULL AND source = '${CONV_SOURCE_BROWSER_PAGE}' THEN 1 ELSE 0 END) AS page_sessions
-         FROM conversation`,
+         FROM conversation
+         WHERE (COALESCE(NULLIF(mode, ''), 'office') = ? OR instr(COALESCE(modes_json, ''), '"' || ? || '"') > 0)`,
+        [mode, mode],
       );
       lifecycleCounts.value = {
         archived: Number(rows[0]?.archived || 0),
@@ -1811,7 +1816,9 @@ async function loadConversations(scope: 'active' | 'archived' | 'trashed' | 'all
       return;
     }
     try {
-      const r = await api.get<{ archived: number; trashed: number; pageSessions?: number }>('/conversations/counts');
+      const r = await api.get<{ archived: number; trashed: number; pageSessions?: number }>(
+        `/conversations/counts?mode=${encodeURIComponent(activeMode.value)}`,
+      );
       if ('data' in r && r.data) {
         lifecycleCounts.value = {
           archived: r.data.archived ?? 0,
@@ -1844,9 +1851,10 @@ async function loadConversations(scope: 'active' | 'archived' | 'trashed' | 'all
     };
     const rows = await adapter.db.query<any>(
       `SELECT * FROM conversation
-       WHERE COALESCE(NULLIF(mode, ''), 'office') = ? AND ${LOCAL_LIFECYCLE[scope] ?? LOCAL_LIFECYCLE.all}
+       WHERE (COALESCE(NULLIF(mode, ''), 'office') = ? OR instr(COALESCE(modes_json, ''), '"' || ? || '"') > 0)
+         AND ${LOCAL_LIFECYCLE[scope] ?? LOCAL_LIFECYCLE.all}
        ORDER BY updated_at DESC`,
-      [mode],
+      [mode, mode],
     );
     return rows.map(rowToConv);
   }
@@ -2155,7 +2163,11 @@ async function loadConversations(scope: 'active' | 'archived' | 'trashed' | 'all
     if (spaceId === undefined) {
       try {
         const { useSpaceStore } = await import('./space');
-        spaceId = useSpaceStore().currentSpaceId ?? undefined;
+        const spaceStore = useSpaceStore();
+        const picked = spaceStore.currentSpaceId
+          ? spaceStore.spaces.find((item) => item.id === spaceStore.currentSpaceId)
+          : undefined;
+        spaceId = picked && spaceVisibleInMode(picked, activeMode.value) ? picked.id : undefined;
       } catch { /* space store 未加载则忽略 */ }
     }
     const sourceMeta = opts?.sourceMeta !== undefined

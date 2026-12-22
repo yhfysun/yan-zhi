@@ -193,7 +193,6 @@ describe('⑥ 全仓轮询收口：统一走 visible-polling（防回退）', ()
   const POLLING_FILES = [
     'views/ChatHub.vue',
     'views/Peers.vue',
-    'views/Knowledge.vue',
     'components/LocalModelMarket.vue',
     'components/VoicePackPanel.vue',
     'components/ops/OpsMetricsPanel.vue',

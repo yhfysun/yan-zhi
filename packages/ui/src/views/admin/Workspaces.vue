@@ -192,7 +192,7 @@ onMounted(load);
 }
 .pws-card-top { display: flex; align-items: flex-start; gap: 11px; }
 .pws-logo { width: 42px; height: 42px; flex: none; display: grid; place-items: center; overflow: hidden; border-radius: 11px; color: #fff; font-weight: 800; }
-.pws-logo img { width: 100%; height: 100%; object-fit: contain; background: #fff; }
+.pws-logo img { width: 100%; height: 100%; object-fit: contain; background: var(--color-surface); }
 .pws-title { flex: 1; min-width: 0; }
 .pws-name-line { display: flex; align-items: center; gap: 7px; }
 .pws-name-line strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text); font-size: 15px; }

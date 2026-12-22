@@ -386,6 +386,7 @@ import GamePilotPanel from '../components/game/GamePilotPanel.vue';
 import GameReleaseCenter from '../components/game/GameReleaseCenter.vue';
 import { api } from '../api/client';
 import { activeMode, setLead, setMode } from '../stores/mode';
+import { conversationVisibleInMode } from '../utils/task-mode-visibility';
 import { useChatStore } from '../stores/chat';
 import { useAgentStore } from '../stores/agent';
 import { useGameDanmakuForward } from '../composables/useGameDanmakuForward';
@@ -778,7 +779,7 @@ function askAi(): void {
   // 从别的模式进入时 currentConvId 可能仍指旧场景会话：退回草稿态，
   // 发送时按当前 mode 新建会话 → 自动挂 game-studio 的游戏制作人智能体
   const picked = chatStore.conversations.find((c) => c.id === chatStore.currentConvId);
-  if (picked && String(picked.mode) !== 'game-studio') chatStore.currentConvId = '';
+  if (picked && !conversationVisibleInMode(picked, 'game-studio')) chatStore.currentConvId = '';
   // 草稿态的发送目标跟随所选智能体：预置游戏制作人（不持久化，避免污染其他模式）
   if (agentStore.agents.some((a) => a.id === GAME_DESIGNER_AGENT_ID)) {
     agentStore.selectedId = GAME_DESIGNER_AGENT_ID;

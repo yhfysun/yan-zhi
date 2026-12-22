@@ -98,7 +98,7 @@ defineExpose({ observe });
 
 <style scoped>
 .kms-root { display: flex; flex-direction: column; gap: 10px; height: 100%; min-height: 0; }
-.kms-preview { flex: 1 1 auto; min-height: 0; border: 1px solid var(--el-border-color-lighter); border-radius: 8px; background: #fff; padding: 6px; overflow: auto; }
+.kms-preview { flex: 1 1 auto; min-height: 0; border: 1px solid var(--el-border-color-lighter); border-radius: 8px; background: var(--color-surface); padding: 6px; overflow: auto; }
 .kms-svg { display: block; width: 100%; height: auto; }
 .kms-facts { margin: 0; font-size: 12px; color: var(--color-text-secondary); }
 .kms-part { display: flex; gap: 8px; padding: 3px 0; border-bottom: 1px dashed var(--el-border-color-lighter); }

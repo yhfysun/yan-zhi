@@ -105,7 +105,7 @@ const downloads = computed(() =>
 .pf-btn:hover { background: var(--btn-bg-hover); color: var(--color-text); }
 .pf-body { padding: 10px; }
 .pf-main { display: flex; gap: 12px; align-items: flex-start; }
-.pf-preview { flex: 1 1 auto; min-width: 0; border: 1px solid var(--el-border-color-lighter); border-radius: 8px; background: #fff; padding: 4px; }
+.pf-preview { flex: 1 1 auto; min-width: 0; border: 1px solid var(--el-border-color-lighter); border-radius: 8px; background: var(--color-surface); padding: 4px; }
 .pf-svg { display: block; width: 100%; height: auto; }
 .pf-facts { flex: 0 0 220px; font-size: 12px; color: var(--color-text-secondary); }
 .pf-part { padding: 6px 0; border-bottom: 1px dashed var(--el-border-color-lighter); }

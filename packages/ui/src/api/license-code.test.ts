@@ -22,7 +22,7 @@ const keyringGetSpy = vi.fn(async (k: string) => {
 });
 const keyringDeleteSpy = vi.fn(async (k: string) => { delete keyringStore[k]; });
 
-vi.mock('@yan-zhi/core', () => ({
+vi.mock('@yan-zhi/core/platform/types', () => ({
   getPlatformAdapter: () => ({
     keyring: {
       get: (...a: unknown[]) => keyringGetSpy(...(a as [string])),

@@ -3672,7 +3672,7 @@ defineExpose({ capturePng, renderOffline, renderPreview, resetView, focusSelecte
 
 .walk-enter:hover,
 .walk-enter:focus-visible {
-  background: #ffffff;
+  background: var(--color-surface);
   outline: 2px solid var(--color-primary-ring);
   outline-offset: 2px;
 }
