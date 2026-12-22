@@ -60,9 +60,15 @@ function verifyPackagedPlugins({
   }
 
   // 与 build-plugins 的构建期断言同口径：每个 backend 只能带自己的清单，
-  // 不得把另一个选中插件入口整份内联进来（跨插件引用必须走运行期唯一包）。
+  // 不得把另一个**选中**插件入口整份内联进来（跨插件引用必须走运行期唯一包）。
+  // 未选插件不在安装包里，若单模式源码依赖它的一小段能力，只能随该模式内联。
   const exports = Object.entries(entries)
-    .filter(([id, e]) => id !== 'office-core' && typeof e?.manifestExport === 'string' && e.manifestExport)
+    .filter(([id, e]) => (
+      id !== 'office-core'
+      && expected.includes(id)
+      && typeof e?.manifestExport === 'string'
+      && e.manifestExport
+    ))
     .map(([id, e]) => ({ id, symbol: e.manifestExport }));
   for (const id of actual) {
     const file = path.join(builtinDir, id, 'backend', 'index.js');

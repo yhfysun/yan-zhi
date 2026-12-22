@@ -237,6 +237,28 @@ describe('打包后插件产物硬闸', () => {
     }
   });
 
+  test('未选插件被当前模式源码引用并内联时不算重复插件', () => {
+    const root = fixture(['cicd-pipeline'], ({ builtin }) => {
+      fs.writeFileSync(
+        path.join(builtin, 'cicd-pipeline', 'backend', 'index.js'),
+        'export const cicdManifest = {}; export const opsShellManifest = {};',
+      );
+    });
+    try {
+      const result = verifyPackagedPlugins({
+        resourcesDir: path.join(root, 'resources'),
+        editionConfig: {
+          plugins: ['office-core', 'cicd-pipeline'],
+          identity: { modePackage: true, skipPluginFrontend: true },
+        },
+        pluginCatalog: testCatalog,
+      });
+      assert.deepEqual(result.problems, []);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('未选插件、缺清单、重复前端、跨插件内联都会报错', () => {
     const root = fixture(['ops-shell', 'cicd-pipeline', 'dev-mode'], ({ builtin }) => {
       fs.rmSync(path.join(builtin, 'cicd-pipeline', 'manifest.json'));

@@ -85,10 +85,21 @@ function findResourcesDir(root, edition) {
     if (fs.existsSync(winResources)) return winResources;
     const linuxResources = path.join(versionDir, 'linux-unpacked', 'resources');
     if (fs.existsSync(linuxResources)) return linuxResources;
+    // electron-builder 在 macOS 会把 .app 放在平台子目录里：
+    //   <version>/mac-arm64/yan-zhi-rpa.app/Contents/Resources
+    // Intel/通用包则可能是 mac/、mac-x64/、mac-universal/。
+    const appParents = [versionDir];
     for (const entry of fs.readdirSync(versionDir, { withFileTypes: true })) {
-      if (!entry.isDirectory() || !entry.name.endsWith('.app')) continue;
-      const macResources = path.join(versionDir, entry.name, 'Contents', 'Resources');
-      if (fs.existsSync(macResources)) return macResources;
+      if (entry.isDirectory() && entry.name.startsWith('mac')) {
+        appParents.push(path.join(versionDir, entry.name));
+      }
+    }
+    for (const parent of appParents) {
+      for (const entry of fs.readdirSync(parent, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !entry.name.endsWith('.app')) continue;
+        const macResources = path.join(parent, entry.name, 'Contents', 'Resources');
+        if (fs.existsSync(macResources)) return macResources;
+      }
     }
   }
   return null;
@@ -163,4 +174,8 @@ function main() {
   return failed.length ? 1 : 0;
 }
 
-process.exitCode = main();
+if (require.main === module) {
+  process.exitCode = main();
+}
+
+module.exports = { parseArgs, findResourcesDir, checkEdition, main };
