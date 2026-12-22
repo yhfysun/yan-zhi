@@ -1,6 +1,6 @@
 <template>
   <div class="chat-page" :class="{ 'conv-collapsed': sidebarCollapsed, 'drawer-open': drawerOpen, 'is-office-shell': isOfficeShell }"
-       :style="{ '--chat-sidebar-w': (sidebarCollapsed ? 0 : sidebarW) + 'px', '--chat-context-w': contextMoved ? contextW + 'px' : '', '--chat-right-w': rightMoved ? rightW + 'px' : '' }">
+       :style="{ '--chat-sidebar-w': (sidebarCollapsed ? 0 : sidebarW) + 'px', '--chat-context-w': contextMoved ? contextW + 'px' : '', '--chat-right-w': rightMoved ? rightW + 'px' : '', '--chat-reading-w': readingWidth + 'px' }">
     <div v-if="drawerOpen" class="drawer-overlay" @click="drawerOpen = false"></div>
 
     <!-- 窄屏（≤1199px 或移动外壳）下，上下文栏/预览栏为右侧覆盖抽屉：
@@ -19,7 +19,7 @@
     <div v-if="!isOfficeShell && !sidebarCollapsed" class="rs-handle rs-handle-left" @mousedown="sidebarR.startDrag($event, 'left')"></div>
 
     <section class="chat-main">
-      <div class="chat-column">
+      <div ref="chatColumnRef" class="chat-column">
         <!-- 归档会话只读横幅（2026-10-16）：归档后可查看历史，但不能再发消息
              （对齐 ChatGPT：必须 Unarchive 才能继续）。按钮一步恢复，不用去侧栏翻。 -->
         <div v-if="currentConvArchived" class="conv-archived-banner">
@@ -50,6 +50,42 @@
           @reveal="revealBackgroundArtifact"
         />
         <ChatInputArea :compact="trajTab === 'traj'" />
+        <div
+          v-if="!mobileShell && !isMobile"
+          class="chat-width-handle is-left"
+          :class="{ 'is-dragging': readingDragging && readingSide === 'left' }"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整对话内容宽度"
+          :aria-valuemin="CHAT_READING_WIDTH_MIN"
+          :aria-valuemax="CHAT_READING_WIDTH_MAX"
+          :aria-valuenow="readingWidth"
+          title="拖动调整内容宽度，双击恢复默认"
+          tabindex="0"
+          @pointerdown="startReadingResize($event, 'left')"
+          @dblclick="resetReadingWidth"
+          @keydown.left.prevent="stepReadingWidth(-40)"
+          @keydown.right.prevent="stepReadingWidth(40)"
+          @keydown.home.prevent="resetReadingWidth"
+        ></div>
+        <div
+          v-if="!mobileShell && !isMobile"
+          class="chat-width-handle is-right"
+          :class="{ 'is-dragging': readingDragging && readingSide === 'right' }"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整对话内容宽度"
+          :aria-valuemin="CHAT_READING_WIDTH_MIN"
+          :aria-valuemax="CHAT_READING_WIDTH_MAX"
+          :aria-valuenow="readingWidth"
+          title="拖动调整内容宽度，双击恢复默认"
+          tabindex="0"
+          @pointerdown="startReadingResize($event, 'right')"
+          @dblclick="resetReadingWidth"
+          @keydown.left.prevent="stepReadingWidth(-40)"
+          @keydown.right.prevent="stepReadingWidth(40)"
+          @keydown.home.prevent="resetReadingWidth"
+        ></div>
         <!-- 轨迹运行统计不再在此另起一条浮动栏：应用真正的状态栏是 AppStatusBar（窗口最底那条），
              它已含 轮/步/tok·s/token/缓存命中/上下文/轨迹入口，并在无实时 usage 时回退到
              trajectoryBridge 按会话拉的 trajSummary（历史会话也显示）。见 AppStatusBar.vue。 -->
@@ -73,7 +109,7 @@
 </template>
 
 <script setup lang="ts">
-import { watch, onBeforeUnmount, nextTick, computed } from 'vue';
+import { watch, onBeforeUnmount, nextTick, computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { FolderChecked } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -96,6 +132,11 @@ import ChatMountDialog from '../components/chat/ChatMountDialog.vue';
 import ChatSkillCards from '../components/chat/ChatSkillCards.vue';
 import ChatDialogs from '../components/chat/ChatDialogs.vue';
 import BackgroundJobsPanel from '../components/chat/BackgroundJobsPanel.vue';
+import {
+  CHAT_READING_WIDTH_MAX,
+  CHAT_READING_WIDTH_MIN,
+  useChatReadingWidth,
+} from '../composables/useChatReadingWidth';
 import { useBackgroundJobsStore } from '../stores/background-jobs';
 
 const { convCollapsed, isMobile, drawerOpen, store, contextSidebarOpen, currentConvArchived, currentConv, archiveConv } = useChat();
@@ -176,6 +217,15 @@ function onOfficeLeadCompat(v: LeadMode) {
 const sidebarR = useResizable('chat_sidebar', 280, 200, 460);
 const contextR = useResizable('chat_context', 286, 240, 480);
 const rightR = useResizable('chat_right', 480, 320, 1200);
+const chatColumnRef = ref<HTMLElement | null>(null);
+const {
+  width: readingWidth,
+  dragging: readingDragging,
+  activeSide: readingSide,
+  startDrag: startReadingResize,
+  step: stepReadingWidth,
+  reset: resetReadingWidth,
+} = useChatReadingWidth(chatColumnRef);
 const { width: sidebarW } = sidebarR;
 const { width: contextW, moved: contextMoved } = contextR;
 const { width: rightW, moved: rightMoved } = rightR;

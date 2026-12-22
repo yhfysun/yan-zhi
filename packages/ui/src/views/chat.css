@@ -950,18 +950,6 @@
 /* 输入区与消息流同宽居中，三者左缘对齐 */
 .input-area { padding: 8px max(20px, calc((100% - 820px) / 2)) 18px; background: transparent; }
 
-/* 办公 AI 是桌面工作区，不是纯阅读器：
-   宽屏下继续锁 820px 会把任务、文件路径和过程卡挤成中间一条，左右留下大片空舞台。
-   这里只在办公壳且内容区足够宽时扩展到 1280px；普通对话和其他模式保持原阅读宽度。 */
-@media (min-width: 1400px) {
-  .chat-page.is-office-shell .chat-topbar,
-  .chat-page.is-office-shell .messages,
-  .chat-page.is-office-shell .input-area {
-    padding-right: max(24px, calc((100% - 1280px) / 2));
-    padding-left: max(24px, calc((100% - 1280px) / 2));
-  }
-}
-
 /* 输入框玻璃底：皮肤模式下吃 --skin-input-bg（小面板级，暗 0.30 / 浅 0.62），
    未开皮肤时回落原有的 rgba(255,255,255,0.6)。
    为什么不能只靠 --glass-bg：那是通用面玻璃（暗 0.50），压在半透的 .chat-column 上
@@ -2281,19 +2269,28 @@
 .live-sub-agent .sub-agent-round { margin-top: 6px; }
 .tool-item-note { font-size: 12px; color: var(--color-text-secondary); opacity: 0.8; }
 
-/* 子智能体结果卡片 + 主智能体「任务结果」卡片：同一种卡片语言，并列展示 */
-.sub-agent-result, .main-agent-result {
+/* 子智能体结果仍用独立卡片；主智能体「任务结果」直接排在阅读列里，
+   不再套第二层边框/底色，避免和输入框之间出现多余的上下左右边界。 */
+.sub-agent-result {
   margin-bottom: 10px;
   border: 1px solid color-mix(in srgb, var(--color-primary) 16%, transparent);
   border-radius: 10px;
   background: color-mix(in srgb, var(--color-primary) 4%, transparent);
   overflow: hidden;
 }
+.main-agent-result {
+  margin-bottom: 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
 .sub-agent-result-head, .main-agent-result-head {
   display: flex; align-items: center; gap: 6px; padding: 6px 12px;
   border-bottom: 1px solid color-mix(in srgb, var(--color-primary) 10%, transparent);
   font-size: 12px; cursor: pointer; user-select: none;
 }
+.main-agent-result-head { padding-inline: 0; border-bottom: 0; }
 .sub-agent-result-icon, .main-agent-result-icon { color: var(--color-primary); }
 .sub-agent-result-name, .main-agent-result-name { font-weight: 600; color: var(--color-primary); }
 .sub-agent-result-tag, .main-agent-result-tag { font-size: 10px; color: var(--color-text-secondary); opacity: 0.8; }
@@ -2302,7 +2299,7 @@
 .sub-agent-result-actions .el-button:hover, .main-agent-result-actions .el-button:hover { color: var(--color-primary); }
 .sub-agent-result-chevron, .main-agent-result-chevron { flex-shrink: 0; color: var(--color-text-secondary); }
 .sub-agent-result-content { padding: 8px 12px 10px; font-size: var(--font-size-base, 13px); line-height: 1.7; }
-.main-agent-result-content { padding: 8px 12px 10px; }
+.main-agent-result-content { padding: 0; }
 
 /* ★ 弹窗避让预览面板的约束已删（2026-10-18）：聊天弹窗打开期间 BrowserView 由单一闸门
    （BrowserPanel shouldBeVisible）隐藏，弹窗全窗口居中即可，不再压到面板左侧。
@@ -2521,17 +2518,75 @@
    --chat-canvas 由 tokens.css 以主色混色派生，暗色主题自动跟随，无需第二份定义 */
 .chat-page { background: var(--chat-canvas, var(--color-bg)); }
 
-/* ── 桌面端：阅读列收窄到 760px，顶栏/消息/输入三段同一条竖线对齐 ── */
+/* ── 桌面端：顶栏、回复卡片、输入框共用一条可调阅读列 ──
+   默认 760px，由 Chat.vue 写入 --chat-reading-w；两侧边缘手柄负责拖动调宽。
+   .messages 始终保留 8px 滚动条槽，右侧 padding 同步扣掉这 8px，
+   这样滚动条不会从卡片右缘偷走宽度，卡片与输入框能保持等宽。 */
 @media (min-width: 768px) {
   .chat-topbar {
-    padding: 12px max(24px, calc((100% - var(--chat-column-max, 760px)) / 2));
+    padding: 12px max(24px, calc((100% - var(--chat-reading-w, var(--chat-column-max, 760px))) / 2));
     min-height: 56px;
   }
   .messages {
-    padding: 20px max(24px, calc((100% - var(--chat-column-max, 760px)) / 2)) 48px;
+    overflow-y: scroll;
+    scrollbar-gutter: stable;
+    padding:
+      20px
+      max(16px, calc((100% - var(--chat-reading-w, var(--chat-column-max, 760px))) / 2 - 8px))
+      48px
+      max(24px, calc((100% - var(--chat-reading-w, var(--chat-column-max, 760px))) / 2));
   }
   .input-area {
-    padding: 10px max(24px, calc((100% - var(--chat-column-max, 760px)) / 2)) 20px;
+    padding: 10px max(24px, calc((100% - var(--chat-reading-w, var(--chat-column-max, 760px))) / 2)) 20px;
+  }
+}
+
+/* 居中阅读列的两侧调宽手柄：静止隐形，鼠标进入聊天列才淡出提示，悬停/拖动时显形。 */
+.chat-width-handle { display: none; }
+@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
+  .chat-width-handle {
+    position: absolute;
+    top: 68px;
+    bottom: 18px;
+    z-index: 18;
+    display: block;
+    width: 16px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .chat-width-handle.is-left {
+    left: calc(max(24px, calc((100% - var(--chat-reading-w, 760px)) / 2)) - 8px);
+  }
+  .chat-width-handle.is-right {
+    right: calc(max(24px, calc((100% - var(--chat-reading-w, 760px)) / 2)) - 8px);
+  }
+  .chat-width-handle::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 4px;
+    height: 36px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 999px;
+    background: var(--surface-panel);
+    box-shadow: var(--shadow-1);
+    opacity: 0;
+    transform: translate(-50%, -50%);
+    transition: opacity 0.15s ease, transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+  }
+  .chat-column:hover .chat-width-handle::before { opacity: 0.28; }
+  .chat-width-handle:hover::before,
+  .chat-width-handle:focus-visible::before,
+  .chat-width-handle.is-dragging::before {
+    opacity: 1;
+    border-color: var(--color-primary);
+    background: var(--color-primary);
+    transform: translate(-50%, -50%) scaleY(1.08);
+  }
+  .chat-width-handle:focus-visible { outline: none; }
+  .chat-width-handle:focus-visible::before {
+    box-shadow: 0 0 0 3px var(--color-primary-ring);
   }
 }
 
@@ -2568,7 +2623,7 @@
 .msg-role-name { font-size: 12.5px; color: var(--color-text); }
 .msg-time { font-size: 11px; opacity: 0.7; }
 
-/* ── AI 回复卡片：更强的边界（此前白卡压在白底上几乎看不见） ── */
+/* ── AI 回复外壳保留正常留白；内嵌任务结果不再叠第二层边界与内边距 ── */
 .agent-response-card {
   background: var(--surface-panel);
   border: 1px solid var(--color-border);
@@ -2577,7 +2632,13 @@
   box-shadow: var(--shadow-1);
   padding: 18px 20px;
 }
-.agent-response-card.msg-collapsed { padding: 12px 16px; background: var(--surface-panel); }
+.agent-response-card.msg-collapsed {
+  padding: 12px 16px;
+  background: var(--surface-panel);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-1);
+}
 
 /* ── 正文排版：14px / 1.72，标题按层级给字号（此前 h2 只比正文大 2px） ── */
 .agent-response-body,
@@ -2821,7 +2882,13 @@
 /* ── 卡片头：头像 + 名称 + 模型 + 时间 ──
    回复卡片现在是自解释单元：扫读时先看到"谁·用什么·什么时候"。
    头像收进卡片头（此前浮在卡片外，导致卡片左缘比输入框右缩 42px）。 */
-.msg-assistant .msg-body { max-width: 100%; }
+/* 助手回复不再按内容最大宽度 shrink-to-fit：撑满阅读列，与输入框左右边缘对齐。 */
+.msg-assistant .msg-body {
+  max-width: 100%;
+  flex: 1 1 auto;
+  align-items: stretch;
+}
+.msg-assistant .agent-response-card { width: 100%; }
 .agent-card-head {
   display: flex; align-items: center; gap: 8px;
   margin: -2px 0 12px; min-height: 24px;
@@ -2847,14 +2914,16 @@
   font-variant-numeric: tabular-nums; flex: 0 0 auto;
 }
 
-/* ── 移动端：卡片留白收一档，避免窄屏正文被卡片边距吃掉 ── */
+/* ── 移动端：保持外壳、内边距为 0；折叠摘要单独保留内边距 ── */
 @media (max-width: 767px) {
   .agent-response-card { padding: 14px 16px; border-radius: 12px; }
+  .agent-response-card.msg-collapsed { padding: 12px 14px; border-radius: 12px; }
   .msg { gap: 10px; margin-bottom: 18px; }
   .msg-content { font-size: 14px; line-height: 1.7; }
   .input-box { border-radius: 14px; }
 }
 .platform-mobile .agent-response-card { border-radius: 12px; }
+.platform-mobile .agent-response-card.msg-collapsed { border-radius: 12px; }
 
 
 /* ── 上下文栏：空态从 Element 大插画收成一行提示 ──

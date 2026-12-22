@@ -413,7 +413,7 @@
                     <div v-show="!collapsedSubAgentResults['sar-' + vr.ri + '-' + sri]" class="sub-agent-result-content" v-html="renderMarkdown(sr.finalContent)" @click="handleContentClick" @dblclick="handleContentDblClick" @contextmenu="handleContentContextMenu"></div>
                   </div>
                 </template>
-                <div v-if="hasMainResult(vr.round, vr.ri)" class="main-agent-result" :data-card-variant="vr.ri % 4">
+                <div v-if="hasMainResult(vr.round, vr.ri)" class="main-agent-result">
                   <div class="main-agent-result-head" @click="toggleMainResult('mar-' + vr.ri)">
                     <el-icon :size="13" class="main-agent-result-icon"><ChatDotRound /></el-icon>
                     <span class="main-agent-result-name">任务结果</span>

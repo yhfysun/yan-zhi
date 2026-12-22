@@ -1880,7 +1880,7 @@ html[data-skin="on"] .loading-overlay {
 
    ⚠️ 注意区分两类"卡片"（用户对不同区域的期望不同，别再统一处理）：
    · **列表条目**（.conv-item/.space-item/.st-item）→ **不铺图**（本条，用户明确要求）
-   · **内容卡片**（.el-card/.ov-card/.glass-card/对话区 .main-agent-result 等）
+   · **内容卡片**（.el-card/.ov-card/.glass-card/对话区结果卡等）
      → 铺卡片变体图 + 随机分配（见下方"卡片变体"区块与对话卡片区块） */
 [data-skin="on"] .conv-item,
 [data-skin="on"] .space-item,
@@ -1932,7 +1932,6 @@ html[data-skin="on"] .loading-overlay {
 
    底色 transparent 让图成为卡片表面；hover/展开态仍叠主色语义底色保反馈。
    兜底链：未配 cardPatterns 的皮肤 → background-image: none（回落原主色淡底）。 */
-[data-skin="on"] .main-agent-result,
 [data-skin="on"] .sub-agent-result,
 [data-skin="on"] .msg-reasoning,
 [data-skin="on"] .msg-tools-group {
@@ -1974,7 +1973,6 @@ html[data-skin="on"] .loading-overlay {
    · z-index:-1：压在卡片底色之上、内容文字之下（卡片外壳已建 stacking context）。
    · 底部 45%→98% 渐隐进 --skin-card-tint，与卡片底色无缝衔接；
      矮卡片（折叠的工具组等）height:min(...,100%) 自动缩到卡高，不会外溢。 */
-[data-skin="on"] .main-agent-result::before,
 [data-skin="on"] .sub-agent-result::before,
 [data-skin="on"] .msg-reasoning::before,
 [data-skin="on"] .msg-tools-group::before {
@@ -1995,7 +1993,6 @@ html[data-skin="on"] .loading-overlay {
   background-repeat: no-repeat, no-repeat;
 }
 /* 卡片内头部/分隔线：卡上有图后，原先的淡色描边会看不清，统一提到主色 30% */
-[data-skin="on"] .main-agent-result-head,
 [data-skin="on"] .sub-agent-result-head {
   border-bottom-color: color-mix(in srgb, var(--color-primary) 30%, transparent);
 }
@@ -2004,13 +2001,11 @@ html[data-skin="on"] .loading-overlay {
    这里给「卡片内容区」叠一层极淡的同色衬底 —— 只压 12~18% 的卡片底色，
    肉眼几乎不损失图案清晰度，但把文字所在的局部拉到稳定对比度。
    注意：衬底挂在**内容区**而不是卡片外壳，卡片边缘仍能露出完整图案。 */
-[data-skin="on"] .main-agent-result-content,
 [data-skin="on"] .sub-agent-result-content,
 [data-skin="on"] .reasoning-body,
 [data-skin="on"] .agent-response-body {
   position: relative;
 }
-[data-skin="on"] .main-agent-result-content::before,
 [data-skin="on"] .sub-agent-result-content::before,
 [data-skin="on"] .reasoning-body::before {
   content: '';
@@ -2021,14 +2016,12 @@ html[data-skin="on"] .loading-overlay {
   border-radius: inherit;
   background: color-mix(in srgb, var(--skin-glass-tint, #1d1d1c) 38%, transparent);
 }
-[data-skin="on"] .main-agent-result-content > *,
 [data-skin="on"] .sub-agent-result-content > *,
 [data-skin="on"] .reasoning-body > * {
   position: relative;
   z-index: 1;
 }
 /* 卡片头部：同样给一层薄衬底，保证标题行（图标+名称+按钮）清晰 */
-[data-skin="on"] .main-agent-result-head,
 [data-skin="on"] .sub-agent-result-head,
 [data-skin="on"] .reasoning-header {
   background: color-mix(in srgb, var(--skin-glass-tint, #1d1d1c) 32%, transparent);
