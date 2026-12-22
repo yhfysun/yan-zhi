@@ -339,11 +339,6 @@ async function selectTiancaiModel(page: Page, config: WebSessionConfig, modelId:
   await item.focus();
   await page.keyboard.press('Enter');
   await page.waitForTimeout(800);
-  const stillOpen = page.locator('[role="menu"][data-state="open"]').last();
-  if (await stillOpen.isVisible().catch(() => false)) {
-    await page.keyboard.press('Escape').catch(() => {});
-    await page.waitForTimeout(300);
-  }
 }
 
 async function fillPrompt(
