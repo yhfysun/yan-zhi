@@ -251,7 +251,7 @@
             <el-dropdown-item command="record">{{ screenRecorder.isRecording ? '停止录屏' : '录屏（选区）' }}</el-dropdown-item>
             <!-- 窄面板工具栏放不下的入口收进这里（见 @container browser-panel ≤560）：等价行为、不漏功能 -->
             <el-dropdown-item command="home">打开主页</el-dropdown-item>
-            <el-dropdown-item v-if="!isPreviewScope" command="immersive">{{ browserImmersive ? '退出沉浸（恢复应用顶栏）' : '沉浸浏览（隐藏应用顶栏）' }}</el-dropdown-item>
+            <el-dropdown-item v-if="browserScope === 'game'" command="immersive">{{ browserImmersive ? '退出沉浸（恢复应用顶栏）' : '沉浸浏览（隐藏应用顶栏）' }}</el-dropdown-item>
             <el-dropdown-item command="fullscreen" divided>{{ browserExpanded ? '退出全屏' : '全屏实况' }}</el-dropdown-item>
             <el-dropdown-item command="bookmark">{{ isBookmarked ? '编辑收藏' : '收藏此页' }}<span class="menu-kbd">Ctrl D</span></el-dropdown-item>
             <el-dropdown-item v-if="isElectron" command="highlight" divided>{{ highlightOn ? '关闭元素编号高亮' : '高亮可点击元素并编号' }}</el-dropdown-item>
@@ -1182,8 +1182,8 @@ function applyImmersive(v: boolean) {
 function toggleImmersive() {
   browserImmersive.value = !browserImmersive.value;
   applyImmersive(browserImmersive.value);
-  // 与 onMounted 同一口径：游戏窗与独立浏览器页各自记各自的偏好
-  const key = browserScope === 'game' ? IMMERSIVE_LS_KEY + ':game' : IMMERSIVE_LS_KEY;
+  // 只有独立游戏窗允许隐藏应用顶栏；普通 /browser 页始终保留全局导航。
+  const key = IMMERSIVE_LS_KEY + ':game';
   try { localStorage.setItem(key, browserImmersive.value ? '1' : '0'); } catch { /* ignore */ }
 }
 // 沉浸态常驻窗口控制：应用顶栏 display:none 后，工具栏右缘直接控窗（替代旧悬停浮层）
@@ -1194,18 +1194,24 @@ function winctlClose() { try { (window as any).electronAPI?.close?.(); } catch {
 // 卸载（离开页面）务必摘掉 html class，避免把「隐藏应用顶栏」带到其它页面。preview（聊天内嵌）不参与。
 onMounted(() => {
   if (isPreviewScope) return;
-  // ★ 游戏窗（scope==='game'）**默认沉浸**：这个窗的语义就是"这就是个浏览器/游戏机"，
-  //   应用顶栏在上面压一条纯属干扰（用户原话：默认上面的状态栏应该不要吧，就是浏览器）。
-  //   独立 /browser 页仍默认不沉浸（那里用户会来回切功能，顶栏是导航）。
-  //   两个窗的偏好分开存，避免"在游戏窗关过沉浸"把主浏览器页也带成不沉浸。
-  const key = browserScope === 'game' ? IMMERSIVE_LS_KEY + ':game' : IMMERSIVE_LS_KEY;
-  let v = browserScope === 'game';
+  // ★ 只有独立游戏窗允许沉浸隐藏应用顶栏；普通 /browser 页永远保留顶栏。
+  //   同时清掉旧版本可能遗留在 /browser 上的沉浸标记，避免一进浏览器就“头没了”。
+  try {
+    document.documentElement.classList.remove('yz-browser-immersive', 'yz-browser-fs');
+    localStorage.removeItem(IMMERSIVE_LS_KEY);
+  } catch { /* ignore */ }
+  if (browserScope !== 'game') {
+    browserImmersive.value = false;
+    return;
+  }
+  const key = IMMERSIVE_LS_KEY + ':game';
+  let v = true;
   try { const s = localStorage.getItem(key); if (s === '1') v = true; else if (s === '0') v = false; } catch { /* ignore */ }
   browserImmersive.value = v;
   if (v) applyImmersive(true);
 });
 onUnmounted(() => {
-  try { document.documentElement.classList.remove('yz-browser-immersive'); } catch { /* ignore */ }
+  try { document.documentElement.classList.remove('yz-browser-immersive', 'yz-browser-fs'); } catch { /* ignore */ }
 });
 
 // ── 全屏实况只留画面（2026-11-22）──
@@ -1245,9 +1251,10 @@ function onGuestHtmlFullscreen(on: boolean) {
 watch(browserExpanded, (v) => {
   if (fsChromeHideTimer) { clearTimeout(fsChromeHideTimer); fsChromeHideTimer = null; }
   fsChromeRevealed.value = false;
-  // 非预览 scope：html 根挂类 → 全局规则隐藏 .title-bar（游戏窗页面上抬占满；收起还原）
-  try { document.documentElement.classList.toggle('yz-browser-fs', !!v); } catch { /* ignore */ }
-  if (!isElectron) return;
+  // 仅独立游戏窗的全屏态允许隐藏应用顶栏；普通 /browser 页不能把全局导航盖掉。
+  const hideAppTitlebar = browserScope === 'game' && !!v;
+  try { document.documentElement.classList.toggle('yz-browser-fs', hideAppTitlebar); } catch { /* ignore */ }
+  if (!isElectron || browserScope !== 'game') return;
   try { (window as any).electronAPI?.setFullScreen?.(!!v); } catch { /* ignore */ }
 });
 // 唤出/收起 chrome → 视口矩形要让位/复原：BrowserView bounds 必须强同步一次

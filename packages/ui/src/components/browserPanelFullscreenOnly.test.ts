@@ -36,6 +36,8 @@ describe('全屏实况：chrome 默认滑出屏幕外', () => {
     expect(PANEL).not.toMatch(/\.browser-shell\.shell-expanded \{\s*\n\s*position: fixed;/);
     expect(PANEL).toContain(":global(html.yz-browser-fs .title-bar) { display: none !important; }");
     expect(PANEL).toContain("document.documentElement.classList.toggle('yz-browser-fs'");
+    expect(PANEL).toContain("browserScope === 'game' && !!v");
+    expect(PANEL).toContain("if (browserScope !== 'game')");
   });
 
   it('展开态标签栏/工具条绝对定位并滑出，仅 fs-chrome-revealed 时滑入', () => {
