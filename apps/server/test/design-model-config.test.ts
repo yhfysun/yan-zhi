@@ -9,6 +9,7 @@ import {
   validateDesignModelConfigInput,
 } from '../src/services/design-model-config.js';
 import { listPromptImageOptions } from '../src/services/design-prompt-image.js';
+import { ensureCodexPlatform, persistCodexSession } from '../src/services/subscription-store.js';
 
 const seededUser = db.prepare('SELECT id FROM user LIMIT 1').get() as { id?: string } | undefined;
 const USER = seededUser?.id || 'guest';
@@ -136,6 +137,29 @@ describe('智造设计模型角色配置', () => {
       protocol: 'web-session',
       supportsReferenceImage: true,
     });
+  });
+
+  it('已连接 Codex 订阅时默认优先使用 GPT Image 2，而不是 Nano Banana', () => {
+    const platform = ensureCodexPlatform(USER);
+    try {
+      persistCodexSession(USER, platform.id, {
+        accessToken: 'test-access',
+        refreshToken: 'test-refresh',
+        expiresAt: Date.now() + 3600_000,
+        accountId: 'acct-design-gpt-image',
+        email: 'design@example.com',
+        planType: 'plus',
+      });
+      const options = listPromptImageOptions(USER, 'image-to-image').models;
+      expect(options[0]).toMatchObject({
+        modelId: 'gpt-image-2',
+        source: 'codex',
+        supportsReferenceImage: true,
+      });
+    } finally {
+      db.prepare('DELETE FROM subscription_account WHERE platform_id = ?').run(platform.id);
+      db.prepare('DELETE FROM platform WHERE id = ?').run(platform.id);
+    }
   });
 
   it('Agnes 图片模型仅支持文生图，不能进入图生图候选或后台图生图配置', () => {

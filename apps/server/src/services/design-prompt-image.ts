@@ -132,7 +132,8 @@ export function listPromptImageOptions(
         supportsReferenceImage: true,
       };
       models.push(option);
-      scored.push({ option, score: -100, order: order++ });
+      // GPT Image 2 原生支持参考图编辑；只要已连接 Codex 订阅账号，就优先于网页会话模型。
+      scored.push({ option, score: -2_000, order: order++ });
     }
   } catch { /* 订阅表不可用时只走普通平台 */ }
 
