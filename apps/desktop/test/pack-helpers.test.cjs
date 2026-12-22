@@ -378,6 +378,23 @@ describe('pruneOldReleases - 旧版本目录收口（★ C 盘累积根因修复
     ].sort());
   });
 
+  test('★ 当前构建版本即使小于历史残留也必须保留，不能被清理误删', () => {
+    const fs = fakePruneFs({ pro: ['0.1.1', '0.1.6', '0.1.8'] });
+    const r = pruneOldReleases(root, { keep: 2, protect: ['0.1.1'], fs });
+    assert.deepStrictEqual(r.removed, [path.join(root, 'dist-release', 'desktop', 'pro', '0.1.6')]);
+    assert.deepStrictEqual(r.kept.sort(), [
+      path.join(root, 'dist-release', 'desktop', 'pro', '0.1.1'),
+      path.join(root, 'dist-release', 'desktop', 'pro', '0.1.8'),
+    ].sort());
+  });
+
+  test('★ 版本目录按数值排序，0.1.10 不会被当成比 0.1.9 旧', () => {
+    const fs = fakePruneFs({ pro: ['0.1.9', '0.1.10', '0.1.2'] });
+    const r = pruneOldReleases(root, { keep: 2, fs });
+    assert.deepStrictEqual(r.removed, [path.join(root, 'dist-release', 'desktop', 'pro', '0.1.2')]);
+    assert.ok(r.kept.some((p) => p.endsWith(path.join('pro', '0.1.10'))));
+  });
+
   test('★ 恰好等于 keep 数量时不删任何目录', () => {
     const fs = fakePruneFs({ basic: ['0.1.0', '0.1.1'] });
     const r = pruneOldReleases(root, { keep: 2, fs });

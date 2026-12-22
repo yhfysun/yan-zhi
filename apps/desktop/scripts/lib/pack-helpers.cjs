@@ -248,9 +248,22 @@ function androidOutDir({ repoRoot, version, outRoot = DEFAULT_RELEASE_ROOT }) {
  * @param {{keep?: number, fs?: object}} [opts]
  * @returns {{removed: string[], kept: string[]}}
  */
-function pruneOldReleases(root, { keep = 2, fs = fsDefault } = {}) {
+function compareReleaseNames(a, b) {
+  const parse = (value) => String(value).match(/^(\d+)\.(\d+)\.(\d+)(.*)$/);
+  const av = parse(a);
+  const bv = parse(b);
+  if (!av || !bv) return String(a).localeCompare(String(b));
+  for (let i = 1; i <= 3; i += 1) {
+    const diff = Number(av[i]) - Number(bv[i]);
+    if (diff) return diff;
+  }
+  return String(av[4] || '').localeCompare(String(bv[4] || ''));
+}
+
+function pruneOldReleases(root, { keep = 2, protect = [], fs = fsDefault } = {}) {
   const removed = [];
   const kept = [];
+  const protectedNames = new Set((Array.isArray(protect) ? protect : [protect]).filter(Boolean).map(String));
   const desktopRoot = path.join(root, DEFAULT_RELEASE_ROOT, 'desktop');
   if (!fs.existsSync(desktopRoot)) return { removed, kept };
   for (const edition of ALL_EDITIONS) {
@@ -260,9 +273,16 @@ function pruneOldReleases(root, { keep = 2, fs = fsDefault } = {}) {
     try {
       names = fs.readdirSync(edDir).filter((n) => {
         try { return fs.statSync(path.join(edDir, n)).isDirectory(); } catch { return false; }
-      }).sort();
+      }).sort(compareReleaseNames);
     } catch { continue; }
-    const excess = names.slice(0, Math.max(0, names.length - keep));
+    const protectedInEdition = names.filter((n) => protectedNames.has(n));
+    const remainingSlots = Math.max(0, Math.max(keep, protectedInEdition.length) - protectedInEdition.length);
+    const regular = names.filter((n) => !protectedNames.has(n));
+    const keepSet = new Set([
+      ...protectedInEdition,
+      ...regular.slice(-remainingSlots),
+    ]);
+    const excess = names.filter((n) => !keepSet.has(n));
     for (const n of excess) {
       const p = path.join(edDir, n);
       try {
@@ -270,7 +290,7 @@ function pruneOldReleases(root, { keep = 2, fs = fsDefault } = {}) {
         removed.push(p);
       } catch { /* 占用则跳过，下次再清 */ }
     }
-    kept.push(...names.slice(Math.max(0, names.length - keep)).map((n) => path.join(edDir, n)));
+    kept.push(...names.filter((n) => keepSet.has(n)).map((n) => path.join(edDir, n)));
   }
   return { removed, kept };
 }

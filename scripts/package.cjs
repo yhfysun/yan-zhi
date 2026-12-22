@@ -1916,7 +1916,7 @@ function cleanFreshRoot() {
     if (targets.desktop.length) buildDesktop(targets.desktop);
     // ★ 收口旧版本目录：每升一次 version 都会新建 dist-release/desktop/<档>/<版本>/，
     //   这里每个档保留最新的 keep=2 个、删其余，避免反复累积吃满 C 盘。
-    if (targets.desktop.length) pruneOldReleases(ROOT);
+    if (targets.desktop.length) pruneOldReleases(ROOT, { protect: [DESKTOP_VERSION] });
     if (targets.android) buildAndroid();
     copyDeliverablesBack(); // 若换根，把交付物拷回标准树 dist-release/
 
