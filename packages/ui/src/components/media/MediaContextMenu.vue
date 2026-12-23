@@ -10,6 +10,12 @@
         <li v-if="media.menuTarget?.path" class="media-ctx-item" @click="run(revealMedia)">打开所在目录</li>
         <li v-if="media.menuTarget?.kind === 'image'" class="media-ctx-item" @click="run(copyMedia)">复制图片</li>
         <li class="media-ctx-item" @click="run(copyMediaPath)">{{ media.menuTarget?.path ? '复制路径' : '复制地址' }}</li>
+        <!-- Filee 融入：图片/音频/视频一键转格式，复用后端 media_edit convert，不新造引擎 -->
+        <template v-if="convertItems.length">
+          <li class="media-ctx-sep"></li>
+          <li class="media-ctx-item media-ctx-title">转格式</li>
+          <li v-for="it in convertItems" :key="it.to" class="media-ctx-item media-ctx-sub" @click="runConvert(it.to)">{{ it.label }}</li>
+        </template>
       </ul>
     </div>
   </Teleport>
@@ -19,6 +25,7 @@
 // 媒体右键菜单：只放「对这一个媒体文件」的操作。
 // 导出 Word 是整轮响应结果的导出（含正文与全部附图），入口在助手回复的操作条上，
 // 不属于单个媒体的操作，故不在此重复。
+import { computed } from 'vue';
 import {
   useMediaPreview,
   closeMediaMenu,
@@ -27,10 +34,20 @@ import {
   revealMedia,
   copyMedia,
   copyMediaPath,
+  convertMediaAs,
+  CONVERT_TARGETS_BY_KIND,
   type MediaTarget,
 } from '../../composables/useMediaPreview';
 
 const { media } = useMediaPreview();
+
+/** 当前目标可用的转格式项：仅图片/音频/视频，且必须有本机路径（服务端按路径转换） */
+const convertItems = computed(() => {
+  const t = media.menuTarget;
+  if (!t || !t.path) return [];
+  if (t.kind === 'image' || t.kind === 'audio' || t.kind === 'video') return CONVERT_TARGETS_BY_KIND[t.kind];
+  return [];
+});
 
 /** 菜单项点击后统一关闭菜单 */
 function run(action: (t: MediaTarget) => void | Promise<void>) {
@@ -38,6 +55,14 @@ function run(action: (t: MediaTarget) => void | Promise<void>) {
   closeMediaMenu();
   if (!target) return;
   void action(target);
+}
+
+/** 转格式：关菜单后按目标格式调用（转换自身有 loading/toast） */
+function runConvert(to: string) {
+  const target = media.menuTarget;
+  closeMediaMenu();
+  if (!target) return;
+  void convertMediaAs(target, to);
 }
 </script>
 
@@ -69,6 +94,15 @@ function run(action: (t: MediaTarget) => void | Promise<void>) {
 }
 .media-ctx-item:hover {
   background: var(--glass-bg-hover);
+}
+.media-ctx-title {
+  color: var(--color-text-secondary, color-mix(in srgb, var(--color-text) 55%, transparent));
+  font-size: 11.5px;
+  cursor: default;
+  pointer-events: none;
+}
+.media-ctx-sub {
+  padding-left: 18px;
 }
 .media-ctx-sep {
   height: 1px;

@@ -60,6 +60,13 @@ import { MG_EXPLAINER_SKILL_SEEDS } from './skills/mg-explainer-skills.js';
 import { AI_ANIMATION_SKILL_SEEDS } from './skills/ai-animation-skills.js';
 import { AGENT_DESIGN_SKILL_SEEDS } from './skills/agent-design-skills.generated.js';
 import { API_DOC_SKILL_SEEDS } from './skills/api-doc-skills.js';
+import { EDA_LCEDA_SKILL_SEEDS } from './skills/eda-lceda.generated.js';
+// 2026-12-23：视觉一致性验证循环（四项目融入方案 §2，提炼自 MengTo「AAA Realism Persistence」，言智原创去引擎化）。
+import { VISUAL_PERSISTENCE_SKILL_SEEDS } from './skills/visual-persistence-skills.js';
+// 2026-12-23：MengTo Game VFX（规则化特效）+ Character Rig（骨骼/多足）引擎无关补录（四项目融入方案 §2）。
+import { MENGTO_GAME_SKILL_SEEDS } from './skills/mengto-game-skills.js';
+// 2026-12-23：多设备并行操控（四项目融入方案 §3 NOCA，复用既有 deviceId 会话隔离 + spawn_subagent + verify，不造新编排）。
+import { NOCA_MULTI_DEVICE_SKILL_SEEDS } from './skills/noca-multi-device-skills.js';
 import { KNOWLEDGE_CAPTURE_SKILL_SEED } from './skills/knowledge-capture-skill.js';
 const logger = createLogger('db');
 
@@ -5463,9 +5470,33 @@ facts.md 结构示例：
     },
     {
       id: 'skill_file_convert', name: '文件格式转换', category: '办公',
-      description: '文件格式转换。文档/图片/音视频格式互转，pandoc（文档）+ ffmpeg（音视频）+ Pillow（图片）。',
-      triggers: ['转格式', 'Markdown转Word', 'PDF转Word', '视频转MP4', '音频转MP3', 'HEIC转JPG', '文件转换'],
-      body: `# 文件格式转换\n\n文档/图片/音视频互转。\n\n## 工具\n- 文档：pandoc（MD↔Word/HTML/PDF，中文 PDF 需 xelatex+CJK 字体）\n- PDF→Word：pdf2docx\n- 音视频：ffmpeg（libx264 + aac + faststart，-crf 23 默认/28 高压缩）\n- 图片：Pillow / pillow-heif（HEIC）\n\n## 要点\n批量先建输出目录；转换后检查能否正常打开\n\n详见 .claude/skills/file-convert/SKILL.md`,
+      description: '文件/媒体转格式：按源类型把「把这个转成 X」路由到言智已有引擎——图片/音频/视频走 media_edit(convert)，Word→PDF 走本机 office 预览，文件→文本走 file_to_markdown，图→字走 api_tool_ocr，音视频→字幕走 media_asr_transcribe；不临场写脚本、不谎称已转好。',
+      triggers: ['转格式', '文件转换', 'Markdown转Word', 'PDF转Word', 'Word转PDF', '视频转MP4', '音频转MP3', '图片转WebP', 'png转jpg', '抽音轨', 'HEIC转JPG', '批量转换'],
+      body: `# 文件 / 媒体转格式（路由到言智既有引擎，别自己造转换）
+
+言智已有转换能力，你只需**按源类型选对链路**，产物一律落工作区并回传路径。
+
+## 按类别选链路（唯一口径）
+- **图片↔图片**（png/jpg/webp/bmp/tiff/gif）：\`media_edit { op:'convert', media:<本机绝对路径>, to:'webp' }\`；视频转图片取首帧。
+- **音频↔音频**（mp3/wav/m4a/aac/flac/ogg）：\`media_edit convert\`。
+- **视频↔视频 / 抽音轨**：\`media_edit convert\`；视频→音频即抽音轨，**源无音轨会失败**（先确认带声音，否则如实说明）。
+- **Word(.docx)→PDF（要真版式）**：走本机 office 预览口（Windows + 本机装了 Word/WPS 才可用，只读）。
+- **PDF/Office→文本或 Markdown**：\`file_to_markdown\`；MD↔Word/HTML 等文档互转如本机装有 pandoc 可用之，否则走对应 office 生成/导出通道。
+- **图片/扫描件→文字**：\`api_tool_ocr\`；**视频/音频→字幕**：\`media_asr_transcribe\`。
+- **转换前统一规格**：\`api_media_normalize\`。
+
+## ffmpeg 依赖
+图片互转通常不需要；**音频/视频转换需要 ffmpeg**。缺时工具会返回明确指引——用 \`install_resource { resource:'ffmpeg' }\`（约 100MB，会弹用户确认，先讲清体积与用途，勿绕确认、勿静默装大文件）；已装就别重复装。
+
+## 红线（每条都会真咬人）
+1. **输入必须是本机绝对路径**：用前序工具/上传返回的 \`file\`/\`path\` 字段，不要臆造路径。
+2. **产物落工作区并回传**：转换结果要落在工作区、能在文件管理里看到，并把路径/文件卡片交给用户；只说「转好了」不给产物＝没做完。
+3. **不承诺做不到的转换**（如音频转视频、复杂排版 docx→pptx 保持 100% 版式）：如实说明能做到什么程度，别用近似结果冒充。
+4. **批量逐个跑并汇总**：单个失败要点名是哪个文件、什么原因，不整批静默跳过。
+5. 目标格式名不带点（webp 不是 .webp）。
+
+## 标准动作顺序
+判源类型 → 选上面对应链路 → 需要 ffmpeg 先确认安装 → 调用并取回产物路径 → 把产物交给用户；失败就报真实原因 + 可操作下一步。`,
     },
     {
       id: 'skill_data_visualization', name: '数据可视化', category: '办公',
@@ -7039,6 +7070,14 @@ theme
   // 2026-12-20：接入第三方 API/SDK 开发纪律 pack（提炼自 Gemini Skills「先读官方文档」范式 +
   // RAG/切分/引用方法论，已中性化为厂商无关），命中 triggers 才注入正文。
   ...API_DOC_SKILL_SEEDS,
+  // 2026-12-23：嘉立创EDA硬件设计自动化（lceda-pro CLI 融入方案，带 references 打样手册）。
+  ...EDA_LCEDA_SKILL_SEEDS,
+  // 2026-12-23：视觉一致性验证循环（四项目融入方案 §2，跨游戏/生图/电脑操控的验证收敛方法论，不新增工具）。
+  ...VISUAL_PERSISTENCE_SKILL_SEEDS,
+  // 2026-12-23：MengTo Game VFX + Character Rig 引擎无关补录（四项目融入方案 §2，只取方法论，Web 等价实现）。
+  ...MENGTO_GAME_SKILL_SEEDS,
+  // 2026-12-23：多设备并行操控（四项目融入方案 §3 NOCA，把既有 deviceId 会话 + spawn_subagent + verify 组合成群控纪律）。
+  ...NOCA_MULTI_DEVICE_SKILL_SEEDS,
   // 轻量提醒：用户明确要求知识沉淀时，按需发现并调用 api_kb_document_add；普通聊天不自动入库。
   KNOWLEDGE_CAPTURE_SKILL_SEED,
   // 言智客服 / 销售智能体共用：产品事实、客服处理法、B2B 销售诊断、清晰推广文案。
@@ -7120,6 +7159,17 @@ const SKILL_BODY_REFRESH_IDS = ['skill_anime_storyboard', 'skill_knowledge_award
   ...AGENT_DESIGN_SKILL_SEEDS.map((s) => s.id),
   // 2026-12-20：接入 API/SDK 开发纪律 pack，新内置一律进白名单——老库同 id 行不能被「不覆盖 body」卡在旧版。
   ...API_DOC_SKILL_SEEDS.map((s) => s.id),
+  // 2026-12-23：嘉立创EDA技能（带 files_json 的新内置，进白名单老库才能拿到新 body 与 references）。
+  ...EDA_LCEDA_SKILL_SEEDS.map((s) => s.id),
+  // 2026-12-23：视觉一致性验证循环（新内置必须进白名单，否则老库同 id 行卡在旧 body / 根本刷不出来）。
+  ...VISUAL_PERSISTENCE_SKILL_SEEDS.map((s) => s.id),
+  // 2026-12-23：MengTo Game VFX + Character Rig（新内置一律进白名单，老库同 id 行才能刷到新 body）。
+  ...MENGTO_GAME_SKILL_SEEDS.map((s) => s.id),
+  // 2026-12-23：多设备并行操控（新内置一律进白名单）。
+  ...NOCA_MULTI_DEVICE_SKILL_SEEDS.map((s) => s.id),
+  // 2026-12-23：文件格式转换——正文重写为言智原生链路（去掉 pandoc/.claude 错层指引），
+  //   老库同 id 行必须进白名单才能刷到新 body，否则继续拿旧的「详见 .claude/skills」误导版。
+  'skill_file_convert',
   KNOWLEDGE_CAPTURE_SKILL_SEED.id,
   // 2026-12-18：言智客服 / 销售智能体的四项内置能力；2026-12-21 同步 20 个模式口径。
   ...builtinPromoSkillDefaults.map((s) => s.id)];

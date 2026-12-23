@@ -9,6 +9,9 @@
 - **视觉调用优先本机/家庭 VLM**：`image_analyze` 调用链改为先识别事实上可看图的模型，并依次优先本机/家庭电脑视觉模型、当前会话模型、显式 `vision` 模型及其他多模态模型，避免先拿纯文本模型空试再错误落 OCR。
 - **内置技能「视觉一致性验证循环」**：提炼自 MengTo/Skills 的「AAA Realism Persistence」范式并去引擎化，把「画面像不像 / 达没达标」变成可客观判定、能收敛、可停止的四步循环（定判据→观测取证→定位差异→最小回改，最多 3 轮，含发散/无进展停止与「产物存在≠结果正确」红线）。跨游戏画面、AI 生成图/效果图、电脑操控结果校验三条链路复用已有 `game-pilot`、`api_*` 生图与 `computer_control_observe`/`VerifyPredicate`，不新增工具。种子见 `apps/server/src/skills/visual-persistence-skills.ts`，并入 `builtinSkillDefaults` 与 `SKILL_BODY_REFRESH_IDS`。
 - **手机/局域网推理服务接入提示**：「自定义平台」对话框补充说明——手机 MobiInfer、llama.cpp / LM Studio / vLLM / Ollama 等暴露的 OpenAI 兼容端点可直接填内网 `http://192.168.x.x:端口/v1` 接入（该链路此前已零代码支持，此次只做可发现性，不改动厂商 preset 的 https 约束）。
+- **Filee 融入·媒体一键转格式入口**：媒体右键菜单（`MediaContextMenu`）新增「转格式」，对**有本机路径**的图片/音频/视频一键调用后端既有 `media_edit`（`op:'convert'`）完成互转（png/jpg/webp/gif、mp3/wav/m4a、mp4/webm、抽音轨、视频取首帧），成功即用灯箱打开产物、失败原样回显后端真实原因（如「未安装 ffmpeg」）。**未新增任何转换引擎**——复用 `api-tool-executor` 的 convert 分支与按需安装的 ffmpeg。
+- **MengTo 融入·游戏开发引擎无关要点补录**：新增技能种子「规则化特效设计（Game VFX）」（写清规则而非效果，特效与玩法可判定地交互）与「角色骨骼与多足动画」（落脚点搜索 + 两骨 IK 贴地/走楼梯 + N 足相位步态），只取引擎无关方法论、统一走 Web（three.js / Canvas 2D）等价实现，与既有 32 条 gamedev 生成技能并列但不改生成物。见 `apps/server/src/skills/mengto-game-skills.ts`。
+- **NOCA 融入·多设备并行操控编排纪律**：新增技能种子「多设备并行操控」，把既有原语组合成群控范式——用 `spawn_subagent` 为每台目标设备各派一路并行子任务、`computer_control_*` 按 `deviceId` 建立被协调器隔离的独立会话（同设备串行、跨设备天然并行）、每路走 observe→act→VerifyPredicate 闭环并复用「视觉一致性验证循环」的收敛/停止规则，逐台独立授权。**未在热改的执行编排文件里另造并发调度器**，纯复用。见 `apps/server/src/skills/noca-multi-device-skills.ts`。
 
 ### Changed
 - **桌面开发版与安装版默认完全隔离**：dev 后端固定 `3002`，Electron `userData` 与数据库默认使用独立的 `%APPDATA%/yan-zhi-dev` / `%APPDATA%/yan-zhi-dev/server-data/data.db`，安装版继续使用 `3001` 和 `%APPDATA%/yan-zhi`，Vite 代理不再回落到正式端口。两套默认可同时运行；只有显式设置 `YANZHI_DEV_SHARE_DB=1` 时 dev 才共享正式库，并继续受后端实例锁单写保护。

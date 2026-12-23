@@ -457,6 +457,75 @@ export async function saveMediaAs(t?: MediaTarget) {
   }
 }
 
+// ===== 转格式（Filee 融入：复用后端 media_edit 的 convert，不新造引擎） =====
+
+/**
+ * 各类媒体在「转格式」菜单里可选的目标格式。
+ * 只列后端 media_edit convert 真支持的（见 api-tool-executor 的 CONVERT_TARGETS）；
+ * 文档类（pdf/docx…）不走这里——它们由 FilePreview / OnlyOffice / office docx-pdf 负责，
+ * 这里只对**有本机路径**的图片 / 音频 / 视频提供一键转换。
+ */
+export const CONVERT_TARGETS_BY_KIND: Record<'image' | 'audio' | 'video', Array<{ to: string; label: string }>> = {
+  image: [
+    { to: 'webp', label: '转 WebP（体积小）' },
+    { to: 'png', label: '转 PNG（无损）' },
+    { to: 'jpg', label: '转 JPG' },
+    { to: 'gif', label: '转 GIF' },
+  ],
+  audio: [
+    { to: 'mp3', label: '转 MP3' },
+    { to: 'wav', label: '转 WAV' },
+    { to: 'm4a', label: '转 M4A' },
+  ],
+  video: [
+    { to: 'mp4', label: '转 MP4' },
+    { to: 'webm', label: '转 WebM' },
+    { to: 'gif', label: '取首帧转 GIF 图' },
+    { to: 'mp3', label: '抽音轨转 MP3' },
+  ],
+};
+
+/**
+ * 把一个媒体文件转成目标格式：复用后端既有 media_edit convert（图片不依赖 ffmpeg；音视频需要时
+ * 后端会给出明确「先安装 ffmpeg」提示）。不新造转换引擎、不临场写脚本。
+ * 成功后：图片/视频直接用灯箱打开产物，音频触发另存。
+ * 前置：目标必须有本机路径（远端 data:/http 源无法交给服务端按路径转换）。
+ * 走 executeComputerUseTool —— 它已统一处理 /tools/builtin/execute 的 {error,data} 信封与工具结果解包，
+ * 后端失败信息（如「未安装 ffmpeg」「该视频没有音轨」）会以 Error.message 原样抛出，这里如实回显。
+ */
+export async function convertMediaAs(t?: MediaTarget, to?: string) {
+  const target = t || state.menuTarget || state.selected;
+  if (!target || !to) return;
+  if (!target.path) { ElMessage.info('该媒体没有本机文件，无法转格式（可先另存到本机再转）'); return; }
+  if (target.kind === 'file') { ElMessage.info('文档转格式请在文件预览里用 OnlyOffice / 导出功能完成'); return; }
+  const loading = ElMessage({ message: `正在转换为 ${to.toUpperCase()}…`, duration: 0, type: 'info' });
+  try {
+    const { executeComputerUseTool } = await import('../components/computer-use/computer-use-api');
+    const result = await executeComputerUseTool<{ type?: string; url?: string; file?: string }>(
+      'media_edit',
+      { op: 'convert', media: target.path, to },
+    );
+    loading.close();
+    if (!result || (!result.url && !result.file)) {
+      ElMessage.error('转换未返回产物，请稍后重试或改用对话让助手处理');
+      return;
+    }
+    const newExt = (to || '').replace(/^\./, '').toLowerCase();
+    const newName = (fileNameOf(target).replace(/\.[^.]+$/, '')) + '.' + newExt;
+    const outKind: MediaTarget['kind'] = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tiff'].includes(newExt)
+      ? 'image'
+      : ['mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg'].includes(newExt) ? 'audio' : 'video';
+    const outTarget: MediaTarget = { src: result.url ? absoluteMediaSrc(result.url) : '', path: result.file, name: newName, kind: outKind };
+    ElMessage.success(`已转出 ${newName}`);
+    if (outKind === 'image' || outKind === 'video') openMediaViewer(outTarget);
+    else if (result.file) saveMediaAs(outTarget);
+  } catch (e: any) {
+    loading.close();
+    // 后端把「未安装 ffmpeg / 源无音轨」等原因写进错误文本，原样回显，别吞成「转换失败」
+    ElMessage.error('转换失败：' + (e?.message || e));
+  }
+}
+
 /** Ctrl+C：复制当前选中的媒体。返回是否消费了该事件 */
 export async function copySelectedMedia(): Promise<boolean> {
   if (!state.selected) return false;
