@@ -278,13 +278,13 @@
         <div class="sync-fields">
           <label>
             仅同步平台
-            <el-select v-model="priceSyncForm.platformId" clearable placeholder="全部已接入平台" style="width: 220px">
+            <el-select v-model="priceSyncForm.platformId" clearable placeholder="全部已接入平台" style="width: 220px" @change="previewPriceSync">
               <el-option v-for="p in platforms" :key="p.id" :label="p.name" :value="p.id" />
             </el-select>
           </label>
           <label>
             客户售价加成 %
-            <el-input-number v-model="priceSyncForm.markupPercent" :min="0" :max="10000" :precision="2" style="width: 140px" />
+            <el-input-number v-model="priceSyncForm.markupPercent" :min="0" :max="10000" :precision="2" style="width: 140px" @change="previewPriceSync" />
           </label>
           <label class="sync-switch">
             <el-switch v-model="priceSyncForm.overwriteSale" />

@@ -63,7 +63,9 @@ describe('joinUpstreamPath / resolveUpstreamUrl', () => {
       'https://api.moonshot.cn/anthropic',
     ];
     for (const base of bases) {
-      for (const kind of ['chat', 'messages', 'responses', 'embeddings', 'models', 'images', 'videos'] as const) {
+      for (const kind of [
+        'chat', 'messages', 'responses', 'embeddings', 'models', 'images', 'videos', 'rerank', 'audioSpeech',
+      ] as const) {
         const url = resolveUpstreamUrl(base, kind);
         // 不变量 1：以正确的相对路径结尾
         expect(url.endsWith(`/${upstreamRelPath(kind)}`), `${base} + ${kind} → ${url}`).toBe(true);
