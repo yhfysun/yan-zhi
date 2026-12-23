@@ -119,6 +119,12 @@ export interface Model {
   /** 用户自控可见性：false = 该模型不进模型下拉，也不参与智能体动态选型（与远端同步无关） */
   visible?: boolean;
   isDefault: boolean;
+  /**
+   * 自动调度优先级，数值越大越优先，默认 0。
+   * 用于无显式候选池时的兜底排序，以及候选池的「模型优先级」路由模式；
+   * 不会覆盖用户手工配置的「顺序优先 / 健康优先」候选池顺序。
+   */
+  priority?: number;
   capabilities?: string[]; // function_call / vision / reasoning
   description?: string; // 模型描述（供 list_models 工具与前端展示）
   pricing?: { input?: number; output?: number }; // 每千 token 价格（元）
@@ -508,9 +514,10 @@ export type ModelPoolSlot = 'llm' | 'vision' | 'image' | 'video';
 /**
  * 模型池路由策略：
  * - priority：严格按用户排序，保持现有行为；
- * - health：先保持首选，其余候选按近期成功率/冷却状态动态排序。
+ * - health：按近期成功率/冷却状态动态排序；
+ * - modelPriority：冷却中的模型排最后，其余按模型自定义优先级降序，同级时稳定模型优先。
  */
-export type ModelPoolRouting = 'priority' | 'health';
+export type ModelPoolRouting = 'priority' | 'health' | 'modelPriority';
 /** 三层同构池结构：槽位 → 有序 model 主键数组（[0] 首选）；缺失槽位 = 未配置，回退下一层 */
 export interface ModelPools {
   llm?: string[];
@@ -748,9 +755,13 @@ export interface ModelCall {
 /** 本地模型网关客户密钥（列表永不返回明文） */
 export interface GatewayClientKeyView {
   id: string;
+  accountId: string | null;
   name: string;
   keyPrefix: string;
   allowedModels: string[];
+  allowedIps: string[];
+  totalTokenLimit: number;
+  totalCostLimitCny: number;
   dailyTokenLimit: number;
   dailyCostLimitCny: number;
   rpmLimit: number;
@@ -766,6 +777,7 @@ export interface GatewayUsageToday {
   requests: number;
   tokens: number;
   costCny: number;
+  upstreamCostCny: number;
 }
 
 /** 聊天请求参数 */

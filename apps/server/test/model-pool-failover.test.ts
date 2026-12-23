@@ -22,7 +22,7 @@ async function mkDb() {
       id TEXT PRIMARY KEY, platform_id TEXT NOT NULL, user_id TEXT NOT NULL, model_id TEXT NOT NULL,
       alias TEXT, type TEXT, context_window INTEGER, capabilities_json TEXT, description TEXT,
       enabled INTEGER DEFAULT 1, visible INTEGER DEFAULT 1,
-      is_default INTEGER DEFAULT 0, created_at INTEGER
+      is_default INTEGER DEFAULT 0, priority INTEGER NOT NULL DEFAULT 0, created_at INTEGER
     );
     CREATE TABLE agent (id TEXT PRIMARY KEY, user_id TEXT, is_public INTEGER DEFAULT 0, platform_id TEXT, model_pools_json TEXT);
     CREATE TABLE IF NOT EXISTS platform_api_key (id TEXT PRIMARY KEY, platform_id TEXT, user_id TEXT, api_key TEXT, label TEXT, fail_count INTEGER DEFAULT 0, last_fail_at INTEGER, enabled INTEGER DEFAULT 1, created_at INTEGER);

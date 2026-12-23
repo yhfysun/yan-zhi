@@ -83,6 +83,12 @@
           <div class="model-card-tags">
             <el-tag size="small" :type="m.type === 'llm' ? 'primary' : 'info'" effect="light">{{ m.type }}</el-tag>
             <el-tag v-if="m.isDefault" size="small" type="warning" effect="dark">默认</el-tag>
+            <el-tag
+              v-if="priorityOf(m) !== 0"
+              size="small"
+              :type="priorityOf(m) > 0 ? 'success' : priorityOf(m) < 0 ? 'danger' : 'info'"
+              effect="plain"
+            >优先级 {{ priorityOf(m) }}</el-tag>
             <el-tag v-if="m.visible === false" size="small" type="info" effect="dark">已隐藏</el-tag>
             <el-tag v-if="m.isBuiltin" size="small" type="warning" effect="dark">内置</el-tag>
             <el-tag v-for="cap in (m.capabilities || [])" :key="cap" size="small" type="info">
@@ -94,6 +100,9 @@
             <div class="stat-item">
               <el-icon><Expand /></el-icon>
               <span>{{ formatWindow(m.contextWindow) }} 上下文</span>
+            </div>
+            <div class="stat-item price-stat" :title="priceTitle(m)">
+              <span>{{ priceLabel(m) }}</span>
             </div>
           </div>
         </div>
@@ -223,6 +232,27 @@
             </div>
           </div>
         </el-form-item>
+        <el-form-item label="调度优先级">
+          <div class="priority-row">
+            <el-input-number
+              v-model="form.priority"
+              :min="-1000"
+              :max="1000"
+              :step="10"
+              :precision="0"
+              aria-label="模型调度优先级"
+            />
+            <el-button
+              v-for="p in priorityPresets"
+              :key="p.value"
+              size="small"
+              class="priority-preset-btn"
+              :type="form.priority === p.value ? 'primary' : ''"
+              :title="`优先级 ${p.value}`"
+              @click="form.priority = p.value"
+            >{{ p.label }}</el-button>
+          </div>
+        </el-form-item>
         <el-form-item label="价格（可选）">
           <div class="price-grid">
             <div class="price-item"><span class="price-label">输入</span>
@@ -309,7 +339,7 @@ import { Plus, ArrowLeft, Expand, ArrowDown, MoreFilled } from '@element-plus/ic
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { usePlatformStore } from '../stores';
 import { useAuthStore } from '../stores/auth';
-import { normalizePricing } from '@yan-zhi/shared';
+import { normalizePricing, resolvePresetPricing } from '@yan-zhi/shared';
 import ResourceAclDialog from '../components/common/ResourceAclDialog.vue';
 import { filterModels, modelTypeOptions as buildModelTypeOptions, isFilterActive } from '../utils/modelFilter';
 import SearchToolbar from '../components/common/SearchToolbar.vue';
@@ -427,6 +457,13 @@ const batchSaving = ref(false);
 // 上下文窗口预设档位（K tokens 为单位；1M = 1024K = 1048576 tokens，存储层仍存 token 数）
 // 只保留 1M 快捷档：默认档已经是 1M，档位按钮太多反而占版面
 const ctxPresets = [{ k: 1024, label: '1M' }];
+const priorityPresets = [
+  { value: 100, label: '最高' },
+  { value: 50, label: '高' },
+  { value: 0, label: '普通' },
+  { value: -50, label: '低' },
+  { value: -100, label: '最低' },
+];
 /** 能力项与对应测试：推理用「基础问答」测（能问答即具备多步推理）；图片/视频生成对所有模型放开 */
 const CAP_DEFS = [
   { value: 'function_call', label: '函数调用', kind: 'function_call' },
@@ -454,6 +491,7 @@ const capTesting = ref('');
 const form = ref({
   modelId: '', alias: '', type: 'llm',
   contextWindowK: undefined as number | undefined,
+  priority: 0,
   capabilities: ['reasoning'] as string[],
   description: '',
   // 价格四栏（2026-10-17 方案 §3.3）：单位**元/百万**（厂商价目表口径）。
@@ -491,6 +529,23 @@ function formatWindow(n: number | null): string {
   return String(n);
 }
 
+function priceLabel(model: any): string {
+  const manual = normalizePricing(model?.pricing);
+  const pricing = manual?.configured ? manual : resolvePresetPricing(String(model?.modelId || ''))?.pricing;
+  if (!pricing?.configured) return '价格未配置';
+  const symbol = pricing.currency === 'USD' ? '$' : '¥';
+  const prefix = manual?.configured ? '' : '参考 ';
+  return `${prefix}${symbol}${pricing.input} / ${symbol}${pricing.output} · 1M`;
+}
+
+function priceTitle(model: any): string {
+  const manual = normalizePricing(model?.pricing);
+  if (manual?.configured) return '手动配置价格：输入 / 输出，每百万 tokens';
+  const preset = resolvePresetPricing(String(model?.modelId || ''));
+  if (preset) return `${preset.note || '内置参考价'}；用于估算，不替代管理员售价`;
+  return '尚未配置输入与输出价格，费用统计会标为未计价';
+}
+
 async function fetchRemote() {
   // ★ 目录来源内置平台（有 presetKey）可拉模型（数据层开放，2026-10-18）；
   //   非目录内置平台仍禁（模型由本地模型商城等服务端直写管理）。
@@ -522,6 +577,7 @@ function editModel(m: any) {
   form.value = {
     modelId: m.modelId, alias: m.alias || '', type: m.type || 'llm',
     contextWindowK: Math.max(1, Math.round((m.contextWindow || 1048576) / 1024)),
+    priority: Number(m.priority) || 0,
     // 历史模型未标能力且是 llm → 预勾「推理」（能问答即具备），其它能力仍以数据库为准
     capabilities: (m.capabilities || []).length
       ? [...(m.capabilities || [])]
@@ -560,6 +616,7 @@ async function addOrEditModel() {
         type: form.value.type as any,
         // ★ D7：留空 → null（"未声明"），让后端按保守窗口估算；不再兜成 1M
         contextWindow: form.value.contextWindowK ? form.value.contextWindowK * 1024 : null,
+        priority: form.value.priority,
         capabilities: form.value.capabilities,
         description: form.value.description,
         pricing: pricingToSave(),
@@ -571,6 +628,7 @@ async function addOrEditModel() {
         alias: form.value.alias, type: form.value.type as any,
         // ★ D7：同上（留空 → null）
         contextWindow: form.value.contextWindowK ? form.value.contextWindowK * 1024 : null,
+        priority: form.value.priority,
         enabled: true, isDefault: false,
         capabilities: form.value.capabilities,
         description: form.value.description,
@@ -585,7 +643,11 @@ async function addOrEditModel() {
 
 function resetModelForm() {
   editingModelId.value = '';
-  form.value = { modelId: '', alias: '', type: 'llm', contextWindowK: 1024, capabilities: ['reasoning'], description: '', pricingInput: 0, pricingCacheRead: 0, pricingCacheWrite: 0, pricingOutput: 0, pricingCurrency: 'CNY' };
+  form.value = { modelId: '', alias: '', type: 'llm', contextWindowK: 1024, priority: 0, capabilities: ['reasoning'], description: '', pricingInput: 0, pricingCacheRead: 0, pricingCacheWrite: 0, pricingOutput: 0, pricingCurrency: 'CNY' };
+}
+
+function priorityOf(m: any): number {
+  return Number(m?.priority) || 0;
 }
 
 async function toggleEnabled(row: any) { if (row.isBuiltin) return; await store.updateModel(row.id, { enabled: row.enabled }); }
@@ -825,6 +887,7 @@ async function testCapabilityInForm(c: { value: string; label: string; kind: str
 
 .model-card-stats { display: flex; flex-shrink: 0; gap: 14px; }
 .stat-item { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--color-text-secondary); }
+.price-stat { color: var(--color-primary); font-variant-numeric: tabular-nums; }
 .model-card-desc { font-size: 12px; color: var(--color-text-secondary); line-height: 1.5; }
 
 .model-card-foot {
@@ -873,6 +936,8 @@ async function testCapabilityInForm(c: { value: string; label: string; kind: str
 .ctx-editor { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 .ctx-input-row { display: flex; align-items: center; }
 .ctx-preset-btn { margin-left: 8px; }
+.priority-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; width: 100%; }
+.priority-preset-btn { margin-left: 0 !important; }
 .test-result { padding: 12px; }
 .test-detail { margin-top: -8px; padding: 0 24px 12px; font-size: 13px; color: var(--color-text-secondary); line-height: 1.8; }
 

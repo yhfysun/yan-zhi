@@ -28,7 +28,12 @@ export const POOL_LABELS: Record<ModelPoolSlot, string> = {
 
 export const MODEL_ROUTING_OPTIONS: Array<{ value: ModelPoolRouting; label: string; tip: string }> = [
   { value: 'priority', label: '顺序优先', tip: '严格按候选顺序尝试，保持现有行为' },
-  { value: 'health', label: '健康优先', tip: '首选不变；其余候选避开近期失败和冷却中的模型' },
+  { value: 'health', label: '健康优先', tip: '按近期成功率和冷却状态排序，稳定模型优先' },
+  {
+    value: 'modelPriority',
+    label: '模型优先级',
+    tip: '冷却中的模型排最后；其余按各模型配置的优先级从高到低，同级时稳定模型优先',
+  },
 ];
 
 export function modelHealthSuffix(state?: ModelHealthState): string {
@@ -38,7 +43,8 @@ export function modelHealthSuffix(state?: ModelHealthState): string {
 }
 
 export function poolOptionLabel(model: Model, state?: ModelHealthState): string {
-  return `${model.alias || model.modelId}${modelHealthSuffix(state)}`;
+  const priority = Number(model.priority) || 0;
+  return `${model.alias || model.modelId}${priority ? ` · 优先级 ${priority}` : ''}${modelHealthSuffix(state)}`;
 }
 
 /** 生效模型口径（与后端 services/model-pools.ts loadEffectiveModels 一致）：

@@ -36,6 +36,19 @@ import type { TokenUsageDetail } from './token-usage.js';
 export type PricingUnit = 'per_1m' | 'per_1k';
 export type PricingCurrency = 'CNY' | 'USD';
 
+/** 输入长度阶梯价；按本次总输入 token（含缓存读写）匹配，命中第一条 `upToInputTokens` 足够大的档位。 */
+export interface ModelPricingTier {
+  name?: string;
+  /** 包含边界，单位 token；省略表示兜底档 */
+  upToInputTokens?: number;
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  /** 每请求附加价，不是 token 单价，不随 1K/1M 单位缩放 */
+  perRequest?: number;
+}
+
 export interface ModelPricing {
   unit: PricingUnit;
   currency: PricingCurrency;
@@ -47,9 +60,17 @@ export interface ModelPricing {
   cacheRead?: number;
   /** 缓存写入单价；**缺省按 input** */
   cacheWrite?: number;
+  /** 每次成功请求的附加固定价；可为纯按次模型（token 价为 0） */
+  perRequest?: number;
+  /** 长上下文等长度阶梯；未命中时使用基础字段 */
+  tiers?: ModelPricingTier[];
+  /** 生图按张 */
+  perImage?: number;
+  /** 生视频按秒 */
+  perVideoSecond?: number;
   /** ★ false = 「没配价」（不是「免费」） */
   configured: boolean;
-  source?: 'builtin' | 'manual';
+  source?: 'builtin' | 'manual' | 'remote';
   updatedAt?: number;
 }
 
@@ -59,6 +80,45 @@ export const DEFAULT_USD_TO_CNY = 7.1;
 function num(v: unknown): number {
   const n = Number(v);
   return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function optionalNum(v: unknown, k: number): number | undefined {
+  if (v === undefined || v === null || v === '') return undefined;
+  return num(v) * k;
+}
+
+function normalizeTiers(raw: unknown, k: number): ModelPricingTier[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: ModelPricingTier[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const t = item as Record<string, unknown>;
+    const tier: ModelPricingTier = {};
+    if (typeof t.name === 'string' && t.name.trim()) tier.name = t.name.trim().slice(0, 80);
+    const limit = Number(t.upToInputTokens ?? t.up_to_input_tokens);
+    if (Number.isFinite(limit) && limit > 0) tier.upToInputTokens = Math.floor(limit);
+    if (t.input !== undefined) tier.input = num(t.input) * k;
+    if (t.output !== undefined) tier.output = num(t.output) * k;
+    if (t.cacheRead !== undefined || t.cache_read !== undefined) {
+      tier.cacheRead = num(t.cacheRead ?? t.cache_read) * k;
+    }
+    if (t.cacheWrite !== undefined || t.cache_write !== undefined) {
+      tier.cacheWrite = num(t.cacheWrite ?? t.cache_write) * k;
+    }
+    if (t.perRequest !== undefined || t.per_request !== undefined) {
+      tier.perRequest = num(t.perRequest ?? t.per_request);
+    }
+    if (
+      tier.input !== undefined
+      || tier.output !== undefined
+      || tier.cacheRead !== undefined
+      || tier.cacheWrite !== undefined
+      || tier.perRequest !== undefined
+    ) out.push(tier);
+    if (out.length >= 20) break;
+  }
+  if (!out.length) return undefined;
+  return out.sort((a, b) => (a.upToInputTokens ?? Number.MAX_SAFE_INTEGER) - (b.upToInputTokens ?? Number.MAX_SAFE_INTEGER));
 }
 
 /**
@@ -81,17 +141,18 @@ export function normalizePricing(raw: unknown): ModelPricing | undefined {
 
   const input = num(p.input) * k;
   const output = num(p.output) * k;
-  const cacheRead = p.cacheRead === undefined && p.cache_read === undefined
-    ? undefined
-    : num(p.cacheRead ?? p.cache_read) * k;
-  const cacheWrite = p.cacheWrite === undefined && p.cache_write === undefined
-    ? undefined
-    : num(p.cacheWrite ?? p.cache_write) * k;
+  const cacheRead = optionalNum(p.cacheRead ?? p.cache_read, k);
+  const cacheWrite = optionalNum(p.cacheWrite ?? p.cache_write, k);
+  const perRequest = optionalNum(p.perRequest ?? p.per_request, 1);
+  const perImage = optionalNum(p.perImage ?? p.per_image, 1);
+  const perVideoSecond = optionalNum(p.perVideoSecond ?? p.per_video_second, 1);
+  const tiers = normalizeTiers(p.tiers, k);
 
   const hasExplicitConfigured = typeof p.configured === 'boolean';
   const configured = hasExplicitConfigured
     ? p.configured
-    : (input > 0 || output > 0); // 旧数据：非 0 才算配过
+    : (input > 0 || output > 0 || (perRequest || 0) > 0 || (perImage || 0) > 0
+      || (perVideoSecond || 0) > 0 || !!tiers); // 旧数据：非 0 才算配过
 
   return {
     unit: 'per_1m',
@@ -100,8 +161,12 @@ export function normalizePricing(raw: unknown): ModelPricing | undefined {
     output,
     cacheRead,
     cacheWrite,
+    perRequest,
+    perImage,
+    perVideoSecond,
+    tiers,
     configured,
-    source: p.source === 'builtin' ? 'builtin' : p.source === 'manual' ? 'manual' : undefined,
+    source: p.source === 'builtin' || p.source === 'remote' || p.source === 'manual' ? p.source : undefined,
     updatedAt: num(p.updatedAt) || num(p.updated_at) || undefined,
   };
 }
@@ -111,6 +176,31 @@ export interface CostResult {
   cny: number;
   /** true = 这次调用没价可算，金额不可信 */
   unpriced: boolean;
+}
+
+function selectTier(pricing: ModelPricing, detail: TokenUsageDetail): ModelPricingTier | undefined {
+  const tiers = pricing.tiers;
+  if (!tiers?.length) return undefined;
+  const totalInput = num(detail.inputTokens) + num(detail.cacheReadTokens) + num(detail.cacheWriteTokens);
+  return tiers.find((tier) => tier.upToInputTokens === undefined || totalInput <= tier.upToInputTokens)
+    || tiers[tiers.length - 1];
+}
+
+/** 图片/视频等固定单位计费：每次附加 + 每张 + 每秒。 */
+export function computeMediaCost(
+  pricing: ModelPricing | undefined,
+  units: { count?: number; seconds?: number },
+  fx?: { usdToCny?: number },
+): CostResult {
+  if (!pricing || !pricing.configured) return { cny: 0, unpriced: true };
+  const usdToCny = Number(fx?.usdToCny) > 0 ? Number(fx?.usdToCny) : DEFAULT_USD_TO_CNY;
+  const rate = pricing.currency === 'USD' ? usdToCny : 1;
+  const count = Math.max(0, Number(units.count) || 0);
+  const seconds = Math.max(0, Number(units.seconds) || 0);
+  const cost = num(pricing.perRequest)
+    + count * num(pricing.perImage)
+    + seconds * num(pricing.perVideoSecond);
+  return { cny: cost * rate, unpriced: false };
 }
 
 /**
@@ -131,21 +221,26 @@ export function computeCost(
   if (!pricing || !pricing.configured) return { cny: 0, unpriced: true };
   if (!detail) return { cny: 0, unpriced: true };
 
-  const inputPrice = num(pricing.input);
-  const outputPrice = num(pricing.output);
+  const tier = selectTier(pricing, detail);
+  const inputPrice = num(tier?.input ?? pricing.input);
+  const outputPrice = num(tier?.output ?? pricing.output);
   // ★ 缺省按 input 全价，不当作免费
-  const readPrice = pricing.cacheRead === undefined ? inputPrice : num(pricing.cacheRead);
-  const writePrice = pricing.cacheWrite === undefined ? inputPrice : num(pricing.cacheWrite);
+  const configuredRead = tier?.cacheRead !== undefined ? tier.cacheRead : pricing.cacheRead;
+  const configuredWrite = tier?.cacheWrite !== undefined ? tier.cacheWrite : pricing.cacheWrite;
+  const readPrice = configuredRead === undefined ? inputPrice : num(configuredRead);
+  const writePrice = configuredWrite === undefined ? inputPrice : num(configuredWrite);
+  const perRequest = num(tier?.perRequest ?? pricing.perRequest);
 
   const usdToCny = Number(fx?.usdToCny) > 0 ? Number(fx?.usdToCny) : DEFAULT_USD_TO_CNY;
   const rate = pricing.currency === 'USD' ? usdToCny : 1;
 
-  const cny = (
+  const tokenCost = (
     num(detail.inputTokens) * inputPrice
     + num(detail.cacheReadTokens) * readPrice
     + num(detail.cacheWriteTokens) * writePrice
     + num(detail.outputTokens) * outputPrice
-  ) / 1e6 * rate;
+  ) / 1e6;
+  const cny = (tokenCost + perRequest) * rate;
 
   return { cny, unpriced: false };
 }

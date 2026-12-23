@@ -915,6 +915,7 @@ const ROUTE_TITLES: Record<string, string> = {
   'admin-orgs': '平台组织',
   'admin-roles': '平台角色',
   'admin-enterprise': '平台工作台',
+  'admin-gateway': '模型网关',
   'office-workbench': '办公工作台',
 };
 

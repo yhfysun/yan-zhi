@@ -34,6 +34,7 @@ beforeEach(async () => {
       enabled INTEGER NOT NULL DEFAULT 1,
       visible INTEGER NOT NULL DEFAULT 1,
       is_default INTEGER NOT NULL DEFAULT 0,
+      priority INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER,
       is_public INTEGER NOT NULL DEFAULT 0
     );

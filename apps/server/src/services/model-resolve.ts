@@ -32,6 +32,7 @@ export interface ModelRowLike {
   type: string | null;
   context_window: number | null;
   capabilities_json: string | null;
+  priority?: number | null;
 }
 
 /** ACL 是 2026-11-01 新表；旧迷你库/迁移前数据库没有它时，共享兜底不能整体失效。 */
@@ -121,6 +122,7 @@ export function rowToModel(row: ModelRowLike, defaultContextWindow: number): Mod
     alias: row.alias ?? undefined,
     type: row.type || 'llm',
     contextWindow: row.context_window || defaultContextWindow,
+    priority: Number(row.priority) || 0,
     capabilities: (() => {
       try {
         return JSON.parse(row.capabilities_json || '[]');

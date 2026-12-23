@@ -136,9 +136,10 @@ describe('POOL_SLOTS / POOL_LABELS · 元数据唯一实现', () => {
   });
 });
 
-describe('模型池路由策略 · 默认顺序优先，可选健康优先', () => {
+describe('模型池路由策略 · 顺序、健康与模型优先级', () => {
   it('策略取值稳定，默认行为不改变现有顺序语义', () => {
-    expect(MODEL_ROUTING_OPTIONS.map((option) => option.value)).toEqual(['priority', 'health']);
+    expect(MODEL_ROUTING_OPTIONS.map((option) => option.value))
+      .toEqual(['priority', 'health', 'modelPriority']);
   });
 
   it('健康状态只作为模型选项后缀，不修改模型本身', () => {
@@ -146,6 +147,11 @@ describe('模型池路由策略 · 默认顺序优先，可选健康优先', () 
     expect(poolOptionLabel(model, 'healthy')).toBe('主力模型');
     expect(poolOptionLabel(model, 'degraded')).toContain('不稳定');
     expect(poolOptionLabel(model, 'cooling')).toContain('冷却中');
+  });
+
+  it('非零模型优先级显示在候选池选项里，便于配置时直接比较', () => {
+    const model = M({ id: 'm2', platformId: 'p1', alias: '本地模型', priority: 80 });
+    expect(poolOptionLabel(model, 'healthy')).toContain('优先级 80');
   });
 
   it('三层候选池配置都提供同一组路由策略，并读取健康状态', () => {
@@ -162,6 +168,7 @@ describe('模型池路由策略 · 默认顺序优先，可选健康优先', () 
     expect(src).toMatch(/healthByModelId/);
     expect(src).toMatch(/v\.routing\s*===\s*'priority'/);
     expect(src).toMatch(/v\.routing\s*===\s*'health'/);
+    expect(src).toMatch(/v\.routing\s*===\s*'modelPriority'/);
   });
 });
 

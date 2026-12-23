@@ -27,6 +27,9 @@ describe('GatewayKeyPanel', () => {
     expect(source).toContain('expiresAt');
     expect(source).toContain('dailyCostLimitCny');
     expect(source).toContain('allowedModels');
+    expect(source).toContain('totalCostLimitCny');
+    expect(source).toContain('totalTokenLimit');
+    expect(source).toContain('allowedIps');
   });
 
   it('设置页提供本地网关入口，并支持移动端服务分组', () => {

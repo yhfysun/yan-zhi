@@ -722,6 +722,7 @@ const moreItems = computed<HoverMenuItem[]>(() => [
             { key: 'admin-orgs', label: '平台组织', icon: Collection, path: '/admin/orgs', desc: '平台组织树' },
             { key: 'admin-roles', label: '平台角色', icon: Key, path: '/admin/roles', desc: '系统角色与授权' },
             { key: 'admin-enterprise', label: '平台工作台', icon: Cpu, path: '/admin/enterprise', desc: '平台资源、额度、节点与审计' },
+            { key: 'admin-gateway', label: '模型网关', icon: Key, path: '/admin/gateway', desc: 'API 客户、独立令牌与模型售价' },
             { key: 'admin-design-image-requests', label: '生图请求记录', icon: Picture, path: '/admin/design-image-requests', desc: '智造设计文生图与图生图请求日志' },
           ],
         },

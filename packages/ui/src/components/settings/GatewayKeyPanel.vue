@@ -10,6 +10,7 @@
       <div>
         <strong>客户密钥</strong>
         <span>{{ keys.length }} 个</span>
+        <span v-if="account" class="gateway-account">余额 {{ money(account.availableCny) }} · 累计 {{ money(account.totalSpentCny) }}</span>
       </div>
       <el-button type="primary" :icon="Plus" :loading="creating" @click="openCreate">新建密钥</el-button>
     </div>
@@ -33,6 +34,9 @@
           <span>限额</span>
           <b>{{ limitText(item.dailyTokenLimit, 'tokens') }}</b>
           <small>{{ item.dailyCostLimitCny ? money(item.dailyCostLimitCny) : '费用不限' }} · {{ item.rpmLimit }} RPM</small>
+          <small v-if="item.totalCostLimitCny || item.totalTokenLimit">
+            总额 {{ item.totalCostLimitCny ? money(item.totalCostLimitCny) : '不限' }} · {{ limitText(item.totalTokenLimit, 'tokens') }}
+          </small>
         </div>
         <div class="gateway-state">
           <el-switch
@@ -71,6 +75,20 @@
             placeholder="* = 全部；auto = 仅自动路由；也可填模型 ID，逗号分隔"
           />
         </el-form-item>
+        <el-form-item label="IP 白名单">
+          <el-input
+            v-model="createForm.allowedIps"
+            type="textarea"
+            :rows="2"
+            placeholder="每行一个 IP 或 IPv4 CIDR；留空不限制"
+          />
+        </el-form-item>
+        <el-form-item label="总费用额度">
+          <el-input-number v-model="createForm.totalCostLimitCny" :min="0" :step="1" :precision="2" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="总 tokens">
+          <el-input-number v-model="createForm.totalTokenLimit" :min="0" :step="100000" style="width: 100%" />
+        </el-form-item>
         <el-form-item label="每日 tokens">
           <el-input-number v-model="createForm.dailyTokenLimit" :min="0" :step="100000" style="width: 100%" />
         </el-form-item>
@@ -91,7 +109,7 @@
           />
         </el-form-item>
       </el-form>
-      <div class="gateway-form-tip">0 表示不限制每日 tokens 或费用。</div>
+      <div class="gateway-form-tip">0 表示不限制对应额度；余额闸只对管理员创建的 API 客户生效。</div>
       <template #footer>
         <el-button @click="createOpen = false">取消</el-button>
         <el-button type="primary" :loading="creating" @click="create">{{ editingId ? '保存' : '创建' }}</el-button>
@@ -119,6 +137,7 @@ type GatewayKeyItem = GatewayClientKeyView & { usageToday: GatewayUsageToday };
 
 const endpoint = ref('http://127.0.0.1:3001/gateway/v1');
 const keys = ref<GatewayKeyItem[]>([]);
+const account = ref<{ availableCny: number; totalSpentCny: number; balanceCny: number; status: string } | null>(null);
 const loading = ref(false);
 const creating = ref(false);
 const busyId = ref('');
@@ -130,6 +149,9 @@ const secretKey = ref('');
 const createForm = reactive({
   name: '',
   allowedModels: '*',
+  allowedIps: '',
+  totalTokenLimit: 0,
+  totalCostLimitCny: 0,
   dailyTokenLimit: 0,
   dailyCostLimitCny: 0,
   rpmLimit: 60,
@@ -139,6 +161,10 @@ const createForm = reactive({
 function parseAllowedModels(raw: string): string[] {
   const items = raw.split(/[,，\n]/).map((item) => item.trim()).filter(Boolean);
   return items.length ? [...new Set(items)] : ['*'];
+}
+
+function parseAllowedIps(raw: string): string[] {
+  return [...new Set(raw.split(/[\n,，\s]+/).map((item) => item.trim()).filter(Boolean))];
 }
 
 function shortNumber(value: number): string {
@@ -166,6 +192,7 @@ async function load(): Promise<void> {
     }
     keys.value = result.data || [];
     if ((result as any).meta?.endpoint) endpoint.value = String((result as any).meta.endpoint);
+    account.value = (result as any).meta?.account || null;
   } finally {
     loading.value = false;
   }
@@ -175,6 +202,9 @@ function openCreate(): void {
   editingId.value = '';
   createForm.name = '';
   createForm.allowedModels = '*';
+  createForm.allowedIps = '';
+  createForm.totalTokenLimit = 0;
+  createForm.totalCostLimitCny = 0;
   createForm.dailyTokenLimit = 0;
   createForm.dailyCostLimitCny = 0;
   createForm.rpmLimit = 60;
@@ -186,6 +216,9 @@ function openEdit(item: GatewayKeyItem): void {
   editingId.value = item.id;
   createForm.name = item.name;
   createForm.allowedModels = item.allowedModels.join(', ');
+  createForm.allowedIps = item.allowedIps.join('\n');
+  createForm.totalTokenLimit = item.totalTokenLimit;
+  createForm.totalCostLimitCny = item.totalCostLimitCny;
   createForm.dailyTokenLimit = item.dailyTokenLimit;
   createForm.dailyCostLimitCny = item.dailyCostLimitCny;
   createForm.rpmLimit = item.rpmLimit || 60;
@@ -203,6 +236,9 @@ async function create(): Promise<void> {
     const payload = {
       name: createForm.name.trim(),
       allowedModels: parseAllowedModels(createForm.allowedModels),
+      allowedIps: parseAllowedIps(createForm.allowedIps),
+      totalTokenLimit: createForm.totalTokenLimit,
+      totalCostLimitCny: createForm.totalCostLimitCny,
       dailyTokenLimit: createForm.dailyTokenLimit,
       dailyCostLimitCny: createForm.dailyCostLimitCny,
       rpmLimit: createForm.rpmLimit,
@@ -288,6 +324,7 @@ onMounted(load);
 .gateway-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .gateway-toolbar > div { display: flex; align-items: baseline; gap: 8px; }
 .gateway-toolbar span { font-size: 12px; color: var(--color-text-secondary); }
+.gateway-account { margin-left: 8px; padding-left: 10px; border-left: 1px solid var(--color-border); }
 .gateway-list { border: 1px solid var(--color-border); border-radius: 8px; overflow: hidden; }
 .gateway-row {
   display: grid; grid-template-columns: minmax(180px, 1.35fr) minmax(150px, .8fr) minmax(190px, .9fr) auto;

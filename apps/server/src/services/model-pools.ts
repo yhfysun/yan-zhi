@@ -16,7 +16,7 @@
 //                     跨供应商选模型，所以归在「智能体平台」（/agents 页）。
 //     L3 全局       app_config key='model_pools'
 //     L4 自动兜底   autoPool：全部生效模型按类型筛（三层全空/全失效时），
-//                   排序 is_default DESC, created_at DESC（与既有默认模型挑选口径一致）。
+//                   排序 priority DESC, is_default DESC, created_at DESC。
 //   回退按 **槽位粒度**：智能体只配了 llm 没配 vision，则 vision 落到智能体平台 → 全局 → 兜底。
 //
 // ★ 为什么 L2 不再是「模型平台」：池的语义是「这个智能体该用哪些模型」，
@@ -73,7 +73,9 @@ export function parsePoolsJson(raw: string | null | undefined): ModelPools {
       if (Array.isArray(arr)) out[slot] = sanitizeIds(arr);
     }
     const routing = (v as Record<string, unknown>).routing;
-    if (routing === 'priority' || routing === 'health') out.routing = routing;
+    if (routing === 'priority' || routing === 'health' || routing === 'modelPriority') {
+      out.routing = routing;
+    }
     return out;
   } catch {
     return {};
@@ -107,6 +109,7 @@ interface EffectiveModelRow {
   capabilities_json: string | null;
   description: string | null;
   is_default: number | null;
+  priority: number | null;
   created_at: number;
   platform_name: string;
 }
@@ -115,7 +118,8 @@ function loadEffectiveModels(db: YzSqliteDb, userId: string): EffectiveModelRow[
   return db
     .prepare(
       `SELECT m.id, m.platform_id, m.model_id, m.alias, m.type, m.context_window,
-              m.capabilities_json, m.description, m.is_default, m.created_at, p.name AS platform_name
+              m.capabilities_json, m.description, m.is_default, m.priority, m.created_at,
+              p.name AS platform_name
          FROM model m JOIN platform p ON p.id = m.platform_id
         WHERE m.user_id = ? AND m.enabled = 1 AND m.visible = 1 AND p.llm_enabled = 1
           AND p.protocol <> 'web-session'
@@ -179,9 +183,30 @@ export function orderPoolEntries(
   routing: ModelPoolRouting | undefined,
   now = Date.now(),
 ): PoolEntry[] {
-  if (routing !== 'health' || entries.length < 2) return entries;
+  if (entries.length < 2) return entries;
+  if (routing === 'health') {
+    const health = loadModelHealthMap(db, userId, entries.map((entry) => entry.model.id));
+    return stableHealthOrder(entries, (entry) => modelHealthScoreAt(health.get(entry.model.id), now));
+  }
+  if (routing !== 'modelPriority') return entries;
+
   const health = loadModelHealthMap(db, userId, entries.map((entry) => entry.model.id));
-  return stableHealthOrder(entries, (entry) => modelHealthScoreAt(health.get(entry.model.id), now));
+  return entries
+    .map((entry, index) => ({
+      entry,
+      index,
+      health: modelHealthScoreAt(health.get(entry.model.id), now),
+    }))
+    .sort((a, b) => {
+      const aCooling = a.health <= 0 ? 1 : 0;
+      const bCooling = b.health <= 0 ? 1 : 0;
+      if (aCooling !== bCooling) return aCooling - bCooling;
+      const priority = (Number(b.entry.model.priority) || 0) - (Number(a.entry.model.priority) || 0);
+      if (priority !== 0) return priority;
+      if (b.health !== a.health) return b.health - a.health;
+      return a.index - b.index;
+    })
+    .map((item) => item.entry);
 }
 
 function readAgentPools(db: YzSqliteDb, agentId: string, userId: string): ModelPools {
@@ -252,9 +277,11 @@ export function resolvePool(db: YzSqliteDb, opts: ResolvePoolOpts, slot: Slot): 
   const globalEntries = mapPoolIds(db, userId, globalPools[slot] || [], slot, 'global');
   if (globalEntries.length) return orderPoolEntries(db, userId, globalEntries, globalPools.routing);
 
-  // L4 自动兜底：全部生效模型按槽位筛，is_default 优先（等价「现状无池」行为，零配置可用）
+  // L4 自动兜底：全部生效模型按槽位筛，模型自定义优先级优先，其次 is_default。
   const rows = loadEffectiveModels(db, userId).filter((r) => matchesSlot(r.type, capsOf(r), slot));
-  rows.sort((a, b) => (b.is_default || 0) - (a.is_default || 0) || (b.created_at || 0) - (a.created_at || 0));
+  rows.sort((a, b) => (Number(b.priority) || 0) - (Number(a.priority) || 0)
+    || (b.is_default || 0) - (a.is_default || 0)
+    || (b.created_at || 0) - (a.created_at || 0));
   return rows.map((r) => ({
     source: 'auto' as const,
     platformId: r.platform_id,
@@ -332,10 +359,10 @@ export function validateModelPools(db: YzSqliteDb, userId: string, raw: unknown)
   }
   const src = raw as Record<string, unknown>;
   const pools: ModelPools = {};
-  if (src.routing === 'priority' || src.routing === 'health') {
+  if (src.routing === 'priority' || src.routing === 'health' || src.routing === 'modelPriority') {
     pools.routing = src.routing;
   } else if (src.routing !== undefined && src.routing !== null && src.routing !== '') {
-    return { ok: false, error: 'routing 只能是 priority 或 health' };
+    return { ok: false, error: 'routing 只能是 priority、health 或 modelPriority' };
   }
   for (const slot of SLOTS) {
     const arr = src[slot];

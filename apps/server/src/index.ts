@@ -107,6 +107,8 @@ import mcpRoutes, { mcpOAuthCallbackRouter } from './routes/mcp.js';
 import mcpCredentialRoutes from './routes/mcp-credentials.js';
 import mcpAccessKeyRoutes from './routes/mcp-access-keys.js';
 import gatewayKeyRoutes from './routes/gateway-keys.js';
+import gatewayAdminRoutes from './routes/gateway-admin.js';
+import gatewayMediaRouter from './routes/gateway-media.js';
 import localGatewayRouter from './routes/local-gateway.js';
 import { createInboundMcpRouter } from './mcp/inbound-server.js';
 import skillRoutes from './routes/skills.js';
@@ -636,9 +638,11 @@ app.use('/api/mcp-servers', mcpRoutes);
 app.use('/api/mcp-credentials', mcpCredentialRoutes);
 app.use('/api/mcp-access-keys', mcpAccessKeyRoutes);
 app.use('/api/gateway-keys', gatewayKeyRoutes);
+app.use('/api/admin/gateway', gatewayAdminRoutes);
 // 入站 MCP 服务端：作为 MCP server 被外部客户端连接（SSE + Streamable HTTP）
 app.use('/mcp', createInboundMcpRouter());
 // 本地统一模型网关：自有 Bearer 密钥 + 本机回环限制，不使用 JWT 登录态
+app.use('/gateway', gatewayMediaRouter);
 app.use('/gateway', localGatewayRouter);
 app.use('/api/skills', skillRoutes);
 // Skill 蒸馏草稿（2026-10-15）：三屏工作台的蒸馏任务持久化

@@ -1632,6 +1632,22 @@ export class LlmClient {
   }
 
   /**
+   * 统一非文本 POST 通道：图片、视频提交、Rerank、语音合成都走同一把 Key 池、
+   * 同一套 URL 拼接与 401/403/429/5xx 重试逻辑。调用方负责计费与响应形状转换。
+   */
+  async rawRequest(
+    kind: Extract<UpstreamKind, 'images' | 'videos' | 'rerank' | 'audioSpeech'>,
+    payload: Record<string, unknown>,
+    options?: { signal?: AbortSignal },
+  ): Promise<Response> {
+    if (this.isWebSession || this.isSubscription) {
+      throw new Error('当前模型协议不支持该接口');
+    }
+    const body = { ...payload, model: this.model.modelId };
+    return this.upstreamFetchRetry(kind, body, { signal: options?.signal });
+  }
+
+  /**
    * 多模态图片分析：发一次性 vision 请求（非流式），返回模型文本回复。
    * 不走 Message 类型（content 仍为 string），仅在此方法内构造多模态 body。
    * - OpenAI 协议：content 数组含 image_url（data URL）

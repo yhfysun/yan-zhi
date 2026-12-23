@@ -572,6 +572,7 @@ db.exec(`
     enabled INTEGER DEFAULT 1,
     visible INTEGER NOT NULL DEFAULT 1,
     is_default INTEGER DEFAULT 0,
+    priority INTEGER NOT NULL DEFAULT 0,
     is_builtin INTEGER NOT NULL DEFAULT 0,
     is_public INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL
@@ -1318,16 +1319,97 @@ db.exec(`
     ON model_health(user_id, cooldown_until DESC, last_fail_at DESC);
 `);
 
+// API 客户钱包与令牌计费。API 客户可以独立于言智登录账号存在，由管理员直接创建并充值。
+// 个人网关密钥也会落在一个 personal 账户中，从而共用同一套冻结/结算与余额流水。
+db.exec(`
+  CREATE TABLE IF NOT EXISTS gateway_account (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    account_type TEXT NOT NULL DEFAULT 'customer',
+    owner_user_id TEXT NOT NULL,
+    linked_user_id TEXT,
+    balance_cny REAL NOT NULL DEFAULT 0,
+    reserved_cny REAL NOT NULL DEFAULT 0,
+    total_spent_cny REAL NOT NULL DEFAULT 0,
+    enforce_balance INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'active',
+    notes TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_gateway_account_owner
+    ON gateway_account(owner_user_id, status, created_at DESC);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_gateway_account_linked_user
+    ON gateway_account(linked_user_id) WHERE linked_user_id IS NOT NULL;
+
+  CREATE TABLE IF NOT EXISTS gateway_account_entry (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES gateway_account(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    amount_cny REAL NOT NULL DEFAULT 0,
+    balance_after_cny REAL NOT NULL DEFAULT 0,
+    ref_id TEXT,
+    note TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_gateway_account_entry_account
+    ON gateway_account_entry(account_id, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS gateway_reservation (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES gateway_account(id) ON DELETE CASCADE,
+    key_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    reserved_cny REAL NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'reserved',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_gateway_reservation_account_status
+    ON gateway_reservation(account_id, status, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS gateway_rate_bucket (
+    key_id TEXT NOT NULL,
+    minute INTEGER NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (key_id, minute)
+  );
+  CREATE INDEX IF NOT EXISTS idx_gateway_rate_bucket_updated
+    ON gateway_rate_bucket(updated_at);
+`);
+
+// 网关税价：scope '*' 是全局售价，指定 platform_id 时优先使用平台级覆盖。
+// 售价与成本价分开保存，才能同时算出“向客户收多少”和“百炼/DeepSeek 实际成本多少”。
+db.exec(`
+  CREATE TABLE IF NOT EXISTS gateway_model_price (
+    id TEXT PRIMARY KEY,
+    platform_id TEXT NOT NULL DEFAULT '*',
+    model_id TEXT NOT NULL,
+    sale_pricing_json TEXT NOT NULL,
+    cost_pricing_json TEXT,
+    updated_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE(platform_id, model_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_gateway_model_price_model
+    ON gateway_model_price(model_id, platform_id);
+`);
+
 // 本地模型网关客户密钥：明文只在创建响应返回一次，库内只存 SHA-256 哈希。
-// 每个密钥绑定一个 user_id，模型白名单、每日 token/费用和每分钟请求上限都独立生效。
+// 每把密钥可绑定独立 API 客户，模型白名单、IP 白名单、总额度、每日额度和 RPM 独立生效。
 db.exec(`
   CREATE TABLE IF NOT EXISTS gateway_client_key (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES user(id),
+    account_id TEXT REFERENCES gateway_account(id) ON DELETE SET NULL,
     name TEXT NOT NULL,
     key_hash TEXT NOT NULL UNIQUE,
     key_prefix TEXT NOT NULL,
     allowed_models_json TEXT NOT NULL DEFAULT '["*"]',
+    allowed_ips_json TEXT NOT NULL DEFAULT '[]',
+    total_token_limit INTEGER NOT NULL DEFAULT 0,
+    total_cost_limit_cny REAL NOT NULL DEFAULT 0,
     daily_token_limit INTEGER NOT NULL DEFAULT 0,
     daily_cost_limit_cny REAL NOT NULL DEFAULT 0,
     rpm_limit INTEGER NOT NULL DEFAULT 60,
@@ -1339,6 +1421,8 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_gateway_client_key_user
     ON gateway_client_key(user_id, enabled, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_gateway_client_key_account
+    ON gateway_client_key(account_id, enabled, created_at DESC);
 `);
 
 // 网关逐请求审计与额度累计：成功、失败和中止都留一条，便于客户限额与排障。
@@ -1347,6 +1431,8 @@ db.exec(`
     id TEXT PRIMARY KEY,
     key_id TEXT NOT NULL REFERENCES gateway_client_key(id) ON DELETE CASCADE,
     user_id TEXT NOT NULL,
+    account_id TEXT,
+    reservation_id TEXT,
     request_id TEXT NOT NULL,
     protocol TEXT NOT NULL,
     requested_model TEXT,
@@ -1358,6 +1444,9 @@ db.exec(`
     cache_write_tokens INTEGER NOT NULL DEFAULT 0,
     output_tokens INTEGER NOT NULL DEFAULT 0,
     cost_cny REAL NOT NULL DEFAULT 0,
+    upstream_cost_cny REAL NOT NULL DEFAULT 0,
+    sale_price_snapshot_json TEXT,
+    cost_price_snapshot_json TEXT,
     estimated INTEGER NOT NULL DEFAULT 0,
     latency_ms INTEGER NOT NULL DEFAULT 0,
     error_code TEXT,
@@ -1367,7 +1456,75 @@ db.exec(`
     ON gateway_usage(key_id, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_gateway_usage_user_day
     ON gateway_usage(user_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_gateway_usage_account_day
+    ON gateway_usage(account_id, created_at DESC);
 `);
+
+// 增量迁移：旧库中的网关密钥和用量表补齐客户账户、总额度、IP 白名单与双价格字段。
+const gatewayKeyExistingCols = new Set(
+  (db.prepare('PRAGMA table_info(gateway_client_key)').all() as any[]).map((c) => String(c.name)),
+);
+for (const [name, def] of [
+  ['account_id', 'TEXT'],
+  ['allowed_ips_json', `TEXT NOT NULL DEFAULT '[]'`],
+  ['total_token_limit', 'INTEGER NOT NULL DEFAULT 0'],
+  ['total_cost_limit_cny', 'REAL NOT NULL DEFAULT 0'],
+] as const) {
+  if (!gatewayKeyExistingCols.has(name)) {
+    try { db.exec(`ALTER TABLE gateway_client_key ADD COLUMN ${name} ${def}`); } catch {}
+  }
+}
+
+const gatewayUsageExistingCols = new Set(
+  (db.prepare('PRAGMA table_info(gateway_usage)').all() as any[]).map((c) => String(c.name)),
+);
+for (const [name, def] of [
+  ['account_id', 'TEXT'],
+  ['reservation_id', 'TEXT'],
+  ['upstream_cost_cny', 'REAL NOT NULL DEFAULT 0'],
+  ['sale_price_snapshot_json', 'TEXT'],
+  ['cost_price_snapshot_json', 'TEXT'],
+] as const) {
+  if (!gatewayUsageExistingCols.has(name)) {
+    try { db.exec(`ALTER TABLE gateway_usage ADD COLUMN ${name} ${def}`); } catch {}
+  }
+}
+try {
+  db.exec(`
+    UPDATE gateway_usage
+       SET upstream_cost_cny = cost_cny
+     WHERE upstream_cost_cny = 0 AND cost_cny != 0;
+  `);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_gateway_client_key_account ON gateway_client_key(account_id, enabled, created_at DESC)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_gateway_usage_account_day ON gateway_usage(account_id, created_at DESC)');
+} catch {}
+
+// 存量个人密钥归入确定性的个人账户；重复执行不会产生重复账户。
+try {
+  const legacyUsers = db.prepare(`
+    SELECT DISTINCT k.user_id, COALESCE(u.username, k.user_id) AS username
+      FROM gateway_client_key k
+      LEFT JOIN user u ON u.id = k.user_id
+     WHERE k.account_id IS NULL OR k.account_id = ''
+  `).all() as Array<{ user_id: string; username: string }>;
+  const now = Date.now();
+  const upsertAccount = db.prepare(`
+    INSERT INTO gateway_account
+      (id, name, account_type, owner_user_id, linked_user_id, balance_cny, reserved_cny,
+       total_spent_cny, enforce_balance, status, notes, created_at, updated_at)
+    VALUES (?, ?, 'personal', ?, ?, 0, 0, 0, 0, 'active', ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      name = excluded.name,
+      linked_user_id = excluded.linked_user_id,
+      updated_at = excluded.updated_at
+  `);
+  const bindKeys = db.prepare('UPDATE gateway_client_key SET account_id = ? WHERE user_id = ? AND (account_id IS NULL OR account_id = \'\')');
+  for (const row of legacyUsers) {
+    const accountId = `gwa_personal_${String(row.user_id).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    upsertAccount.run(accountId, `个人网关 · ${row.username}`, row.user_id, row.user_id, '系统迁移的本地个人网关账户', now, now);
+    bindKeys.run(accountId, row.user_id);
+  }
+} catch {}
 
 // 迁移：把 platform.api_key_enc 中的存量 Key 导入 platform_api_key 表（幂等，已存在则跳过）
 try {
@@ -1644,6 +1801,10 @@ try { db.exec('ALTER TABLE model ADD COLUMN description TEXT'); } catch {}
 // 不复用 enabled —— enabled 在「拉取模型」时会被同步逻辑改写（远端消失置 0、重新出现置 1），
 // 用户手动隐藏的选择会被下一次同步冲掉，故单独一列存用户意图。
 try { db.exec('ALTER TABLE model ADD COLUMN visible INTEGER NOT NULL DEFAULT 1'); } catch {}
+
+// 模型自动调度优先级：数值越大越优先，默认 0。
+// 无显式候选池时参与兜底排序；候选池的 modelPriority 路由用它排序。
+try { db.exec('ALTER TABLE model ADD COLUMN priority INTEGER NOT NULL DEFAULT 0'); } catch {}
 
 // 迁移：模型候选池（model-candidate-pools，2026-10-12；2026-10-13 修正第二层语义）。
 // 四槽位同构 JSON：{ llm[], vision[], image[], video[] }（槽位 → 有序 model 主键数组）。
@@ -2150,6 +2311,11 @@ const DIRECT_OPERATION_PROMPT_BLOCK = `【明确操作直接执行】
 - Excel 删除成功后必须明确回答“已删除哪个工作表、哪个范围、共多少列、删除后范围”，不能只复述用户要求，也不能在成功后继续反复验证。
 - 登录：用户已提供用户名和密码时，一次 browser_fill_form 传完全部字段并带 submit:true（或 submit 指向明确的登录按钮），填写与点击登录在同一次调用完成；禁止填完就停。
 - 只有文件、工作表、列范围、登录按钮确实无法确定时才 ask_user，一次问清；能执行就直接执行，不确定就反问。`;
+const IMAGE_ANALYZE_PROMPT_BLOCK = `【看图 · 视觉模型优先】
+- 用户发来图片并要求“分析 / 看看 / 识别 / 描述 / 这张图是什么”时，直接调用 image_analyze { path, prompt }，使用默认 engine=auto；禁止传 engine="ocr"。
+- engine="ocr" 仅限用户明确要求“只要提取文字 / OCR / 转文字 / 逐字转录”时使用。
+- 当前对话模型不能看图时，image_analyze 会自动尝试其它可用视觉模型；不要自行先用 OCR 探测，也不要在 OCR 失败后反复重试。
+- 网络版 Web 后端禁止在服务器宿主机执行 OCR/Python 进程；遇到该限制直接改用视觉模型或如实说明缺少视觉模型。`;
 // 网页登录/页面操作指引块：所有智能体共用 shared 中的单一定义。
 // 旧库按标记增量追加，避免普通种子的 COALESCE 让老用户永远拿不到新说明。
 const WEB_PAGE_OPERATION_PROMPT_BLOCK = BROWSER_DELEGATION_PROMPT;
@@ -2186,7 +2352,7 @@ const DEFAULT_AGENT_SYSTEM_PROMPT = `你是一个 ReAct（推理-行动）智能
 - list_models 返回里带 ★ 的是**当前智能体/平台/全局候选池内**的模型（按顺序即优先级）：**优先从带 ★ 的模型里挑**；要某类能力优先用池内模型时，传 slot 参数（llm/vision/image/video）可只列该候选池的模型。
 - 长任务不必自己预防限流：主任务在遇到 429/5xx/超时等**可重试**错误时会自动沿候选池切换到下一个模型续跑；业务性报错（参数错误/模型不存在）不会切换，需自行修正参数。
 
-` + WEB_QUERY_PROMPT_BLOCK + '\n\n' + DATA_QUERY_PROMPT_BLOCK + '\n\n' + WEB_PAGE_OPERATION_PROMPT_BLOCK + '\n\n' + RPA_DELEGATION_PROMPT + '\n\n' + DIRECT_OPERATION_PROMPT_BLOCK;
+` + WEB_QUERY_PROMPT_BLOCK + '\n\n' + DATA_QUERY_PROMPT_BLOCK + '\n\n' + WEB_PAGE_OPERATION_PROMPT_BLOCK + '\n\n' + RPA_DELEGATION_PROMPT + '\n\n' + DIRECT_OPERATION_PROMPT_BLOCK + '\n\n' + IMAGE_ANALYZE_PROMPT_BLOCK;
 const PAGE_AGENT_SYSTEM_PROMPT = `你是一个浏览器自动化助手（pageAgent）。你通过调用浏览器工具操作一个真实的、可见的浏览器窗口（预览面板），用户能实时看到你的每一步操作。
 
 工具（以下为**你实际已挂载**的全部工具，其他浏览器工具不可用。★ 与挂载清单
@@ -4034,6 +4200,19 @@ try {
   }
 } catch {}
 
+// 旧库增量迁移：图片分析改为视觉模型优先，OCR 只在用户明确要求时使用。
+// 仅追加一次；Web 端代码另有硬闸，旧提示词误传 engine=ocr 也不会真的先跑 OCR。
+try {
+  const MARKER = '【看图 · 视觉模型优先】';
+  const row = db.prepare("SELECT system_prompt FROM agent WHERE id = 'a_default_assistant'").get() as
+    | { system_prompt?: string | null }
+    | undefined;
+  if (row && !(row.system_prompt || '').includes(MARKER)) {
+    const next = (row.system_prompt || DEFAULT_AGENT_SYSTEM_PROMPT) + '\n\n' + IMAGE_ANALYZE_PROMPT_BLOCK;
+    db.prepare("UPDATE agent SET system_prompt = ? WHERE id = 'a_default_assistant'").run(next);
+  }
+} catch {}
+
 // 旧库增量迁移：默认助手补挂「造智能体 / 查现成角色」两件工具（2026-12-16，Teamily 融入 P0-1）。
 // 场景：用户说"建个工作群，要营销经理、市场研究、程序员"，市场里没有的角色模型必须能自己造。
 // 此前 `api_agent_create` 只在 spawn_subagent 的回执文案里被推荐，却从未进挂载清单 →
@@ -5575,7 +5754,7 @@ body: `# 视频镜头提示词工程\n\n让视频大模型一次生成对的分�
 | 来源 | 做法 |
 |---|---|
 | .docx/.xlsx/.pptx/.pdf | 先 file_to_markdown 转 md，再 file_read 读；要改结构/表格时改用 office_read 直接读结构化内容（Word/Excel/PPT） |
-| 图片 / 扫描件 / 拍照件 | 先 api_tool_ocr 取文字（lang 按语种：eng/jpn/kor/rus/fra/deu/spa；中英混排 chi_sim+eng），再 image_analyze 看版式与表格结构 |
+| 图片 / 扫描件 / 拍照件 | 先用 image_analyze（默认视觉模型）看版式、内容与文字；只有用户明确要求逐字 OCR 或视觉不可用时再用 api_tool_ocr（网络版不可用时不要重试） |
 | 网页原文 | browser_navigate + browser_get_page_content 取正文；多步网站操作委派 pageAgent |
 | 纯文本 | file_read 直接读 |
 

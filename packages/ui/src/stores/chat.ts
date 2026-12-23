@@ -41,6 +41,7 @@ import { latestTransitionFor } from './modeTransitions';
 import { trimStartIndex, syncPagingAfterTrim } from './history-window';
 // 浏览器动作 → 人话（实况条展示「正在点击「发布」」，而不是干巴巴的"执行中"）
 import { describeBrowserAction } from '../composables/chat/browser-step-label';
+import { isLikelyVisionModel, orderVisionCandidates } from '../utils/vision-model-priority';
 import { normalizeBrowserDownloadAction } from './browser-action';
 import { useBackgroundJobsStore } from './background-jobs';
 import { executePhoneUseTool } from '../native/phone-use';
@@ -3474,41 +3475,41 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
       }
     };
 
+    // 候选池全量清单含“本机模型（llm）/ qwen-vlm”等平台；platformStore.models 可能被
+    // 设置页替换成单平台缓存，不能作为识图选型的唯一来源。
+    const { useModelPoolStore } = await import('./model-pool');
+    const poolStore = useModelPoolStore();
+    await Promise.all([poolStore.load().catch(() => {}), poolStore.ensureModels().catch(() => {})]);
+    const allModels = poolStore.modelsLoaded && poolStore.allModels.length
+      ? poolStore.allModels
+      : platformStore.models;
+
     if (args.platformId && args.modelId) {
-      const p = platformStore.platforms.find((p) => p.id === args.platformId);
-      const m = platformStore.models.find((m) => m.id === args.modelId && m.platformId === args.platformId);
-      if (m && !(m.capabilities || []).includes('vision')) {
-        return { ok: false, msg: `模型 ${m.modelId} 不支持 vision（capabilities 未含 vision）` };
+      const p = platformStore.platforms.find((item) => item.id === args.platformId);
+      const m = allModels.find((item) => item.id === args.modelId && item.platformId === args.platformId)
+        || platformStore.models.find((item) => item.id === args.modelId && item.platformId === args.platformId);
+      if (m && !isLikelyVisionModel(m)) {
+        return { ok: false, msg: `模型 ${m.modelId} 不具备视觉能力` };
       }
       const viaExplicit = await attemptVision(p, m);
       if (viaExplicit) return { ok: true, result: viaExplicit };
     } else {
-      // 1) 当前会话模型优先： capabilities 未回填的平台很多，不能因缺标记就把多模态模型跳过。
-      //    当前模型看图成功 = 主对话模型直接"看见"，无需额外配置任何独立 vision 模型。
       const conv = conversations.value.find((c) => c.id === currentConvId.value);
-      if (conv?.platformId && conv?.modelId) {
-        const resolved = platformStore.resolveModel(conv.modelId, conv.platformId);
-        if (resolved) {
-          const viaConv = await attemptVision(platformStore.platforms.find((p) => p.id === conv.platformId), resolved);
-          if (viaConv) return { ok: true, result: viaConv };
-        }
+      const currentModel = conv?.modelId
+        ? (conv.platformId
+            ? allModels.find((m) => m.modelId === conv.modelId && m.platformId === conv.platformId)
+            : allModels.find((m) => m.modelId === conv.modelId))
+        : undefined;
+      // 家庭电脑接入的 VLM 排第一；文本会话模型（spark/deepseek 等）不进入候选，
+      // 不再先拿它白试一轮。随后才是其它显式/推断视觉模型与生效候选池。
+      const ordered = orderVisionCandidates(allModels, platformStore.platforms, currentModel);
+      for (const m of ordered) {
+        const pm = platformStore.platforms.find((p) => p.id === m.platformId);
+        const via = await attemptVision(pm, m);
+        if (via) return { ok: true, result: via };
       }
-      // 2) 任一启用且显式标记 vision 的模型
-      const visionModel = platformStore.models.find((m) => m.enabled && (m.capabilities || []).includes('vision'));
-      if (visionModel) {
-        const viaAny = await attemptVision(platformStore.platforms.find((p) => p.id === visionModel.platformId), visionModel);
-        if (viaAny) return { ok: true, result: viaAny };
-      }
-      // 2.5) ★ 生效 vision 候选池（2026-10-13）：GET /api/model-pools 的 effective.vision
-      //   （后端 agent→platform→global→autoPool 解析的**有序**候选，[0] 首选）。
-      //   此前只试 1)+2) 两个候选就落 OCR —— 会话模型对图片返回空（如 deepseek-flash，
-      //   实测 253bd3f4 三连空）+ 无显标 vision 模型时，明明池里配好的视觉模型却永远轮不到。
-      //   ★ 用户语义："image_analyze 不行就换池里的模型，不一定非用会话的"。这里按池顺序
-      //     逐个真试（tried 去重 + 能力负缓存跳过 + 45s 限时都在 attemptVision 内生效）。
+      // 生效 vision 候选池作为兜底：即使模型元数据完全空白，用户显式配进池里的也照试。
       try {
-        const { useModelPoolStore } = await import('./model-pool');
-        const poolStore = useModelPoolStore();
-        await Promise.all([poolStore.load().catch(() => {}), poolStore.ensureModels().catch(() => {})]);
         for (const entry of poolStore.effectiveVision()) {
           if (!entry?.modelId || !entry?.platformId) continue;
           const pm = platformStore.platforms.find((p) => p.id === entry.platformId);

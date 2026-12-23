@@ -50,6 +50,7 @@ async function mkDb() {
       enabled INTEGER DEFAULT 1,
       visible INTEGER DEFAULT 1,
       is_default INTEGER DEFAULT 0,
+      priority INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER,
       is_public INTEGER NOT NULL DEFAULT 0
     );
@@ -241,6 +242,45 @@ describe('resolvePool · 三层回退', () => {
       .toEqual(['agens-guest-agnes-2.5-pro', 'bailian-qwen-max']);
   });
 
+  it('★ 自动兜底先看模型优先级，再保持默认模型顺序', () => {
+    db.prepare('UPDATE model SET priority = 80 WHERE id = ?').run('bailian-qwen-max');
+    const pool = resolvePool(db, { userId: 'guest' }, 'llm');
+    expect(pool[0].model.id).toBe('bailian-qwen-max');
+    expect(pool[0].source).toBe('auto');
+    expect(pool.slice(1).map((e) => e.model.id)).toContain('agens-guest-agnes-3.0-flash');
+  });
+
+  it('★ 模型优先级路由：冷却沉底，再按 priority 降序，同级时稳定模型优先', () => {
+    setAgentPools(db, 'a1', {
+      llm: [
+        'agens-guest-agnes-vision',
+        'agens-guest-agnes-2.5-pro',
+        'bailian-qwen-max',
+        'agens-guest-agnes-3.0-flash',
+      ],
+      routing: 'modelPriority',
+    });
+    db.prepare('UPDATE model SET priority = 50 WHERE id = ?').run('agens-guest-agnes-2.5-pro');
+    db.prepare('UPDATE model SET priority = 50 WHERE id = ?').run('agens-guest-agnes-3.0-flash');
+    db.prepare('UPDATE model SET priority = -10 WHERE id = ?').run('bailian-qwen-max');
+    db.prepare('UPDATE model SET priority = 100 WHERE id = ?').run('agens-guest-agnes-vision');
+    const now = Date.now();
+    const ins = db.prepare(
+      `INSERT INTO model_health
+        (user_id, model_id, platform_id, fail_count, last_fail_at, last_success_at,
+         cooldown_until, last_error, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    ins.run('guest', 'agens-guest-agnes-3.0-flash', 'agens-guest', 0, null, now, 0, null, now);
+    ins.run('guest', 'agens-guest-agnes-vision', 'agens-guest', 2, now, now - 1, now + 60_000, '429', now);
+    expect(resolvePool(db, ctx, 'llm').map((e) => e.model.id)).toEqual([
+      'agens-guest-agnes-3.0-flash',
+      'agens-guest-agnes-2.5-pro',
+      'bailian-qwen-max',
+      'agens-guest-agnes-vision',
+    ]);
+  });
+
   it('★ 按槽位粒度回退：agent 只配 llm，vision 落到 autoPool（不整池放弃）', () => {
     setAgentPools(db, 'a1', { llm: ['bailian-qwen-max'] });
     const llmPool = resolvePool(db, ctx, 'llm');
@@ -403,6 +443,11 @@ describe('validateModelPools · 写入口校验（读宽容、写必须挡住错
     const health = validateModelPools(db, 'guest', { llm: ['bailian-qwen-max'], routing: 'health' });
     expect(health.ok).toBe(true);
     expect(health.pools?.routing).toBe('health');
+    const modelPriority = validateModelPools(db, 'guest', {
+      llm: ['bailian-qwen-max'], routing: 'modelPriority',
+    });
+    expect(modelPriority.ok).toBe(true);
+    expect(modelPriority.pools?.routing).toBe('modelPriority');
     expect(validateModelPools(db, 'guest', { routing: 'random' }).ok).toBe(false);
   });
 

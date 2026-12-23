@@ -63,6 +63,7 @@ export function rowToModel(r: any): Model {
     shared: !!r.shared,
     visible: r.visible === undefined || r.visible === null ? true : !!r.visible,
     isDefault: !!r.is_default,
+    priority: Number(r.priority) || 0,
     capabilities: r.capabilities_json ? tryParse(r.capabilities_json) : undefined,
     description: r.description || undefined,
     pricing: r.pricing_json ? tryParse(r.pricing_json) : undefined,
@@ -411,6 +412,7 @@ export const usePlatformStore = defineStore('platform', () => {
         modelId: m.modelId, alias: m.alias, type: m.type,
         contextWindow: m.contextWindow, capabilities: m.capabilities, pricing: m.pricing,
         description: m.description, enabled: m.enabled, isDefault: m.isDefault,
+        priority: m.priority ?? 0,
       });
       if ('data' in r) { await loadModels(m.platformId); return (r.data as any).id; }
       throw new Error('添加模型失败');
@@ -419,9 +421,9 @@ export const usePlatformStore = defineStore('platform', () => {
     await ensurePricingUnitMigrated(); // 写之前先统一单位，避免把「元/千」值原样写回（坑 #20）
     const id = uid('m_');
     await adapter.db.exec(
-      'INSERT INTO model (id, platform_id, model_id, alias, type, context_window, enabled, is_default, is_builtin, capabilities_json, pricing_json, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)',
+      'INSERT INTO model (id, platform_id, model_id, alias, type, context_window, enabled, is_default, priority, is_builtin, capabilities_json, pricing_json, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)',
       [id, m.platformId, m.modelId, m.alias || null, m.type, m.contextWindow,
-        m.enabled ? 1 : 0, m.isDefault ? 1 : 0,
+        m.enabled ? 1 : 0, m.isDefault ? 1 : 0, m.priority ?? 0,
         m.capabilities ? JSON.stringify(m.capabilities) : null,
         m.pricing ? JSON.stringify(m.pricing) : null,
         m.description || null],
@@ -442,6 +444,7 @@ export const usePlatformStore = defineStore('platform', () => {
       if (patch.enabled !== undefined) body.enabled = patch.enabled;
       if (patch.visible !== undefined) body.visible = patch.visible;
       if (patch.isDefault !== undefined) body.isDefault = patch.isDefault;
+      if (patch.priority !== undefined) body.priority = patch.priority;
       if (patch.type !== undefined) body.type = patch.type;
       if (patch.capabilities !== undefined) body.capabilities = patch.capabilities;
       if (patch.pricing !== undefined) body.pricing = patch.pricing;
@@ -461,6 +464,7 @@ export const usePlatformStore = defineStore('platform', () => {
     if (patch.enabled !== undefined) { sets.push('enabled = ?'); params.push(patch.enabled ? 1 : 0); }
     if (patch.visible !== undefined) { sets.push('visible = ?'); params.push(patch.visible ? 1 : 0); }
     if (patch.isDefault !== undefined) { sets.push('is_default = ?'); params.push(patch.isDefault ? 1 : 0); }
+    if (patch.priority !== undefined) { sets.push('priority = ?'); params.push(patch.priority); }
     if (patch.type !== undefined) { sets.push('type = ?'); params.push(patch.type); }
     if (patch.capabilities !== undefined) { sets.push('capabilities_json = ?'); params.push(JSON.stringify(patch.capabilities)); }
     if (patch.pricing !== undefined) { sets.push('pricing_json = ?'); params.push(JSON.stringify(patch.pricing)); }

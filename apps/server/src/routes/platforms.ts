@@ -102,6 +102,7 @@ const rowToM = (r: any) => ({
   /** 用户自控可见性：0 = 该模型不进模型下拉，也不参与智能体动态选型 */
   visible: r.visible === undefined || r.visible === null ? 1 : r.visible,
   is_default: r.is_default,
+  priority: Number(r.priority) || 0,
   is_builtin: !!r.is_builtin,
   /** 单模型共享（私有平台里挑几个模型授权大家用） */
   is_public: !!r.is_public,
@@ -109,6 +110,12 @@ const rowToM = (r: any) => ({
   shared: !!r.shared,
   created_at: r.created_at,
 });
+
+function normalizeModelPriority(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(1_000, Math.max(-1_000, Math.round(n)));
+}
 
 const userId = (req: Request) => req.user!.userId;
 
@@ -656,12 +663,15 @@ router.post('/:pid/models', (req: Request, res: Response) => {
   //   目录来源的内置厂商平台（有 preset_key）要能「拉模型 / 设默认」，否则加完 Key 没法用。
   //   非目录来源的内置平台（如 ollama-local，模型由本地模型商城服务端直写）维持原守卫。
   if ((platform as any).is_builtin && !(platform as any).preset_key) { res.status(403).json({ error: '内置平台不可添加模型' }); return; }
-  const { modelId, alias, type, contextWindow, capabilities, pricing, enabled, isDefault, description } = req.body || {};
+  const {
+    modelId, alias, type, contextWindow, capabilities, pricing, enabled, isDefault,
+    description, priority,
+  } = req.body || {};
   if (!modelId) { res.status(400).json({ error: 'modelId 为必填项' }); return; }
   const id = uuid();
   const now = Date.now();
   db.prepare(
-    'INSERT INTO model (id, platform_id, user_id, model_id, alias, type, context_window, capabilities_json, pricing_json, description, enabled, is_default, is_builtin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)',
+    'INSERT INTO model (id, platform_id, user_id, model_id, alias, type, context_window, capabilities_json, pricing_json, description, enabled, is_default, priority, is_builtin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)',
     // ★★★ D7（2026-10-10）：**保留 null 语义**（`||` 会把 null 兜成 1M，使前端改动白做）。
     //   背景：`resolveContextWindow` 把"恰好 1M"判为"用户没填"→ 退 32K 保守估算；
     //   而前端新增表单以前预填 1M ⇒ "没填"与"真 1M"**同形**（实测生产库 **561 个模型全是
@@ -670,7 +680,8 @@ router.post('/:pid/models', (req: Request, res: Response) => {
   ).run(id, pid, userId(req), modelId, alias || null, type || 'llm',
     (contextWindow === null || contextWindow === undefined) ? null : contextWindow,
     JSON.stringify(resolveCapabilities(modelId, capabilities)), JSON.stringify(pricing || {}), description || null,
-    enabled !== undefined ? (enabled ? 1 : 0) : 1, isDefault ? 1 : 0, now);
+    enabled !== undefined ? (enabled ? 1 : 0) : 1, isDefault ? 1 : 0,
+    normalizeModelPriority(priority), now);
   res.json({ data: rowToM(db.prepare('SELECT * FROM model WHERE id = ?').get(id)) });
 });
 
@@ -678,9 +689,20 @@ router.patch('/models/:mid', (req: Request, res: Response) => {
   const mid = req.params.mid;
   const row = db.prepare('SELECT * FROM model WHERE id = ? AND user_id = ?').get(mid, userId(req)) as any;
   if (!row) { res.status(404).json({ error: '模型不存在' }); return; }
-  // 可见性是使用偏好，内置模型同样可切；别名/默认值/上下文窗口等配置才只读
-  if (req.body.visible !== undefined) {
-    db.prepare('UPDATE model SET visible = ? WHERE id = ?').run(req.body.visible ? 1 : 0, mid);
+  // 可见性与调度优先级是使用偏好，内置模型同样可调；别名/默认值等连接配置才只读
+  if (req.body.visible !== undefined || req.body.priority !== undefined) {
+    const preferences: string[] = [];
+    const values: unknown[] = [];
+    if (req.body.visible !== undefined) {
+      preferences.push('visible = ?');
+      values.push(req.body.visible ? 1 : 0);
+    }
+    if (req.body.priority !== undefined) {
+      preferences.push('priority = ?');
+      values.push(normalizeModelPriority(req.body.priority));
+    }
+    values.push(mid);
+    db.prepare(`UPDATE model SET ${preferences.join(', ')} WHERE id = ?`).run(...values);
     const others = ['modelId', 'alias', 'type', 'isDefault', 'contextWindow', 'capabilities', 'pricing', 'description']
       .some((k) => req.body[k] !== undefined);
     if (!others) { res.json({ data: rowToM(db.prepare('SELECT * FROM model WHERE id = ?').get(mid)) }); return; }

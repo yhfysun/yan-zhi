@@ -49,6 +49,7 @@ function normalize(p: unknown): ModelPools {
     out[slot] = Array.isArray(arr) ? arr.filter((x) => typeof x === 'string') : [];
   }
   if (v.routing === 'health') out.routing = 'health';
+  else if (v.routing === 'modelPriority') out.routing = 'modelPriority';
   else if (v.routing === 'priority') out.routing = 'priority';
   else out.routing = 'priority';
   return out;

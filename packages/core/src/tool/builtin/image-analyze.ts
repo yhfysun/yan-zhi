@@ -11,7 +11,7 @@ import type { McpCallResult } from '../../mcp/client';
 
 export class ImageAnalyzeTool implements BuiltInTool {
   name = 'image_analyze';
-  description = '分析图像文件。支持常见格式（png/jpg/jpeg/gif/webp/bmp）。优先用当前会话模型直接看图（多模态模型无需额外配置）；当前模型看不了或失败时依次尝试其它启用的 vision 模型，最后才回退本地 OCR（RapidOCR，只抽取文字）。只要图中文字、不需要理解画面时，直接传 engine=ocr 跳过模型（快且省 token）。可传 prompt 对图像提出具体问题。';
+  description = '分析图像文件。支持常见格式（png/jpg/jpeg/gif/webp/bmp）。默认 engine=auto：先用视觉模型理解画面、版式、颜色、物体和文字；当前模型看不了或失败时自动尝试其它可用视觉模型。普通“分析/看看/识别/描述图片”请求不要传 engine="ocr"。只有用户明确说“只要提取文字 / OCR / 转文字”时，才传 engine="ocr" 跳过视觉理解。可传 prompt 对图像提出具体问题。';
 
   inputSchema = {
     type: 'object',
@@ -35,7 +35,7 @@ export class ImageAnalyzeTool implements BuiltInTool {
       engine: {
         type: 'string',
         enum: ['auto', 'ocr'],
-        description: 'auto（默认）= 先用视觉模型看图，全部失败才降级 OCR；ocr = 跳过模型，直接用本地 OCR 提取文字（快、省 token，适合只想要图片里的文字、或当前模型看不了图时）。',
+        description: 'auto（默认且普通看图必须使用）= 视觉模型优先；ocr 仅限用户明确要求只提取文字、OCR 或逐字转写时使用。不要因为当前模型可能不支持视觉就主动传 ocr，image_analyze 会自动切换视觉候选。',
       },
     },
     required: ['path'],

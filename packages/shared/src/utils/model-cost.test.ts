@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { computeCost, normalizePricing, formatCny, DEFAULT_USD_TO_CNY } from './model-cost.js';
+import {
+  computeCost,
+  computeMediaCost,
+  normalizePricing,
+  formatCny,
+  DEFAULT_USD_TO_CNY,
+} from './model-cost.js';
 
 /**
  * 金额是**等式**，不是"`> 0`"（2026-10-17）。
@@ -100,6 +106,62 @@ describe('美元平台与汇率', () => {
     const p = normalizePricing({ unit: 'per_1m', currency: 'USD', input: 2, output: 8, configured: true })!;
     const d = { inputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 };
     expect(computeCost(d, p, { usdToCny: 0 }).cny).toBeCloseTo(2 * DEFAULT_USD_TO_CNY, 6);
+  });
+});
+
+describe('按次与长上下文阶梯价', () => {
+  it('按次价格叠加在 token 费用上', () => {
+    const p = normalizePricing({
+      unit: 'per_1m', currency: 'CNY', input: 2, output: 8, perRequest: 0.01, configured: true,
+    })!;
+    const d = { inputTokens: 100_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 10_000 };
+    expect(computeCost(d, p).cny).toBeCloseTo(0.28 + 0.01, 10);
+  });
+
+  it('纯按次模型显式 configured=true 时是免费 token + 固定请求费', () => {
+    const p = normalizePricing({
+      unit: 'per_1m', currency: 'CNY', input: 0, output: 0, perRequest: 0.02, configured: true,
+    })!;
+    const d = { inputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 1_000_000 };
+    expect(computeCost(d, p)).toEqual({ cny: 0.02, unpriced: false });
+  });
+
+  it('按总输入长度命中阶梯，并保留未覆盖字段的基础价', () => {
+    const p = normalizePricing({
+      unit: 'per_1m', currency: 'CNY', input: 1, output: 4, cacheRead: 0.2, configured: true,
+      tiers: [
+        { name: 'long', upToInputTokens: 1_000_000, input: 4, output: 12 },
+        { name: 'short', upToInputTokens: 32_000, input: 1, output: 4 },
+      ],
+    })!;
+    const long = { inputTokens: 50_000, cacheReadTokens: 10_000, cacheWriteTokens: 0, outputTokens: 1_000 };
+    expect(computeCost(long, p).cny).toBeCloseTo((50_000 * 4 + 10_000 * 0.2 + 1_000 * 12) / 1e6, 10);
+    const short = { inputTokens: 8_000, cacheReadTokens: 2_000, cacheWriteTokens: 0, outputTokens: 1_000 };
+    expect(computeCost(short, p).cny).toBeCloseTo((8_000 * 1 + 2_000 * 0.2 + 1_000 * 4) / 1e6, 10);
+  });
+});
+
+describe('图片、视频与语音固定价', () => {
+  it('图片按张叠加每次附加价', () => {
+    const p = normalizePricing({
+      unit: 'per_1m', currency: 'CNY', input: 0, output: 0,
+      perRequest: 0.01, perImage: 0.2, configured: true,
+    })!;
+    const result = computeMediaCost(p, { count: 3 });
+    expect(result.unpriced).toBe(false);
+    expect(result.cny).toBeCloseTo(0.61, 10);
+  });
+
+  it('视频按秒，语音按每次；美元汇率一起生效', () => {
+    const video = normalizePricing({
+      unit: 'per_1m', currency: 'USD', input: 0, output: 0,
+      perVideoSecond: 0.05, configured: true,
+    })!;
+    expect(computeMediaCost(video, { seconds: 10 }, { usdToCny: 7 })).toEqual({ cny: 3.5, unpriced: false });
+    const tts = normalizePricing({
+      unit: 'per_1m', currency: 'CNY', input: 0, output: 0, perRequest: 0.3, configured: true,
+    })!;
+    expect(computeMediaCost(tts, {})).toEqual({ cny: 0.3, unpriced: false });
   });
 });
 

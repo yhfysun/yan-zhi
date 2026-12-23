@@ -24,8 +24,8 @@ import * as Icons from '@element-plus/icons-vue';
 vi.mock('../stores', () => {
   /** 假数据：刻意混入不同类型、大小写、空别名，贴近真实库 */
   const MODELS = [
-    { id: 'm1', platformId: 'p1', modelId: 'qwen3.8-omni-flash-realtime', alias: '通义实时语音', type: 'llm', description: '实时语音对话', enabled: true, contextWindow: 1048576 },
-    { id: 'm2', platformId: 'p1', modelId: 'deepseek-v4.1-flash', alias: 'DeepSeek', type: 'llm', description: '通用对话', enabled: true, contextWindow: null },
+    { id: 'm1', platformId: 'p1', modelId: 'qwen3.8-omni-flash-realtime', alias: '通义实时语音', type: 'llm', description: '实时语音对话', enabled: true, contextWindow: 1048576, priority: 80 },
+    { id: 'm2', platformId: 'p1', modelId: 'deepseek-v4.1-flash', alias: 'DeepSeek', type: 'llm', description: '通用对话', enabled: true, contextWindow: null, priority: -20 },
     { id: 'm3', platformId: 'p1', modelId: 'text-embedding-v3', alias: '向量', type: 'embedding', description: '文本向量化', enabled: true, contextWindow: 8192 },
     { id: 'm4', platformId: 'p1', modelId: 'cosyvoice-v2', alias: 'CosyVoice', type: 'tts', description: '语音合成', enabled: true, contextWindow: 4096 },
   ];
@@ -132,6 +132,20 @@ describe('PlatformDetail 真挂载 · 搜索条真的画出来了', () => {
     expect(actions).toBeTruthy();
     expect(actions.querySelectorAll('button')).toHaveLength(2);
     expect(actions.querySelector('[aria-label="更多模型操作"]')).toBeTruthy();
+  });
+
+  it('模型卡片直接展示调度优先级', async () => {
+    const host = await mount();
+    expect(cards(host)[0].textContent).toContain('优先级 80');
+    expect(cards(host)[1].textContent).toContain('优先级 -20');
+  });
+
+  it('模型卡片显示输入/输出价格；内置参考价带“参考”标记', async () => {
+    const host = await mount();
+    const priceCells = host.querySelectorAll('.price-stat');
+    expect(priceCells).toHaveLength(4);
+    expect(cards(host)[1].textContent).toContain('参考 ¥');
+    expect(cards(host)[1].textContent).toContain('1M');
   });
 });
 

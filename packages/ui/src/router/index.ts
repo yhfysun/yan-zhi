@@ -166,6 +166,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '平台工作台', requiresSuperAdmin: true },
   },
   {
+    path: '/admin/gateway',
+    name: 'admin-gateway',
+    component: () => import('../views/admin/Gateway.vue'),
+    meta: { title: '模型网关', requiresSuperAdmin: true },
+  },
+  {
     path: '/admin/design-image-requests',
     name: 'admin-design-image-requests',
     component: () => import('../views/admin/DesignImageRequests.vue'),

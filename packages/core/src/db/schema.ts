@@ -500,6 +500,7 @@ CREATE TABLE IF NOT EXISTS model (
   context_window INTEGER DEFAULT 1048576,
   enabled INTEGER NOT NULL DEFAULT 1,
   is_default INTEGER NOT NULL DEFAULT 0,
+  priority INTEGER NOT NULL DEFAULT 0,
   capabilities_json TEXT,
   pricing_json TEXT,
   is_builtin INTEGER NOT NULL DEFAULT 0,
@@ -1005,6 +1006,11 @@ export async function initSchema(execFn: (sql: string) => Promise<void>): Promis
     } catch {
       // 列已存在则忽略
     }
+  }
+  try {
+    await execFn('ALTER TABLE model ADD COLUMN priority INTEGER NOT NULL DEFAULT 0;');
+  } catch {
+    // 列已存在则忽略
   }
   // 迁移：为旧版 agent 表补充聊天参数字段
   const agentCols = [

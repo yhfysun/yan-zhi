@@ -31,6 +31,7 @@ import {
   emptyUsageDetail,
   normalizePricing,
   computeCost,
+  computeMediaCost,
   resolvePresetPricing,
   maybeNoticeCost,
   DEFAULT_COST_BUDGET,
@@ -48,8 +49,8 @@ import { recordQuotaUsage } from '../enterprise/quota.js';
 /** 明细里的调用来源（与方案 §3.1 口径一致） */
 export type UsageSource = 'main' | 'sub_agent' | 'summary' | 'judge' | 'probe' | 'gateway' | 'external_cli';
 
-/** 计费种类：`token` 走单价；`image`/`video` 按次（**当前一律计入 unpriced**） */
-export type UsageKind = 'token' | 'image' | 'video';
+/** 计费种类：`token` 按 token；`image` 按张；`video` 按秒。 */
+export type UsageKind = 'token' | 'image' | 'video' | 'audio';
 
 export interface RecordUsageInput {
   conversationId: string;
@@ -198,9 +199,14 @@ export function recordUsage(input: RecordUsageInput): { costCny: number; unprice
     costCny = r.cny;
     unpriced = r.unpriced;
   } else {
-    // ★ 生图/生视频按次计费，当前没有单价模型 ⇒ **一律计入 unpriced**，
-    //   绝不能当 ¥0 —— 静默记 0 会让用户以为不要钱。
-    unpriced = true;
+    const units = kind === 'image'
+      ? { count: Math.max(0, Number(input.units) || 0) }
+      : kind === 'video'
+        ? { seconds: Math.max(0, Number(input.units) || 0) }
+        : { count: 0, seconds: 0 };
+    const r = computeMediaCost(input.pricing, units, { usdToCny: input.usdToCny });
+    costCny = r.cny;
+    unpriced = r.unpriced;
   }
 
   const now = Date.now();

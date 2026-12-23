@@ -54,6 +54,8 @@ export const ROUTE_TOOL_COVERAGE: Readonly<Record<string, ToolCoverageEntry>> = 
   exec: { status: 'internal', tools: [], reason: '底层执行通道；模型侧统一走 cmd_exec/python_exec 等受控工具' },
   files: { status: 'tooled', tools: ['file_', 'api_file_'] },
   'gateway-keys': { status: 'internal', tools: [], reason: '密钥签发管理，禁止暴露给模型' },
+  'gateway-admin': { status: 'internal', tools: [], reason: 'API 客户钱包、令牌与网关税价管理，属于人工控制面' },
+  'gateway-media': { status: 'internal', tools: [], reason: '统一模型网关的图片、视频、Rerank 与语音协议入口' },
   git: { status: 'tooled', tools: ['api_git_'] },
   'goal-governance': { status: 'partial', tools: ['api_goal_'], reason: '目标治理 UI 为主；模型侧目标/计划工具已存在' },
   'goal-schedules': { status: 'partial', tools: ['api_goal_'], reason: '计划编排 UI；执行入口由目标调度器处理' },

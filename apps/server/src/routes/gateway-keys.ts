@@ -3,11 +3,15 @@ import { authMiddleware } from '../auth.js';
 import { db } from '../db.js';
 import {
   createGatewayClientKey,
-  deleteGatewayClientKey,
+  deleteGatewayClientKeyByAccount,
   gatewayUsageToday,
   listGatewayClientKeys,
-  updateGatewayClientKey,
+  updateGatewayClientKeyByAccount,
 } from '../services/gateway-client-keys.js';
+import {
+  ensurePersonalGatewayAccount,
+  gatewayAccountUsage,
+} from '../services/gateway-accounts.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -23,15 +27,30 @@ function gatewayEndpoint(req: Request): string {
 
 router.get('/', (req: Request, res: Response) => {
   const uid = userId(req);
-  const data = listGatewayClientKeys(db, uid).map((key) => ({
+  const account = ensurePersonalGatewayAccount(db, uid, req.user?.username);
+  db.prepare('UPDATE gateway_client_key SET account_id = ? WHERE user_id = ? AND (account_id IS NULL OR account_id = \'\')')
+    .run(account.id, uid);
+  const data = listGatewayClientKeys(db, uid, account.id).map((key) => ({
     ...key,
     usageToday: gatewayUsageToday(db, key.id),
   }));
-  res.json({ data, meta: { endpoint: gatewayEndpoint(req) } });
+  res.json({
+    data,
+    meta: {
+      endpoint: gatewayEndpoint(req),
+      account,
+      usage: gatewayAccountUsage(db, account.id),
+    },
+  });
 });
 
 router.post('/', (req: Request, res: Response) => {
-  const created = createGatewayClientKey(db, userId(req), req.body || {});
+  const uid = userId(req);
+  const account = ensurePersonalGatewayAccount(db, uid, req.user?.username);
+  const created = createGatewayClientKey(db, uid, {
+    ...(req.body || {}),
+    accountId: account.id,
+  });
   res.status(201).json({
     data: {
       ...created.view,
@@ -42,7 +61,11 @@ router.post('/', (req: Request, res: Response) => {
 });
 
 router.patch('/:id', (req: Request, res: Response) => {
-  const updated = updateGatewayClientKey(db, userId(req), req.params.id, req.body || {});
+  const uid = userId(req);
+  const account = ensurePersonalGatewayAccount(db, uid, req.user?.username);
+  db.prepare('UPDATE gateway_client_key SET account_id = ? WHERE id = ? AND user_id = ? AND (account_id IS NULL OR account_id = \'\')')
+    .run(account.id, req.params.id, uid);
+  const updated = updateGatewayClientKeyByAccount(db, account.id, req.params.id, req.body || {});
   if (!updated) {
     res.status(404).json({ error: '网关密钥不存在' });
     return;
@@ -51,7 +74,11 @@ router.patch('/:id', (req: Request, res: Response) => {
 });
 
 router.delete('/:id', (req: Request, res: Response) => {
-  if (!deleteGatewayClientKey(db, userId(req), req.params.id)) {
+  const uid = userId(req);
+  const account = ensurePersonalGatewayAccount(db, uid, req.user?.username);
+  db.prepare('UPDATE gateway_client_key SET account_id = ? WHERE id = ? AND user_id = ? AND (account_id IS NULL OR account_id = \'\')')
+    .run(account.id, req.params.id, uid);
+  if (!deleteGatewayClientKeyByAccount(db, account.id, req.params.id)) {
     res.status(404).json({ error: '网关密钥不存在' });
     return;
   }
