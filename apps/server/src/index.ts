@@ -194,6 +194,7 @@ import llmTaskRoutes from './routes/llm-tasks.js';
 // 无头执行（对标 codex exec）：一次性跑完任务返回 JSON，供 CI / 脚本调用（2026-10-19）
 import execRoutes from './routes/exec.js';
 import publishQueueRoutes from './routes/publish-queue.js';
+import publishingRoutes from './routes/publishing.js';
 import llmLogsRoutes from './routes/llm-logs.js';
 // 模型候选池三层配置（model-candidate-pools）：global/platform/agent 读写集中一处
 import modelPoolRoutes from './routes/model-pools.js';
@@ -256,6 +257,7 @@ import {
 } from './services/background-jobs.js';
 import { wakeConversationForBackgroundJob } from './services/background-job-wake.js';
 import { startBackgroundJobRuntime } from './services/background-job-runtime.js';
+import { recoverInterruptedPublishTargets } from './services/publishing/store.js';
 import { migrateImConnectorSecrets } from './services/im-credentials.js';
 import { startImOutboxWorker } from './services/im-outbox.js';
 import { startImApprovalMaintenance } from './services/im-approval-maintenance.js';
@@ -607,6 +609,7 @@ app.use('/api/messages', messageRoutes);
 app.use('/api/spaces', spaceRoutes);
 // 发布队列：模型入队的内容在这里人工确认（2026-10-17 合规设计）
 app.use('/api/publish-queue', publishQueueRoutes);
+app.use('/api/publishing', publishingRoutes);
 app.use('/api/platforms', platformRoutes);
 app.use('/api/subscriptions', subscriptionRoutes);
 app.use('/api/model-pools', modelPoolRoutes);
@@ -1382,6 +1385,10 @@ if (startupPeerNodes.length > 0) {
 try {
   const recoverGlobalRuntime = startupPeerNodes.length === 0;
   startBackgroundJobRuntime({ recover: recoverGlobalRuntime });
+  if (recoverGlobalRuntime) {
+    const interrupted = recoverInterruptedPublishTargets();
+    if (interrupted) logger.warn(`[publishing] 启动恢复：${interrupted} 个中断的发布目标已标记失败，不会自动重发`);
+  }
   if (recoverGlobalRuntime) {
     deliverPendingBackgroundJobEvents();
   } else {

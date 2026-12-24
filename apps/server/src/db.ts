@@ -7928,6 +7928,128 @@ try { db.exec('ALTER TABLE publish_queue ADD COLUMN stats_json TEXT'); } catch {
 // 合集/专栏归属：同主题内容归入同一合集是平台涨粉的关键动作（2026-10-17）
 try { db.exec('ALTER TABLE publish_queue ADD COLUMN collection TEXT'); } catch {}
 
+// ===== 发布中心（2026-12-24）：内容包 × 平台目标 × 官方 API / 自研网页通道 =====
+// 旧 publish_queue 继续作为兼容入口；新表承载多目标、账号、尝试证据和指标快照。
+db.exec(`
+  CREATE TABLE IF NOT EXISTS publish_account (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES user(id),
+    platform TEXT NOT NULL,
+    label TEXT NOT NULL,
+    auth_mode TEXT NOT NULL DEFAULT 'oauth',
+    credential_enc TEXT NOT NULL,
+    metadata_json TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    expires_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_publish_account_user_platform
+    ON publish_account(user_id, platform, status, updated_at DESC);
+
+  CREATE TABLE IF NOT EXISTS publish_oauth_app (
+    user_id TEXT NOT NULL REFERENCES user(id),
+    platform TEXT NOT NULL,
+    client_id TEXT NOT NULL,
+    client_secret_enc TEXT NOT NULL,
+    redirect_uri TEXT NOT NULL,
+    scopes TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, platform)
+  );
+
+  CREATE TABLE IF NOT EXISTS publish_oauth_state (
+    state TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES user(id),
+    platform TEXT NOT NULL,
+    label TEXT,
+    expires_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_publish_oauth_state_expiry
+    ON publish_oauth_state(expires_at);
+
+  CREATE TABLE IF NOT EXISTS publish_content (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES user(id),
+    conversation_id TEXT,
+    title TEXT NOT NULL,
+    content TEXT,
+    tags TEXT,
+    media_paths_json TEXT,
+    collection TEXT,
+    content_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_publish_content_user
+    ON publish_content(user_id, updated_at DESC);
+
+  CREATE TABLE IF NOT EXISTS publish_target (
+    id TEXT PRIMARY KEY,
+    content_id TEXT NOT NULL REFERENCES publish_content(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES user(id),
+    platform TEXT NOT NULL,
+    account_id TEXT,
+    format TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    variant_json TEXT,
+    snapshot_hash TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending_confirm',
+    idempotency_key TEXT,
+    scheduled_at INTEGER,
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    submitted_at INTEGER,
+    published_at INTEGER,
+    platform_content_id TEXT,
+    platform_url TEXT,
+    last_error_code TEXT,
+    last_error_message TEXT,
+    legacy_source INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_publish_target_user_status
+    ON publish_target(user_id, status, updated_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_publish_target_content
+    ON publish_target(content_id, created_at ASC);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_publish_target_idempotency
+    ON publish_target(user_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
+
+  CREATE TABLE IF NOT EXISTS publish_attempt (
+    id TEXT PRIMARY KEY,
+    target_id TEXT NOT NULL REFERENCES publish_target(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES user(id),
+    action TEXT NOT NULL,
+    status TEXT NOT NULL,
+    request_id TEXT,
+    platform_code TEXT,
+    message TEXT,
+    evidence_json TEXT,
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_publish_attempt_target
+    ON publish_attempt(target_id, started_at DESC);
+
+  CREATE TABLE IF NOT EXISTS publish_metric (
+    id TEXT PRIMARY KEY,
+    target_id TEXT NOT NULL REFERENCES publish_target(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES user(id),
+    views INTEGER,
+    likes INTEGER,
+    comments INTEGER,
+    shares INTEGER,
+    favorites INTEGER,
+    raw_json TEXT,
+    captured_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_publish_metric_target
+    ON publish_metric(target_id, captured_at DESC);
+`);
+
 // ===== 应用全局配置（key-value）=====
 db.exec(`
   CREATE TABLE IF NOT EXISTS app_config (

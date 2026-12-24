@@ -6,15 +6,23 @@ import type { McpCallResult } from '../../mcp/client';
 export class PublishEnqueueTool implements BuiltInTool {
   name = 'publish_enqueue';
   description =
-    '把一条准备好的内容（视频/图文/文章）提交到应用的「发布队列」，等用户在发布面板确认后才执行真正的发布——' +
-    '本工具**只入队，绝不直接发布**。用于演示视频、科普动画、图文等产物的发布流转：入队 → 用户确认（approved）→ 发布执行（后续接入 pageAgent）→ 已发布。';
+    '把一个准备好的内容包提交到「发布中心」，可一次选择多个平台目标；每个目标单独确认、发布和回查——' +
+    '本工具**只入队，绝不直接发布**。用于演示视频、科普动画、图文等产物的发布流转。';
   inputSchema = {
     type: 'object',
     properties: {
       platform: {
         type: 'string',
-        enum: ['douyin', 'xiaohongshu', 'bilibili', 'wechat', 'csdn', 'juejin', 'zhihu'],
-        description: '目标平台：douyin=抖音 / xiaohongshu=小红书 / bilibili=B站 / wechat=公众号 / csdn=CSDN / juejin=掘金 / zhihu=知乎专栏。技术文章优先 csdn/juejin（支持 Markdown）。',
+        enum: ['douyin', 'kuaishou', 'xiaohongshu', 'bilibili', 'wechat', 'weibo', 'csdn', 'juejin', 'zhihu'],
+        description: '单目标平台：douyin=抖音 / kuaishou=快手 / xiaohongshu=小红书 / bilibili=B站 / wechat=公众号 / weibo=微博 / csdn=CSDN / juejin=掘金 / zhihu=知乎专栏。',
+      },
+      platforms: {
+        type: 'array',
+        items: {
+          type: 'string',
+          enum: ['douyin', 'kuaishou', 'xiaohongshu', 'bilibili', 'wechat', 'weibo', 'csdn', 'juejin', 'zhihu'],
+        },
+        description: '多目标平台列表；提供后优先于 platform。每个平台会生成独立的待确认目标。',
       },
       title: {
         type: 'string',
@@ -38,7 +46,7 @@ export class PublishEnqueueTool implements BuiltInTool {
         description: '合集/专栏名（强烈建议传）：同主题内容用统一合集名（如"言智·智能体工程实录"），发布时归入合集能引导连续订阅。系列内容务必保持合集名一致。',
       },
     },
-    required: ['platform', 'title'],
+    required: ['title'],
   };
 
   async execute(_args: Record<string, unknown>): Promise<McpCallResult> {

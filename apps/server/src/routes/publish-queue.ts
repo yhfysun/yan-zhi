@@ -8,13 +8,18 @@ import { db } from '../db.js';
 import { buildSystemPromptForBackend, buildToolsForBackend, createTask } from '../llm-task-manager.js';
 import { resolveFirstModel } from '../services/model-pools.js';
 import { TOKEN_DEAD_PLATFORM_IDS_SQL } from '../services/token-pool.js';
+import {
+  deleteLegacyPublishingRecord,
+  ensurePublishingForLegacyQueueRow,
+} from '../services/publishing/store.js';
 
 const router = Router();
 router.use(authMiddleware);
 
 /** 平台形态 → 派发指令里的动作提示（与 llm-task-manager 的 PUBLISH_PLATFORM_KINDS 同口径） */
 const PLATFORM_KIND_HINTS: Record<string, string> = {
-  douyin: '短视频（创作者中心上传页）', xiaohongshu: '图文笔记（创作者中心发布页）',
+  douyin: '短视频（创作者中心上传页）', kuaishou: '短视频（创作者服务平台上传页）',
+  xiaohongshu: '图文笔记（创作者中心发布页）', weibo: '微博发布页',
   bilibili: '视频（创作者中心投稿页）', wechat: '公众号文章（图文编辑器）',
   csdn: '技术文章（创作中心 Markdown 编辑器，把正文以 Markdown 粘贴导入）',
   juejin: '技术文章（创作中心 Markdown 编辑器，把正文以 Markdown 粘贴导入）',
@@ -24,6 +29,7 @@ const PLATFORM_KIND_HINTS: Record<string, string> = {
 const VALID_STATUS = new Set(['pending', 'approved', 'rejected', 'published']);
 
 function rowToItem(r: any) {
+  const publishing = ensurePublishingForLegacyQueueRow(r);
   return {
     id: r.id,
     conversationId: r.conversation_id,
@@ -39,6 +45,7 @@ function rowToItem(r: any) {
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     publishedAt: r.published_at,
+    targets: publishing?.targets || [],
   };
 }
 
@@ -84,6 +91,7 @@ router.post('/', (req: Request, res: Response) => {
     Array.isArray(mediaPaths) && mediaPaths.length ? JSON.stringify(mediaPaths.map(String)) : null,
     typeof tags === 'string' ? tags : '', now, now);
   const row = db.prepare('SELECT * FROM publish_queue WHERE id = ?').get(id);
+  ensurePublishingForLegacyQueueRow(row);
   res.json({ data: rowToItem(row) });
 });
 
@@ -110,6 +118,7 @@ router.post('/:id/status', (req: Request, res: Response) => {
     .run(next.status, next.published !== undefined ? next.published : row.published_at,
       typeof req.body?.note === 'string' ? req.body.note : row.note, Date.now(), id, userId);
   const updated = db.prepare('SELECT * FROM publish_queue WHERE id = ?').get(id);
+  ensurePublishingForLegacyQueueRow(updated);
   res.json({ data: rowToItem(updated) });
 });
 
@@ -242,6 +251,7 @@ router.post('/:id/dispatch', (req: Request, res: Response) => {
 router.delete('/:id', (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const n = db.prepare('DELETE FROM publish_queue WHERE id = ? AND user_id = ?').run(req.params.id, userId).changes;
+  if (n > 0) deleteLegacyPublishingRecord(userId, req.params.id);
   res.json({ data: { deleted: n > 0 } });
 });
 

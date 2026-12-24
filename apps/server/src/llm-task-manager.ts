@@ -98,6 +98,12 @@ import {
 } from './services/usage-ledger.js';
 import { getPageAsset, preparePageAssetRun, recordPageAssetRun, resolvePageAssets } from './services/page-assets.js';
 import {
+  createPublishContent,
+  ensurePublishingForLegacyQueueId,
+  markLegacyPublishedInPublishing,
+  recordLegacyStatsInPublishing,
+} from './services/publishing/store.js';
+import {
   drainRuntimeContextUpdates,
   formatRuntimeContextUpdates,
   pushRuntimeContextUpdate,
@@ -2314,14 +2320,15 @@ function appOpenWindow(task: LlmTask, args: any): string {
   return `已请求主窗口弹出任务「${conv.title}」的独立执行窗口（conversationId: ${convId}）。窗口弹出后即可实时查看该任务的执行进度；若用户没看到窗口，请提醒其检查主窗口是否打开。`;
 }
 
-const PUBLISH_PLATFORMS = new Set(['douyin', 'xiaohongshu', 'bilibili', 'wechat', 'csdn', 'juejin', 'zhihu']);
+const PUBLISH_PLATFORMS = new Set(['douyin', 'kuaishou', 'xiaohongshu', 'bilibili', 'wechat', 'weibo', 'csdn', 'juejin', 'zhihu']);
 const PUBLISH_PLATFORM_LABELS: Record<string, string> = {
-  douyin: '抖音', xiaohongshu: '小红书', bilibili: 'B站', wechat: '公众号',
-  csdn: 'CSDN', juejin: '掘金', zhihu: '知乎',
+  douyin: '抖音', kuaishou: '快手', xiaohongshu: '小红书', bilibili: 'B站', wechat: '公众号',
+  weibo: '微博', csdn: 'CSDN', juejin: '掘金', zhihu: '知乎',
 };
 /** 平台形态（派发发布任务时给 pageAgent 的动作提示）：视频 / 图文 / 文章 */
 const PUBLISH_PLATFORM_KINDS: Record<string, string> = {
-  douyin: '短视频（创作者中心上传页）', xiaohongshu: '图文笔记（创作者中心发布页）',
+  douyin: '短视频（创作者中心上传页）', kuaishou: '短视频（创作者服务平台上传页）',
+  xiaohongshu: '图文笔记（创作者中心发布页）', weibo: '微博发布页',
   bilibili: '视频（创作者中心投稿页）', wechat: '公众号文章（图文编辑器）',
   csdn: '技术文章（Markdown 编辑器，支持 MD 直接粘贴）', juejin: '技术文章（Markdown 编辑器，支持 MD 直接粘贴）',
   zhihu: '专栏文章（富文本编辑器）',
@@ -2333,11 +2340,20 @@ const PUBLISH_PLATFORM_KINDS: Record<string, string> = {
  * 合规预检：极限词粗筛（最/第一/百分百/保证），命中则退回让模型改写。
  */
 export function publishEnqueue(task: LlmTask, args: any): string {
-  const platform = String(args?.platform || '').trim();
-  const title = String(args?.title || '').trim();
-  if (!PUBLISH_PLATFORMS.has(platform)) {
-    return `platform 必须是 ${[...PUBLISH_PLATFORMS].join(' / ')} 之一，收到 "${platform || '(空)'}"。`;
+  const requestedPlatforms = Array.isArray(args?.platforms)
+    ? args.platforms
+    : [args?.platform];
+  const platforms = [...new Set(
+    requestedPlatforms.map((item: unknown) => String(item || '').trim().toLowerCase()).filter(Boolean),
+  )] as string[];
+  if (!platforms.length) {
+    return `platform 必须是 ${[...PUBLISH_PLATFORMS].join(' / ')} 之一，收到 "${String(args?.platform || '(空)')}"。`;
   }
+  const invalidPlatform = platforms.find((item) => !PUBLISH_PLATFORMS.has(item));
+  if (invalidPlatform) {
+    return `platform 必须是 ${[...PUBLISH_PLATFORMS].join(' / ')} 之一，收到 "${invalidPlatform}"。`;
+  }
+  const title = String(args?.title || '').trim();
   if (!title) return '缺少 title（必填）：发布标题（≤30 字，不含极限词）。';
   // 极限词粗筛（合规红线提示，不做最终判定）
   const risky = ['最', '第一', '百分百', '保证', '国家级', '全网最低'];
@@ -2345,23 +2361,34 @@ export function publishEnqueue(task: LlmTask, args: any): string {
   if (hit.length > 0) {
     return `标题含平台高危词（${hit.join('、')}），已拒绝入队。请改写标题后重新提交——发布内容含极限词可能导致限流/下架。`;
   }
-  const id = uuid();
   const now = Date.now();
   const media = Array.isArray(args?.mediaPaths) ? args.mediaPaths.map(String).filter(Boolean) : [];
   const collection = typeof args?.collection === 'string' ? args.collection.trim() : '';
+  const content = typeof args?.content === 'string' ? args.content : '';
+  const tags = typeof args?.tags === 'string' ? args.tags : '';
+  const created = createPublishContent(task.userId, {
+    conversationId: task.conversationId,
+    title,
+    content,
+    tags,
+    mediaPaths: media,
+    collection: collection || null,
+    targets: platforms.map((platform) => ({ platform })),
+  });
+  const id = created.id;
   db.prepare(
     `INSERT INTO publish_queue (id, user_id, conversation_id, platform, title, content, media_paths_json, tags, collection, status, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-  ).run(id, task.userId, task.conversationId, platform, title,
-    typeof args?.content === 'string' ? args.content : '',
+  ).run(id, task.userId, task.conversationId, platforms.length > 1 ? 'multi' : platforms[0], title,
+    content,
     media.length ? JSON.stringify(media) : null,
-    typeof args?.tags === 'string' ? args.tags : '',
+    tags,
     collection || null,
     now, now);
-  logger.info(`[publish_enqueue] conv=${task.conversationId} 入队 ${platform}: ${title}`);
+  logger.info(`[publish_enqueue] conv=${task.conversationId} 入队 ${platforms.join(',')}: ${title}`);
   return [
     '✅ 已加入发布队列（待用户确认）：',
-    `- 平台：${PUBLISH_PLATFORM_LABELS[platform]}`,
+    `- 平台：${platforms.map((platform) => PUBLISH_PLATFORM_LABELS[platform]).join(' / ')}`,
     `- 标题：${title}`,
     collection ? `- 合集：${collection}` : '- 合集：未设置（系列内容建议指定合集名，引导连续订阅）',
     `- 队列 ID：${id}`,
@@ -2388,6 +2415,7 @@ export function publishMarkPublished(task: LlmTask, args: any): string {
   const note = typeof args?.note === 'string' && args.note.trim() ? args.note.trim() : null;
   db.prepare('UPDATE publish_queue SET status = ?, published_at = ?, note = COALESCE(?, note), updated_at = ? WHERE id = ?')
     .run('published', Date.now(), note, Date.now(), id);
+  markLegacyPublishedInPublishing(task.userId, id, note);
   logger.info(`[publish_mark_published] conv=${task.conversationId} 条目 ${id} 标记已发布`);
   return `✅ 队列条目「${row.title}」已标记为已发布。请向用户汇报发布结果${note ? `（备注：${note}）` : ''}。`;
 }
@@ -2418,6 +2446,7 @@ export function publishRecordStats(task: LlmTask, args: any): string {
     return '至少提供一个数据字段（views/likes/comments/shares）。读不到真实数据就如实说明，不要编造数字。';
   }
   db.prepare('UPDATE publish_queue SET stats_json = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(stats), Date.now(), id);
+  recordLegacyStatsInPublishing(task.userId, id, stats);
   logger.info(`[publish_record_stats] conv=${task.conversationId} 条目 ${id} 回传数据`);
   return `✅ 已记录「${row.title}」的表现数据：${[
     stats.views !== undefined ? `播放 ${stats.views}` : '',

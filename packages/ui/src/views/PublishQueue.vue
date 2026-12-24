@@ -3,8 +3,8 @@
     <header class="publish-page-head">
       <div>
         <span>发布工作区</span>
-        <h1 id="publish-page-title">发布队列</h1>
-        <p>集中审核模型提交的内容，确认后再派发发布任务。侧栏只保留入口。</p>
+        <h1 id="publish-page-title">发布中心</h1>
+        <p>确认内容、连接平台账号，并按官方接口或自研网页通道发布。</p>
       </div>
     </header>
 
@@ -12,9 +12,9 @@
       <div class="publish-workspace-head">
         <div>
           <el-icon :size="18"><Promotion /></el-icon>
-          <span><b>人工确认</b><small>发布动作仍由你批准</small></span>
+          <span><b>内容与目标</b><small>发布动作仍由你批准</small></span>
         </div>
-        <span class="publish-policy">待确认 → 已确认 → 派发发布任务</span>
+        <span class="publish-policy">待确认 → 目标确认 → 发布 → 状态回查</span>
       </div>
       <div class="publish-content">
         <PublishQueueTab />

@@ -317,7 +317,7 @@ const routes: RouteRecordRaw[] = [
     path: '/publish-queue',
     name: 'publish-queue',
     component: () => import('../views/PublishQueue.vue'),
-    meta: { title: '发布队列' },
+    meta: { title: '发布中心' },
   },
   {
     // 办公工作台（P2）：文件树 / 文档画布 / AI 右栏；入口在顶栏「工作台」。

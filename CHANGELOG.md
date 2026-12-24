@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### Added
+- **发布中心自研多渠道分发**：原发布队列升级为“内容包 × 多平台目标 × 账号/执行通道”的发布中心，支持一次入队多个平台目标；新增快手、B 站、抖音、微信公众号、微博官方接口适配，包含 OAuth 应用配置与一次性 state 回调、快手/B 站令牌自动续期、分片/封面上传、异步审核查询、指标快照、凭据 AES-GCM 加密与启动凭据自检。快手与 B 站提供官方 API 通道，抖音/公众号/微博按各自权限和内容形态执行，未开放官方发布能力的平台继续使用自研 PageAsset 或网页兜底。
 - **本地模型网关调用闭环（模型接力、优先级、计费与管理）**：本地网关的 `auto` 现按候选池完整链路执行，在首个有效增量产出前遇到鉴权、额度、限流、超时、网络或 5xx 错误会自动切换到下一模型，并回写模型健康、真实落点与接力次数；模型新增 `-1000~1000` 可配置优先级（内置模型也可调），无显式候选池时按优先级排序，候选池新增“模型优先级”路由（冷却模型沉底、同级稳定模型优先）。同步补齐 API 客户账户、余额冻结与结算、IP/CIDR 白名单、总额与每日限额、客户售价/上游成本价、阶梯与按次计费、调用账本及 `/admin/gateway` 管理页。
 - **Google Gemini 原生协议与统一网关入口**：模型平台新增 Google Gemini 预设及原生 `gemini` 协议，聊天客户端支持 `generateContent` / `streamGenerateContent`、工具调用、模型列表、密钥池轮换与故障转移；本地统一网关新增 `/gateway/v1beta/models` 与 `:generateContent` / `:streamGenerateContent` 入站协议，复用候选池接力、客户密钥、限流、冻结结算和用量计费，并支持 `/gateway/v1/audio/transcriptions`、`/gateway/v1/audio/translations` 原样转发。价格同步补 Google provider 映射，模型下拉直接显示手动/内置参考价。
 - **视觉调用优先本机/家庭 VLM**：`image_analyze` 调用链改为先识别事实上可看图的模型，并依次优先本机/家庭电脑视觉模型、当前会话模型、显式 `vision` 模型及其他多模态模型，避免先拿纯文本模型空试再错误落 OCR。
@@ -19,6 +20,7 @@
 - **Web 普通成员工具面与受管 Python 沙箱**：Web 不再只保留“只读”残血入口，所有登录成员都可直接使用图片理解/OCR、上传文件、Word/Excel/PPT/PDF 转 Markdown 与 Office 结构化解析、文件读写、Python/表格数据分析、数据产物与图表生成、受控生图等工具；服务器共享 Python venv 补齐 pandas/numpy/openpyxl/xlsxwriter/Pillow/python-docx/python-pptx/pypdf/pdfplumber/reportlab/lxml/matplotlib/PyMuPDF，并由 `YZ_PYTHON` 指向该环境。`python_exec` / `py_save_exec` 在 Linux 服务端通过 `bubblewrap` 执行，只挂载当前用户受管工作区、无网络、系统目录只读、清空宿主环境变量，并由 `prlimit` 限制内存/单文件大小/文件句柄数。没有连接本机壳时，这些工具在当前用户的 `DATA_DIR/hosted-workspaces/<userId>` 受管目录内运行，不再因 `hosted_network` 被整体降成只读；任意宿主机 `cmd_exec`、插件代码执行与其他跨租户能力仍保持硬隔离。
 
 ### Changed
+- **发布执行从模型临时操作改为确定性适配器**：官方发布任务由服务端按平台协议上传、提交、查询和回写状态，不再每次新建 LLM 会话临时操作页面；提交后响应未知进入 `unknown`，必须先对账或人工确认，服务重启不会自动重复发布。现有 `publish_queue`、`publish_enqueue`、`publish_mark_published`、`publish_record_stats` 保持兼容，并补充多目标入队与账号连接界面。
 - **桌面开发版与安装版默认完全隔离**：dev 后端固定 `3002`，Electron `userData` 与数据库默认使用独立的 `%APPDATA%/yan-zhi-dev` / `%APPDATA%/yan-zhi-dev/server-data/data.db`，安装版继续使用 `3001` 和 `%APPDATA%/yan-zhi`，Vite 代理不再回落到正式端口。两套默认可同时运行；只有显式设置 `YANZHI_DEV_SHARE_DB=1` 时 dev 才共享正式库，共享并发由下述单库多节点机制协调。
 - **共享正式库改为单库多节点**：移除后端 `server-instance.lock` 独占与 dev 启动前的后端锁拦截，改用 `<DATA_DIR>/server-nodes/` 节点心跳名册 + SQLite WAL/`busy_timeout=15000` 协调并发；只有启动时未发现其他存活节点才执行全局孤儿任务/工作流/目标/后台作业恢复与终态补投。定时任务调度器改用 `cluster_leader_lease` 数据库租约选主，租约 TTL 45 秒、每 10 秒竞选/续租，只有主节点执行到期任务，退出时主动让出。
 - **Web 权限语义与桌面统一**：移除网络版前端“仅显示只读”的过滤和自动把会话改回只读的 watcher，也移除服务端 `normalizePermissionMode` 对 `hosted_network` 的一刀切只读钳制；Web 会话可正常选择只读/标准/All。图片、文件、数据分析等 Web 基础工具由服务端受管工具面直接放行，不受会话只读档影响；`cmd_exec` 等宿主机危险能力继续按硬拒绝清单和本机壳桥处理。

@@ -877,7 +877,7 @@ const ROUTE_TITLES: Record<string, string> = {
   code: '代码',
   'scheduled-tasks': '定时任务',
   'task-board': '任务看板',
-  'publish-queue': '发布队列',
+  'publish-queue': '发布中心',
   team: '团队工作台',
   'multi-device': '多设备',
   transfer: '文件互传',

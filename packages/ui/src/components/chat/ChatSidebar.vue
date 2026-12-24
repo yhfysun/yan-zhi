@@ -15,7 +15,7 @@
       <div class="sb-tab" :class="{ active: sideTab === 'file' }" title="文件" @click="sideTab = 'file'">
         <el-icon><FolderOpened /></el-icon> <span class="sb-label">文件</span><span class="sb-label-short">文件</span>
       </div>
-      <button class="sb-tab" type="button" title="在中间工作区打开发布队列" @click="openPublishQueue">
+      <button class="sb-tab" type="button" title="在中间工作区打开发布中心" @click="openPublishQueue">
         <el-icon><Promotion /></el-icon> <span class="sb-label">发布</span><span class="sb-label-short">发布</span>
       </button>
       <button class="sb-tab" type="button" title="打开任务看板（议题层）" @click="openTaskBoard">

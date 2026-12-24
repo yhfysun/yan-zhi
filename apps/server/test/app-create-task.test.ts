@@ -131,6 +131,27 @@ describe('publishEnqueue 行为（真 DB，只入队不发布）', () => {
     expect(JSON.parse(row.media_paths_json)).toEqual(['C:/x/demo.mp4']);
   });
 
+  it('platforms 数组 → 一条内容生成多个平台目标', () => {
+    const r = publishEnqueue(mkTask(), {
+      platforms: ['kuaishou', 'bilibili'],
+      title: '多平台发布中心演示',
+      content: '同一条内容按平台分别确认',
+      mediaPaths: ['C:/x/demo.mp4', 'C:/x/cover.jpg'],
+      tags: '#AI #测试',
+    });
+    expect(r).toMatch(/快手 \/ B站/);
+    const id = r.match(/队列 ID[：:]\s*([0-9a-f-]{36})/)![1];
+    const row = db.prepare('SELECT * FROM publish_queue WHERE id = ?').get(id) as any;
+    expect(row.platform).toBe('multi');
+    const targets = db.prepare(
+      'SELECT platform, status, channel FROM publish_target WHERE content_id = ? ORDER BY platform',
+    ).all(id) as any[];
+    expect(targets).toEqual([
+      expect.objectContaining({ platform: 'bilibili', status: 'pending_confirm', channel: 'official_api' }),
+      expect.objectContaining({ platform: 'kuaishou', status: 'pending_confirm', channel: 'official_api' }),
+    ]);
+  });
+
   it('publishMarkPublished：pending 不能跳级 / approved 可标记 / 不存在拒绝', () => {
     // pending → 拒绝（跳过人工确认是漏洞）
     const p = publishEnqueue(mkTask(), { platform: 'douyin', title: '跳级测试' });

@@ -27,6 +27,8 @@ export const ENCRYPTED_COLUMNS: ReadonlyArray<{ table: string; column: string; b
   { table: 'mcp_credential', column: 'secret_enc', by: 'mcp/client-manager.ts（MCP 凭据）' },
   { table: 'data_source', column: 'password_enc', by: 'services/connector.ts（数据源连接）' },
   { table: 'research_xiaohongshu_auth', column: 'cookies_enc', by: 'research/xiaohongshu-auth.ts（小红书授权 Cookie）' },
+  { table: 'publish_account', column: 'credential_enc', by: 'services/publishing/store.ts（发布中心账号凭据）' },
+  { table: 'publish_oauth_app', column: 'client_secret_enc', by: 'services/publishing/store.ts（发布中心 OAuth 应用密钥）' },
 ];
 
 /** 三段式密文（iv:tag:ciphertext，均 base64）。plugin_storage 里的密文没有固定列名，只能按形状认。 */
