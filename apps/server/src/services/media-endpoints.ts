@@ -3,7 +3,7 @@ import { joinUpstreamPath } from '@yan-zhi/core';
 export type MediaImageOperation = 'generations' | 'edits';
 
 export const DEFAULT_MEDIA_GENERATION_TIMEOUT_MS = 3 * 60 * 1000;
-export const LOCAL_MEDIA_GENERATION_TIMEOUT_MS = 6 * 60 * 1000;
+export const LOCAL_MEDIA_GENERATION_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** 本机模型要切显存/排队，2-3 分钟属于正常，给 6 分钟；云端模型保持 3 分钟。 */
 export function mediaGenerationTimeoutMs(isLocal: boolean): number {
@@ -39,6 +39,18 @@ export function isKeylessLocalMediaUrl(apiUrl: string): boolean {
     return true;
   }
   return /(?:^|\/)local-llm(?:\/|$)/i.test(url.pathname);
+}
+
+/** 家庭电脑 /local-llm 网关：已实现真正的图生图 /images/edits，能力由网关 /v1/models 声明。 */
+export function isLocalLlmMediaGateway(apiUrl: string): boolean {
+  const raw = String(apiUrl || '').trim();
+  if (!raw) return false;
+  try {
+    const url = new URL(raw);
+    return /(?:^|\/)local-llm(?:\/|$)/i.test(url.pathname);
+  } catch {
+    return false;
+  }
 }
 
 /** Future local gateways can opt into image editing explicitly via model capabilities. */

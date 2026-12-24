@@ -110,6 +110,22 @@ describe('POST /api/design/ai-render', () => {
     }));
   });
 
+  it('平面效果图把 size 与 strength 透传给本地图生图模型', async () => {
+    const response = await post({
+      imageDataUrl: PNG_DATA_URL,
+      prompt: '按几何线稿渲染平面效果图',
+      expressionKind: 'stylized-2d',
+      size: '1024x1024',
+      strength: 0.8,
+    });
+    expect(response.status).toBe(200);
+    expect(generateMock).toHaveBeenCalledWith(expect.objectContaining({
+      size: '1024x1024',
+      strength: 0.8,
+      referenceImageDataUrl: PNG_DATA_URL,
+    }));
+  });
+
   it('只有文生图模型时明确拒绝，不偷偷降级成通用生图', async () => {
     listOptionsMock.mockReturnValue({ models: [T2I_MODEL], needsToken: false, reason: '' });
     const response = await post({ imageDataUrl: PNG_DATA_URL, prompt: '生成线稿效果图' });

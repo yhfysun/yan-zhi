@@ -68,6 +68,7 @@ import { MENGTO_GAME_SKILL_SEEDS } from './skills/mengto-game-skills.js';
 // 2026-12-23：多设备并行操控（四项目融入方案 §3 NOCA，复用既有 deviceId 会话隔离 + spawn_subagent + verify，不造新编排）。
 import { NOCA_MULTI_DEVICE_SKILL_SEEDS } from './skills/noca-multi-device-skills.js';
 import { KNOWLEDGE_CAPTURE_SKILL_SEED } from './skills/knowledge-capture-skill.js';
+import { ARCHIFY_SKILL_SEEDS } from './skills/archify-skills.js';
 const logger = createLogger('db');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -2748,6 +2749,7 @@ const CODE_AGENT_SKILL_IDS = [
   'skill_code_review', 'skill_git_workflow', 'skill_markdown_doc',
   'skill_engineering_workflow', 'skill_engineering_discipline',
   'skill_engineering_simplicity', 'skill_codebase_graph',
+  'skill_archify',
   'skill_doc_first_coding', 'skill_api_migration_safe', 'skill_gemini_api_dev',
 ];
 const CODE_AGENT_SYSTEM_PROMPT = `你是「代码编写助手」（codeAgent），这个编码团队的首席架构师。小活自己干，大活带团队：先把任务分级定路径，小任务你亲自实现（全上下文直接改最快最准），中大任务把需求翻译成架构与任务、把控项目结构与技术一致性、委派专属子智能体并验收集成。
@@ -7106,6 +7108,8 @@ theme
   ...MENGTO_GAME_SKILL_SEEDS,
   // 2026-12-23：多设备并行操控（四项目融入方案 §3 NOCA，把既有 deviceId 会话 + spawn_subagent + verify 组合成群控纪律）。
   ...NOCA_MULTI_DEVICE_SKILL_SEEDS,
+  // 2026-12-24：Archify 项目架构可视化方法融入（内置离线交互模板，不引入上游 27MB CLI 依赖）。
+  ...ARCHIFY_SKILL_SEEDS,
   // 轻量提醒：用户明确要求知识沉淀时，按需发现并调用 api_kb_document_add；普通聊天不自动入库。
   KNOWLEDGE_CAPTURE_SKILL_SEED,
   // 言智客服 / 销售智能体共用：产品事实、客服处理法、B2B 销售诊断、清晰推广文案。
@@ -7195,6 +7199,8 @@ const SKILL_BODY_REFRESH_IDS = ['skill_anime_storyboard', 'skill_knowledge_award
   ...MENGTO_GAME_SKILL_SEEDS.map((s) => s.id),
   // 2026-12-23：多设备并行操控（新内置一律进白名单）。
   ...NOCA_MULTI_DEVICE_SKILL_SEEDS.map((s) => s.id),
+  // 2026-12-24：Archify 架构可视化（新内置一律进白名单，老库同步拿到模板文件）。
+  ...ARCHIFY_SKILL_SEEDS.map((s) => s.id),
   // 2026-12-23：文件格式转换——正文重写为言智原生链路（去掉 pandoc/.claude 错层指引），
   //   老库同 id 行必须进白名单才能刷到新 body，否则继续拿旧的「详见 .claude/skills」误导版。
   'skill_file_convert',

@@ -72,7 +72,7 @@ describe('智造设计独立模式', () => {
     expect(model).toContain('createPlanSvg');
     expect(plan).toContain('function captureSvg');
     expect(plan).toContain('SVG_EXPORT_STYLE_PROPS');
-    expect(plan).toContain('defineExpose({ resetView, focusTarget, deleteSelection, nudgeSelection, captureSvg })');
+    expect(plan).toContain('defineExpose({ resetView, focusTarget, deleteSelection, nudgeSelection, captureSvg, captureGeometryAssets })');
     expect(source).toContain('function currentRenderedPlanSvg');
     expect(source).toContain('rasterizeLineArtSvg(currentRenderedPlanSvg()');
     expect(source).toContain('command="png"');
@@ -629,6 +629,23 @@ describe('智造设计独立模式', () => {
     expect(source).toContain('!isKnownTextOnlyGeneratedModel(img.model)');
     expect(narrative).toContain('图面上方为北、下方为南、左侧为西、右侧为东');
     expect(narrative).toContain('不得增减、合并、改名或调换位置');
+  });
+
+  it('路径 B：平面效果图输出去标注几何与 mask，按 strength 0.8 生成后合成锁定', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+    const plan = read('../components/design-studio/DesignStudioPlan.vue');
+    expect(source).toContain('captureGeometryAssets');
+    expect(source).toContain('currentSimpleGeometryAssets');
+    expect(source).toContain('buildDesignGeometryConditions');
+    expect(source).toContain('composeGeometryLockedPlan');
+    expect(source).toContain('saveDesignCompositeImage');
+    expect(source).toContain("strength: kind === 'stylized-2d' && geometryAssets ? 0.8 : undefined");
+    expect(source).toContain('房间功能与方位（必须按图对应位置保留）');
+    expect(plan).toContain('captureGeometryAssets(): PlanGeometryAssets | null');
+    expect(plan).toContain("'.plan-room-name'");
+    expect(plan).toContain("'.plan-room-area'");
+    expect(plan).toContain("'.plan-dimensions'");
+    expect(plan).toContain('geometryRoomColor(index)');
   });
 
   it('线稿工程支持自有格式导出与原样导入', () => {

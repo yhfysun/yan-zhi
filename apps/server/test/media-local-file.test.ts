@@ -16,6 +16,7 @@ const seededUser = db.prepare('SELECT id FROM user LIMIT 1').get() as { id?: str
 const USER = seededUser?.id || 'guest';
 const PLATFORM_ID = 'p-media-local-file-test';
 const MODEL_ROW_ID = 'm-media-local-file-test';
+const EDIT_MODEL_ROW_ID = 'm-media-reference-edit-test';
 
 let tempDir = '';
 let imagePath = '';
@@ -23,6 +24,8 @@ let imageUrl = '';
 let responseUrl = '';
 let server: Server;
 let baseUrl = '';
+let generationHits = 0;
+let editHits = 0;
 
 beforeAll(async () => {
   tempDir = mkdtempSync(path.join(tmpdir(), 'yz-media-local-file-'));
@@ -34,6 +37,11 @@ beforeAll(async () => {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
   app.post('/v1/images/generations', (_req, res) => {
+    generationHits += 1;
+    res.json({ data: [{ url: responseUrl }] });
+  });
+  app.post('/v1/images/edits', (_req, res) => {
+    editHits += 1;
     res.json({ data: [{ url: responseUrl }] });
   });
   await new Promise<void>((resolve) => {
@@ -55,15 +63,31 @@ beforeAll(async () => {
      (id, platform_id, user_id, model_id, alias, type, context_window, capabilities_json, pricing_json, description, enabled, visible, is_default, is_builtin, created_at)
      VALUES (?, ?, ?, ?, ?, 'image', NULL, ?, '{}', NULL, 1, 1, 0, 0, ?)`,
   ).run(MODEL_ROW_ID, PLATFORM_ID, USER, 'z-image-test', '本机 Z-Image 测试', JSON.stringify(['image']), now);
+  db.prepare(
+    `INSERT OR REPLACE INTO model
+     (id, platform_id, user_id, model_id, alias, type, context_window, capabilities_json, pricing_json, description, enabled, visible, is_default, is_builtin, created_at)
+     VALUES (?, ?, ?, ?, ?, 'image', NULL, ?, '{}', NULL, 1, 1, 0, 0, ?)`,
+  ).run(
+    EDIT_MODEL_ROW_ID,
+    PLATFORM_ID,
+    USER,
+    'z-image-edit-test',
+    '声明支持编辑的 Z-Image 测试',
+    JSON.stringify(['image', 'image-to-image']),
+    now,
+  );
 });
 
 beforeEach(() => {
   responseUrl = imageUrl;
+  generationHits = 0;
+  editHits = 0;
 });
 
 afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   db.prepare('DELETE FROM model WHERE id = ?').run(MODEL_ROW_ID);
+  db.prepare('DELETE FROM model WHERE id = ?').run(EDIT_MODEL_ROW_ID);
   db.prepare('DELETE FROM platform WHERE id = ?').run(PLATFORM_ID);
   rmSync(tempDir, { recursive: true, force: true });
 });
@@ -103,6 +127,39 @@ describe('本机生图 file:// 结果', () => {
     });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toContain('本地图片无法读取');
+  });
+
+  it('纯文生图模型带参考图时直接拒绝，不向网关发起生图或编辑请求', async () => {
+    const ref = `data:image/png;base64,${PNG_BASE64}`;
+    const result = await generateImageForUser({
+      userId: USER,
+      prompt: '按参考线稿生成平面效果图',
+      platformId: PLATFORM_ID,
+      model: 'z-image-test',
+      images: [ref],
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toContain('只支持文生图');
+      expect(result.error).toContain('忽略参考图');
+      expect(result.error).toContain('nano-banana');
+    }
+    expect(generationHits).toBe(0);
+    expect(editHits).toBe(0);
+  });
+
+  it('显式声明 image-to-image 的模型允许带参考图走编辑通道', async () => {
+    const ref = `data:image/png;base64,${PNG_BASE64}`;
+    const result = await generateImageForUser({
+      userId: USER,
+      prompt: '按参考线稿生成平面效果图',
+      platformId: PLATFORM_ID,
+      model: 'z-image-edit-test',
+      images: [ref],
+    });
+    expect(result.ok).toBe(true);
+    expect(generationHits).toBe(0);
+    expect(editHits).toBe(1);
   });
 
   it('媒体产物登记时把实际生成模型写入 conversation_file', async () => {

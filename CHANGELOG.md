@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### Added
+- **Archify 项目架构可视化技能**：接入 `tt-a1i/archify`（Apache-2.0）方法与离线交互模板，内置 `skill_archify`；命中架构图/依赖图/时序图/流程图/数据流/ER 图等触发词时，先基于 `code_graph`、`code_refs`、`code_search` 取证，再输出可独立打开的交互 HTML/SVG，支持节点搜索、缩放拖拽、证据详情、浅深色与 SVG 导出，不引入上游 27MB CLI 依赖。
 - **发布中心自研多渠道分发**：原发布队列升级为“内容包 × 多平台目标 × 账号/执行通道”的发布中心，支持一次入队多个平台目标；新增快手、B 站、抖音、微信公众号、微博官方接口适配，包含 OAuth 应用配置与一次性 state 回调、快手/B 站令牌自动续期、分片/封面上传、异步审核查询、指标快照、凭据 AES-GCM 加密与启动凭据自检。快手与 B 站提供官方 API 通道，抖音/公众号/微博按各自权限和内容形态执行，未开放官方发布能力的平台继续使用自研 PageAsset 或网页兜底。
 - **本地模型网关调用闭环（模型接力、优先级、计费与管理）**：本地网关的 `auto` 现按候选池完整链路执行，在首个有效增量产出前遇到鉴权、额度、限流、超时、网络或 5xx 错误会自动切换到下一模型，并回写模型健康、真实落点与接力次数；模型新增 `-1000~1000` 可配置优先级（内置模型也可调），无显式候选池时按优先级排序，候选池新增“模型优先级”路由（冷却模型沉底、同级稳定模型优先）。同步补齐 API 客户账户、余额冻结与结算、IP/CIDR 白名单、总额与每日限额、客户售价/上游成本价、阶梯与按次计费、调用账本及 `/admin/gateway` 管理页。
 - **Google Gemini 原生协议与统一网关入口**：模型平台新增 Google Gemini 预设及原生 `gemini` 协议，聊天客户端支持 `generateContent` / `streamGenerateContent`、工具调用、模型列表、密钥池轮换与故障转移；本地统一网关新增 `/gateway/v1beta/models` 与 `:generateContent` / `:streamGenerateContent` 入站协议，复用候选池接力、客户密钥、限流、冻结结算和用量计费，并支持 `/gateway/v1/audio/transcriptions`、`/gateway/v1/audio/translations` 原样转发。价格同步补 Google provider 映射，模型下拉直接显示手动/内置参考价。
@@ -29,6 +30,7 @@
 - **内置应用知识库升级至 v12**：补充 CodeGraph 图谱/同步可观测口径、智造设计生图额度与限频分类、同站请求排队与自动降级、资源压力保护、网络异常恢复、可调阅读列、MG/AI 动画、生图请求记录、开发版与安装版默认独立并行边界，以及任务/目录按模式隔离的树形规则；旧安装检测到版本变化后会自动刷新系统知识库。
 
 ### Fixed
+- **智造设计平面效果图厨房/卧室画反、乱码标注与墙线不齐**：简单模式图生图改为路径 B——直接从平面几何导出去标注线稿、墙体/门窗/房间 mask、透明几何叠加层和结构化条件（`storey_count / rooms / openings / furniture`）；短正向提示词写入真实房间方位，本地网关请求透传 `strength=0.8` 与 `1024x1024`，本地生图超时提升到 10 分钟；生成后按房间 mask 裁切模型材质、叠回原始墙门窗与家具线，并在合成前校验非白占比与墙线覆盖度，避免模型重画墙体或把乱码尺寸线交付给用户。家庭电脑 `/local-llm` 网关的 `z-image-turbo/sdxl` 重新作为可用图生图候选。
 - **内置技能「文件格式转换」正文指向不存在的错层工具**：旧 body 教模型用 pandoc + Pillow 且结尾写「详见 `.claude/skills/file-convert/SKILL.md`」——那是仓库外/技能错层路径，应用内根本取不到，模型据此空试。现重写为言智原生链路（图片/音视频走 `media_edit convert`、Word→PDF 走本机 office 预览、文件→文本走 `file_to_markdown`、图→字走 `api_tool_ocr`、字幕走 `media_asr_transcribe`、ffmpeg 走 `install_resource`），并加入 `SKILL_BODY_REFRESH_IDS` 让老库刷成新 body。
 - **Web 识图恢复服务器 OCR 兜底并治理误选、掩盖错误**：网络版启用受限服务器 OCR（单图默认 ≤25MB、并发 2、排队 8、60s 超时；hosted 只接收上传图片 base64，不接受客户端指定服务器路径），小内存服务器可用 `YZ_OCR_ENGINE=tesseract` 走原生 Tesseract（实测约 78MB 内存），桌面仍优先 RapidOCR；`image_analyze` 在视觉模型全失败后恢复 OCR 兜底，视觉与 OCR 都失败时同时返回两边真实原因（含家庭电脑 `/local-llm → 127.0.0.1:18099` 隧道提示）；同时修复随包 Python 工具同步只拷目录导致 `ocr_rapid.py` 缺失、以及服务器增量部署漏传 `python-scripts` 的问题；`web-session`（天材网页会话）与 `subscription` 协议模型不再因名称含 gemini/gpt-4o 进入视觉候选，`LlmClient.visionAnalyze` 对其明确报“不支持图片输入”，避免误打 `/api/llm/chat/completions` 返回 502。
 - **Web/移动端聊天附件写入服务器并走会话文件流**：浏览器端不再调用不存在的本地写盘能力，上传附件（单文件上限 50MB）通过 `POST /api/conversations/:id/files/upload` 以 base64 JSON 保存到服务器会话目录，服务器为上传路径单独放宽到 160MB 并仍校验鉴权/归属/真实字节数；历史消息缩略图优先走 `/api/conversations/:id/file-stream?name=`，失败再回退 workspace 通道，最后退为文件胶囊。Web 识图也从该会话流读取图片字节，避免网络版 `/api/workspace/*` 的本地壳闸门 403。

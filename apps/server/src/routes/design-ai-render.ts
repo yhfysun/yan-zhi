@@ -9,9 +9,12 @@
 //   · 旧 stylePreset + prompt 参数保留兼容
 
 import { Router, type Request, type Response } from 'express';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { authMiddleware } from '../auth.js';
 import { generatePromptImage, listPromptImageOptions } from '../services/design-prompt-image.js';
 import { recordDesignImageRequest } from '../services/design-image-request-log.js';
+import { mediaTarget } from '../mcp/api-tool-executor.js';
 import {
   buildDesignPromptPack,
   buildDesignRenderPrompt,
@@ -43,6 +46,10 @@ router.post('/', async (req: Request, res: Response) => {
   const size = typeof body.size === 'string' ? body.size.trim() : '';
   // 尺寸交给生图模型自己决定：只有调用方显式传了受支持的值才透传，否则不限制。
   const genSize = ['1024x1024', '1024x1536', '1536x1024'].includes(size) ? size : '';
+  const rawStrength = Number(body.strength);
+  const genStrength = Number.isFinite(rawStrength) && rawStrength > 0 && rawStrength <= 1
+    ? Math.round(rawStrength * 100) / 100
+    : undefined;
   const expressionKind = typeof body.expressionKind === 'string' ? body.expressionKind.trim() : '';
   const rawPromptConfig = body.promptConfig && typeof body.promptConfig === 'object' && !Array.isArray(body.promptConfig)
     ? body.promptConfig as Partial<DesignPromptConfig>
@@ -72,6 +79,7 @@ router.post('/', async (req: Request, res: Response) => {
       referenceImages: imageDataUrl ? [imageDataUrl] : [],
       requestParams: {
         size: genSize || '1024x1024',
+        strength: genStrength,
         expressionKind: expressionKind || undefined,
         presetId: (rawPromptConfig?.presetId || presetId) || undefined,
       },
@@ -203,6 +211,7 @@ router.post('/', async (req: Request, res: Response) => {
         prompt,
         optionId: option.id,
         ...(genSize ? { size: genSize } : {}),
+        ...(genStrength ? { strength: genStrength } : {}),
         referenceImageDataUrl: imageDataUrl,
       });
     } catch (error) {
@@ -270,6 +279,36 @@ router.post('/', async (req: Request, res: Response) => {
   errorCode = lastError.code;
   errorMessage = lastError.error;
   res.status(lastError.status).json({ error: lastError.error, code: lastError.code });
+});
+
+/**
+ * 保存应用侧 mask 合成后的最终图（PNG/JPEG/WebP data URL）。
+ * 只负责落盘到既有 generated/images 交付目录，不接触外部模型或线上数据。
+ */
+router.post('/save-image', async (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const dataUrl = typeof body.imageDataUrl === 'string' ? body.imageDataUrl.trim() : '';
+  const match = /^data:(image\/(png|jpeg|webp));base64,([\s\S]+)$/i.exec(dataUrl);
+  if (!match) {
+    res.status(400).json({ error: 'imageDataUrl 必填，且只接受 PNG/JPEG/WebP 的 data URL' });
+    return;
+  }
+  const buffer = Buffer.from(match[3].replace(/\s+/g, ''), 'base64');
+  if (!buffer.length || buffer.length > 12 * 1024 * 1024) {
+    res.status(400).json({ error: '合成图为空或超过 12MB' });
+    return;
+  }
+  const ext = match[2].toLowerCase() === 'jpeg' ? 'jpg' : match[2].toLowerCase();
+  try {
+    const target = mediaTarget({ kind: 'images' });
+    await mkdir(target.dir, { recursive: true });
+    const fileName = `design-locked-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+    const file = path.join(target.dir, fileName);
+    await writeFile(file, buffer);
+    res.json({ data: { url: `${target.urlBase}/${fileName}`, file, bytes: buffer.length } });
+  } catch (error) {
+    res.status(500).json({ error: `保存几何合成图失败：${error instanceof Error ? error.message : String(error)}` });
+  }
 });
 
 export default router;

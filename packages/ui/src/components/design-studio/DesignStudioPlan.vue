@@ -137,6 +137,7 @@
             v-for="room in rooms"
             :key="room.id"
             class="plan-room"
+            :data-room-id="room.roomId"
             :class="{ 'is-selected': room.roomId === selectedRoomId }"
             role="button"
             tabindex="0"
@@ -586,6 +587,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { Check, Maximize2, Ruler, ZoomIn, ZoomOut } from 'lucide-vue-next';
 import type { DesignFloor } from './designStudioModel';
 import type { PlanWall } from './designStudioGeometry';
+import { geometryRoomColor, type PlanGeometryAssets } from './designStudioGeometryExport';
 import { floorLevel, floorPlanName } from './designStudioFloors';
 import {
   FLIP_TOP,
@@ -2295,9 +2297,7 @@ const SVG_EXPORT_STYLE_PROPS = [
  * 导出当前真正渲染出来的平面线稿，而不是简化版 createPlanSvg。
  * SVG 单独打开时拿不到 Vue scoped CSS，因此把浏览器计算后的表现属性内联到克隆节点。
  */
-function captureSvg(): string {
-  const source = sheetRef.value;
-  if (!source) return '';
+function styledSvgClone(source: SVGSVGElement): SVGSVGElement {
   const clone = source.cloneNode(true) as SVGSVGElement;
   const originals = [source, ...source.querySelectorAll('*')];
   const copies = [clone, ...clone.querySelectorAll('*')];
@@ -2318,6 +2318,97 @@ function captureSvg(): string {
       copy.setAttribute('style', `${previous ? `${previous};` : ''}${declarations}`);
     }
   }
+  return clone;
+}
+
+const PLAN_ANNOTATION_SELECTORS = [
+  '.plan-hits',
+  '.plan-selection',
+  '.plan-marquee',
+  '.plan-outline-handles',
+  '.plan-draw-preview',
+  '.plan-furniture-name',
+  '.plan-room-name',
+  '.plan-room-area',
+  '.plan-opening-codes',
+  '.plan-axis',
+  '.plan-dimensions',
+  '.plan-schedule',
+  '.plan-titleblock',
+  '.plan-underlay',
+].join(',');
+
+function stripPlanAnnotations(clone: SVGSVGElement): void {
+  clone.querySelectorAll(PLAN_ANNOTATION_SELECTORS).forEach((node) => node.remove());
+  clone.querySelectorAll('text').forEach((node) => node.remove());
+}
+
+function squareGeometryViewBox(source: SVGSVGElement): { value: string; x: number; y: number; side: number } {
+  const [x = 0, y = 0, rawWidth = 1600, rawHeight = 1000] = (source.getAttribute('viewBox') || '0 0 1600 1000')
+    .trim()
+    .split(/\s+/)
+    .map(Number);
+  const width = Number.isFinite(rawWidth) && rawWidth > 0 ? rawWidth : 1600;
+  const height = Number.isFinite(rawHeight) && rawHeight > 0 ? rawHeight : 1000;
+  const side = Math.max(width, height, 1);
+  const minX = (Number.isFinite(x) ? x : 0) - (side - width) / 2;
+  const minY = (Number.isFinite(y) ? y : 0) - (side - height) / 2;
+  return { value: `${minX} ${minY} ${side} ${side}`, x: minX, y: minY, side };
+}
+
+function finalizeGeometrySvg(
+  clone: SVGSVGElement,
+  square: { value: string },
+  options: { background?: string } = {},
+): string {
+  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  clone.setAttribute('viewBox', square.value);
+  clone.setAttribute('width', '1024');
+  clone.setAttribute('height', '1024');
+  clone.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+  if (options.background) {
+    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    const [x, y, side] = square.value.split(/\s+/).map(Number);
+    rect.setAttribute('x', String(x));
+    rect.setAttribute('y', String(y));
+    rect.setAttribute('width', String(side));
+    rect.setAttribute('height', String(side));
+    rect.setAttribute('fill', options.background);
+    clone.insertBefore(rect, clone.firstChild);
+  }
+  return new XMLSerializer().serializeToString(clone);
+}
+
+function keepOnlyPlanGroups(clone: SVGSVGElement, selectors: string[]): void {
+  const selector = selectors.join(',');
+  for (const child of Array.from(clone.children)) {
+    if (child.tagName.toLowerCase() === 'title') {
+      child.remove();
+      continue;
+    }
+    if (!selector || !child.matches(selector)) child.remove();
+  }
+}
+
+function paintMaskTree(clone: SVGSVGElement, options: { fill: string; stroke: string }): void {
+  clone.querySelectorAll('*').forEach((node) => {
+    if (node.tagName.toLowerCase() === 'text') {
+      node.remove();
+      return;
+    }
+    const element = node as SVGElement;
+    element.style.setProperty('fill', options.fill, 'important');
+    element.style.setProperty('stroke', options.stroke, 'important');
+    element.style.setProperty('fill-opacity', '1', 'important');
+    element.style.setProperty('stroke-opacity', '1', 'important');
+    element.style.setProperty('opacity', '1', 'important');
+  });
+}
+
+function captureSvg(): string {
+  const source = sheetRef.value;
+  if (!source) return '';
+  const clone = styledSvgClone(source);
   clone.querySelectorAll(
     '.plan-hits,.plan-selection,.plan-marquee,.plan-outline-handles,.plan-draw-preview,.plan-furniture-name',
   ).forEach((node) => node.remove());
@@ -2329,6 +2420,98 @@ function captureSvg(): string {
   clone.setAttribute('width', String(exportWidth));
   clone.setAttribute('height', String(Math.max(1, Math.round(exportWidth * height / width))));
   return new XMLSerializer().serializeToString(clone);
+}
+
+/**
+ * 路径 B：从当前渲染平面导出结构化几何资产。
+ * 去标注直接用 SVG 矢量确定性裁剪，不靠 OCR 或位图颜色阈值；
+ * clean/overlay/各 mask 使用同一个 1024×1024 方形 viewBox，保证后续像素对齐。
+ */
+function captureGeometryAssets(): PlanGeometryAssets | null {
+  const source = sheetRef.value;
+  if (!source) return null;
+  const square = squareGeometryViewBox(source);
+
+  const clean = styledSvgClone(source);
+  stripPlanAnnotations(clean);
+  // 标题栏/图签已移除；保留房间底色与几何线条，去掉纸张白底以外的一切 UI。
+  const cleanSvg = finalizeGeometrySvg(clean, square);
+
+  const overlay = styledSvgClone(source);
+  stripPlanAnnotations(overlay);
+  keepOnlyPlanGroups(overlay, [
+    '.plan-furniture',
+    '.plan-walls',
+    '.plan-jambs',
+    '.plan-windows',
+    '.plan-doors',
+    '.plan-stair',
+  ]);
+  overlay.querySelectorAll('.plan-furniture *').forEach((node) => {
+    const element = node as SVGElement;
+    element.style.setProperty('fill', 'none', 'important');
+  });
+  const overlaySvg = finalizeGeometrySvg(overlay, square);
+
+  const wallMask = styledSvgClone(source);
+  stripPlanAnnotations(wallMask);
+  keepOnlyPlanGroups(wallMask, ['.plan-walls', '.plan-jambs']);
+  paintMaskTree(wallMask, { fill: 'none', stroke: '#ffffff' });
+  const wallMaskSvg = finalizeGeometrySvg(wallMask, square, { background: '#000000' });
+
+  const openingMask = styledSvgClone(source);
+  stripPlanAnnotations(openingMask);
+  keepOnlyPlanGroups(openingMask, ['.plan-windows', '.plan-doors']);
+  paintMaskTree(openingMask, { fill: 'none', stroke: '#ffffff' });
+  const openingMaskSvg = finalizeGeometrySvg(openingMask, square, { background: '#000000' });
+
+  const furnitureMask = styledSvgClone(source);
+  stripPlanAnnotations(furnitureMask);
+  keepOnlyPlanGroups(furnitureMask, ['.plan-furniture']);
+  paintMaskTree(furnitureMask, { fill: '#ffffff', stroke: '#ffffff' });
+  const furnitureMaskSvg = finalizeGeometrySvg(furnitureMask, square, { background: '#000000' });
+
+  const roomMaskPalette: Record<string, string> = {};
+  const roomMask = styledSvgClone(source);
+  stripPlanAnnotations(roomMask);
+  keepOnlyPlanGroups(roomMask, ['.plan-room']);
+  const roomGroups = Array.from(roomMask.querySelectorAll('.plan-room'));
+  roomGroups.forEach((group, index) => {
+    const roomId = group.getAttribute('data-room-id') || `room-${index}`;
+    const color = geometryRoomColor(index);
+    roomMaskPalette[roomId] = color;
+    group.querySelectorAll('*').forEach((node) => {
+      const element = node as SVGElement;
+      element.style.setProperty('fill', color, 'important');
+      element.style.setProperty('stroke', 'none', 'important');
+      element.style.setProperty('fill-opacity', '1', 'important');
+      element.style.setProperty('opacity', '1', 'important');
+    });
+  });
+  const roomMaskSvg = finalizeGeometrySvg(roomMask, square, { background: '#000000' });
+
+  const contourMask = styledSvgClone(source);
+  stripPlanAnnotations(contourMask);
+  keepOnlyPlanGroups(contourMask, ['.plan-room']);
+  contourMask.querySelectorAll('.plan-room *').forEach((node) => {
+    const element = node as SVGElement;
+    element.style.setProperty('fill', '#ffffff', 'important');
+    element.style.setProperty('stroke', 'none', 'important');
+    element.style.setProperty('fill-opacity', '1', 'important');
+    element.style.setProperty('opacity', '1', 'important');
+  });
+  const contourMaskSvg = finalizeGeometrySvg(contourMask, square, { background: '#000000' });
+
+  return {
+    cleanSvg,
+    overlaySvg,
+    wallMaskSvg,
+    openingMaskSvg,
+    roomMaskSvg,
+    contourMaskSvg,
+    furnitureMaskSvg,
+    roomMaskPalette,
+  };
 }
 
 onBeforeUnmount(() => {
@@ -2347,7 +2530,7 @@ onBeforeUnmount(() => {
   if (suppressClickTimer != null) window.clearTimeout(suppressClickTimer);
 });
 
-defineExpose({ resetView, focusTarget, deleteSelection, nudgeSelection, captureSvg });
+defineExpose({ resetView, focusTarget, deleteSelection, nudgeSelection, captureSvg, captureGeometryAssets });
 </script>
 
 <style scoped>

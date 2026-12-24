@@ -1874,9 +1874,19 @@ import {
   fetchLocalTemplateImage,
   getLocalTemplateEditable,
 } from '../components/design-studio/designStudioFloorplanApi';
-import { renderDesignImage } from '../components/design-studio/designAiRenderApi';
+import { renderDesignImage, saveDesignCompositeImage } from '../components/design-studio/designAiRenderApi';
 import { buildPlanSpatialNarrative } from '../components/design-studio/designStudioPlanNarrative';
 import { buildHouseRenderPrompt } from '../components/design-studio/designStudioHouseRenderPrompt';
+import {
+  buildDesignGeometryConditions,
+  compactRoomLayoutPrompt,
+  type PlanGeometryAssets,
+} from '../components/design-studio/designStudioGeometryExport';
+import {
+  composeGeometryLockedPlan,
+  DESIGN_GEOMETRY_RASTER_SIZE,
+  type RasterizedPlanGeometryAssets,
+} from '../components/design-studio/designStudioGeometryComposite';
 import DesignStudioQuality from '../components/design-studio/DesignStudioQuality.vue';
 import DesignStudioAssets from '../components/design-studio/DesignStudioAssets.vue';
 import DesignStudioExpressionCenter from '../components/design-studio/DesignStudioExpressionCenter.vue';
@@ -1930,6 +1940,7 @@ type PlanExpose = {
   deleteSelection: () => void;
   nudgeSelection: (dx: number, dy: number) => boolean;
   captureSvg: () => string;
+  captureGeometryAssets?: () => PlanGeometryAssets | null;
 };
 
 type WorkspaceState = {
@@ -3265,6 +3276,78 @@ async function imageUrlToDataUrl(src: string): Promise<string> {
   });
 }
 
+/** 路径 B：导出带掩膜和结构化条件的一组几何资产（统一 1024×1024 方形坐标系）。 */
+async function currentSimpleGeometryAssets(floor: DesignFloor): Promise<RasterizedPlanGeometryAssets | null> {
+  if (galleryLineArt.value) return null;
+  const activePlan = stageExpanded.value ? expandedPlanRef.value : planRef.value;
+  const geometry = activePlan?.captureGeometryAssets?.();
+  if (!geometry) return null;
+  const size = DESIGN_GEOMETRY_RASTER_SIZE;
+  const rasterize = (svg: string, background?: 'white' | 'transparent'): Promise<string> => (
+    rasterizeLineArtSvg(svg, {
+      longSide: size,
+      minLongSide: size,
+      ...(background ? { background } : {}),
+    })
+  );
+  const [
+    cleanLineArtDataUrl,
+    overlayDataUrl,
+    wallMaskDataUrl,
+    openingMaskDataUrl,
+    roomMaskDataUrl,
+    contourMaskDataUrl,
+    furnitureMaskDataUrl,
+  ] = await Promise.all([
+    rasterize(geometry.cleanSvg),
+    rasterize(geometry.overlaySvg, 'transparent'),
+    rasterize(geometry.wallMaskSvg),
+    rasterize(geometry.openingMaskSvg),
+    rasterize(geometry.roomMaskSvg),
+    rasterize(geometry.contourMaskSvg),
+    rasterize(geometry.furnitureMaskSvg),
+  ]);
+  const conditions = buildDesignGeometryConditions({
+    floor,
+    floorLabel: floorLabel(floor),
+    storeyCount: simplePlanSize.value.floors,
+    widthMm: simplePlanSize.value.widthMm,
+    depthMm: simplePlanSize.value.depthMm,
+    walls: planWalls(floor),
+    openings: planOpenings(floor),
+    rooms: planRoomPolygons(floor),
+    furniture: furnitureItems(floor),
+  });
+  return {
+    cleanLineArtDataUrl,
+    overlayDataUrl,
+    wallMaskDataUrl,
+    openingMaskDataUrl,
+    roomMaskDataUrl,
+    contourMaskDataUrl,
+    furnitureMaskDataUrl,
+    roomMaskPalette: geometry.roomMaskPalette,
+    conditions,
+  };
+}
+
+function buildGeometryStylizedPrompt(input: {
+  compactRoomLayout: string;
+  entranceLine: string;
+  floorLabel: string;
+}): string {
+  return [
+    '将输入的二维住宅线稿渲染成写实俯视室内平面效果图。',
+    '以输入图的几何形状为唯一底稿：直接在原图上填充材质和光影，严格保持所有墙体、门窗、房间和家具的形状、位置、比例不变，禁止重新排布、增删隔墙或改变门窗位置。',
+    input.compactRoomLayout ? `房间功能与方位（必须按图对应位置保留）：${input.compactRoomLayout}。` : '',
+    input.entranceLine,
+    `当前只生成 ${input.floorLabel} 这一层，画面完整包含整层平面。`,
+    '材质：暖白墙面、原木地板、真实家具材质、柔和自然光影，现代居家风格。',
+    '输出正上方 90° 垂直俯视平面效果图，不要轴测、立面、透视或整栋房屋。',
+    '画面干净，无文字、无数字、无尺寸线、无轴号、无水印。',
+  ].filter(Boolean).join('');
+}
+
 async function generateSimpleLineartImage(kind: 'stylized-2d' | 'render-3d'): Promise<void> {
   const busy = kind === 'render-3d' ? simpleHouseBusy : simpleEffectBusy;
   if (busy.value) return;
@@ -3277,9 +3360,14 @@ async function generateSimpleLineartImage(kind: 'stylized-2d' | 'render-3d'): Pr
   const planEffectBaseline = kind === 'render-3d' ? simplePlanEffect.value : null;
   busy.value = true;
   try {
-    const dataUrl = kind === 'render-3d'
-      ? await imageUrlToDataUrl(planEffectBaseline!.src)
-      : await currentSimpleLineArtDataUrl();
+    let geometryAssets: RasterizedPlanGeometryAssets | null = null;
+    let dataUrl = '';
+    if (kind === 'render-3d') {
+      dataUrl = await imageUrlToDataUrl(planEffectBaseline!.src);
+    } else {
+      geometryAssets = await currentSimpleGeometryAssets(binding.floorId as DesignFloor);
+      dataUrl = geometryAssets?.cleanLineArtDataUrl || await currentSimpleLineArtDataUrl();
+    }
     const hasStructuredPlan = !galleryLineArt.value;
     const roomFact = hasStructuredPlan && simpleRoomInventory.value.length
       ? `当前平面真实空间清单（必须逐间保留，不得减少、合并或改名）：${simpleRoomInventory.value.join('、')}；共 ${simpleRoomInventory.value.length} 个空间。`
@@ -3292,7 +3380,12 @@ async function generateSimpleLineartImage(kind: 'stylized-2d' | 'render-3d'): Pr
       ? `输入图真实布局（图面上北下南、左西右东；文字仅用于校验，若与输入图冲突，以输入图为准）：${narrative.text}`
       : '';
     const planInputLabel = `平面效果图${planEffectBaseline?.model ? ` · ${planEffectBaseline.model}` : ''}`;
-    const lineartInputFact = `本次输入参考图：${simpleLineArtInputLabel.value}，${simpleLineArtInputDetail.value}。`;
+    const lineartInputFact = `本次输入参考图：${simpleLineArtInputLabel.value}，${
+      geometryAssets ? '去标注纯几何线稿（1024×1024，附墙体/门窗/房间掩膜）' : simpleLineArtInputDetail.value
+    }。`;
+    const compactRoomLayout = geometryAssets && narrative
+      ? compactRoomLayoutPrompt(narrative.roomLines)
+      : '';
     const prompt = kind === 'render-3d'
       ? buildHouseRenderPrompt({
           floors: simplePlanSize.value.floors,
@@ -3304,7 +3397,13 @@ async function generateSimpleLineartImage(kind: 'stylized-2d' | 'render-3d'): Pr
           spatialNarrative: narrative,
           inputLabel: planInputLabel,
         })
-      : [
+      : geometryAssets
+        ? buildGeometryStylizedPrompt({
+            compactRoomLayout,
+            entranceLine: narrative?.entranceLine || '',
+            floorLabel: binding.floorLabel,
+          })
+        : [
           '将输入的二维住宅线稿转成写实俯视室内平面效果图，作为下一步完整房屋图的唯一基准。',
           lineartInputFact,
           '最高优先级约束：必须直接在输入参考图上做材质与光影表达，输入图里的每一道墙、每一个房间、每一扇门窗的形状与位置都必须原样保留，禁止根据文字重新想象户型或重新排版。',
@@ -3322,11 +3421,32 @@ async function generateSimpleLineartImage(kind: 'stylized-2d' | 'render-3d'): Pr
       imageDataUrl: dataUrl,
       expressionKind: kind,
       prompt,
+      strength: kind === 'stylized-2d' && geometryAssets ? 0.8 : undefined,
+      size: kind === 'stylized-2d' && geometryAssets ? '1024x1024' : undefined,
       projectId: project.id,
       projectTitle: project.title,
     });
     if (result.ok && result.data.images[0]) {
-      const url = result.data.images[0].url;
+      let url = result.data.images[0].url;
+      let lockSummary = '';
+      let compositeError = '';
+      if (kind === 'stylized-2d' && geometryAssets) {
+        try {
+          const rawDataUrl = await imageUrlToDataUrl(url);
+          const composite = await composeGeometryLockedPlan(rawDataUrl, geometryAssets, DESIGN_GEOMETRY_RASTER_SIZE);
+          const metrics = composite.metrics;
+          if (metrics.nonWhiteRatio < 0.01 || metrics.wallEdgeCoverage < 0.02) {
+            showNotice(`平面效果图未通过几何校验（墙线覆盖 ${(metrics.wallEdgeCoverage * 100).toFixed(0)}%），请重试`);
+            return;
+          }
+          const saved = await saveDesignCompositeImage(composite.dataUrl);
+          if (!saved.ok) throw new Error(saved.message);
+          url = saved.data.url;
+          lockSummary = `（已按原始墙线/门窗 mask 合成，墙线覆盖 ${(metrics.wallEdgeCoverage * 100).toFixed(0)}%）`;
+        } catch (error) {
+          compositeError = `几何锁定合成失败：${error instanceof Error ? error.message : '未知错误'}，已保留模型原图`;
+        }
+      }
       addGenImage(label, url, result.data.model, binding);
       if (kind === 'stylized-2d') {
         const stillCurrent = binding.projectId === project.id
@@ -3341,7 +3461,7 @@ async function generateSimpleLineartImage(kind: 'stylized-2d' | 'render-3d'): Pr
             drawingKey: binding.drawingKey,
             ...(result.data.model ? { model: result.data.model } : {}),
           };
-          showNotice('平面效果图已完成，现在可以生成完整房屋图');
+          showNotice(compositeError || (lockSummary ? `平面效果图已完成${lockSummary}` : '平面效果图已完成，现在可以生成完整房屋图'));
         } else {
           showNotice(`平面效果图已完成，已归入 ${binding.floorLabel}`);
         }
@@ -3400,7 +3520,7 @@ const simpleLineArtInputDetail = computed(() => {
   const gallery = galleryLineArt.value;
   if (gallery?.imageDataUrl) return '本地模板原图直接作为参考图送入模型';
   if (gallery) return '本地模板线稿渲染为 PNG 后送入模型';
-  return '把当前完整可见线稿渲染为 PNG（长边 2400px），不是 3D 视口截图';
+  return '去标注几何线稿（1024×1024）连同墙体/门窗/房间 mask 送入模型，再按 mask 合成并叠回原始几何';
 });
 const simplePlanEffectInputLabel = computed(() => (
   simplePlanEffect.value
@@ -3452,7 +3572,6 @@ function isPlanEffectImage(img: Pick<GenImage, 'label'> | null | undefined): boo
 function isKnownTextOnlyGeneratedModel(model?: string): boolean {
   const id = String(model || '').trim().toLowerCase();
   if (!id) return false;
-  if (/^z-image(?:$|[-_.])/.test(id)) return true;
   if (/^qwen-image(?:$|[-_.])/.test(id) && !/(?:edit|img2img|i2i|reference)/.test(id)) return true;
   return /^dall-e-3(?:$|[-_.])/.test(id);
 }

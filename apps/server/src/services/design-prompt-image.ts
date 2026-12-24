@@ -29,6 +29,7 @@ import { parseStoredWebSessionConfig } from './web-session-config.js';
 import { getWebSessionQuotaUsage } from './web-session-chat.js';
 import {
   declaresReferenceImageCapability,
+  isLocalLlmMediaGateway,
   isKnownTextOnlyImageModel,
   isKeylessLocalMediaUrl,
   LOCAL_MEDIA_GENERATION_TIMEOUT_MS,
@@ -233,8 +234,11 @@ export function listPromptImageOptions(
     // 百炼 z-image / qwen-image 文本系列与无编辑能力的本机网关会静默忽略参考图，
     // 结果只按文字重新编图。除非模型能力显式声明图生图/编辑，否则不能进入图生图候选。
     const explicitReferenceCapability = declaresReferenceImageCapability(row.capabilities_json);
+    const localLlmGateway = isLocalLlmMediaGateway(row.api_url);
     const supportsReferenceImage = row.protocol === 'web-session'
       ? webSessionImageTasks.has('image-to-image') || tiancaiGptImage
+      : localLlmGateway
+        ? true
       : explicitReferenceCapability
         ? true
         : isAgnesImageEndpoint(row)
@@ -466,6 +470,7 @@ export async function generatePromptImage(input: {
   prompt: string;
   optionId?: string;
   size?: string;
+  strength?: number;
   referenceImageDataUrl?: string;
 }): Promise<PromptImageGenerateResult> {
   const actorUserId = resolveDesignModelOwnerId(input.userId);
@@ -511,6 +516,10 @@ export async function generatePromptImage(input: {
   const size = ['1024x1024', '1024x1536', '1536x1024'].includes(String(input.size || ''))
     ? String(input.size)
     : '1024x1024';
+  const rawStrength = Number(input.strength);
+  const strength = Number.isFinite(rawStrength) && rawStrength > 0 && rawStrength <= 1
+    ? Math.round(rawStrength * 100) / 100
+    : 0;
 
   let referenceImage = '';
   try {
@@ -573,6 +582,7 @@ export async function generatePromptImage(input: {
       platformId: option.platformId,
       model: option.modelId,
       size,
+      ...(strength ? { strength } : {}),
       ...(referenceImage ? { images: [referenceImage] } : {}),
     });
   } catch (error) {

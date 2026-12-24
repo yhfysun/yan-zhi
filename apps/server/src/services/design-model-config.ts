@@ -11,6 +11,7 @@ import type { PlatformModelRow } from './llm-call.js';
 import { isTiancaiGptImageModel } from '@yan-zhi/shared';
 import {
   declaresReferenceImageCapability,
+  isLocalLlmMediaGateway,
   isKnownTextOnlyImageModel,
   isKeylessLocalMediaUrl,
 } from './media-endpoints.js';
@@ -150,6 +151,7 @@ function isXunfeiCompat(row: ModelRow): boolean {
 }
 
 function isUnsupportedReferenceImageModel(row: ModelRow): boolean {
+  if (isLocalLlmMediaGateway(row.api_url)) return false;
   if (declaresReferenceImageCapability(row.capabilities_json)) return false;
   if (
     /agnes-ai\.com/i.test(String(row.api_url || ''))

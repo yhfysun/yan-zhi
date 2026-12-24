@@ -172,7 +172,7 @@ export function lineArtFileStem(options: Pick<DesignLineArtOptions, 'mode' | 'fl
  */
 export async function rasterizeLineArtSvg(
   svg: string,
-  options: { longSide?: number; minLongSide?: number } = {},
+  options: { longSide?: number; minLongSide?: number; background?: 'white' | 'transparent' } = {},
 ): Promise<string> {
   const viewBox = /viewBox=["']([^"']+)["']/i.exec(svg)?.[1] || '';
   const [, , rawWidth, rawHeight] = viewBox.trim().split(/\s+/).map(Number);
@@ -198,8 +198,10 @@ export async function rasterizeLineArtSvg(
     canvas.height = height;
     const context = canvas.getContext('2d');
     if (!context) throw new Error('浏览器无法创建 PNG 导出画布');
-    context.fillStyle = '#ffffff';
-    context.fillRect(0, 0, width, height);
+    if (options.background !== 'transparent') {
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, width, height);
+    }
     context.drawImage(image, 0, 0, width, height);
     return canvas.toDataURL('image/png');
   } finally {

@@ -200,7 +200,10 @@ import {
 } from '../services/web-session-chat.js';
 import { parseStoredWebSessionConfig } from '../services/web-session-config.js';
 import {
+  declaresReferenceImageCapability,
   isKeylessLocalMediaUrl,
+  isLocalLlmMediaGateway,
+  isKnownTextOnlyImageModel,
   LOCAL_MEDIA_GENERATION_TIMEOUT_MS,
   mediaImagesEndpoint,
   mediaGenerationTimeoutMs,
@@ -835,6 +838,7 @@ interface MediaPlatformCtx {
   baseUrl: string;
   keys: string[];
   isAgnes: boolean;
+  platformId?: string;
 }
 
 /**
@@ -895,7 +899,28 @@ function resolveMediaPlatform(args: Record<string, unknown>, userId?: string | n
   if (!keys.length && !isKeylessLocalMediaUrl(baseUrl)) {
     return { ok: false, error: '该平台没有可用的 API Key（Token 均已停用或未配置）', baseUrl, keys: [], isAgnes: false };
   }
-  return { ok: true, error: '', baseUrl, keys: [...new Set(keys)], isAgnes: /agnes-ai\.com/i.test(baseUrl) };
+  return {
+    ok: true,
+    error: '',
+    baseUrl,
+    keys: [...new Set(keys)],
+    isAgnes: /agnes-ai\.com/i.test(baseUrl),
+    platformId: platRow.id,
+  };
+}
+
+function mediaModelCapabilitiesJson(platformId: string | undefined, model: string): string | null {
+  if (!platformId) return null;
+  try {
+    const row = db.prepare(
+      `SELECT capabilities_json FROM model
+       WHERE platform_id = ? AND (model_id = ? OR alias = ?) AND enabled = 1
+       ORDER BY is_default DESC, created_at ASC LIMIT 1`,
+    ).get(platformId, model, model) as { capabilities_json?: string | null } | undefined;
+    return row?.capabilities_json || null;
+  } catch {
+    return null;
+  }
 }
 
 async function fetchWithTimeout(url: string, init: any, timeoutMs: number): Promise<Response> {
@@ -1637,6 +1662,7 @@ export async function generateImageForUser(input: {
   platformId?: string;
   model?: string;
   size?: string;
+  strength?: number;
   images?: string[];
 }): Promise<
   | { ok: true; url: string; file?: string; model: string; description: string }
@@ -1647,6 +1673,7 @@ export async function generateImageForUser(input: {
     ...(input.platformId ? { platformId: input.platformId } : {}),
     ...(input.model ? { model: input.model } : {}),
     ...(input.size ? { size: input.size } : {}),
+    ...(Number.isFinite(Number(input.strength)) && Number(input.strength) > 0 ? { strength: Number(input.strength) } : {}),
     ...(input.images?.length ? { images: input.images } : {}),
   }, input.userId);
   if (result.isError) {
@@ -1757,6 +1784,10 @@ async function mediaGenerateImageOnce(
   if (!prompt) return fail('prompt 为必填项（传 stylePreset 时可留空）');
   const model = forcedModel || str(args, 'model') || 'agnes-image-2.5-flash';
   const size = str(args, 'size');
+  const rawStrength = Number(args.strength);
+  const strength = Number.isFinite(rawStrength) && rawStrength > 0 && rawStrength <= 1
+    ? Math.round(rawStrength * 100) / 100
+    : 0;
   const imagesRaw = args.images;
   const imageList: string[] = Array.isArray(imagesRaw)
     ? imagesRaw.map((v) => String(v)).filter((v) => v.trim())
@@ -1820,6 +1851,71 @@ async function mediaGenerateImageOnce(
   const authKeys = keys.length ? keys : [''];
   const generationTimeoutMs = mediaGenerationTimeoutMs(keylessLocal);
   const localTimeoutReason = `本机生图模型响应超时（超过 ${Math.round(LOCAL_MEDIA_GENERATION_TIMEOUT_MS / 60_000)} 分钟）`;
+
+  // 纯文生图模型不会读取参考图，按文字重画会与线稿/原图完全对不上。
+  // 这里再做一次兜底校验：即使调用方绕过模型选项过滤，也不允许带参考图发起生成。
+  if (
+    imageList.length
+    && !isLocalLlmMediaGateway(baseUrl)
+    && isKnownTextOnlyImageModel(model)
+    && !declaresReferenceImageCapability(mediaModelCapabilitiesJson(ctx.platformId, model))
+  ) {
+    return fail(
+      `模型 ${model} 只支持文生图，会忽略参考图。为避免生成与输入图不符的结果，已停止本次生成；请改用支持参考图的图生图模型（如 nano-banana / nano-banana-pro / gpt-image-2）。`,
+    );
+  }
+
+  // 家庭电脑 /local-llm 网关的 /images/edits 接受 JSON + base64 image，并支持 strength；
+  // 使用 JSON 直发，避免 multipart 下 strength 字段在网关侧被忽略。
+  if (imageList.length && isLocalLlmMediaGateway(baseUrl)) {
+    const base64Images: string[] = [];
+    for (const ref of imageList) {
+      const dataUrl = await toFrameRef(ref);
+      if (!dataUrl) return fail(`参考图不可读（支持 URL / base64 / 本机路径）：${String(ref).slice(0, 80)}`);
+      const match = /^data:image\/[^;]+;base64,([\s\S]+)$/i.exec(dataUrl);
+      if (!match) return fail('参考图必须是 PNG / JPEG / WebP 的 data URL');
+      base64Images.push(match[1].replace(/\s+/g, ''));
+    }
+    if (!base64Images.length) return fail('本机图生图至少需要一张参考图');
+    let lastErr = '';
+    for (const key of authKeys) {
+      let res: Response;
+      try {
+        res = await fetchWithTimeout(mediaImagesEndpoint(baseUrl, 'edits'), {
+          method: 'POST',
+          headers: {
+            ...(key ? { Authorization: `Bearer ${key}` } : {}),
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model,
+            prompt,
+            n: 1,
+            ...(size ? { size } : {}),
+            ...(strength ? { strength } : {}),
+            image: base64Images[0],
+          }),
+        }, generationTimeoutMs);
+      } catch (e: unknown) {
+        const message = e instanceof Error ? e.message : String(e);
+        lastErr = keylessLocal && /abort/i.test(message) ? localTimeoutReason : message;
+        continue;
+      }
+      const text = await res.text();
+      if (res.status === 429 || res.status === 401 || res.status === 403) {
+        if (key) bumpAgensKeyFail(key);
+        lastErr = `HTTP ${res.status}: ${text.slice(0, 200)}`;
+        continue;
+      }
+      if (!res.ok) {
+        return fail(`本机图生图请求失败 HTTP ${res.status}：${text.slice(0, 300)}`);
+      }
+      let j: any;
+      try { j = JSON.parse(text); } catch { return fail('本机图生图响应不是合法 JSON'); }
+      return await handleImageResult(j, model, prompt, conversationId, { allowLocalFileUrl: keylessLocal });
+    }
+    return fail(keys.length ? `所有本机网关 Key 均不可用（限频或无效）：${lastErr}` : (lastErr || '本机生图服务请求失败'));
+  }
 
   // ★ 平台分派：百炼（DashScope）走原生端点；其余平台（agnes / 任意 OpenAI 兼容）走标准端点。
   //   实测：百炼 compatible-mode 下 /v1/images/generations 返回 404，必须走原生通道。
