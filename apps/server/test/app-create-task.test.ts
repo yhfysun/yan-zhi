@@ -236,11 +236,11 @@ describe('接线守卫（源码四道，漏一道即静默失效）', () => {
     }
   });
 
-  it('权限清单：委派拒 / 录屏写拒 / 弹窗交互放行', () => {
-    // app_create_task 与 call_agent 同性质（派生的智能体可写）
-    expect(checkToolPermission('readonly', 'app_create_task').allowed).toBe(false);
-    // screen_record 落盘视频文件
-    expect(checkToolPermission('readonly', 'screen_record').allowed).toBe(false);
+  it('权限清单：正常应用编排工具默认放行（命令执行才需确认）', () => {
+    // app_create_task 派生任务仍继承 readonly 权限，命令工具会在子任务里单独确认
+    expect(checkToolPermission('readonly', 'app_create_task').allowed).toBe(true);
+    // screen_record 是正常录屏业务能力
+    expect(checkToolPermission('readonly', 'screen_record').allowed).toBe(true);
     // app_open_window 纯展示
     expect(checkToolPermission('readonly', 'app_open_window').allowed).toBe(true);
     // app_get_task_status 纯读（不在任何黑名单，默认放行）

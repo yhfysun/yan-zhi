@@ -365,13 +365,9 @@ describe('接线守卫（三道：注册 / 暴露 / 权限清单）', () => {
     expect(LTM).toMatch(/路径二：`plan_tasks`/);
   });
 
-  it('⑥b 编排协议按权限分流（只读会话不注入"用 plan_tasks"，避免与只读指令矛盾）', () => {
-    // 源码守卫：buildSystemPromptForBackend 必须消费 opts.canDelegate 分流
-    expect(LTM).toMatch(/canDelegate !== false/);
-    // 只读分支存在（不是永远注入同一段）
-    expect(LTM).toMatch(/当前会话为只读权限/);
-    // 主链路调用点必须传 canDelegate（否则分流形同虚设）
-    expect(LTM).toMatch(/canDelegate:\s*\(task\.permissionMode \|\| 'readonly'\) !== 'readonly'/);
+  it('⑥b 权限不进入编排提示词（所有权限档共用同一套能力说明）', () => {
+    expect(LTM).not.toMatch(/当前会话为只读权限/);
+    expect(LTM).toMatch(/canDelegate:\s*true/);
   });
 
   it('⑦ artifact-hooks 有通用 _meta.path 钩子（非仅 file_write）', () => {

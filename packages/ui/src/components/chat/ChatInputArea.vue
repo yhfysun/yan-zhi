@@ -1537,8 +1537,9 @@ watch(() => [store.streaming, planTotal.value] as const, ([streaming, total]) =>
 // 原 'full'（全部放行）与 all 语义重复，2026-10-07 并入 all —— 存量 full 会话读出来即迁移为 all。
 type PermissionMode = 'readonly' | 'default' | 'all';
 const PERMISSION_OPTIONS: Array<{ value: PermissionMode; label: string; desc: string }> = [
-  // ★ 默认档是 readonly（2026-09-27 用户拍板：「权限默认应该都是只读，现在默认所有都行很危险」）。
-  { value: 'readonly', label: '只读（默认）', desc: '禁止写入/执行/委派与外部工具，仅检索浏览；需要写入时再放开' },
+  // ★ 默认档沿用内部值 readonly（2026-09-27 默认安全档）；2026-12-24 起只严格审查命令执行类工具，
+  //   文件/办公/图片/视频/媒体/浏览器等正常业务工具直接可用，避免默认档把应用功能全部拦废。
+  { value: 'readonly', label: '安全（默认）', desc: '正常业务工具直接可用；执行命令/越界访问/危险操作需确认' },
   { value: 'default', label: '标准权限', desc: '放行全部工具（含写文件/执行命令），适合可信任务' },
   // all 档：全放行 + 路径守卫关闭 —— 跨目录访问/脚本执行不再逐次弹授权窗。
   // 危险命令护栏（rm -rf / 格式化 / 强推…）是独立 P1 护栏，all 档下仍会单独确认。
@@ -1548,7 +1549,7 @@ const PERMISSION_OPTIONS: Array<{ value: PermissionMode; label: string; desc: st
 // 受管工作区能力面直接提供，不再因为运行在 Web 就强迫会话保持只读。
 const permissionOptions = computed(() => PERMISSION_OPTIONS);
 const permissionLabel = computed(() =>
-  permissionOptions.value.find((p) => p.value === store.permissionMode)?.label || '只读（默认）',
+  permissionOptions.value.find((p) => p.value === store.permissionMode)?.label || '安全（默认）',
 );
 function onPermissionChange(mode: PermissionMode) {
   void store.setPermissionMode(mode);

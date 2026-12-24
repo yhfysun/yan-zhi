@@ -64,8 +64,10 @@ test('本地个人版与企业版统一为单一客户端身份，仅下载文�
   assert.match(ELECTRON_BUILD, /local-enterprise/);
   assert.match(ELECTRON_BUILD, /--config\.nsis\.artifactName=/);
   // promo 下载链必须与统一后的产物名一致。
-  assert.match(PROMO, /\/downloads\/yan-zhi-Setup-0\.1\.1-x64-local-personal\.exe/);
-  assert.match(PROMO, /\/downloads\/yan-zhi-Setup-0\.1\.1-x64-local-enterprise\.exe/);
-  assert.doesNotMatch(PROMO, /\/downloads\/yan-zhi-personal-Setup-0\.1\.1-x64\.exe/);
-  assert.doesNotMatch(PROMO, /\/downloads\/yan-zhi-local-enterprise-Setup-0\.1\.1-x64\.exe/);
+  const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+  const v = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  assert.match(PROMO, new RegExp(`/downloads/yan-zhi-Setup-${v}-x64-local-personal\\.exe`));
+  assert.match(PROMO, new RegExp(`/downloads/yan-zhi-Setup-${v}-x64-local-enterprise\\.exe`));
+  assert.doesNotMatch(PROMO, new RegExp(`/downloads/yan-zhi-personal-Setup-${v}-x64\\.exe`));
+  assert.doesNotMatch(PROMO, new RegExp(`/downloads/yan-zhi-local-enterprise-Setup-${v}-x64\\.exe`));
 });

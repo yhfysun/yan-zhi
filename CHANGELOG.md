@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-24
+
 ### Added
 - **Archify 项目架构可视化技能**：接入 `tt-a1i/archify`（Apache-2.0）方法与离线交互模板，内置 `skill_archify`；命中架构图/依赖图/时序图/流程图/数据流/ER 图等触发词时，先基于 `code_graph`、`code_refs`、`code_search` 取证，再输出可独立打开的交互 HTML/SVG，支持节点搜索、缩放拖拽、证据详情、浅深色与 SVG 导出，不引入上游 27MB CLI 依赖。
 - **发布中心自研多渠道分发**：原发布队列升级为“内容包 × 多平台目标 × 账号/执行通道”的发布中心，支持一次入队多个平台目标；新增快手、B 站、抖音、微信公众号、微博官方接口适配，包含 OAuth 应用配置与一次性 state 回调、快手/B 站令牌自动续期、分片/封面上传、异步审核查询、指标快照、凭据 AES-GCM 加密与启动凭据自检。快手与 B 站提供官方 API 通道，抖音/公众号/微博按各自权限和内容形态执行，未开放官方发布能力的平台继续使用自研 PageAsset 或网页兜底。
@@ -21,6 +23,8 @@
 - **Web 普通成员工具面与受管 Python 沙箱**：Web 不再只保留“只读”残血入口，所有登录成员都可直接使用图片理解/OCR、上传文件、Word/Excel/PPT/PDF 转 Markdown 与 Office 结构化解析、文件读写、Python/表格数据分析、数据产物与图表生成、受控生图等工具；服务器共享 Python venv 补齐 pandas/numpy/openpyxl/xlsxwriter/Pillow/python-docx/python-pptx/pypdf/pdfplumber/reportlab/lxml/matplotlib/PyMuPDF，并由 `YZ_PYTHON` 指向该环境。`python_exec` / `py_save_exec` 在 Linux 服务端通过 `bubblewrap` 执行，只挂载当前用户受管工作区、无网络、系统目录只读、清空宿主环境变量，并由 `prlimit` 限制内存/单文件大小/文件句柄数。没有连接本机壳时，这些工具在当前用户的 `DATA_DIR/hosted-workspaces/<userId>` 受管目录内运行，不再因 `hosted_network` 被整体降成只读；任意宿主机 `cmd_exec`、插件代码执行与其他跨租户能力仍保持硬隔离。
 
 ### Changed
+- **服务器后端完整版与部署手册**：推广页新增「服务器后端 · 完整版（Linux x64 · 仅后台）」入口与安装手册；部署流程改为随包内置 Python（含 Pillow/edge-tts 等依赖），首次部署自动补齐 Playwright Chromium 与 ffmpeg/ffprobe，`code_video_render` 可在服务器上发现 Playwright Chromium 并输出受管工作区内的 MP4。
+- **默认安全档只严审命令执行工具**：`readonly`（界面显示「安全（默认）」）不再拦截文件读写、办公文档、图片/视频/音频媒体、浏览器、电脑操作、录屏与子智能体委派等正常业务工具；只对 `cmd_exec`、`python_exec`、`py_save_exec`、`codex_exec`、`sandbox_exec`、`code_verify`、`code_diagnostics`、`api_custom_tool_execute` 以及 `custom_` / `mcp_` / `wf_` 外部来源工具做运行时授权确认，权限说明不再注入模型提示词。托管 Web 端同时放行视频/语音/音乐/代码动画等正常媒体工具（产物仍限当前用户受管工作区）。
 - **发布执行从模型临时操作改为确定性适配器**：官方发布任务由服务端按平台协议上传、提交、查询和回写状态，不再每次新建 LLM 会话临时操作页面；提交后响应未知进入 `unknown`，必须先对账或人工确认，服务重启不会自动重复发布。现有 `publish_queue`、`publish_enqueue`、`publish_mark_published`、`publish_record_stats` 保持兼容，并补充多目标入队与账号连接界面。
 - **桌面开发版与安装版默认完全隔离**：dev 后端固定 `3002`，Electron `userData` 与数据库默认使用独立的 `%APPDATA%/yan-zhi-dev` / `%APPDATA%/yan-zhi-dev/server-data/data.db`，安装版继续使用 `3001` 和 `%APPDATA%/yan-zhi`，Vite 代理不再回落到正式端口。两套默认可同时运行；只有显式设置 `YANZHI_DEV_SHARE_DB=1` 时 dev 才共享正式库，共享并发由下述单库多节点机制协调。
 - **共享正式库改为单库多节点**：移除后端 `server-instance.lock` 独占与 dev 启动前的后端锁拦截，改用 `<DATA_DIR>/server-nodes/` 节点心跳名册 + SQLite WAL/`busy_timeout=15000` 协调并发；只有启动时未发现其他存活节点才执行全局孤儿任务/工作流/目标/后台作业恢复与终态补投。定时任务调度器改用 `cluster_leader_lease` 数据库租约选主，租约 TTL 45 秒、每 10 秒竞选/续租，只有主节点执行到期任务，退出时主动让出。
@@ -30,6 +34,8 @@
 - **内置应用知识库升级至 v12**：补充 CodeGraph 图谱/同步可观测口径、智造设计生图额度与限频分类、同站请求排队与自动降级、资源压力保护、网络异常恢复、可调阅读列、MG/AI 动画、生图请求记录、开发版与安装版默认独立并行边界，以及任务/目录按模式隔离的树形规则；旧安装检测到版本变化后会自动刷新系统知识库。
 
 ### Fixed
+- **智造设计平面效果图参考图失真/色块异常**：发送给模型的参考图改为应用直接导出的平面 PNG（仅补齐方形白边，不改原图样式与比例），不再使用另一套 `cleanSvg` 重新栅格化；墙体/门窗/房间 mask 仍保留用于生成后校验与合成，输入预览与实际发送图保持一致。
+- **正常视频生成被默认只读权限挡掉**：默认助手补挂 `code_video_render`，其渲染计划会由服务端真正执行 Chrome + WebCodecs + ffmpeg 出片并把 MP4 登记为交付物；媒体生产引导仅在智能体挂载媒体工具时注入，不影响其它模式/智能体类型。仅具备媒体工具的智能体（默认助手/设计/短剧/动画等）会收到该段说明。
 - **智造设计平面效果图厨房/卧室画反、乱码标注与墙线不齐**：简单模式图生图改为路径 B——直接从平面几何导出去标注线稿、墙体/门窗/房间 mask、透明几何叠加层和结构化条件（`storey_count / rooms / openings / furniture`）；短正向提示词写入真实房间方位，本地网关请求透传 `strength=0.8` 与 `1024x1024`，本地生图超时提升到 10 分钟；生成后按房间 mask 裁切模型材质、叠回原始墙门窗与家具线，并在合成前校验非白占比与墙线覆盖度，避免模型重画墙体或把乱码尺寸线交付给用户。家庭电脑 `/local-llm` 网关的 `z-image-turbo/sdxl` 重新作为可用图生图候选。
 - **内置技能「文件格式转换」正文指向不存在的错层工具**：旧 body 教模型用 pandoc + Pillow 且结尾写「详见 `.claude/skills/file-convert/SKILL.md`」——那是仓库外/技能错层路径，应用内根本取不到，模型据此空试。现重写为言智原生链路（图片/音视频走 `media_edit convert`、Word→PDF 走本机 office 预览、文件→文本走 `file_to_markdown`、图→字走 `api_tool_ocr`、字幕走 `media_asr_transcribe`、ffmpeg 走 `install_resource`），并加入 `SKILL_BODY_REFRESH_IDS` 让老库刷成新 body。
 - **Web 识图恢复服务器 OCR 兜底并治理误选、掩盖错误**：网络版启用受限服务器 OCR（单图默认 ≤25MB、并发 2、排队 8、60s 超时；hosted 只接收上传图片 base64，不接受客户端指定服务器路径），小内存服务器可用 `YZ_OCR_ENGINE=tesseract` 走原生 Tesseract（实测约 78MB 内存），桌面仍优先 RapidOCR；`image_analyze` 在视觉模型全失败后恢复 OCR 兜底，视觉与 OCR 都失败时同时返回两边真实原因（含家庭电脑 `/local-llm → 127.0.0.1:18099` 隧道提示）；同时修复随包 Python 工具同步只拷目录导致 `ocr_rapid.py` 缺失、以及服务器增量部署漏传 `python-scripts` 的问题；`web-session`（天材网页会话）与 `subscription` 协议模型不再因名称含 gemini/gpt-4o 进入视觉候选，`LlmClient.visionAnalyze` 对其明确报“不支持图片输入”，避免误打 `/api/llm/chat/completions` 返回 502。

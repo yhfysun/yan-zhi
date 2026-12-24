@@ -45,11 +45,10 @@ describe('代码动画单帧预览', () => {
     expect(() => resolveCodeVideoPreviewMoment(project, 6)).toThrow(/0~5/);
   });
 
-  it('注册为内容工具且托管网络版硬拒绝', () => {
+  it('注册为内容工具且托管网络版可作为业务能力执行', () => {
     registerCodeVideoPreviewTool();
     expect(getToolRegistry().has(CODE_VIDEO_PREVIEW_TOOL_NAME)).toBe(true);
-    expect(hostedToolHardDenyReason(CODE_VIDEO_PREVIEW_TOOL_NAME, 'hosted_network'))
-      .toContain(CODE_VIDEO_PREVIEW_TOOL_NAME);
+    expect(hostedToolHardDenyReason(CODE_VIDEO_PREVIEW_TOOL_NAME, 'hosted_network')).toBeNull();
   });
 
   const chrome = resolveChrome({ envPath: process.env.YZ_CHROME_PATH });

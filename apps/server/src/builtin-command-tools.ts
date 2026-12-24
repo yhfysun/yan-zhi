@@ -7,7 +7,7 @@
 //   于是"以后谁顺手把一个写工具加进本清单"也不会漏出去。
 //   这正是本项目反复踩过的坑（api_space_memory_append / api_message_send /
 //   api_custom_tool_execute —— 三次"写着只读实则可写"），判据是**按实现判读写**。
-import { checkToolPermission } from './tool-permission.js';
+import { checkToolPermission, classifyToolAction } from './tool-permission.js';
 import type { ExecutionProfile } from './execution-profile.js';
 import type { HostedToolPolicyOptions } from './execution-profile.js';
 
@@ -46,5 +46,8 @@ export function readOnlyBuiltinCommands(
   profile?: ExecutionProfile,
   policy?: HostedToolPolicyOptions,
 ): BuiltinCommandTool[] {
-  return BUILTIN_COMMAND_TOOLS.filter((t) => checkToolPermission('readonly', t.name, profile, policy).allowed);
+  // 命令面板是「只读内置命令」入口：即使默认安全档已放行正常写工具，这里也只保留 read 动作。
+  return BUILTIN_COMMAND_TOOLS.filter(
+    (t) => classifyToolAction(t.name) === 'read' && checkToolPermission('readonly', t.name, profile, policy).allowed,
+  );
 }

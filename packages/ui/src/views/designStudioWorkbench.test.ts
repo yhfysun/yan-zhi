@@ -631,7 +631,7 @@ describe('智造设计独立模式', () => {
     expect(narrative).toContain('不得增减、合并、改名或调换位置');
   });
 
-  it('路径 B：平面效果图输出去标注几何与 mask，按 strength 0.8 生成后合成锁定', () => {
+  it('路径 B：模型参考图用导出的平面 PNG（方形适配），mask 只用于生成后合成锁定', () => {
     const source = read('./DesignStudioWorkbench.vue');
     const plan = read('../components/design-studio/DesignStudioPlan.vue');
     expect(source).toContain('captureGeometryAssets');
@@ -639,6 +639,8 @@ describe('智造设计独立模式', () => {
     expect(source).toContain('buildDesignGeometryConditions');
     expect(source).toContain('composeGeometryLockedPlan');
     expect(source).toContain('saveDesignCompositeImage');
+    expect(source).toContain('squareDesignPlanSvg(currentRenderedPlanSvg())');
+    expect(source).toContain('rasterize(exportedReferenceSvg)');
     expect(source).toContain("strength: kind === 'stylized-2d' && geometryAssets ? 0.8 : undefined");
     expect(source).toContain('房间功能与方位（必须按图对应位置保留）');
     expect(plan).toContain('captureGeometryAssets(): PlanGeometryAssets | null');

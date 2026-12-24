@@ -1880,6 +1880,7 @@ import { buildHouseRenderPrompt } from '../components/design-studio/designStudio
 import {
   buildDesignGeometryConditions,
   compactRoomLayoutPrompt,
+  squareDesignPlanSvg,
   type PlanGeometryAssets,
 } from '../components/design-studio/designStudioGeometryExport';
 import {
@@ -3283,6 +3284,9 @@ async function currentSimpleGeometryAssets(floor: DesignFloor): Promise<Rasteriz
   const geometry = activePlan?.captureGeometryAssets?.();
   if (!geometry) return null;
   const size = DESIGN_GEOMETRY_RASTER_SIZE;
+  // 模型参考图直接用应用导出的平面 PNG（含原图房间名/门窗编号/配色），只做方形适配；
+  // 不再用另一套 cleanSvg 重新栅格化——避免样式与画幅对不上导致色块/线条失真。
+  const exportedReferenceSvg = squareDesignPlanSvg(currentRenderedPlanSvg());
   const rasterize = (svg: string, background?: 'white' | 'transparent'): Promise<string> => (
     rasterizeLineArtSvg(svg, {
       longSide: size,
@@ -3299,7 +3303,7 @@ async function currentSimpleGeometryAssets(floor: DesignFloor): Promise<Rasteriz
     contourMaskDataUrl,
     furnitureMaskDataUrl,
   ] = await Promise.all([
-    rasterize(geometry.cleanSvg),
+    rasterize(exportedReferenceSvg),
     rasterize(geometry.overlaySvg, 'transparent'),
     rasterize(geometry.wallMaskSvg),
     rasterize(geometry.openingMaskSvg),
@@ -3338,7 +3342,7 @@ function buildGeometryStylizedPrompt(input: {
 }): string {
   return [
     '将输入的二维住宅线稿渲染成写实俯视室内平面效果图。',
-    '以输入图的几何形状为唯一底稿：直接在原图上填充材质和光影，严格保持所有墙体、门窗、房间和家具的形状、位置、比例不变，禁止重新排布、增删隔墙或改变门窗位置。',
+    '输入图是应用直接导出的平面 PNG（房间名、门窗编号与配色用于核对功能和方位）：以输入图的墙体/门窗/房间/家具几何为唯一底稿，严格保持所有形状、位置、比例不变，禁止重新排布、增删隔墙或改变门窗位置。',
     input.compactRoomLayout ? `房间功能与方位（必须按图对应位置保留）：${input.compactRoomLayout}。` : '',
     input.entranceLine,
     `当前只生成 ${input.floorLabel} 这一层，画面完整包含整层平面。`,
@@ -3381,7 +3385,7 @@ async function generateSimpleLineartImage(kind: 'stylized-2d' | 'render-3d'): Pr
       : '';
     const planInputLabel = `平面效果图${planEffectBaseline?.model ? ` · ${planEffectBaseline.model}` : ''}`;
     const lineartInputFact = `本次输入参考图：${simpleLineArtInputLabel.value}，${
-      geometryAssets ? '去标注纯几何线稿（1024×1024，附墙体/门窗/房间掩膜）' : simpleLineArtInputDetail.value
+      geometryAssets ? '应用导出的平面 PNG（1024×1024 方形适配；墙体/门窗/房间 mask 仅用于生成后合成）' : simpleLineArtInputDetail.value
     }。`;
     const compactRoomLayout = geometryAssets && narrative
       ? compactRoomLayoutPrompt(narrative.roomLines)
@@ -3520,7 +3524,7 @@ const simpleLineArtInputDetail = computed(() => {
   const gallery = galleryLineArt.value;
   if (gallery?.imageDataUrl) return '本地模板原图直接作为参考图送入模型';
   if (gallery) return '本地模板线稿渲染为 PNG 后送入模型';
-  return '去标注几何线稿（1024×1024）连同墙体/门窗/房间 mask 送入模型，再按 mask 合成并叠回原始几何';
+  return '应用导出的平面 PNG（1024×1024 方形适配）直接送入模型；墙体/门窗/房间 mask 只用于生成后校验与合成';
 });
 const simplePlanEffectInputLabel = computed(() => (
   simplePlanEffect.value
@@ -3553,7 +3557,12 @@ const currentDrawingKey = computed(() => {
 async function refreshSimpleLineArtPreview(): Promise<void> {
   const ticket = ++simpleLineArtPreviewTicket;
   try {
-    const src = await currentSimpleLineArtDataUrl({ longSide: 640, minLongSide: 320 });
+    const src = galleryLineArt.value
+      ? await currentSimpleLineArtDataUrl({ longSide: 640, minLongSide: 320 })
+      : await rasterizeLineArtSvg(squareDesignPlanSvg(currentRenderedPlanSvg()), {
+          longSide: 640,
+          minLongSide: 320,
+        });
     if (ticket === simpleLineArtPreviewTicket) simpleLineArtPreview.value = src;
   } catch {
     if (ticket === simpleLineArtPreviewTicket) simpleLineArtPreview.value = '';

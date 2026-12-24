@@ -9,6 +9,10 @@ ENV COREPACK_NPM_REGISTRY=${NPM_REGISTRY}
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates tar xz-utils \
+  && rm -rf /var/lib/apt/lists/*
+
 RUN corepack enable && corepack prepare pnpm@11.20.0 --activate
 WORKDIR /work
 COPY . .

@@ -47,6 +47,42 @@ export function systemChromeCandidates(platform: NodeJS.Platform = process.platf
   return ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
 }
 
+/**
+ * Playwright 已安装的 Chromium 候选（Linux 服务器/托管 Web 最常用的浏览器来源）。
+ * deploy-server 会把浏览器装到共享目录并设置 PLAYWRIGHT_BROWSERS_PATH；此前
+ * resolveChrome 只认系统路径，导致服务器明明装了 Chromium 仍报“未找到 Chrome”。
+ */
+export function playwrightChromeCandidates(
+  browsersPath: string | undefined = process.env.PLAYWRIGHT_BROWSERS_PATH,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  const base = String(browsersPath || '').trim();
+  if (!base) return [];
+  let entries: string[] = [];
+  try { entries = fs.readdirSync(base); } catch { return []; }
+  const out: string[] = [];
+  for (const entry of entries.filter((n) => n.startsWith('chromium-')).sort().reverse()) {
+    const dir = path.join(base, entry);
+    if (platform === 'win32') {
+      out.push(
+        path.join(dir, 'chrome-win64', 'chrome.exe'),
+        path.join(dir, 'chrome-win', 'chrome.exe'),
+      );
+    } else if (platform === 'darwin') {
+      out.push(
+        path.join(dir, 'chrome-mac-arm64', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'),
+        path.join(dir, 'chrome-mac', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'),
+      );
+    } else {
+      out.push(
+        path.join(dir, 'chrome-linux64', 'chrome'),
+        path.join(dir, 'chrome-linux', 'chrome'),
+      );
+    }
+  }
+  return out;
+}
+
 /** Chrome 解析顺序：env > bundled(Playwright 缓存) > 系统候选 */
 export function resolveChrome(input: {
   envPath?: string;
@@ -61,6 +97,9 @@ export function resolveChrome(input: {
     return { ok: false, path: p, source: 'env', error: `YZ_CHROME_PATH 指向的文件不存在：${p}` };
   }
   for (const p of input.bundledPaths ?? []) {
+    if (p && exists(p)) return { ok: true, path: p, source: 'bundled', error: '' };
+  }
+  for (const p of input.bundledPaths === undefined ? playwrightChromeCandidates() : []) {
     if (p && exists(p)) return { ok: true, path: p, source: 'bundled', error: '' };
   }
   for (const p of input.systemPaths ?? systemChromeCandidates()) {

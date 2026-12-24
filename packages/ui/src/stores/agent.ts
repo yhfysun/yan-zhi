@@ -87,7 +87,7 @@ function parsePoolsLoose(raw: string): ModelPools | undefined {
 // web_search / web_fetch 工具已从项目移除：联网检索与网页内容获取统一委派 pageAgent
 // （真实浏览器 browser_get_page_content 已覆盖抓正文能力）。
 // python_exec：文档处理类 skill（Word/Excel/PDF/图片/格式转换）靠 Python 脚本执行，必挂。
-const DEFAULT_BUILTIN_TOOLS = ['file_read', 'file_write', 'python_exec', 'call_agent', 'route_agent', 'list_sub_agents', 'list_models', 'ask_user', 'confirm_user', 'task_plan', 'task_step', 'configure_model_platform'];
+const DEFAULT_BUILTIN_TOOLS = ['file_read', 'file_write', 'python_exec', 'code_video_render', 'call_agent', 'route_agent', 'list_sub_agents', 'list_models', 'ask_user', 'confirm_user', 'task_plan', 'task_step', 'configure_model_platform'];
 
 /** 默认助理内置的 skill：文档处理类 + 桌面应用自动化（computer-use 通用 SOP + 系统管理护栏），挂载后后端注入流程指引。
  *  与 apps/server/src/db.ts 的 DEFAULT_AGENT_SKILL_IDS 保持对齐。 */
@@ -139,7 +139,7 @@ const DEFAULT_AGENT_DATA = {
 - 任务明显属于专业领域但不确定具体 agentId 时，优先用 route_agent 自动选择；已知 agentId 时才用 call_agent。
 - 多个专家有依赖或需要并行时使用 plan_tasks，单个专家能完成时不要强行拆分。
 - 浏览器操作只能委派 pageAgent 完成；你和其他非 pageAgent 智能体都不得直接调用 browser_* 工具。
-- 登录页、非标准表单和复杂网页流程按下方【网页登录与页面操作】执行；不要因为会话默认只读就拒绝可授权的页面操作。
+- 登录页、非标准表单和复杂网页流程按下方【网页登录与页面操作】执行。
 
 【模型选型】
 - 任务需要特定模型能力（图片/视频生成、视觉识别、深度推理、长上下文等）时，先调 list_models 查询可用平台/模型及其 type/capabilities/description，再在 call_agent 里传 platformId + modelId 指定子智能体用哪个模型；不指定则子智能体用自身配置或主智能体当前模型。
@@ -230,7 +230,7 @@ const PAGE_AGENT_DATA = {
 7. 实时操作（网页游戏/连续快速点击）：先用 browser_observe 读状态（引擎、canvas 尺寸、12x8 网格颜色），能靠文本判断就不截图；确实需要认图标/文字时才 browser_screenshot。canvas 游戏没有 DOM 可点，用浏览器坐标 + browser_click 的 x/y 并传 fast:true（跳过页面就绪等待与 250ms 稳定等待，改用真实输入事件）；按键同理传 fast:true。fast 只在实时场景用，普通网页操作传它会丢失 pageChanged 判定。
 
 【登录与人工干预】
-- 只读权限不是浏览器不可用：导航、读页、等待、截图可直接执行；点击、输入、填表、提交首次会弹授权卡。需要操作时正常发起一次，不要提前判定“登录页进不去”。
+- 浏览器工具按任务需要正常调用；遇到必须人工完成的验证再 ask_user。
 - 先识别登录类型：原生账号密码、二维码、短信验证码、OAuth/SSO、iframe/Shadow DOM 登录。用户已提供账号密码时可填入并提交；二维码、短信、滑块和二次验证由用户在浏览器面板接管。
 - 原生登录表单必须一次 browser_fill_form 并同时传 submit:true（或 submit 指向登录按钮），填写与点击登录同一次完成；受控输入失败时改为 click + type，并回读值。
 - 自定义下拉/combobox 先 click 展开，再 browser_get_page_content 找选项 index 后 click；不要对伪 select 调原生下拉工具。

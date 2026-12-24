@@ -360,7 +360,7 @@ export interface ToolPermissionVerdict {
 /** 命令执行类工具：目标路径藏在命令/代码字符串里，静态抽不出来（与 path-guard 的 COMMAND_TOOLS 同义） */
 export const COMMAND_TOOL_NAMES = new Set([
   'cmd_exec', 'python_exec', 'py_save_exec', 'code_verify', 'code_diagnostics',
-  'codex_exec', 'sandbox_exec',
+  'codex_exec', 'sandbox_exec', 'api_custom_tool_execute',
 ]);
 
 // ───────────────────────── 审批矩阵（2026-10-19，对标 Codex 的 sandbox × approval）─────────
@@ -392,9 +392,9 @@ export interface PermissionPolicy {
 
 export const PERMISSION_MATRIX: Record<PermissionMode, PermissionPolicy> = {
   readonly: {
-    sandbox: 'read-only',
+    sandbox: 'workspace-write',
     approval: 'always',
-    summary: '界内读取直接执行；任何写操作、命令执行、越界访问都要先问用户。',
+    summary: '正常业务工具直接执行；只有能直接执行命令/代码的工具、不可控外部来源与越界访问先问用户。',
   },
   default: {
     sandbox: 'workspace-write',
@@ -478,11 +478,20 @@ export function checkToolPermission(
   if (isHostedNetworkProfile(profile) && isHostedWebExecutableTool(toolName)) {
     return { allowed: true };
   }
-  // ★ 工具级判定只回答「这个动作在**界内**是否需要授权」；越界问题由 path-guard 用同一张矩阵判
-  //   （两处共用 permissionDecision，不再各写一份 if）。动作分类按副作用实现判，不按名字猜。
+  // ★★ 2026-12-24 用户拍板：权限闸只严格审查「能直接执行命令/任意代码」的工具，以及副作用
+  //   无法静态判定的外部来源；其它正常业务工具（文件/办公/图片/视频/媒体/浏览器/电脑操作/委派）
+  //   全部直接放行。默认档不能再把视频生成、文档处理等应用功能一刀切拦成“只读”。
   const effectiveMode: PermissionMode = mode;
   const action = classifyToolAction(toolName);
-  if (permissionDecision(effectiveMode, action, 'inside') === 'allow') return { allowed: true };
+  const variants = toolNameVariants(toolName);
+  const uncontrollablePrefix = UNCONTROLLABLE_PREFIXES.find(
+    (p) => variants.some((n) => n.startsWith(p)),
+  );
+  if (action !== 'exec' && !uncontrollablePrefix) return { allowed: true };
+  if (effectiveMode === 'all' || effectiveMode === 'full') return { allowed: true };
+  // default（标准档）：命令工具由 path-guard 做「本会话首次确认」，危险工具由 DANGEROUS_TOOLS 确认；
+  // 这里不提前拦截，避免同一次命令弹两次确认卡。
+  if (effectiveMode === 'default') return { allowed: true };
 
   if (isHostedNetworkProfile(profile)) {
     const requirements = deviceBridgeRequirements(toolName);
@@ -502,18 +511,14 @@ export function checkToolPermission(
   }
 
   if (action === 'exec') {
-    return { allowed: false, needsAuthorization: true, reason: `工具 \`${toolName}\` 会执行命令，只读会话需用户授权后执行。` };
+    return { allowed: false, needsAuthorization: true, reason: `工具 \`${toolName}\` 能直接执行命令/代码，需用户确认后执行。` };
   }
-  if (WRITE_TOOLS.has(toolName)) {
-    return { allowed: false, needsAuthorization: true, reason: `工具 \`${toolName}\` 具有写副作用，只读会话需用户授权后执行。` };
-  }
-  for (const p of UNCONTROLLABLE_PREFIXES) {
-    if (toolName.startsWith(p)) {
-      return { allowed: false, needsAuthorization: true, reason: `外部来源工具 \`${toolName}\`（${p.slice(0, -1)}）的副作用不可判定，只读会话需用户授权后执行。` };
-    }
-  }
-  if (DELEGATION_TOOLS.has(toolName)) {
-    return { allowed: false, needsAuthorization: true, reason: `\`${toolName}\` 委派的子智能体可能执行写操作，只读会话需用户授权后执行。` };
+  if (uncontrollablePrefix) {
+    return {
+      allowed: false,
+      needsAuthorization: true,
+      reason: `外部来源工具 \`${toolName}\`（${uncontrollablePrefix.slice(0, -1)}）的副作用不可判定，需用户确认后执行。`,
+    };
   }
   return { allowed: true };
 }
@@ -543,29 +548,18 @@ export function filterToolsByPermission<T extends { name?: string; function?: { 
   return tools;
 }
 
-/** 生成喂给模型的权限指令段，让模型一开始就按只读方式规划，避免反复撞墙。 */
+/**
+ * 权限只做运行时拦截/确认，不再写进模型提示词（2026-12-24 用户拍板）。
+ *
+ * ★ 历史上把“只读权限/写操作要授权”喂给模型，反而诱导小模型提前拒绝视频/文件等正常任务；
+ *   真正的边界已经在 checkToolPermission + path-guard + DANGEROUS_TOOLS 的执行层，
+ *   模型只需要看到工具本身，是否需要用户确认由运行时弹卡决定。
+ */
 export function permissionModePrompt(
-  mode: PermissionMode,
-  profile: ExecutionProfile = getExecutionProfile(),
+  _mode: PermissionMode,
+  _profile: ExecutionProfile = getExecutionProfile(),
 ): string {
-  if (mode !== 'readonly') return '';
-  // ★ 来自矩阵而非手写：改 PERMISSION_MATRIX 后提示词自动同步，不会出现"说的和做的两套"。
-  const policy = PERMISSION_MATRIX.readonly;
-  const lines = [
-    `- 权限矩阵：沙箱=${policy.sandbox}，审批=${policy.approval}；${policy.summary}`,
-    '- 只读权限模式（授权制，2026-10-18）：本次会话被用户限制为只读。读取文件、查看目录、联网检索、浏览网页内容、向用户提问均可直接执行。',
-    '- 浏览器读类动作可直接执行：browser_navigate（打开页面本身不改变远端业务数据）、browser_get_page_content、browser_get_page_info、browser_get_dom、browser_get_visible_text、browser_get_tabs、browser_wait_for、browser_screenshot。不要把这些误判成被禁止。',
-    '- 浏览器写类动作仍可正常发起：browser_click、browser_type、browser_fill_form、browser_submit_form、browser_upload 等首次调用会弹授权卡。登录页/表单任务不要因为当前是只读就提前拒绝。',
-    '写类操作（改/删文件、执行命令与代码、浏览器页面操作、发消息、委派子智能体等）**仍可发起，但首次调用会向用户弹授权卡**：',
-    '用户批准后本任务内该工具放行；**被拒或未响应时不要重试同一调用**，改为向用户说明理由、等待用户明确同意或换用只读方案。',
-    '不要为了绕开授权把一个写操作拆成多次只读调用 —— 那样既拿不到结果，也只会打扰用户。',
-  ];
-  if (isHostedNetworkProfile(profile)) {
-    lines.push(
-      '- Web 端图片 OCR、文件/Office 解析、表格与数据分析（python_exec / py_save_exec）是普通成员默认可用的受管工作区工具，可直接调用，不触发只读授权；`python_exec` 由服务端无网络沙箱执行。',
-    );
-  }
-  return lines.join('\n');
+  return '';
 }
 
 /**
@@ -695,12 +689,13 @@ export function checkWorkflowPermission(
       const name = String(config.toolName || config.tool_name || config.tool || config.name || '');
       // 没写工具名 → 交给运行期判定（静态预检也不报，避免噪音）
       if (!name) continue;
-      // mcp_ / custom_ 一律拒（副作用不可静态判定）
+      // 只有能直接执行命令/代码的工具和外部不可控来源需要拦截；正常业务工具（文件/办公/
+      // 图片/视频/媒体等）在默认档可正常跑。
       if (name.startsWith('mcp_') || name.startsWith('custom_')) {
         return deny(id, `调用外部来源工具 ${name}（副作用不可判定）`);
       }
-      if (!READONLY_SAFE_TOOLS.has(name)) {
-        return deny(id, `调用可能产生副作用的工具 ${name}`);
+      if (COMMAND_TOOL_NAMES.has(name)) {
+        return deny(id, `调用能直接执行命令的工具 ${name}（工作流后台无人值守，无法弹出用户确认）`);
       }
       continue;
     }

@@ -3,6 +3,7 @@ import {
   buildDesignGeometryConditions,
   compactRoomLayoutPrompt,
   geometryRoomColor,
+  squareDesignPlanSvg,
 } from './designStudioGeometryExport';
 import { maskGeneratedPlanPixels } from './designStudioGeometryComposite';
 
@@ -72,6 +73,15 @@ describe('智造设计几何结构化导出', () => {
       '厨房：6㎡，位于西北角（图面左上角）',
       '卧室：8㎡，位于东北角（图面右上角）',
     ])).toBe('厨房位于西北角；卧室位于东北角');
+  });
+
+  it('导出 PNG 适配方形画布只补白边、不改宽高比', () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="2000" height="1250"><rect/></svg>';
+    const out = squareDesignPlanSvg(svg);
+    expect(out).toContain('viewBox="0 -300 1600 1600"');
+    expect(out).toContain('width="1024"');
+    expect(out).toContain('height="1024"');
+    expect(out).toContain('<rect/>');
   });
 
   it('mask 合成只保留房间内的模型像素，外部回填白色', () => {

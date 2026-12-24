@@ -558,8 +558,8 @@ describe('⑥ 工具权限安全默认：新任务必须默认只读（2026-09-2
       .toMatch(/ADD COLUMN permission_mode TEXT DEFAULT 'readonly'/);
   });
 
-  it('★ UI 文案必须反映新默认（readonly 是默认档，default/full 是放开档）', () => {
-    expect(INPUT2, '★ 缺「只读（默认）」档').toMatch(/label:\s*'只读（默认）'/);
+  it('★ UI 文案必须反映新默认（readonly 是默认安全档，只严格审查命令工具）', () => {
+    expect(INPUT2, '★ 缺「安全（默认）」档').toMatch(/label:\s*'安全（默认）'/);
     expect(INPUT2, '★ 旧的「默认权限」文案仍在（与新默认语义冲突）').not.toMatch(/label:\s*'默认权限'/);
   });
 });

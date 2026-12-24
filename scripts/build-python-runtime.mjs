@@ -219,6 +219,8 @@ const DEPS = [
   'openpyxl==3.1.5',
   'pyyaml==6.0.2',
   'matplotlib==3.9.2',
+  // 图片处理与视频封面/帧处理（Pillow；完整版后端媒体链路必需）
+  'Pillow==12.3.0',
   'pandas==2.2.2',
   'requests==2.32.3',
   'beautifulsoup4==4.12.3',

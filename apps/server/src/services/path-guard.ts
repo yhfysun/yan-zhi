@@ -135,6 +135,15 @@ const TOOL_PATH_ARGS: Record<string, PathArgSpec[]> = {
     { field: 'a', action: 'read' },
     { field: 'b', action: 'read' },
   ],
+  // 代码渲染视频：场景目录与输出目录都按工作区边界判定（Web/桌面一致，禁止越界写）。
+  code_video_render: [
+    { field: 'projectDir', action: 'write' },
+    { field: 'outDir', action: 'write' },
+  ],
+  code_video_preview: [
+    { field: 'projectDir', action: 'read' },
+    { field: 'outDir', action: 'write' },
+  ],
   // media_compose：输入 segments（数组，元素含 file）；输出落会话产物目录（走 mediaTarget）
   // ★ 数组内元素暂不在本表覆盖范围（见文件末尾"已知不覆盖"，留作后续）。
 };

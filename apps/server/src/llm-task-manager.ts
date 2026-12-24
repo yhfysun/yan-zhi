@@ -3261,6 +3261,10 @@ async function requestToolAuthorization(task: LlmTask, toolName: string, args: u
   if (decision === 'allow') {
     if (!task.authorizedTools) task.authorizedTools = new Set<string>();
     task.authorizedTools.add(toolName);
+    // 命令工具批准后同步标记本会话“命令已授权”，避免同一调用又走 path-guard 再弹一次卡。
+    if (COMMAND_TOOLS.has(toolName)) {
+      try { authorizeCommand(task.conversationId); } catch { /* 授权状态失败不阻断本轮 */ }
+    }
     logger.warn(`[tool-auth] 已授权 conv=${task.conversationId} tool=${toolName}（本任务内放行）`);
     return { ok: true, message: '' };
   }
@@ -4797,7 +4801,7 @@ async function runReActLoop(task: LlmTask, params: {
     if (modeFlags.answerOnly) {
       modePrompt.push('- 仅回答模式：本次任务禁止调用任何工具（包括搜索、文件、代码执行与子智能体），直接依据已有知识与上下文用文字回答；若信息不足，明确说明缺什么，而不是尝试调用工具。');
     }
-    // 会话级只读权限：模式指令告知模型按只读方式规划（工具列表已在下方同步裁剪，双保险）
+    // 权限只在运行时拦截/确认，不写进模型提示词。
     const permPrompt = permissionModePrompt(task.permissionMode || 'readonly', task.executionProfile);
     if (permPrompt) modePrompt.push(permPrompt);
     let systemPromptBuilt = params.systemPrompt !== undefined
@@ -4810,7 +4814,8 @@ async function runReActLoop(task: LlmTask, params: {
           executionProfile: task.executionProfile,
           // 只读会话：委派/编排工具会被裁掉 → 提示词改注入"分步规划 + 需放开权限"，
           // 避免"用 plan_tasks 编排"与只读权限**互相矛盾**（同一事实两处判定必须同源）。
-          canDelegate: (task.permissionMode || 'readonly') !== 'readonly',
+          // 权限不进提示词；子体里的命令工具会在执行时单独确认。
+          canDelegate: true,
         });
     if (task.remoteWorkspace) {
       systemPromptBuilt += [
@@ -8304,11 +8309,54 @@ async function executeTool(
     if (failNudge) text = failNudge.startsWith(FORCE_STOP_MARKER) ? `${failNudge}\n\n${text}` : `${text}\n\n${failNudge}`;
     const meta = (r as any)?._meta as {
       path?: string;
+      name?: string;
+      category?: string;
+      bytes?: number;
+      codeVideoPlan?: {
+        schemaVersion?: number;
+        projectFile?: string;
+        projectDir?: string;
+        outFile?: string;
+      };
       beforeContent?: string | null;
       /** apply_patch 多文件补丁：工具已回传每个文件的 before/after（整份补丁原子落盘） */
       changes?: Array<{ path: string; beforeContent: string | null; afterContent: string | null }>;
       executionReceipt?: unknown;
     } | undefined;
+    // code_video_render 工具本身只校验/落盘 project.json 与渲染计划；真正的
+    // Chrome + WebCodecs + ffmpeg 出片在这里执行，成功后把 mp4 写进 _meta.path 交给
+    // artifact 钩子登记（否则用户只能拿到“项目就绪”却永远没有成片）。
+    if (toolName === 'code_video_render' && meta?.codeVideoPlan?.schemaVersion === 1) {
+      const plan = meta.codeVideoPlan;
+      if (!plan.projectFile || !plan.projectDir || !plan.outFile) {
+        text = `${text}\n\n❌ 视频渲染失败：渲染计划缺少 projectFile/projectDir/outFile。`;
+      } else {
+        try {
+          const fsp = await import('node:fs/promises');
+          const project = JSON.parse(await fsp.readFile(plan.projectFile, 'utf8'));
+          const { renderCodeVideo } = await import('./services/code-video-renderer.js');
+          const rendered = await renderCodeVideo({
+            project,
+            projectDir: plan.projectDir,
+            outFile: plan.outFile,
+            workDir: plan.projectDir,
+          });
+          if (rendered.ok) {
+            text = `${text}\n\n✅ 视频已渲染完成：${rendered.outFile}`
+              + (rendered.usedFallback?.length
+                ? `\n（部分场景走了逐帧截图降级编码：${rendered.usedFallback.join('、')}）`
+                : '');
+            meta.path = rendered.outFile;
+            meta.name = rendered.outFile.split(/[\\/]/).pop() || 'code-video.mp4';
+            meta.category = 'deliverable';
+          } else {
+            text = `${text}\n\n❌ 视频渲染失败：${rendered.errors.join('；') || '未知错误'}`;
+          }
+        } catch (error: any) {
+          text = `${text}\n\n❌ 视频渲染失败：${error?.message || error}`;
+        }
+      }
+    }
     // 把 _meta 交给调用方（供登记 conversation_file / 写 Diff 快照）
     if (metaOut) metaOut.value = (meta as Record<string, unknown> | undefined) || null;
     const executionReceipt = meta?.executionReceipt as ExecutionReceipt | undefined;
@@ -10948,6 +10996,17 @@ export function setRunningTaskPermissionMode(conversationId: string, mode: Permi
   return n;
 }
 
+const MEDIA_TOOL_PROMPT_MARKER = '【图片 / 视频 / 配音 · 内置媒体工具】';
+const MEDIA_TOOL_PROMPT_BLOCK = `${MEDIA_TOOL_PROMPT_MARKER}
+- 当前智能体挂载了媒体生成/合成工具：用户要视频、动画、科普短片、配音或配图时，直接用这些内置工具产出，不要改成写 Python/Pillow/ffmpeg 脚本。
+- 实拍感 / 角色动作 → api_video_generate；数据 / 文字 / 图表精确可控的代码动画、MG 解说、动态排版 → 先写场景 JS（window.renderAt(t)/TOTAL/ready=true）与 project.json，再调 code_video_render（服务端会自动渲染出 mp4）；配音 api_tts_speak、字幕 api_srt_generate、合成 media_compose / media_edit。
+- 直接调用内置媒体工具产出结果，不要用 python_exec / cmd_exec 手写 Pillow/ffmpeg 脚本替代。`;
+const MEDIA_TOOL_PROMPT_TRIGGERS = new Set([
+  'code_video_render', 'api_video_generate', 'api_video_status',
+  'api_image_generate', 'api_tts_speak', 'api_srt_generate',
+  'media_compose', 'media_edit',
+]);
+
 export function buildSystemPromptForBackend(agentId: string | null, userId: string, appGuide?: string, opts?: {
   conversationId?: string | null;
   includeUiTools?: boolean;
@@ -11075,9 +11134,7 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
       //   （见 buildToolsForBackend），此前只在那一处 → 文本模式模型知道有团队、却想不到能把
       //   专家/刚造的智能体拉进当前会话 = 「一句话建群」在文本模型上必然缺一步。
       //   它与 plan_tasks/reassign_task 同属委派/写类，只读会话同样不给。
-      const orchestrationTools = opts?.canDelegate === false
-        ? ['team_list', 'agent_search', 'get_plan_status']
-        : ['team_list', 'agent_search', 'build_team', 'list_sub_agents', 'route_agent', 'team_connect', 'plan_tasks', 'get_plan_status', 'reassign_task'];
+      const orchestrationTools = ['team_list', 'agent_search', 'build_team', 'list_sub_agents', 'route_agent', 'team_connect', 'plan_tasks', 'get_plan_status', 'reassign_task'];
       for (const name of orchestrationTools) {
         const t = registry.get(name);
         if (t) toolLines.push(`- \`${name}\`: ${t.description}${formatSchemaParams(t.inputSchema)}`);
@@ -11373,6 +11430,27 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
     // 无 agent：会话级系统提示词仍然生效
     if (convMounts.systemPrompt) basePrompt = convMounts.systemPrompt;
   }
+  // 媒体生产指引只注入给**确实挂了媒体工具**的智能体（默认助手/设计/短剧/动画等），
+  // 不写进所有类型的公共系统提示词；桌面端与 Web 端共用这一处条件注入。
+  if (agentId) {
+    try {
+      const toolRow = db.prepare('SELECT builtin_tool_ids FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)')
+        .get(agentId, userId) as { builtin_tool_ids?: string | null } | undefined;
+      const mounted = [
+        ...(() => {
+          try {
+            const parsed = JSON.parse(toolRow?.builtin_tool_ids || '[]');
+            return Array.isArray(parsed) ? parsed.map(String) : [];
+          } catch { return []; }
+        })(),
+        ...convMounts.builtinToolIds.map(String),
+      ];
+      if (mounted.some((name) => MEDIA_TOOL_PROMPT_TRIGGERS.has(name))
+        && !basePrompt.includes(MEDIA_TOOL_PROMPT_MARKER)) {
+        basePrompt += (basePrompt ? '\n\n' : '') + MEDIA_TOOL_PROMPT_BLOCK;
+      }
+    } catch { /* 读不到挂载清单时跳过，不影响提示词合成 */ }
+  }
   if (basePrompt) parts.unshift(basePrompt);
 
   // ★ 安全经验库（自学习）：只有**人工审批通过**的条目才会走到这里（2026-10-17）。
@@ -11581,9 +11659,8 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
   //   `call_agent` —— 而 call_agent **同样能编排**：① 它就在主循环并发白名单里（同一轮发多个
   //   call_agent → 真并发）；② 它走的就是 runSubAgent 包装版，**工件协议一样生效**。
   //   所以"没有 plan_tasks 就不能并行编排"是错的 —— 两条路径都要写清楚。
-  // ★ 权限感知（2026-10-09）：只读会话委派/编排工具已被裁掉 → 注入不矛盾的说明而非空头指令。
-  const canDelegate = opts?.canDelegate !== false;
-  if (canDelegate) {
+  // 权限只在运行时处理，提示词不区分权限档位（2026-12-24）。
+  {
     parts.push(
       [
         '---',
@@ -11613,16 +11690,6 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
         '3. 造好 / 选好的成员用 `team_connect({targetAgentId, accessMode:"interactive"})` 拉进当前会话团队；',
         '4. 向用户回报「团队名单 + 各自职责」，并问一句要不要把反复做的流程配成循环（`plan_tasks` / 工作流）。',
         '★ 建团队是低危可回退动作（随时可删），不需要逐条确认；但把成果**发到群/外部**仍须用户点头。',
-      ].join('\n'),
-    );
-  } else {
-    parts.push(
-      [
-        '---',
-        '## 长任务的规划方式（当前会话为只读权限）',
-        '当前会话是**只读权限**：委派/编排类工具（`plan_tasks` / `reassign_task` / `call_agent`）已禁用，你也不能写文件或执行命令。',
-        '因此长任务**不要**尝试编排并行子智能体，改为：把任务拆成清晰的编号分步计划并逐项推进，能读就查证、能算就演算；',
-        '凡需要写入、执行或委派的步骤，直接告诉用户「这一步需要放开权限」并说明原因，**不要反复尝试被禁用/被拒的工具**。',
       ].join('\n'),
     );
   }

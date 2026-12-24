@@ -83,7 +83,8 @@ describe('服务端执行域', () => {
     expect(checkToolPermission('readonly', 'install_resource', 'hosted_network').allowed).toBe(false);
     expect(checkToolPermission('readonly', 'http_request', 'hosted_network').allowed).toBe(false);
     expect(checkToolPermission('readonly', 'api_ollama_pull', 'hosted_network').allowed).toBe(false);
-    expect(checkToolPermission('readonly', 'plugin_novel-studio__novel_write_chapter', 'hosted_network').allowed).toBe(false);
+    // 已放行插件（novel-studio）的写工具属于正常业务能力，托管 Web 只按工作区边界约束路径。
+    expect(checkToolPermission('readonly', 'plugin_novel-studio__novel_write_chapter', 'hosted_network').allowed).toBe(true);
     expect(checkToolPermission('readonly', 'plugin_ops-shell__ssh_exec', 'hosted_network').allowed).toBe(true);
     const bridgeTools = [
       { name: 'file_read' },
@@ -112,7 +113,7 @@ describe('服务端执行域', () => {
     })).toMatchObject({ allowed: true });
     expect(checkToolPermission('readonly', 'novel_tuiwen', 'hosted_network', {
       deviceCapabilities: { filesystem: true, shell: true },
-    })).toMatchObject({ allowed: false, needsAuthorization: true });
+    })).toMatchObject({ allowed: true });
     expect(checkToolPermission('all', 'server_host_exec', 'hosted_network', {
       deviceCapabilities: { filesystem: true, shell: true, git: true },
     }).allowed).toBe(false);
@@ -121,30 +122,28 @@ describe('服务端执行域', () => {
     });
     expect(checkToolPermission('readonly', 'api_artifact_save', 'hosted_network', {
       deviceCapabilities: { filesystem: true },
-    })).toMatchObject({ allowed: false, needsAuthorization: true });
+    })).toMatchObject({ allowed: true });
     expect(checkToolPermission('readonly', 'api_scheduled_task_run', 'hosted_network')).toMatchObject({
       allowed: false,
     });
     expect(checkToolPermission('readonly', 'api_task_type_update', 'hosted_network')).toMatchObject({
-      allowed: false,
+      allowed: true,
     });
     expect(checkToolPermission('readonly', 'api_peer_register', 'hosted_network')).toMatchObject({
-      allowed: false,
+      allowed: true,
     });
     expect(hostedToolHardDenyReason('api_image_generate', 'hosted_network')).toBeNull();
     expect(hostedToolHardDenyReason('api_image_generate', 'hosted_network', {
       deviceCapabilities: { filesystem: true },
     })).toBeNull();
-    expect(hostedToolHardDenyReason('api_video_status', 'hosted_network')).toContain('宿主机');
-    expect(hostedToolHardDenyReason('api_video_status', 'hosted_network', {
-      deviceCapabilities: { filesystem: true },
-    })).toBeNull();
-    expect(hostedToolHardDenyReason('api_sfx', 'hosted_network', {
-      deviceCapabilities: { filesystem: true },
-    })).toContain('shell');
-    expect(hostedToolHardDenyReason('api_sfx', 'hosted_network', {
-      deviceCapabilities: { filesystem: true, shell: true },
-    })).toBeNull();
+    // 完整版服务端：视频/语音/音乐/代码动画属于 Web 正常业务能力，产物落当前用户受管工作区。
+    for (const name of ['api_video_generate', 'api_video_status', 'code_video_render', 'media_compose', 'api_sfx', 'api_tts_speak']) {
+      expect(hostedToolHardDenyReason(name, 'hosted_network'), name).toBeNull();
+      expect(checkToolPermission('readonly', name, 'hosted_network').allowed, name).toBe(true);
+    }
+    // 能在服务端直接执行自定义代码的工具仍保持硬拒绝。
+    expect(checkToolPermission('all', 'api_custom_tool_execute', 'hosted_network').allowed).toBe(false);
+    expect(checkToolPermission('all', 'cmd_exec', 'hosted_network').allowed).toBe(false);
   });
 
   it('网络版宿主机路径不允许弹授权卡升级', () => {

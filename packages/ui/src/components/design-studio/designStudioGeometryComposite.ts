@@ -6,6 +6,7 @@ import type { DesignGeometryConditions } from './designStudioGeometryExport';
 export const DESIGN_GEOMETRY_RASTER_SIZE = 1024;
 
 export interface RasterizedPlanGeometryAssets {
+  /** 发给模型的参考图：应用直接导出的平面 PNG 的方形适配版（不是重新栅格化的 cleanSvg）。 */
   cleanLineArtDataUrl: string;
   overlayDataUrl: string;
   roomMaskDataUrl: string;

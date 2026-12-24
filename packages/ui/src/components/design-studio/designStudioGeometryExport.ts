@@ -87,7 +87,7 @@ export interface DesignGeometryConditions {
 }
 
 export interface PlanGeometryAssets {
-  /** 去标注后的完整几何 SVG（含房间底色，无文字/编号/尺寸/轴号/门窗表）。 */
+  /** 去标注后的几何 SVG（保留房间底色与几何线条；仅作几何数据源，不再作为模型参考图）。 */
   cleanSvg: string;
   /** 仅墙/门窗/家具等线条的透明叠加 SVG，用于最终合成。 */
   overlaySvg: string;
@@ -202,4 +202,32 @@ export function compactRoomLayoutPrompt(roomLines: string[]): string {
       .trim())
     .filter(Boolean)
     .join('；');
+}
+
+/**
+ * 把应用直接导出的平面 SVG 适配到与几何 mask 相同的方形画布（只补白边，不改任何图形/标注）。
+ * 模型参考图必须用导出的 PNG，而不是另一套 cleanSvg 重新栅格化的结果。
+ */
+export function squareDesignPlanSvg(sourceSvg: string): string {
+  const match = /viewBox=["']([^"']+)["']/i.exec(sourceSvg);
+  const parts = (match?.[1] || '0 0 1600 1000').trim().split(/\s+/).map(Number);
+  const [rawX, rawY, rawW, rawH] = parts;
+  const x = Number.isFinite(rawX) ? rawX : 0;
+  const y = Number.isFinite(rawY) ? rawY : 0;
+  const width = Number.isFinite(rawW) && rawW > 0 ? rawW : 1600;
+  const height = Number.isFinite(rawH) && rawH > 0 ? rawH : 1000;
+  const side = Math.max(width, height, 1);
+  const minX = x - (side - width) / 2;
+  const minY = y - (side - height) / 2;
+  const viewBox = `${minX} ${minY} ${side} ${side}`;
+  let out = sourceSvg;
+  if (match) {
+    out = out.replace(match[0], `viewBox="${viewBox}"`);
+  } else {
+    out = out.replace(/<svg\b/i, `<svg viewBox="${viewBox}"`);
+  }
+  return out
+    .replace(/\bwidth=["'][^"']*["']/i, 'width="1024"')
+    .replace(/\bheight=["'][^"']*["']/i, 'height="1024"')
+    .replace(/\bpreserveAspectRatio=["'][^"']*["']/i, 'preserveAspectRatio="xMidYMid meet"');
 }

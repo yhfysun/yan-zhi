@@ -87,7 +87,7 @@ describe('安装双通道 · 强制确认', () => {
 
   it('★ 确认位置在权限闸之前（否则 default/all 模式会被跳过）', () => {
     const iConfirm = llmSrc.indexOf('await confirmResourceInstall(task, args)');
-    const iPerm = llmSrc.indexOf("const perm = checkToolPermission(task.permissionMode");
+    const iPerm = llmSrc.indexOf('const perm = checkToolPermission(');
     expect(iConfirm).toBeGreaterThan(0);
     expect(iPerm).toBeGreaterThan(0);
     expect(iConfirm, '确认必须在权限闸之前').toBeLessThan(iPerm);

@@ -26,7 +26,8 @@ fi
   reportlab==5.1.0 \
   lxml==6.2.1 \
   matplotlib==3.10.9 \
-  PyMuPDF==1.28.2
+  PyMuPDF==1.28.2 \
+  edge-tts==7.0.0
 
 if [ "$(id -u)" = "0" ] && id yanzhi >/dev/null 2>&1; then
   chown -R yanzhi:yanzhi "$VENV"

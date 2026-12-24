@@ -22,26 +22,28 @@ describe('checkWorkflowPermission · 非只读模式', () => {
 });
 
 describe('checkWorkflowPermission · 只读模式', () => {
-  it('★ 含写文件节点 → 拒绝，并指出是哪个节点、哪个工具', () => {
+  it('★ 正常业务工具节点（文件写入 / 媒体生成）→ 放行', () => {
     const wf = wfOf([
       { id: 'n_llm', type: 'llm', config: { modelId: 'm' } },
       { id: 'n_write', type: 'tool', config: { toolName: 'file_write' } },
+      { id: 'n_video', type: 'tool', config: { toolName: 'api_video_generate' } },
     ]);
     const v = checkWorkflowPermission('readonly', wf, 'wf_a_x');
-    expect(v.allowed).toBe(false);
-    expect(v.reason).toContain('n_write');
-    expect(v.reason).toContain('file_write');
-    expect(v.reason).toContain('wf_a_x');
+    expect(v.allowed).toBe(true);
   });
 
-  it('★★ 媒体生成工具（api_image_generate / api_tts_speak / api_srt_generate）→ 拒绝', () => {
-    // 实测踩到的漏洞：这些工具**不在写清单里**，按黑名单判会放行，
-    // 于是只读会话能跑短剧流水线并落图片/音频/字幕文件。
-    // 改用白名单后这里必须拒绝。
+  it('★★ 媒体生成 / 合成工具属于正常业务能力 → 放行', () => {
     for (const name of ['api_image_generate', 'api_tts_speak', 'api_srt_generate', 'media_compose']) {
       const v = checkWorkflowPermission('readonly', wfOf([{ id: 'd_img', type: 'tool', config: { toolName: name } }]));
-      expect(v.allowed).toBe(false);
-      expect(v.reason).toContain(name);
+      expect(v.allowed, name).toBe(true);
+    }
+  });
+
+  it('★★ 能直接执行命令的工具节点 → 拒绝（工作流后台无人值守无法确认）', () => {
+    for (const name of ['cmd_exec', 'python_exec', 'api_custom_tool_execute']) {
+      const v = checkWorkflowPermission('readonly', wfOf([{ id: 'n_exec', type: 'tool', config: { toolName: name } }]), 'wf_a_x');
+      expect(v.allowed, name).toBe(false);
+      expect(v.reason, name).toContain(name);
     }
   });
 
@@ -108,7 +110,7 @@ describe('checkWorkflowPermission · 只读模式', () => {
   });
 
   it('snake_case 工具名写法也认（历史数据 tool_name）', () => {
-    const v = checkWorkflowPermission('readonly', wfOf([{ id: 't', type: 'tool', config: { tool_name: 'file_write' } }]));
+    const v = checkWorkflowPermission('readonly', wfOf([{ id: 't', type: 'tool', config: { tool_name: 'cmd_exec' } }]));
     expect(v.allowed).toBe(false);
   });
 });

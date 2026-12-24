@@ -282,6 +282,13 @@ YZ_SMTP_PASS=
 # HTTP_PROXY=http://127.0.0.1:8118
 # NO_PROXY=127.0.0.1,localhost,::1
 
+# 完整版媒体运行时（图片/视频/配音/代码渲染）：
+# deploy-server 首次部署会自动安装 Playwright Chromium 与 ffmpeg/ffprobe；
+# 离线手工部署可把 ffmpeg 放到 runtime/ffmpeg 或系统 PATH，或设置：
+# YZ_FFMPEG_PATH=/path/to/ffmpeg
+# YZ_CHROME_PATH=/path/to/chrome-or-chromium
+# PLAYWRIGHT_BROWSERS_PATH=./playwright
+
 # 仅公网/多用户部署时建议开启授权门禁：
 # YZ_LICENSE_GUARD=1
 `;
@@ -331,6 +338,7 @@ curl http://127.0.0.1:3001/api/health
 - 本包按 Linux x64 构建，不能直接复制到 Windows 运行。
 - Web 静态文件由后端托管，无需另外启动 Nginx 或 Vite。
 - ${withPython ? '内置 Linux Python 运行时与预烤依赖。' : '未内置 Python，依赖 Python 的工具需系统 Python 3。'}
+- 完整版后端支持图片、视频、配音、音乐与代码渲染视频（产物只写入当前用户受管工作区）；服务器需要 Chromium 与 ffmpeg/ffprobe。使用 \`scripts/deploy-server.cjs\` 部署会自动安装，离线手工部署可设置 \`YZ_CHROME_PATH\` / \`YZ_FFMPEG_PATH\`。
 - 如果服务用户不是解压目录的所有者，请保证 \`DATA_DIR\` 和
   \`dist/apps/server/plugins/installed\` 可写。
 `;

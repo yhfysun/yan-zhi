@@ -28,14 +28,13 @@ const OUTSIDE = process.platform === 'win32' ? 'C:\\other\\project' : '/other/pr
 const join = (...p: string[]) => p.join(path.sep);
 
 describe('① 矩阵本身（mode × action × scope）', () => {
-  it('readonly：只有「界内读」放行，其余全部询问', () => {
+  it('readonly：界内读写放行；越界访问与命令执行（位置不可知）询问', () => {
     expect(permissionDecision('readonly', 'read', 'inside')).toBe('allow');
+    expect(permissionDecision('readonly', 'write', 'inside')).toBe('allow');
     for (const a of ACTIONS) {
-      for (const s of SCOPES) {
-        if (a === 'read' && s === 'inside') continue;
-        expect(permissionDecision('readonly', a, s), `readonly/${a}/${s}`).toBe('ask');
-      }
+      expect(permissionDecision('readonly', a, 'outside'), `readonly/${a}/outside`).toBe('ask');
     }
+    expect(permissionDecision('readonly', 'exec', 'unknown')).toBe('ask');
   });
 
   it('default：界内读写放行；越界一律询问；命令（位置不可知）询问', () => {
@@ -54,7 +53,7 @@ describe('① 矩阵本身（mode × action × scope）', () => {
   });
 
   it('三档的沙箱/审批语义与 Codex 对齐（表即文档）', () => {
-    expect(PERMISSION_MATRIX.readonly.sandbox).toBe('read-only');
+    expect(PERMISSION_MATRIX.readonly.sandbox).toBe('workspace-write');
     expect(PERMISSION_MATRIX.readonly.approval).toBe('always');
     expect(PERMISSION_MATRIX.default.sandbox).toBe('workspace-write');
     expect(PERMISSION_MATRIX.default.approval).toBe('on-violation');
@@ -80,8 +79,9 @@ describe('① 矩阵本身（mode × action × scope）', () => {
 describe('② 执行层必须与矩阵一致', () => {
   it('checkToolPermission（工具级，界内）', () => {
     expect(checkToolPermission('readonly', 'file_read').allowed).toBe(true);
-    expect(checkToolPermission('readonly', 'file_write').allowed).toBe(false);
-    expect(checkToolPermission('readonly', 'file_write').needsAuthorization).toBe(true);
+    expect(checkToolPermission('readonly', 'file_write').allowed).toBe(true);
+    expect(checkToolPermission('readonly', 'api_video_generate').allowed).toBe(true);
+    expect(checkToolPermission('readonly', 'code_video_render').allowed).toBe(true);
     expect(checkToolPermission('readonly', 'cmd_exec').needsAuthorization).toBe(true);
     expect(checkToolPermission('default', 'file_write').allowed).toBe(true);
     expect(checkToolPermission('default', 'cmd_exec').allowed).toBe(true); // 命令由路径守卫按会话询问
@@ -114,15 +114,9 @@ describe('② 执行层必须与矩阵一致', () => {
   });
 });
 
-describe('③ 提示词与判定同源', () => {
-  it('readonly 的说明引用矩阵值', () => {
-    const p = permissionModePrompt('readonly');
-    expect(p).toContain(`沙箱=${PERMISSION_MATRIX.readonly.sandbox}`);
-    expect(p).toContain(`审批=${PERMISSION_MATRIX.readonly.approval}`);
-    expect(p).toMatch(/授权/);
-  });
-
-  it('default / all 不注入权限段（避免每轮提示词膨胀）', () => {
+describe('③ 权限只在运行时生效，不写进提示词', () => {
+  it('readonly / default / all 均不注入权限说明', () => {
+    expect(permissionModePrompt('readonly')).toBe('');
     expect(permissionModePrompt('default')).toBe('');
     expect(permissionModePrompt('all')).toBe('');
   });

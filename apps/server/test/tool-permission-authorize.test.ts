@@ -17,21 +17,23 @@ function win(src: string, startMarker: string, maxLen: number): string {
   return src.slice(i, i + maxLen);
 }
 
-describe('① 判定层：readonly 命中写类 = 需授权而非直接拒绝', () => {
-  it('写类工具（file_write）→ allowed=false + needsAuthorization=true', () => {
-    const v = checkToolPermission('readonly', 'file_write');
-    expect(v.allowed).toBe(false);
-    expect(v.needsAuthorization).toBe(true);
+describe('① 判定层：只有能直接执行命令的工具走严格授权', () => {
+  it('正常业务工具（file_write / 媒体 / 委派）在默认档直接放行', () => {
+    for (const name of ['file_write', 'file_edit', 'office_create', 'api_video_generate', 'code_video_render', 'media_compose', 'call_agent', 'plan_tasks']) {
+      const v = checkToolPermission('readonly', name);
+      expect(v.allowed, name).toBe(true);
+      expect(v.needsAuthorization, name).toBeFalsy();
+    }
   });
-  it('不可控前缀（mcp_/custom_/wf_）→ needsAuthorization=true', () => {
-    for (const name of ['mcp_x__send', 'custom_foo_run', 'wf_demo']) {
+  it('命令执行类工具 → allowed=false + needsAuthorization=true', () => {
+    for (const name of ['cmd_exec', 'python_exec', 'codex_exec', 'api_custom_tool_execute']) {
       const v = checkToolPermission('readonly', name);
       expect(v.allowed, name).toBe(false);
       expect(v.needsAuthorization, name).toBe(true);
     }
   });
-  it('委派类（call_agent / spawn_subagent / app_create_task）→ needsAuthorization=true', () => {
-    for (const name of ['call_agent', 'spawn_subagent', 'app_create_task']) {
+  it('不可控前缀（mcp_/custom_/wf_）→ needsAuthorization=true', () => {
+    for (const name of ['mcp_x__send', 'custom_foo_run', 'wf_demo']) {
       const v = checkToolPermission('readonly', name);
       expect(v.allowed, name).toBe(false);
       expect(v.needsAuthorization, name).toBe(true);
@@ -63,14 +65,14 @@ describe('② 工具面：readonly 不再摘除写工具（模型要有机会发
 
 describe('③ 运行时锚点：唯一执行出口接线授权卡（静态钉，防后续重构漏接）', () => {
   it('executeTool 权限闸消费 needsAuthorization 并调 requestToolAuthorization', () => {
-    const body = win(LTM_SRC, 'const perm = checkToolPermission(task.permissionMode', 900);
+    const body = win(LTM_SRC, 'const perm = checkToolPermission(', 1400);
     expect(body, '★ 权限闸没有消费 needsAuthorization（退回硬拒 = 只读永远不能执行）')
       .toMatch(/needsAuthorization/);
     expect(body, '★ 权限闸没有接 requestToolAuthorization').toMatch(/requestToolAuthorization\(task, toolName/);
     expect(body, '★ 已授权工具必须先查 authorizedTools 直接放行').toMatch(/authorizedTools\?\.has\(toolName\)/);
   });
   it('requestToolAuthorization 存在且无人值守 fail-fast（不挂起）', () => {
-    const body = win(LTM_SRC, 'async function requestToolAuthorization', 1600);
+    const body = win(LTM_SRC, 'async function requestToolAuthorization', 2400);
     expect(body, '★ requestToolAuthorization 未定义').toBeTruthy();
     expect(body, '★ 无人值守（subscribers=0）必须当场拒绝，不能挂起等授权').toMatch(/subscribers\.size === 0/);
     expect(body, '★ 批准后必须记入 authorizedTools（本任务内放行）').toMatch(/authorizedTools\.add\(toolName\)/);
@@ -99,14 +101,10 @@ describe('④ parseToolAuthResult：授权卡回执解析', () => {
   });
 });
 
-describe('⑤ 提示词与旧语义残留', () => {
-  it('permissionModePrompt(readonly) 说明授权制，不再宣称"禁止/绕过"', () => {
-    const p = permissionModePrompt('readonly');
-    expect(p).toMatch(/授权/);
-    expect(p).not.toMatch(/禁止创建/);
-    expect(p).not.toMatch(/不要尝试绕过限制/);
-  });
-  it('permissionModePrompt(default) 为空串', () => {
-    expect(permissionModePrompt('default')).toBe('');
+describe('⑤ 权限不进入提示词', () => {
+  it('readonly / default / all 的权限提示词都为空（由运行时网关拦截）', () => {
+    for (const mode of ['readonly', 'default', 'all'] as const) {
+      expect(permissionModePrompt(mode), mode).toBe('');
+    }
   });
 });

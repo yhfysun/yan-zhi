@@ -4,6 +4,9 @@
  * 不跑真实 Playwright/Chrome/GPU（那属于端到端，CI 环境不稳定）。
  */
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   buildConcatListContent,
   buildFfmpegArgsForProject,
@@ -11,6 +14,7 @@ import {
   buildSceneFrameScript,
   buildSceneHostHtml,
   buildScreenshotEncodeArgs,
+  playwrightChromeCandidates,
   resolveChrome,
   scenePartPath,
   systemChromeCandidates,
@@ -30,6 +34,18 @@ const project = validateCodeVideoProject({
 }).project!;
 
 describe('Chrome 解析', () => {
+  it('PLAYWRIGHT_BROWSERS_PATH 下的 Chromium 可被识别为 bundled 候选', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-pw-chrome-'));
+    try {
+      const expected = path.join(dir, 'chromium-1234', 'chrome-linux64', 'chrome');
+      fs.mkdirSync(path.dirname(expected), { recursive: true });
+      fs.writeFileSync(expected, '');
+      expect(playwrightChromeCandidates(dir, 'linux')).toContain(expected);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('系统候选包含 Windows Chrome 与 Edge', () => {
     const list = systemChromeCandidates('win32');
     expect(list.some((p) => p.includes('Google') && p.includes('chrome.exe'))).toBe(true);

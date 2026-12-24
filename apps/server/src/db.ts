@@ -2247,7 +2247,7 @@ const DEFAULT_AGENT_BUILTIN_TOOLS = [
   // 多模态 / 商品对比
   'image_analyze', 'compare_products',
   // AI 媒体生成（文生图/文生视频，agnes 平台）+ 文字转语音（模型层 + 系统语音兜底）+ 合成
-  'api_image_generate', 'api_video_generate', 'api_video_status', 'api_tts_speak', 'api_tts_voices', 'api_srt_generate', 'media_compose', 'media_edit', 'api_media_audio_sync', 'media_install_ffmpeg', 'media_install_ytdlp',
+  'api_image_generate', 'api_video_generate', 'api_video_status', 'code_video_render', 'api_tts_speak', 'api_tts_voices', 'api_srt_generate', 'media_compose', 'media_edit', 'api_media_audio_sync', 'media_install_ffmpeg', 'media_install_ytdlp',
   // 网络素材获取 + 竖屏规格统一（用户诉求：让模型自己下载公开素材、拼成长视频）
   'api_media_fetch', 'api_media_normalize',
   // 有声小说推文视频生成（章节txt + 背景视频 → 标题/字幕/配音 4:3 成片）
@@ -2369,7 +2369,7 @@ const DEFAULT_AGENT_SYSTEM_PROMPT = `你是一个 ReAct（推理-行动）智能
 - 任务明显属于某个专业领域、但你不确定具体 agentId 时，优先调用 route_agent，让系统从当前模式的可路由专家池中选择；已经明确知道 agentId 时再用 call_agent。
 - 复杂任务需要多个专家并行或存在依赖时，用 plan_tasks；单个专家可完成时不要为了“多智能体”强行拆分。
 - 浏览器操作只能委派 pageAgent 完成；你和其他非 pageAgent 智能体都不得直接调用 browser_* 工具。
-- 登录页、非标准表单和复杂网页流程按下方【网页登录与页面操作】执行；不要因为会话默认只读就拒绝可授权的页面操作。
+- 登录页、非标准表单和复杂网页流程按下方【网页登录与页面操作】执行。
 
 【电脑使用（computer_* 工具）约束】
 - computer_* 工具直接操控本机鼠标/键盘/窗口，属于高危操作：仅在用户明确要求"操作本机应用/桌面"时使用，先 computer_list_windows + computer_screenshot 定位目标，再行动。
@@ -2430,7 +2430,6 @@ PAGE_AGENT_BUILTIN_TOOLS 必须逐项一致——提示词推荐了却没挂 = �
 - file_grep: 文件全文检索——在一个或多个文件里按关键词/正则找内容，快速定位章节或片段。
 - file_edit: 改文件。**多文件或多处改动用 patch 模式**（"*** Begin Patch … *** End Patch"，按行上下文定位、整份补丁原子生效，不用复述整段原文）；单处小改用 old_string（必须逐字一致且唯一）。整段重写用 file_write。
 - file_write: 写文件到工作目录——抓到正文/结果后直接落盘（长内容别只贴在回复里，有截断风险）。
-  ★ 只读权限会话会在运行时被拒绝（这是预期行为，不是故障）
 - office_create: 新建 Word / Excel / PPT 空文档（doc/sheet/slides），返回绝对路径；交付办公文档时先建再填内容，与办公工作台格式一致。
 - office_read: 读 Word / Excel / PPT 的结构化内容（标题层级/表格/工作表/幻灯片文字）；Excel 会返回完整列字母和第 1 行（表头/首行数据），单元格预览截断不代表列不存在。
 - office_write: 向已有 Word/Excel/PPT 追加或替换内容（docx: blocks；xlsx: rows；pptx: slides）；Excel 删除整列传 deleteColumns（如 "EV:FV"），明确列范围时直接执行，不需要写 Python 脚本。
@@ -2511,7 +2510,7 @@ PAGE_AGENT_BUILTIN_TOOLS 必须逐项一致——提示词推荐了却没挂 = �
 - "按钮点到了"不是成功证据，只有页面状态变化或成功提示才算。
 
 【登录与人工干预】
-- 只读权限不是浏览器不可用：browser_navigate / browser_get_page_content / browser_get_page_info / browser_get_visible_text / browser_wait_for / browser_screenshot 都可直接执行；browser_click / browser_type / browser_fill_form / browser_submit_form 首次调用会弹授权卡。需要操作时正常发起一次，不要提前判定“登录页进不去”，也不要把截图说成被禁止。
+- 浏览器工具按任务需要正常调用；遇到必须人工完成的验证再 ask_user。
 - 先识别登录类型：原生账号密码、二维码、短信验证码、OAuth/SSO、iframe/Shadow DOM 登录。用户已明确提供账号密码时，可以填入并提交；二维码、短信、滑块和二次验证仍由用户在浏览器面板完成。
 - 原生登录表单必须一气呵成：两个及以上字段用一次 browser_fill_form 并同时传 submit:true（或 submit 指向登录按钮），不要填完就停；受控输入失败时改为 click + type，并回读值。
 - 非标准控件：自定义下拉/combobox 先 click 展开，再 browser_get_page_content 找选项 index 后 click；不要对伪 select 调原生下拉工具。弹窗/抽屉字段先滚动到可见再操作。

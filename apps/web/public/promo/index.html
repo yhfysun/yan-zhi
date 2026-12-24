@@ -347,7 +347,7 @@
                 <li>独立 <code>personal.db</code>，不用登录，20 个模式在本机运行</li>
               </ul>
               <div class="edition-actions">
-                <a class="btn btn-dark" href="/downloads/yan-zhi-Setup-0.1.1-x64-local-personal.exe" download>下载个人版</a>
+                <a class="btn btn-dark" href="/downloads/yan-zhi-Setup-0.1.2-x64-local-personal.exe" download>下载个人版</a>
                 <span class="edition-note">Windows x64 · 完整桌面</span>
               </div>
             </article>
@@ -365,7 +365,7 @@
                 <li>桌面端在本机执行，适合企业内部部署</li>
               </ul>
               <div class="edition-actions">
-                <a class="btn btn-dark" href="/downloads/yan-zhi-Setup-0.1.1-x64-local-enterprise.exe" download>下载企业版</a>
+                <a class="btn btn-dark" href="/downloads/yan-zhi-Setup-0.1.2-x64-local-enterprise.exe" download>下载企业版</a>
                 <span class="edition-note">Windows x64 · 完整桌面</span>
               </div>
             </article>
@@ -401,7 +401,7 @@
                 <li>不会转回服务器，也不共享本地数据库</li>
               </ul>
               <div class="edition-actions">
-                <a class="btn btn-primary" href="/downloads/yan-zhi-Setup-0.1.1-x64-shell.exe" download>下载网络版 Windows 客户端</a>
+                <a class="btn btn-primary" href="/downloads/yan-zhi-Setup-0.1.2-x64-shell.exe" download>下载网络版 Windows 客户端</a>
                 <span class="edition-note">Windows x64 · 约 118.5 MB</span>
               </div>
             </article>
@@ -419,8 +419,27 @@
                 <li>提供 64 位与 32 位兼容包</li>
               </ul>
               <div class="edition-actions">
-                <a class="btn btn-dark" href="/downloads/yan-zhi-0.1.1-arm64-v8a.apk" download>64 位 APK</a>
-                <a class="text-link" href="/downloads/yan-zhi-0.1.1-armeabi-v7a.apk" download>32 位兼容包</a>
+                <a class="btn btn-dark" href="/downloads/yan-zhi-0.1.2-arm64-v8a.apk" download>64 位 APK</a>
+                <a class="text-link" href="/downloads/yan-zhi-0.1.2-armeabi-v7a.apk" download>32 位兼容包</a>
+              </div>
+            </article>
+
+            <article class="edition-card is-network">
+              <div class="edition-top">
+                <span class="edition-index">06</span>
+                <span class="edition-badge is-accent">Linux x64 · 仅后台</span>
+              </div>
+              <h3>服务器后端 · 完整版</h3>
+              <p>只部署后台与 Web，不带桌面壳；面向企业自有 Linux 服务器，Python、视频与代码动画能力一次装齐。</p>
+              <ul class="edition-points">
+                <li>后端 + Web + 接口，安装包不含桌面客户端</li>
+                <li>内置 Node、Python 3 与 Pillow/文档/数据分析依赖</li>
+                <li>自动补齐 Chromium 与 ffmpeg/ffprobe，支持图片、视频、配音和代码渲染视频</li>
+                <li>媒体产物写入当前用户受管工作区，不跨租户</li>
+              </ul>
+              <div class="edition-actions">
+                <a class="btn btn-primary" href="/promo/manual.html#server-deploy">查看部署手册</a>
+                <a class="text-link" href="/promo/contact.html">申请完整版安装包</a>
               </div>
             </article>
           </div>
@@ -437,7 +456,7 @@
 
           <div class="compare-board">
             <div class="compare-tabs" id="compareTabs" role="tablist" aria-label="选择要重点查看的版本">
-              <button class="compare-tab is-active" type="button" role="tab" aria-selected="true" data-compare-version="all">五版总览</button>
+              <button class="compare-tab is-active" type="button" role="tab" aria-selected="true" data-compare-version="all">六版总览</button>
               <button class="compare-tab" type="button" role="tab" aria-selected="false" data-compare-version="personal">本地个人版</button>
               <button class="compare-tab" type="button" role="tab" aria-selected="false" data-compare-version="enterprise">本地企业版</button>
               <button class="compare-tab" type="button" role="tab" aria-selected="false" data-compare-version="web">网络版浏览器客户端</button>
@@ -508,7 +527,7 @@
                   <th scope="row">剪辑、ffmpeg、whisper、TTS</th>
                   <td><span class="state yes">本机完整链路</span></td>
                   <td><span class="state yes">本机完整链路</span></td>
-                  <td><span class="state no">不在后端运行</span></td>
+                  <td><span class="state limited">完整版后端支持图片/视频/配音/代码渲染，产物限受管工作区</span></td>
                   <td><span class="state limited">标准链路由客户端执行</span></td>
                   <td><span class="state no">不支持</span></td>
                 </tr>
@@ -524,7 +543,7 @@
                   <th scope="row">多媒体工作室 / 剪辑标准生产</th>
                   <td><span class="state yes">支持</span></td>
                   <td><span class="state yes">支持</span></td>
-                  <td><span class="state limited">控制面可见，执行需客户端</span></td>
+                  <td><span class="state limited">完整版后端支持媒体生产；桌面剪辑与设备采集需客户端</span></td>
                   <td><span class="state limited">媒体任务由客户端执行</span></td>
                   <td><span class="state no">不支持</span></td>
                 </tr>
@@ -563,7 +582,7 @@
               </tbody>
               </table>
             </div>
-            <p class="matrix-note">网络版的只读约束只作用于通用 Agent 对服务器宿主机的访问。运维模块仍可使用显式保存并授权的 SSH、Docker、数据库和 SFTP 连接；写操作受 RBAC、环境标签和人工审批控制。</p>
+            <p class="matrix-note">网络版对服务器宿主机的隔离仍然生效：通用 Agent 的任意宿主机 shell 被硬拒绝，命令类工具需用户确认；媒体与文件工具只进入当前用户的受管工作区。运维模块仍可使用显式保存并授权的 SSH、Docker、数据库和 SFTP 连接；写操作受 RBAC、环境标签和人工审批控制。</p>
           </div>
         </div>
       </section>
@@ -938,8 +957,8 @@
               <div class="download-head"><span class="download-os">WIN</span><span class="download-tag">企业网络版</span></div>
               <h3>言智 · 网络版 Windows 客户端</h3>
               <p>不带后端，登录企业账号后把当前电脑的授权目录接入在线任务。</p>
-              <div class="download-meta"><span>v0.1.1</span><span>Windows 10 / 11 x64</span><span>客户端</span></div>
-              <a class="btn btn-primary btn-wide" href="/downloads/yan-zhi-Setup-0.1.1-x64-shell.exe" download>下载网络版 Windows 客户端</a>
+              <div class="download-meta"><span>v0.1.2</span><span>Windows 10 / 11 x64</span><span>客户端</span></div>
+              <a class="btn btn-primary btn-wide" href="/downloads/yan-zhi-Setup-0.1.2-x64-shell.exe" download>下载网络版 Windows 客户端</a>
             </article>
 
             <article class="download-card" data-download-id="android-arm64">
@@ -947,8 +966,8 @@
               <div class="download-head"><span class="download-os is-android">APK</span><span class="download-tag">企业网络版</span></div>
               <h3>言智 · Android 64 位</h3>
               <p>适合现在的 Android 手机和平板，登录企业空间，使用六个轻量模式。</p>
-              <div class="download-meta"><span>v0.1.1</span><span>arm64-v8a</span><span>162.7 MB</span></div>
-              <a class="btn btn-dark btn-wide" href="/downloads/yan-zhi-0.1.1-arm64-v8a.apk" download>下载 64 位 APK</a>
+              <div class="download-meta"><span>v0.1.2</span><span>arm64-v8a</span><span>162.7 MB</span></div>
+              <a class="btn btn-dark btn-wide" href="/downloads/yan-zhi-0.1.2-arm64-v8a.apk" download>下载 64 位 APK</a>
             </article>
 
             <article class="download-card" data-download-id="android-arm32">
@@ -956,8 +975,8 @@
               <div class="download-head"><span class="download-os is-android">APK</span><span class="download-tag">企业网络版</span></div>
               <h3>言智 · Android 32 位兼容</h3>
               <p>给较老的 32 位设备用；新设备优先装 64 位。</p>
-              <div class="download-meta"><span>v0.1.1</span><span>armeabi-v7a</span><span>151.4 MB</span></div>
-              <a class="btn btn-dark btn-wide" href="/downloads/yan-zhi-0.1.1-armeabi-v7a.apk" download>下载兼容 APK</a>
+              <div class="download-meta"><span>v0.1.2</span><span>armeabi-v7a</span><span>151.4 MB</span></div>
+              <a class="btn btn-dark btn-wide" href="/downloads/yan-zhi-0.1.2-armeabi-v7a.apk" download>下载兼容 APK</a>
             </article>
 
             <article class="download-card is-local" data-download-id="windows-personal">
@@ -965,8 +984,8 @@
               <div class="download-head"><span class="download-os">WIN</span><span class="download-tag is-local">本地个人版</span></div>
               <h3>言智 · 本地版 · 个人版</h3>
               <p>不用登录，内置 agnes 免费额度可直接试用；长期使用建议添加自己的 API Key。</p>
-              <div class="download-meta"><span>v0.1.1</span><span>personal.db</span><span>Windows x64</span></div>
-              <a class="btn btn-dark btn-wide" href="/downloads/yan-zhi-Setup-0.1.1-x64-local-personal.exe" download>下载本地个人版</a>
+              <div class="download-meta"><span>v0.1.2</span><span>personal.db</span><span>Windows x64</span></div>
+              <a class="btn btn-dark btn-wide" href="/downloads/yan-zhi-Setup-0.1.2-x64-local-personal.exe" download>下载本地个人版</a>
             </article>
 
             <article class="download-card is-local" data-download-id="windows-enterprise">
@@ -974,8 +993,8 @@
               <div class="download-head"><span class="download-os">WIN</span><span class="download-tag is-local">本地企业版</span></div>
               <h3>言智 · 本地版 · 企业版</h3>
               <p>装在企业自己的电脑或服务器上，支持多成员、企业空间和权限管理。</p>
-              <div class="download-meta"><span>v0.1.1</span><span>data.db</span><span>Windows x64</span></div>
-              <a class="btn btn-dark btn-wide" href="/downloads/yan-zhi-Setup-0.1.1-x64-local-enterprise.exe" download>下载本地企业版</a>
+              <div class="download-meta"><span>v0.1.2</span><span>data.db</span><span>Windows x64</span></div>
+              <a class="btn btn-dark btn-wide" href="/downloads/yan-zhi-Setup-0.1.2-x64-local-enterprise.exe" download>下载本地企业版</a>
             </article>
 
             <article class="download-card is-web-download" data-download-id="web">
@@ -989,7 +1008,7 @@
           </div>
 
           <p class="download-note">
-            校验文件下载：网络版 Windows 客户端 <a href="/downloads/yan-zhi-Setup-0.1.1-x64-shell.exe.sha256">SHA-256</a> · 本地个人版 <a href="/downloads/yan-zhi-Setup-0.1.1-x64-local-personal.exe.sha256">SHA-256</a> · 本地企业版 <a href="/downloads/yan-zhi-Setup-0.1.1-x64-local-enterprise.exe.sha256">SHA-256</a> · Android 64 位 <a href="/downloads/yan-zhi-0.1.1-arm64-v8a.apk.sha256">SHA-256</a> · Android 32 位 <a href="/downloads/yan-zhi-0.1.1-armeabi-v7a.apk.sha256">SHA-256</a>。如果系统提示未知发布者，请先核对校验值。
+            校验文件下载：网络版 Windows 客户端 <a href="/downloads/yan-zhi-Setup-0.1.2-x64-shell.exe.sha256">SHA-256</a> · 本地个人版 <a href="/downloads/yan-zhi-Setup-0.1.2-x64-local-personal.exe.sha256">SHA-256</a> · 本地企业版 <a href="/downloads/yan-zhi-Setup-0.1.2-x64-local-enterprise.exe.sha256">SHA-256</a> · Android 64 位 <a href="/downloads/yan-zhi-0.1.2-arm64-v8a.apk.sha256">SHA-256</a> · Android 32 位 <a href="/downloads/yan-zhi-0.1.2-armeabi-v7a.apk.sha256">SHA-256</a>。如果系统提示未知发布者，请先核对校验值。
           </p>
         </div>
       </section>
@@ -1038,7 +1057,7 @@
               <div class="faq-group-label"><span>02</span>安全与运行边界</div>
               <details>
                 <summary>网络版浏览器客户端会不会在 Linux 服务器上执行命令？</summary>
-                <p>不会。通用 Agent 对服务器宿主机只读。需要本机项目、命令、媒体或浏览器时，由当前用户绑定的网络版 Windows 客户端在授权目录里执行。</p>
+                <p>不会。通用 Agent 不能在服务器宿主机执行任意 shell，命令类工具需用户确认；完整版后端可在当前用户受管工作区内运行 Python、ffmpeg 与 Chromium 生成图片/视频/配音。需要本机项目、原生软件或设备时，由当前用户绑定的网络版 Windows 客户端在授权目录里执行。</p>
               </details>
               <details>
                 <summary>Web 端还能做运维吗？</summary>

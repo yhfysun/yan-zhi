@@ -316,10 +316,9 @@ function buildPackage() {
       'scripts/package-server-linux.cjs',
       '--out=/out',
       '--stage-dir=/tmp/yan-zhi-server-stage',
-      '--no-python',
     ]);
   } else {
-    run(process.execPath, [path.join(ROOT, 'scripts', 'package-server-linux.cjs'), '--no-python']);
+    run(process.execPath, [path.join(ROOT, 'scripts', 'package-server-linux.cjs')]);
   }
 }
 
@@ -807,6 +806,13 @@ if ! ls -d "$PLAYWRIGHT_BROWSERS_PATH"/chromium_headless_shell-* >/dev/null 2>&1
   PLAYWRIGHT_DOWNLOAD_HOST="\${PLAYWRIGHT_DOWNLOAD_HOST:-https://npmmirror.com/mirrors/playwright}" \
     "$STAGE/runtime/node/bin/node" "$STAGE/node_modules/playwright/cli.js" install --with-deps chromium \
     || echo "[deploy] Playwright Chromium 自动安装失败，请稍后手动执行 install --with-deps chromium" >&2
+fi
+
+# 视频合成 / 代码渲染需要 ffmpeg 与 ffprobe；完整版后端首次部署时自动补齐（已有则跳过）。
+if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+  echo "[deploy] 安装 ffmpeg（视频/音频合成与代码渲染需要）"
+  $SUDO apt-get update -qq && $SUDO apt-get install -y -qq ffmpeg \
+    || echo "[deploy] ffmpeg 自动安装失败，请手动执行 apt-get install -y ffmpeg" >&2
 fi
 
 if [ "$SETUP_NGINX" = "1" ]; then
