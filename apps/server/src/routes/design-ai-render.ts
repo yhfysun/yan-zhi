@@ -158,19 +158,31 @@ router.post('/', async (req: Request, res: Response) => {
   }
   const compatibleOptions = options.models.filter((option) => option.supportsReferenceImage);
   if (!compatibleOptions.length) {
+    const textOnlyAvailable = options.models.filter((option) => (
+      !option.supportsReferenceImage && option.available !== false
+    ));
+    const textOnlyHint = textOnlyAvailable.length
+      ? `；当前可用的纯文生图模型：${textOnlyAvailable.slice(0, 4).map((item) => item.label).join('、')}（不支持参考图，可在「提示词」中按文字生成）`
+      : '';
     errorCode = 'IMAGE_TO_IMAGE_MODEL_NOT_CONFIGURED';
-    errorMessage = '当前账号只有文生图模型，没有支持参考图的图生图模型。请在天材 AI 中使用 nano-banana / nano-banana-pro，或配置其他支持图生图的模型。';
+    errorMessage = `当前账号没有支持参考图的图生图模型。请在天材 AI 中使用 nano-banana / nano-banana-pro，或配置其他支持图生图的模型${textOnlyHint}。`;
     res.status(412).json({
-      error: '当前账号只有文生图模型，没有支持参考图的图生图模型。请在天材 AI 中使用 nano-banana / nano-banana-pro，或配置其他支持图生图的模型。',
+      error: errorMessage,
       code: 'IMAGE_TO_IMAGE_MODEL_NOT_CONFIGURED',
     });
     return;
   }
   const compatibleModels = compatibleOptions.filter((option) => option.available !== false);
   if (!compatibleModels.length) {
-    const unavailableReason = compatibleOptions.find((option) => option.unavailableReason)?.unavailableReason
+    const textOnlyAvailable = options.models.filter((option) => (
+      !option.supportsReferenceImage && option.available !== false
+    ));
+    const textOnlyHint = textOnlyAvailable.length
+      ? `；当前可用的纯文生图模型：${textOnlyAvailable.slice(0, 4).map((item) => item.label).join('、')}（不支持参考图，可在「提示词」中按文字生成）`
+      : '';
+    const unavailableReason = (compatibleOptions.find((option) => option.unavailableReason)?.unavailableReason
       || options.reason
-      || '当前图生图模型均暂不可用，请稍后重试或配置其他支持参考图的模型。';
+      || '当前图生图模型均暂不可用，请稍后重试或配置其他支持参考图的模型。') + textOnlyHint;
     errorCode = 'IMAGE_RATE_LIMITED';
     errorMessage = unavailableReason;
     res.status(429).json({ error: unavailableReason, code: 'IMAGE_RATE_LIMITED' });
@@ -184,13 +196,24 @@ router.post('/', async (req: Request, res: Response) => {
     provider = option.provider;
     model = option.modelId;
     optionId = option.id;
-    const gen = await generatePromptImage({
-      userId,
-      prompt,
-      optionId: option.id,
-      ...(genSize ? { size: genSize } : {}),
-      referenceImageDataUrl: imageDataUrl,
-    });
+    let gen: Awaited<ReturnType<typeof generatePromptImage>>;
+    try {
+      gen = await generatePromptImage({
+        userId,
+        prompt,
+        optionId: option.id,
+        ...(genSize ? { size: genSize } : {}),
+        referenceImageDataUrl: imageDataUrl,
+      });
+    } catch (error) {
+      gen = {
+        ok: false,
+        status: 502,
+        code: 'IMAGE_GENERATION_FAILED',
+        error: `生图失败：${error instanceof Error ? error.message : String(error)}`.slice(0, 600),
+        option,
+      };
+    }
     if (gen.ok) {
       provider = gen.option.provider;
       model = gen.option.modelId;

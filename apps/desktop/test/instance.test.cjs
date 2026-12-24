@@ -291,7 +291,7 @@ describe('静态守门：源码里不得再出现「把正式版列入可杀名�
     assert.match(src, /YANZHI_DEV_INSTANCE\s*=\s*'1'/, 'dev 必须注入 YANZHI_DEV_INSTANCE=1');
     assert.match(src, /YANZHI_API_PORT\s*=\s*String\(DEV_API_PORT\)|YANZHI_API_PORT\s*=\s*'3002'/, 'dev 必须下发 YANZHI_API_PORT');
     assert.match(src, /electronEnv\.DATA_DIR\s*=\s*DEV_DATA_DIR/, 'dev 必须下发正式库 DATA_DIR');
-    assert.match(src, /liveServerDataLock\(\)/, '拉起前必须检查是否已有后端占着同库');
+    assert.doesNotMatch(src, /server-instance\.lock|liveServerDataLock/, 'dev 启动不得再被后端独占文件锁拦住');
   });
 
   test('★ 其余 dev 启动入口同样使用 3002 与正式库', () => {

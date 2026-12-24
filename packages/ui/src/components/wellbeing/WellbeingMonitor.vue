@@ -13,6 +13,9 @@ const ACTIVITY_STATE_KEY = 'yz:wellbeing:activity-state';
 const WEATHER_CHECK_INTERVAL_MS = 15 * 60_000;
 const TICK_MS = 15_000;
 const RECENT_ACTIVITY_MS = 5 * 60_000;
+// 天气/休息提醒用右下角浮层：避开顶部标题栏、窗口控制按钮和右侧面板标题。
+const NOTIFICATION_POSITION = 'bottom-right' as const;
+const NOTIFICATION_OFFSET = 20;
 
 interface ActivityState {
   identity: string;
@@ -118,7 +121,8 @@ function showPopup(item: AppNotification): void {
     ]),
     type: item.kind === 'weather' ? 'warning' : 'info',
     duration: item.kind === 'break' ? 9000 : 7500,
-    position: 'top-right',
+    position: NOTIFICATION_POSITION,
+    offset: NOTIFICATION_OFFSET,
     customClass: 'yz-wellbeing-notice',
     onClick: () => openNotification(item),
   });
@@ -282,6 +286,9 @@ onUnmounted(() => {
   background: var(--color-bg-elevated) !important;
   box-shadow: var(--shadow-lg) !important;
 }
+.yz-wellbeing-notice.right {
+  right: 20px;
+}
 
 .yz-wellbeing-notice .el-notification__group {
   min-width: 0;
@@ -321,7 +328,9 @@ onUnmounted(() => {
 @media (max-width: 767px) {
   .yz-wellbeing-notice {
     width: calc(100vw - 24px) !important;
-    margin-right: 12px;
+  }
+  .yz-wellbeing-notice.right {
+    right: 12px;
   }
 }
 </style>

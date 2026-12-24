@@ -76,6 +76,9 @@ import { markOrphanWorkflowRunsInterrupted } from './workflow-runner.js';
 import { markOrphanPlanItemsInterrupted } from './services/plan-runner.js';
 import { syncWorkflowTools } from './services/workflow-tool-registry.js';
 import { registerAutomationTools } from './services/automation-tools.js';
+import { registerSystemMonitorTools } from './services/system-monitor-tools.js';
+import { registerSecurityDiffTool } from './services/security-diff-tool.js';
+import { registerCodeVideoPreviewTool } from './services/code-video-preview-tool.js';
 import {
   emitConversationEvent, markOrphanTasksInterrupted, resumeWorkflowDeliveries,
   flushRunningTaskSnapshots, autoResumeResumableTasks,
@@ -88,6 +91,7 @@ import {
   type PressureState, type PressureThresholds, type PressurePausePolicy,
 } from './services/system-pressure.js';
 import { recordPressureSample } from './services/system-pressure-history.js';
+import { maybeRecordProcessAttribution } from './services/system-process-attribution.js';
 import { checkpointWal } from './services/task-snapshot.js';
 import agentRoutes from './routes/agents.js';
 import marketplaceHubRoutes from './routes/marketplace-hub.js';
@@ -109,6 +113,7 @@ import mcpAccessKeyRoutes from './routes/mcp-access-keys.js';
 import gatewayKeyRoutes from './routes/gateway-keys.js';
 import gatewayAdminRoutes from './routes/gateway-admin.js';
 import gatewayMediaRouter from './routes/gateway-media.js';
+import gatewayGeminiRouter from './routes/gateway-gemini.js';
 import localGatewayRouter from './routes/local-gateway.js';
 import { createInboundMcpRouter } from './mcp/inbound-server.js';
 import skillRoutes from './routes/skills.js';
@@ -238,11 +243,12 @@ import designFengShuiRoutes from './routes/design-feng-shui.js';
 import designPartRoutes from './routes/design-part.js';
 import designAiRenderRoutes from './routes/design-ai-render.js';
 import designPromptImageRoutes from './routes/design-prompt-image.js';
+import designGalleryRoutes from './routes/design-gallery.js';
 import { registerPythonSelfHeal } from './services/python-self-heal.js';
 import { checkAndQuarantine } from './services/db-integrity.js';
 import { logCredentialAudit } from './services/credential-audit.js';
 import { createLogger, configureLogger } from './services/logger.js';
-import { acquireServerDataLock } from './services/server-instance-lock.js';
+import { registerServerNode } from './services/server-node-presence.js';
 import {
   deliverPendingBackgroundJobEvents,
   setBackgroundJobPublisher,
@@ -260,19 +266,16 @@ import { startImApprovalMaintenance } from './services/im-approval-maintenance.j
 configureLogger(path.join(dataDir, 'logs'));
 const logger = createLogger('index');
 
-const serverInstanceLock = acquireServerDataLock(dataDir);
-if (!serverInstanceLock.acquired) {
-  const holder = serverInstanceLock.holder;
-  logger.error(
-    `[instance] 数据目录已被后端实例占用：pid=${holder?.pid || '?'} `
-    + `port=${holder?.port || '?'} instance=${holder?.instance || '?'} path=${dataDir}`,
-  );
-  console.error(
-    `[instance] 拒绝启动第二个后端，避免把正在运行的任务误标为中断。`
-    + ` 现有实例 pid=${holder?.pid || '?'} port=${holder?.port || '?'}`,
-  );
-  process.exit(1);
-}
+// 单库多节点：不抢独占锁，只做无阻塞节点心跳登记。多个后端可以同时启动。
+// 需要全局改写的启动清理必须先确认名册里没有其他活节点，避免误伤在线任务。
+const serverNodePresence = registerServerNode(dataDir);
+const startupPeerNodes = serverNodePresence
+  .listLiveNodes()
+  .filter((node) => node.nodeId !== serverNodePresence.nodeId);
+logger.info(
+  `[cluster] 节点已登记: id=${serverNodePresence.nodeId} pid=${process.pid} `
+  + `peers=${startupPeerNodes.length}`,
+);
 
 // 企业工作台表结构：必须显式初始化，模块导入不得有建表副作用（否则 mock DB 的既有测试会在 import 阶段崩）。
 ensureEnterpriseSchema();
@@ -348,6 +351,7 @@ const HOSTED_BLOCKED_PLUGIN_IDS = new Set([
   'android-mirror',
   'cicd-pipeline',
   'java-suite',
+  'qa-mode',
 ]);
 // 这些插件的业务状态/执行能力已经改为绑定本机壳；网络版只在同一登录用户
 // 已连接并授权所需能力时挂载，壳离线仍然 fail-closed。
@@ -523,6 +527,9 @@ app.use('/api/live/webhooks/douyin', express.raw({ type: 'application/json', lim
 // 问题反馈允许携带最多 4 张图片，原始图片上限由路由逐张校验（4MB/张）。
 // 这里只提前解析 body，路由仍挂在登录与首次改密闸之后。
 app.use('/api/feedback', authMiddleware, express.json({ limit: '28mb' }));
+// 会话附件由 Web 端以 base64 JSON 上传；请求体放宽到 160MB（原始文件约 120MB），
+// 不能落进全局 10MB 上限。路由层仍校验分类、会话归属、文件名与真实字节数。
+app.use(/^\/api\/conversations\/[^/]+\/files\/upload$/, authMiddleware, express.json({ limit: '160mb' }));
 app.use(express.json({ limit: '10mb' }));
 app.use(attachRequestProvenance);
 // 跨设备剪贴板同步的图片推送收 base64（原图上限 8MB，编码后约 11MB），全局 10MB 会拦掉大图。
@@ -642,6 +649,7 @@ app.use('/api/admin/gateway', gatewayAdminRoutes);
 // 入站 MCP 服务端：作为 MCP server 被外部客户端连接（SSE + Streamable HTTP）
 app.use('/mcp', createInboundMcpRouter());
 // 本地统一模型网关：自有 Bearer 密钥 + 本机回环限制，不使用 JWT 登录态
+app.use('/gateway', gatewayGeminiRouter);
 app.use('/gateway', gatewayMediaRouter);
 app.use('/gateway', localGatewayRouter);
 app.use('/api/skills', skillRoutes);
@@ -737,6 +745,7 @@ app.use('/api/design/part', designPartRoutes);
 app.use('/api/design/ai-render', authMiddleware);
 app.use('/api/design/ai-render', designAiRenderRoutes);
 app.use('/api/design/prompt-image', designPromptImageRoutes);
+app.use('/api/design/gallery', designGalleryRoutes);
 app.use('/api/research', researchRoutes);
 app.use('/api/scheduled-tasks', scheduledTaskRoutes);
 // 任务看板（议题层）：跨会话的项目层，鉴权在路由内（authMiddleware）。
@@ -1146,6 +1155,13 @@ function startPressureGuardian(): void {
         autoPauseActive: runtime.autoPauseActive,
         pausedTaskCount: getTasksPausedByResourcePressure(),
       });
+      // 旁路记录 Top 进程；正常每分钟一次，压力时段最多每 10 秒一次。
+      void maybeRecordProcessAttribution({
+        sampledAt: now,
+        level: runtime.level,
+        cpuPct: sample.cpuPct,
+        memFreeRatio: sample.memFreeRatio,
+      });
       if (level === 'critical' && escalated) {
         await fspMkdir(snapDir);
         checkpointWal(db as any);
@@ -1334,36 +1350,47 @@ try {
   logCredentialAudit(db);
 } catch (e) { logger.warn('[credential-audit] 自检流程异常（不影响启动）:', e); }
 
-// 启动时回收上次进程遗留的运行/任务：llm_task 与 workflow_run 的 running 状态不会自己结束，
-// 不回收会永远卡在 running。随后补投遗留的工作流反写 —— 顺序不能反：先标 failed，补投才有失败可写。
-try {
-  const orphanTasks = markOrphanTasksInterrupted();
-  const orphanRuns = markOrphanWorkflowRunsInterrupted();
-  const orphanPlans = markOrphanPlanItemsInterrupted();
-  const aiRuns = reconcileAgentJobsOnStartup();
-  if (orphanTasks || orphanRuns || orphanPlans || aiRuns.relaunched || aiRuns.interrupted || aiRuns.syncedCompleted || aiRuns.syncedFailed) {
-    logger.info(
-      `[cleanup] 已回收遗留任务 ${orphanTasks} 条、遗留工作流运行 ${orphanRuns} 条、遗留计划项 ${orphanPlans} 条、`
-      + `AI 排队续拉 ${aiRuns.relaunched} 条、AI 中断 ${aiRuns.interrupted} 条、AI 终态补同步 ${aiRuns.syncedCompleted + aiRuns.syncedFailed} 条`,
-    );
-  }
-  resumeWorkflowDeliveries();
-} catch (e) { logger.warn('[cleanup] 遗留运行回收/补投失败:', e); }
-// 自动续跑热重载遗留的 resumable 任务（默认关，需 YZ_AUTORESUME_RESUMABLE=1；生产 interrupted 不自动重放）
-try {
-  const resumed = autoResumeResumableTasks();
-  if (resumed) logger.info(`[resume] 自动续跑热重载中断的任务 ${resumed} 条`);
-} catch (e) { logger.warn('[resume] 自动续跑异常:', e); }
+// 启动时回收上次进程遗留的运行/任务：仅在没有其他活节点时执行全局回收。
+// 单库多节点下，第二个节点启动时不能把第一个节点正在跑的任务标成 interrupted。
+if (startupPeerNodes.length > 0) {
+  logger.info(
+    `[cleanup] 检测到 ${startupPeerNodes.length} 个存活对等节点，跳过启动期全局孤儿任务回收与工作流补投`,
+  );
+} else {
+  try {
+    const orphanTasks = markOrphanTasksInterrupted();
+    const orphanRuns = markOrphanWorkflowRunsInterrupted();
+    const orphanPlans = markOrphanPlanItemsInterrupted();
+    const aiRuns = reconcileAgentJobsOnStartup();
+    if (orphanTasks || orphanRuns || orphanPlans || aiRuns.relaunched || aiRuns.interrupted || aiRuns.syncedCompleted || aiRuns.syncedFailed) {
+      logger.info(
+        `[cleanup] 已回收遗留任务 ${orphanTasks} 条、遗留工作流运行 ${orphanRuns} 条、遗留计划项 ${orphanPlans} 条、`
+        + `AI 排队续拉 ${aiRuns.relaunched} 条、AI 中断 ${aiRuns.interrupted} 条、AI 终态补同步 ${aiRuns.syncedCompleted + aiRuns.syncedFailed} 条`,
+      );
+    }
+    resumeWorkflowDeliveries();
+  } catch (e) { logger.warn('[cleanup] 遗留运行回收/补投失败:', e); }
+  // 自动续跑热重载遗留的 resumable 任务（默认关，需 YZ_AUTORESUME_RESUMABLE=1；生产 interrupted 不自动重放）
+  try {
+    const resumed = autoResumeResumableTasks();
+    if (resumed) logger.info(`[resume] 自动续跑热重载中断的任务 ${resumed} 条`);
+  } catch (e) { logger.warn('[resume] 自动续跑异常:', e); }
+}
 
 // 统一后台长任务恢复：重挂仍在运行的 Python/命令作业；浏览器下载因进程内句柄丢失收敛为 stalled。
 // 之后补投数据库中尚未交付的终态事件，保证服务在终态回调落地后崩溃也能在下次启动续上。
 try {
-  startBackgroundJobRuntime();
-  deliverPendingBackgroundJobEvents();
+  const recoverGlobalRuntime = startupPeerNodes.length === 0;
+  startBackgroundJobRuntime({ recover: recoverGlobalRuntime });
+  if (recoverGlobalRuntime) {
+    deliverPendingBackgroundJobEvents();
+  } else {
+    logger.info('[background-job] 多节点模式跳过启动期全局恢复与终态补投');
+  }
 } catch (e) { logger.warn('[background-job] 启动恢复失败:', e); }
 
 try {
-  startGoalScheduler();
+  startGoalScheduler({ recover: startupPeerNodes.length === 0 });
 } catch (e) { logger.warn('[goal] 目标调度器启动失败:', e); }
 try {
   startGoalScheduleScheduler();
@@ -1489,6 +1516,34 @@ try {
   logger.info(`[automation-tools] 已注册 ${names.length} 个自动化工具`);
 } catch (e) {
   logger.warn('[automation-tools] 注册失败:', e);
+}
+
+try {
+  const names = registerSystemMonitorTools();
+  logger.info(`[system-monitor-tools] 已注册 ${names.length} 个只读资源查询工具`);
+} catch (e) {
+  logger.warn('[system-monitor-tools] 注册失败:', e);
+}
+
+try {
+  const names = registerSecurityDiffTool();
+  logger.info(`[security-diff] 已注册 ${names.length} 个只读变更审查工具`);
+} catch (e) {
+  logger.warn('[security-diff] 注册失败:', e);
+}
+
+try {
+  const names = registerCodeVideoPreviewTool();
+  logger.info(`[code-video-preview] 已注册 ${names.length} 个单帧预览工具`);
+} catch (e) {
+  logger.warn('[code-video-preview] 注册失败:', e);
+}
+
+try {
+  const names = registerSecurityDiffTool();
+  logger.info(`[security-diff] 已注册 ${names.length} 个只读变更审查工具`);
+} catch (e) {
+  logger.warn('[security-diff] 注册失败:', e);
 }
 
 // 历史遗留诊断智能体清理：删掉手工创建的 diag_min_loop（含其 workflow_run），
@@ -1818,6 +1873,11 @@ try {
     await registerPkgOrSource('ops-shell', async () => {
       const { opsShellManifest, opsShellModule } = await import('./plugins/ops-shell.js');
       await mgr.registerBuiltin(opsShellManifest, opsShellModule, true);
+    });
+    // 测试模式：桌面与移动端共用执行器与工作台；远程托管网络版仍由 HOSTED_BLOCKED 隔离。
+    await registerPkgOrSource('qa-mode', async () => {
+      const { qaModeManifest, qaModeModule } = await import('./plugins/qa-mode.js');
+      await mgr.registerBuiltin(qaModeManifest, qaModeModule, true);
     });
     // CICD / Java 仍属桌面重工作台：移动端没有本地发布与 JVM 项目环境。
     if (!process.env.MOBILE_MODE) {

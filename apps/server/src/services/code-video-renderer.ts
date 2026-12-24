@@ -218,6 +218,112 @@ export interface RenderCodeVideoResult {
   usedFallback?: string[];
 }
 
+export interface CodeVideoPreviewMoment {
+  sceneIndex: number;
+  scene: CodeVideoScene;
+  sceneTimeSec: number;
+  globalTimeSec: number;
+}
+
+export function resolveCodeVideoPreviewMoment(
+  project: CodeVideoProject,
+  atSec: number,
+): CodeVideoPreviewMoment {
+  const total = project.scenes.reduce((sum, scene) => sum + scene.durationSec, 0);
+  if (!Number.isFinite(atSec) || atSec < 0 || atSec > total) {
+    throw new Error(`预览时间必须在 0~${total} 秒之间`);
+  }
+  let cursor = 0;
+  for (let i = 0; i < project.scenes.length; i++) {
+    const scene = project.scenes[i];
+    const end = cursor + scene.durationSec;
+    if (atSec < end || i === project.scenes.length - 1) {
+      return {
+        sceneIndex: i,
+        scene,
+        sceneTimeSec: Math.min(scene.durationSec, Math.max(0, atSec - cursor)),
+        globalTimeSec: atSec,
+      };
+    }
+    cursor = end;
+  }
+  throw new Error('项目没有可预览场景');
+}
+
+export interface RenderCodeVideoPreviewInput {
+  project: CodeVideoProject;
+  projectDir: string;
+  atSec: number;
+  outFile: string;
+  chromePath?: string;
+}
+
+export interface RenderCodeVideoPreviewResult {
+  ok: boolean;
+  outFile: string;
+  moment: CodeVideoPreviewMoment | null;
+  chrome: ChromeStatus;
+  errors: string[];
+}
+
+/**
+ * 只渲染一个指定时刻的 PNG。复用与整片渲染相同的场景页宿主和 Chrome，
+ * 用于先看一帧再决定是否整片重渲。
+ */
+export async function renderCodeVideoPreview(
+  input: RenderCodeVideoPreviewInput,
+): Promise<RenderCodeVideoPreviewResult> {
+  const chrome = resolveChrome({ envPath: input.chromePath || process.env.YZ_CHROME_PATH });
+  const errors: string[] = [];
+  let moment: CodeVideoPreviewMoment | null = null;
+  if (!chrome.ok) errors.push(chrome.error);
+  try {
+    moment = resolveCodeVideoPreviewMoment(input.project, input.atSec);
+  } catch (e: any) {
+    errors.push(String(e?.message || e));
+  }
+  if (!moment || errors.length) {
+    return { ok: false, outFile: '', moment, chrome, errors };
+  }
+
+  let sceneServer: http.Server | null = null;
+  try {
+    const sceneFile = path.resolve(input.projectDir, moment.scene.file);
+    const html = buildSceneHostHtml(fs.readFileSync(sceneFile, 'utf8'));
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(html);
+    });
+    sceneServer = server;
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const port = (server.address() as { port: number }).port;
+    const { createRequire } = await import('node:module');
+    const { fileURLToPath } = await import('node:url');
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const requireFromServer = createRequire(path.resolve(here, '../../package.json'));
+    const { chromium } = requireFromServer('playwright') as any;
+    const browser = await chromium.launch({ executablePath: chrome.path, headless: true });
+    try {
+      const { width, height } = CODE_VIDEO_RESOLUTIONS[input.project.resolution];
+      const page = await browser.newPage({ viewport: { width, height } });
+      await page.goto(`http://127.0.0.1:${port}/preview`);
+      await page.waitForFunction('window.ready === true', { timeout: 15_000 });
+      await page.evaluate(`window.renderAt(${moment.sceneTimeSec})`);
+      fs.mkdirSync(path.dirname(input.outFile), { recursive: true });
+      await page.screenshot({ path: input.outFile });
+      await page.close();
+    } finally {
+      await browser.close();
+    }
+    return { ok: true, outFile: input.outFile, moment, chrome, errors: [] };
+  } catch (e: any) {
+    errors.push(`单帧预览失败：${e?.message || e}`);
+    return { ok: false, outFile: '', moment, chrome, errors };
+  } finally {
+    if (sceneServer) await new Promise<void>((resolve) => sceneServer!.close(() => resolve()));
+  }
+}
+
 /**
  * 真实渲染（薄封装）。调用方负责把 WebCodecs chunk 写成 mp4 分片（当前实现走 WebCodecs → 分片文件）。
  * 本函数只编排：解析 Chrome/ffmpeg → 生成计划 → 交给 Playwright 驱动 → ffmpeg 拼接。

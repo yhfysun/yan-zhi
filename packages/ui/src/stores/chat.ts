@@ -41,7 +41,9 @@ import { latestTransitionFor } from './modeTransitions';
 import { trimStartIndex, syncPagingAfterTrim } from './history-window';
 // 浏览器动作 → 人话（实况条展示「正在点击「发布」」，而不是干巴巴的"执行中"）
 import { describeBrowserAction } from '../composables/chat/browser-step-label';
-import { isLikelyVisionModel, orderVisionCandidates } from '../utils/vision-model-priority';
+import { readConversationFileBase64, usesServerFileStorage } from '../composables/chat/server-file-access';
+import { isHomeLocalVisionModel, isLikelyVisionModel, orderVisionCandidates } from '../utils/vision-model-priority';
+import { summarizeVisionFailure, type VisionFailure } from '../utils/vision-failure';
 import { normalizeBrowserDownloadAction } from './browser-action';
 import { useBackgroundJobsStore } from './background-jobs';
 import { executePhoneUseTool } from '../native/phone-use';
@@ -422,6 +424,8 @@ export interface PreviewTab {
    *  Web 端 fs 适配器读不到服务端绝对路径，这是唯一可用的通道。 */
   spaceId?: string;
   resourceDir?: string;
+  /** 媒体产物实际使用的生成模型（图片卡片/预览窗展示来源） */
+  generatorModel?: string;
   createdAt: number;
 }
 
@@ -3311,6 +3315,9 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
     const MIN_CANDIDATE_MS = 5_000;    // 剩余预算不足这个数就别再开了
     const analyzeStartAt = Date.now();
     const budgetLeftMs = () => ANALYZE_BUDGET_MS - (Date.now() - analyzeStartAt);
+    // 记录每个视觉候选的真实失败原因：视觉和 OCR 都失败时同时保留两边根因。
+    const visionFailures: VisionFailure[] = [];
+    let visionSkipped = 0;
 
     // ★★★ 相对路径必须基于**工作目录**解析（2026-09-30 修）：
     //   此前直接把模型给的路径交给 fs → 落到进程 cwd → 相对路径一律"图片不存在"。
@@ -3319,29 +3326,50 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
     const workspaceDir = useSettingsStore().settings.workspaceDir || '';
     const imgPath = resolveToolPath(rawPath, workspaceDir);
 
-    const { fs } = getPlatformAdapter();
-    const exists = await fs.exists(imgPath).catch(() => false);
-    if (!exists) return { ok: false, msg: '图片不存在: ' + imgPath };
+    const adapter = getPlatformAdapter();
+    const serverFile = usesServerFileStorage(adapter.platform);
+    if (!serverFile) {
+      const exists = await adapter.fs.exists(imgPath).catch(() => false);
+      if (!exists) return { ok: false, msg: '图片不存在: ' + imgPath };
+    }
+    const loadImageBase64 = () => serverFile
+      ? readConversationFileBase64(currentConvId.value, imgPath)
+      : adapter.fs.readFileBase64(imgPath);
 
     const ext = imgPath.split('.').pop()?.toLowerCase() || '';
     const mimeMap: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp' };
     const mime = mimeMap[ext];
     if (!mime) return { ok: false, msg: `不支持的图片格式 .${ext}（支持 png/jpg/jpeg/gif/webp/bmp）` };
 
-    // ★ engine=ocr（2026-10-27 用户要求「只用 OCR、不用模型」）：直接走本地 OCR，跳过全部
-    //   vision 候选。必须在**读文件/压缩之前**返回 —— 相机大图动辄几十上百 MB，先读进渲染进程
-    //   再 canvas 压缩纯属浪费；OCR 用路径直传原图，反而更准。
+    // ★ engine=ocr（2026-10-27 用户要求「只用 OCR、不用模型」）：直接走 OCR，跳过全部
+    //   vision 候选。Web/桌面都支持；Web 从当前会话文件流读图并以 base64 调受限 OCR，
+    //   桌面仍优先路径直传。须在读文件/压缩之前返回，省掉大图内存与 canvas 开销。
     const engine = typeof args.engine === 'string' ? args.engine.trim().toLowerCase() : '';
-    if (engine === 'ocr') return await ocrFallback(imgPath);
+    const allowOcrShortcut = engine === 'ocr';
+    if (allowOcrShortcut) {
+      const direct = await ocrFallback(imgPath);
+      if (direct.ok || !serverFile) return direct;
+      try {
+        return await ocrFallback(imgPath, await loadImageBase64());
+      } catch {
+        return direct;
+      }
+    }
 
-    /** 本地 OCR（直用或 vision 全挂后兜底）：优先按**路径**直传原图，失败再退回 base64。
+    /** OCR（直用或 vision 全挂后兜底）：桌面走**路径**直传原图，失败再退回 base64；
+     *  Web 网络版只传 base64（hosted 不接受客户端指定服务器路径）。
      *  ★ 为什么先路径（2026-10-27）：桌面端 server 与文件同机，路径直传既不吃请求体上限、
      *    也不经过「长边 1568」压缩 —— 相机大图的密集小字只有原图认得准。手机端 server 在
      *    另一台机器时路径不存在，自动退回压缩后的 base64。 */
     async function ocrFallback(pathArg: string, imgBase64?: string) {
-      const label = (p?: string) => (p === 'rapidocr' ? '本地 OCR（RapidOCR）' : '备用 OCR（tesseract）');
-      const bodies: Array<Record<string, unknown>> = [{ path: pathArg, lang: 'chi_sim+eng' }];
-      if (imgBase64) bodies.push({ image: imgBase64, lang: 'chi_sim+eng' });
+      const label = (p?: string) => (p === 'rapidocr' ? 'OCR（RapidOCR）' : '备用 OCR（tesseract）');
+      const bodies: Array<Record<string, unknown>> = [];
+      if (serverFile) {
+        if (imgBase64) bodies.push({ image: imgBase64, lang: 'chi_sim+eng' });
+      } else {
+        bodies.push({ path: pathArg, lang: 'chi_sim+eng' });
+        if (imgBase64) bodies.push({ image: imgBase64, lang: 'chi_sim+eng' });
+      }
       let lastErr = '';
       let sawEmpty = false;
       let lastProvider: string | undefined;
@@ -3370,9 +3398,14 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
 
     let base64: string;
     try {
-      base64 = await fs.readFileBase64(imgPath);
+      base64 = await loadImageBase64();
     } catch (e: any) {
-      return { ok: false, msg: '读取图片失败: ' + (e?.message || e) };
+      return {
+        ok: false,
+        msg: serverFile
+          ? `图片不存在或读取失败: ${imgPath}（${e?.message || e}）`
+          : '读取图片失败: ' + (e?.message || e),
+      };
     }
 
     // ★★★ 图片压缩与预算闸（C2，2026-10-09）——此前这里是**原图直发**：
@@ -3402,6 +3435,7 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
     // 依次尝试多个 vision 候选：capabilities 元数据经常缺标记（多模态模型被误判为纯文本），
     // 所以当前会话模型也要尝试——看图失败会在这里自然降级到下一候选，最终才落 OCR。
     const tried = new Set<string>();
+    const visionLabel = (p: Platform, m: Model) => `${p.name || p.id}/${m.modelId || m.alias || m.id}`;
     const attemptVision = async (p: Platform | undefined, m: Model | undefined): Promise<string | null> => {
       if (!p || !m) return null;
       const key = `${p.id}/${m.id}`;
@@ -3410,6 +3444,7 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
       const leftMs = budgetLeftMs();
       if (leftMs < MIN_CANDIDATE_MS) {
         console.info('[image_analyze] 识图总预算已用尽，跳过剩余候选:', m.modelId);
+        visionSkipped += 1;
         return null;
       }
       tried.add(key);
@@ -3424,10 +3459,12 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
         //   （三态仍记 unknown），但一轮任务里反复在它身上烧 45s 纯属浪费。
         if (isVisionCoolingDown(p.id, m.id)) {
           console.info('[image_analyze] 候选刚超时，冷却期内跳过:', m.modelId);
+          visionSkipped += 1;
           return null;
         }
         if (getVisionCapability(p.id, m.id) === 'no') {
           console.info('[image_analyze] 跳过已探明不支持视觉的候选:', m.modelId);
+          visionSkipped += 1;
           return null;
         }
         try {
@@ -3445,11 +3482,14 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
           }
           // 返回空文本：记 10 分钟短 TTL 负缓存（稳定空响应不记则每次白烧一次请求）
           recordVisionAttempt(p.id, m.id, false);
+          visionFailures.push({ model: visionLabel(p, m), message: '模型返回空响应', homeLocal: isHomeLocalVisionModel(m, p) });
           console.warn('[image_analyze] vision 返回空，换下一候选（10min内跳过）:', m.modelId);
           return null;
         } catch (e: any) {
           // ★ 只把能力性失败记成 no（网络/超时类不记，防抖动被永久误判）
-          const marked = recordVisionAttempt(p.id, m.id, false, e?.message || String(e));
+          const failMsg = e?.message || String(e);
+          visionFailures.push({ model: visionLabel(p, m), message: failMsg, homeLocal: isHomeLocalVisionModel(m, p) });
+          const marked = recordVisionAttempt(p.id, m.id, false, failMsg);
           // ★ 2026-10-26：超时**另记一条短冷却**（5 分钟），与能力结论互不干扰 ——
           //   能力仍是 unknown（下次仍可能支持），但本轮不再在这个挂起候选上重烧一个 45s。
           if (/timeout|timed out|超时|abort/i.test(`${e?.name || ''} ${e?.message || ''}`)) {
@@ -3468,7 +3508,9 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
             signal: AbortSignal.timeout(Math.min(PER_CANDIDATE_MS, leftMs)),
           });
           if (text) return text;
+          visionFailures.push({ model: visionLabel(p, m), message: '模型返回空响应', homeLocal: isHomeLocalVisionModel(m, p) });
         } catch (e2: any) {
+          visionFailures.push({ model: visionLabel(p, m), message: e2?.message || String(e2), homeLocal: isHomeLocalVisionModel(m, p) });
           console.warn('[image_analyze] vision 失败（无缓存路径）:', m.modelId, e2?.message || e2);
         }
         return null;
@@ -3524,8 +3566,12 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
       }
     }
 
-    // 3) 全部 vision 候选失败/不存在 → OCR 降级（先路径直传原图，再退回 base64）
-    return await ocrFallback(imgPath, base64);
+    // 3) 全部 vision 候选失败/不存在 → OCR 兜底（Web 走服务器 RapidOCR，桌面走本地 OCR）。
+    //    OCR 也失败时把视觉候选的真实根因一起带上，避免只看到最后一条 OCR 错误。
+    const ocr = await ocrFallback(imgPath, base64);
+    if (ocr.ok) return ocr;
+    const visionSummary = summarizeVisionFailure(visionFailures, { skipped: visionSkipped });
+    return { ok: false, msg: `${visionSummary} ${ocr.msg || 'OCR 识别失败'}` };
   }
 
   function getMaxReActSteps(): number {
@@ -3675,6 +3721,14 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
             console.warn(
               `[Chat] 模型故障转移: ${event.fromModelId || '-'} → ${event.toModelId || '-'}`,
             );
+            const targetMessageId = String(event.messageId || st.assistantMsgId || '');
+            if (targetMessageId && event.toModelId) {
+              const arr = messagesByConv.value[convId] || [];
+              const idx = arr.findIndex((m) => m.id === targetMessageId);
+              if (idx >= 0) {
+                arr[idx] = { ...arr[idx], modelId: String(event.toModelId) };
+              }
+            }
             try {
               const { ElMessage } = await import('element-plus');
               ElMessage.warning('当前模型未正常响应，已自动切换备用模型继续执行');

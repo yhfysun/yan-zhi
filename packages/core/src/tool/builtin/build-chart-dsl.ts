@@ -27,6 +27,28 @@ export interface ChartDsl {
   percent?: boolean;
   total: number;
   createdAt: number;
+  qualityWarnings?: string[];
+}
+
+export function auditChartDesign(input: {
+  title: string;
+  kind: ChartDslKind;
+  measures: string[];
+  series?: string;
+  topN?: number;
+  rowCount: number;
+  percent?: boolean;
+}): string[] {
+  const warnings: string[] = [];
+  if (!input.title || input.title === '图表') warnings.push('标题过于笼统，应说明对象和指标');
+  if (input.kind === 'pie' && input.measures.length !== 1) warnings.push('饼图只适合一个占比指标');
+  if (input.kind === 'pie' && input.rowCount > 8) warnings.push('饼图类别超过 8 项，建议改用排序柱状图');
+  if (input.kind === 'scatter' && input.measures.length !== 2) warnings.push('散点图需要两个数值指标');
+  if (input.series && input.kind === 'pie') warnings.push('饼图再按第二维度拆系列会难以比较，建议合并或改图');
+  if (input.percent && input.kind === 'scatter') warnings.push('散点图不应强制按合计换算百分比');
+  if (input.measures.length > 3) warnings.push('同图度量超过 3 个，建议拆分或改用表格');
+  if (Number(input.topN) > 50) warnings.push('TopN 超过 50，建议按主题拆图或改用可筛选表格');
+  return warnings;
 }
 
 /** 从工具结果文本里解析图表定义（前端拦截用；解析失败返回 null） */
@@ -121,19 +143,31 @@ export class BuildChartDslTool implements BuiltInTool {
         }
       }
       const topN = Number(args.topN);
+      const series = typeof args.series === 'string' && args.series.trim() ? args.series.trim() : undefined;
+      const title = String(args.chart_name || '').trim() || '图表';
+      const qualityWarnings = kind === 'table' ? [] : auditChartDesign({
+        title,
+        kind,
+        measures,
+        series,
+        topN: Number.isFinite(topN) && topN > 0 ? Math.trunc(topN) : undefined,
+        rowCount: env.rows.length,
+        percent: args.percent === true,
+      });
       const dsl: ChartDsl = {
         version: 1,
-        title: String(args.chart_name || '').trim() || '图表',
+        title,
         kind,
         dataPath,
         columns: env.columns,
         dim,
         measures,
-        ...(typeof args.series === 'string' && args.series.trim() ? { series: args.series.trim() } : {}),
+        ...(series ? { series } : {}),
         ...(Number.isFinite(topN) && topN > 0 ? { topN: Math.trunc(topN) } : {}),
         ...(args.percent === true ? { percent: true } : {}),
         total: env.total,
         createdAt: Date.now(),
+        ...(qualityWarnings.length ? { qualityWarnings } : {}),
       };
 
       const chartFile = artifactPath(workspaceDir, String(args.chart_name || 'chart'), 'ychart.json');
@@ -147,6 +181,7 @@ export class BuildChartDslTool implements BuiltInTool {
         `data_path: ${dataPath}`,
         `total: ${dsl.total}`,
         `x: ${dsl.dim} · y: ${dsl.measures.join(', ')}`,
+        ...(qualityWarnings.length ? [`quality_warnings: ${qualityWarnings.join('；')}`] : []),
         `[ychart]${JSON.stringify(dsl)}[/ychart]`,
       ].join('\n');
       return { content: [{ type: 'text', text: summary }] };

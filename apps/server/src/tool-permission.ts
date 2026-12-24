@@ -8,6 +8,7 @@
 import {
   getExecutionProfile,
   hostedToolHardDenyReason,
+  isHostedWebExecutableTool,
   isHostedNetworkProfile,
   type HostedToolPolicyOptions,
   type ExecutionProfile,
@@ -24,11 +25,10 @@ export type PermissionMode = 'readonly' | 'default' | 'full' | 'all';
  */
 export function normalizePermissionMode(
   v: unknown,
-  profile: ExecutionProfile = getExecutionProfile(),
+  _profile: ExecutionProfile = getExecutionProfile(),
 ): PermissionMode {
-  // 网络部署的通用 Agent 工具面只允许只读；运维连接走独立的 connection/approval 策略，
-  // 不通过会话 All 档提权。
-  if (isHostedNetworkProfile(profile)) return 'readonly';
+  // Web 与桌面共用会话权限语义；Web 的服务器端安全能力由专用工具面、
+  // 用户受管工作区与 Python 沙箱共同约束，不再把所有远程用户一刀切降成只读。
   // 'full' 已并入 'all'（2026-10-07：两者语义重复，all = 全放行 + 路径守卫不弹窗）；存量 full 会话读到即迁移
   return v === 'readonly' || v === 'full' || v === 'all' ? (v === 'full' ? 'all' : v) : v === 'default' ? 'default' : 'readonly';
 }
@@ -473,9 +473,14 @@ export function checkToolPermission(
 ): ToolPermissionVerdict {
   const hostedDeny = hostedToolHardDenyReason(toolName, profile, opts);
   if (hostedDeny) return { allowed: false, reason: hostedDeny };
+  // 图片、文件与数据分析是所有 Web 成员可用的产品能力，只落在其受管工作区；
+  // python_exec 的用户代码另走 bwrap 无网络沙箱。
+  if (isHostedNetworkProfile(profile) && isHostedWebExecutableTool(toolName)) {
+    return { allowed: true };
+  }
   // ★ 工具级判定只回答「这个动作在**界内**是否需要授权」；越界问题由 path-guard 用同一张矩阵判
   //   （两处共用 permissionDecision，不再各写一份 if）。动作分类按副作用实现判，不按名字猜。
-  const effectiveMode: PermissionMode = isHostedNetworkProfile(profile) ? 'readonly' : mode;
+  const effectiveMode: PermissionMode = mode;
   const action = classifyToolAction(toolName);
   if (permissionDecision(effectiveMode, action, 'inside') === 'allow') return { allowed: true };
 
@@ -539,11 +544,14 @@ export function filterToolsByPermission<T extends { name?: string; function?: { 
 }
 
 /** 生成喂给模型的权限指令段，让模型一开始就按只读方式规划，避免反复撞墙。 */
-export function permissionModePrompt(mode: PermissionMode): string {
+export function permissionModePrompt(
+  mode: PermissionMode,
+  profile: ExecutionProfile = getExecutionProfile(),
+): string {
   if (mode !== 'readonly') return '';
   // ★ 来自矩阵而非手写：改 PERMISSION_MATRIX 后提示词自动同步，不会出现"说的和做的两套"。
   const policy = PERMISSION_MATRIX.readonly;
-  return [
+  const lines = [
     `- 权限矩阵：沙箱=${policy.sandbox}，审批=${policy.approval}；${policy.summary}`,
     '- 只读权限模式（授权制，2026-10-18）：本次会话被用户限制为只读。读取文件、查看目录、联网检索、浏览网页内容、向用户提问均可直接执行。',
     '- 浏览器读类动作可直接执行：browser_navigate（打开页面本身不改变远端业务数据）、browser_get_page_content、browser_get_page_info、browser_get_dom、browser_get_visible_text、browser_get_tabs、browser_wait_for、browser_screenshot。不要把这些误判成被禁止。',
@@ -551,7 +559,13 @@ export function permissionModePrompt(mode: PermissionMode): string {
     '写类操作（改/删文件、执行命令与代码、浏览器页面操作、发消息、委派子智能体等）**仍可发起，但首次调用会向用户弹授权卡**：',
     '用户批准后本任务内该工具放行；**被拒或未响应时不要重试同一调用**，改为向用户说明理由、等待用户明确同意或换用只读方案。',
     '不要为了绕开授权把一个写操作拆成多次只读调用 —— 那样既拿不到结果，也只会打扰用户。',
-  ].join('\n');
+  ];
+  if (isHostedNetworkProfile(profile)) {
+    lines.push(
+      '- Web 端图片 OCR、文件/Office 解析、表格与数据分析（python_exec / py_save_exec）是普通成员默认可用的受管工作区工具，可直接调用，不触发只读授权；`python_exec` 由服务端无网络沙箱执行。',
+    );
+  }
+  return lines.join('\n');
 }
 
 /**

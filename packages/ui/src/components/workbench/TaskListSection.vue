@@ -47,6 +47,7 @@
           <el-icon class="tls-caret" :class="{ expanded: !collapsed[grp.id] }"><CaretRight /></el-icon>
           <el-icon class="tls-group-icon"><component :is="grp.icon" /></el-icon>
           <span class="tls-group-label" :title="grp.title">{{ grp.title }}</span>
+          <span v-if="grp.remote" class="tls-remote-badge" :title="grp.remoteTitle">远程</span>
           <el-checkbox
             v-if="batchMode"
             class="tls-select-all"
@@ -80,6 +81,7 @@
               <el-icon class="tls-caret" :class="{ expanded: !collapsed[child.id] }"><CaretRight /></el-icon>
               <el-icon class="tls-group-icon"><FolderOpened /></el-icon>
               <span class="tls-group-label" :title="child.title">{{ child.title }}</span>
+              <span v-if="child.remote" class="tls-remote-badge" :title="child.remoteTitle">远程</span>
               <el-checkbox
                 v-if="batchMode"
                 class="tls-select-all"
@@ -315,7 +317,8 @@
         <el-form-item label="名称">
           <el-input v-model="spaceEditForm.name" placeholder="目录名称" maxlength="50" />
         </el-form-item>
-        <el-form-item label="目录">
+        <SpaceWorkspaceFields :form="spaceEditForm" :connections="remoteConnections" />
+        <el-form-item v-if="spaceEditForm.workspaceSource === 'local'" label="本机目录">
           <div class="tls-dir-row">
             <el-input v-model="spaceEditForm.dirPath" placeholder="绑定本地目录（可选）" clearable />
             <el-button @click="dirPickerVisible = true">
@@ -348,6 +351,7 @@ import { bindLongPress } from '../../composables/useLongPress';
 import { placeMenuAfterRender } from '../../composables/useMenuPlacement';
 import { useMobileShell } from '../../composables/useMobileShell';
 import WorkspaceDirDialog from '../WorkspaceDirDialog.vue';
+import SpaceWorkspaceFields from '../SpaceWorkspaceFields.vue';
 import FormDialog from '../FormDialog.vue';
 import EmptyState from '../common/EmptyState.vue';
 import ActionSheet from '../common/ActionSheet.vue';
@@ -392,7 +396,7 @@ const {
   openTreeMenu, treeMenu, treeMenuNewTask, treeMenuNewSpace, closeTreeMenu,
   enterBatchSelect, exitBatchMode, toggleBatchMode, toggleConvSelect, batchDeleteConvs,
   startNewChat, selectSpaceAndSyncDir, visibleRootSpaces, visibleChildSpacesOf,
-  showSpaceEdit, spaceEditForm, saveSpaceEdit,
+  remoteConnections, showSpaceEdit, spaceEditForm, saveSpaceEdit,
   archiveConv,
 } = chat;
 
@@ -470,11 +474,15 @@ const groups = computed(() => {
     id: sp.id,
     title: sp.name,
     icon: FolderOpened,
+    remote: !!sp.remoteWorkspace,
+    remoteTitle: sp.remoteWorkspace ? `${sp.remoteWorkspace.platform} · ${sp.remoteWorkspace.rootPath}` : '',
     convs: unpinned(convs.value.filter((c) => c.spaceId === sp.id)),
     children: visibleChildSpacesOf(sp.id).map((child: any) => ({
       id: child.id,
       title: child.name,
       icon: FolderOpened,
+      remote: !!child.remoteWorkspace,
+      remoteTitle: child.remoteWorkspace ? `${child.remoteWorkspace.platform} · ${child.remoteWorkspace.rootPath}` : '',
       convs: unpinned(convs.value.filter((c) => c.spaceId === child.id)),
     })),
   });
@@ -484,7 +492,7 @@ const groups = computed(() => {
     return sp ? [makeSpaceGroup(sp)] : [];
   }
   // 全部当前模式目录：置顶 + 未归类 + 顶层目录（每个目录带一级子目录）
-  const out: Array<{ id: string; title: string; icon: any; convs: any[]; children?: any[] }> = [];
+  const out: Array<{ id: string; title: string; icon: any; remote?: boolean; remoteTitle?: string; convs: any[]; children?: any[] }> = [];
   // 置顶组只在有置顶项时插入（无置顶不占位 —— 契合"极简、不加多余元素"的一贯要求）
   if (pinnedConvs.length > 0) {
     out.push({ id: '__pinned__', title: '置顶', icon: Star, convs: pinnedConvs });
@@ -862,6 +870,16 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.tls-remote-badge {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border: 1px solid var(--el-color-primary-light-7, var(--color-border));
+  border-radius: 4px;
+  color: var(--el-color-primary, var(--color-text-link));
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.4;
 }
 .tls-count {
   flex-shrink: 0;

@@ -107,6 +107,8 @@
             <el-icon :size="12"><Close /></el-icon>
           </el-button>
           <el-input v-model="t.healthCheckCommand" size="small" placeholder="健康检查命令" class="relp-target-wide" />
+          <el-input v-model="t.versionCheckCommand" size="small" placeholder="实际版本探测命令" class="relp-target-wide" />
+          <el-input v-model="t.expectedVersion" size="small" placeholder="期望版本，默认 ${gitCommit}" class="relp-target-wide" />
           <el-input v-model="t.rollbackCommand" size="small" placeholder="回滚命令" class="relp-target-wide" />
           <div class="relp-target-check relp-target-wide">
             <el-checkbox v-model="t.autoRollback" size="small" />
@@ -155,6 +157,8 @@ interface TargetForm {
   remotePath: string;
   restartScript: string;
   healthCheckCommand?: string;
+  versionCheckCommand?: string;
+  expectedVersion?: string;
   rollbackCommand?: string;
   autoRollback?: boolean;
 }
@@ -236,6 +240,8 @@ function openEdit(p: ReleaseProject): void {
       remotePath: t.remotePath,
       restartScript: t.restartScript,
       healthCheckCommand: t.healthCheckCommand || '',
+      versionCheckCommand: t.versionCheckCommand || '',
+      expectedVersion: t.expectedVersion || '',
       rollbackCommand: t.rollbackCommand || '',
       autoRollback: t.autoRollback === true,
     })),
@@ -251,6 +257,8 @@ function addTarget(): void {
     remotePath: '',
     restartScript: '',
     healthCheckCommand: '',
+    versionCheckCommand: '',
+    expectedVersion: '',
     rollbackCommand: '',
     autoRollback: false,
   });
@@ -292,6 +300,8 @@ async function save(): Promise<void> {
       remotePath: t.remotePath.trim(),
       restartScript: t.restartScript.trim(),
       healthCheckCommand: t.healthCheckCommand?.trim() || undefined,
+      versionCheckCommand: t.versionCheckCommand?.trim() || undefined,
+      expectedVersion: t.expectedVersion?.trim() || undefined,
       rollbackCommand: t.rollbackCommand?.trim() || undefined,
       autoRollback: t.autoRollback === true,
     })),

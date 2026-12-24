@@ -720,9 +720,9 @@ export async function tickDueGoals(now = Date.now()): Promise<number> {
 
 let schedulerTimer: ReturnType<typeof setInterval> | null = null;
 
-export function startGoalScheduler(): void {
+export function startGoalScheduler(opts: { recover?: boolean } = {}): void {
   if (schedulerTimer) return;
-  const recovered = recoverInterruptedGoals();
+  const recovered = opts.recover === false ? 0 : recoverInterruptedGoals();
   if (recovered > 0) {
     // Recovery only requeues; the first tick below starts due goals.
   }

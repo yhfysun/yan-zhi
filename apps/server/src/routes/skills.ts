@@ -4,6 +4,8 @@ import { authMiddleware, getAuthMode } from '../auth.js';
 import { aclExistsSql } from '../services/resource-acl.js';
 import { db, resetBuiltinSkill } from '../db.js';
 import { isSafeSkillFilePath } from '../services/skill-files.js';
+import { auditSkill } from '../services/skill-audit.js';
+import { prescribeSkills } from '../services/skill-prescription.js';
 import { userIsSuperAdmin } from '../rbac.js';
 
 const router = Router();
@@ -20,6 +22,45 @@ router.get('/', (req: Request, res: Response) => {
     WHERE user_id = ? OR user_id = ? OR ${aclExistsSql('skill', 'skill.id')}
     ORDER BY created_at DESC`).all(uid, uid, 'guest', uid, uid, uid);
   res.json({ data: rows.map((r: any) => ({ ...r, shared: !!r.shared })) });
+});
+
+// POST /api/skills/audit —— 只读静态体检；不写库、不执行 Skill 或子文件。
+router.post('/audit', (req: Request, res: Response) => {
+  res.json({ data: auditSkill(req.body || {}) });
+});
+
+// POST /api/skills/recommend —— 按任务目标从当前用户可见 Skill 中做确定性推荐。
+// 不调用模型、不安装、不改挂载；只返回候选、分数和可解释的命中原因。
+router.post('/recommend', (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const goal = String(req.body?.goal || '').trim().slice(0, 2000);
+  if (!goal) { res.status(400).json({ error: '请先描述要完成的任务' }); return; }
+  const rows = db.prepare(`SELECT id, name, description, triggers_json, category, enabled, source FROM skill
+    WHERE user_id = ? OR user_id = ? OR ${aclExistsSql('skill', 'skill.id')}
+    ORDER BY enabled DESC, created_at DESC`).all(userId, 'guest', userId, userId, userId, userId) as any[];
+  const candidates = rows.map((row) => {
+    let triggers: string[] = [];
+    try {
+      const parsed = JSON.parse(row.triggers_json || '[]');
+      if (Array.isArray(parsed)) triggers = parsed.map(String);
+    } catch { /* 单条坏数据不拖垮推荐 */ }
+    return {
+      id: String(row.id),
+      name: String(row.name || ''),
+      description: String(row.description || ''),
+      triggers,
+      category: row.category,
+      enabled: Number(row.enabled) !== 0,
+      source: row.source,
+    };
+  });
+  res.json({
+    data: {
+      goal,
+      matches: prescribeSkills(goal, candidates),
+      note: '推荐基于名称、描述、触发词和分类的确定性匹配；不会自动安装或挂载。',
+    },
+  });
 });
 
 // POST /api/skills

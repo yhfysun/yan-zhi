@@ -38,6 +38,7 @@ export const WORKSPACE_MODULE_CATALOG: WorkspaceModuleDef[] = [
   { key: 'learning', label: '学习', description: '课程、陪练、知识卡与沉浸学习', platforms: ['desktop', 'web', 'mobile'] },
   { key: 'visual-learning', label: '视觉学习', description: '图像化知识、实验与可视化训练', platforms: ['desktop', 'web', 'mobile'] },
   { key: 'career', label: '求职', description: '岗位筛选、简历匹配与面试准备', platforms: ['desktop', 'web', 'mobile'] },
+  { key: 'qa', label: '测试', description: '接口与协议调试、断言、批量运行与证据记录', platforms: ['desktop', 'web', 'mobile'] },
   { key: 'dev', label: '开发', description: '代码阅读、修改、调试与项目工作台', platforms: ['desktop'] },
   { key: 'embedded', label: '嵌入式开发', description: '板卡、串口、编译烧录与实验记录', platforms: ['desktop'] },
   { key: 'ops', label: '运维', description: '服务器、Docker、数据库与远程终端', platforms: ['desktop'] },

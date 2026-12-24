@@ -40,7 +40,7 @@
       v-show="tab.id === store.activeTabId"
       class="right-panel-body"
     >
-      <FilePreview :file="{ name: tab.name, path: tab.path || '', conversationId: (tab as any).conversationId, spaceId: tab.spaceId, resourceDir: tab.resourceDir }" />
+      <FilePreview :file="{ name: tab.name, path: tab.path || '', conversationId: (tab as any).conversationId, spaceId: tab.spaceId, resourceDir: tab.resourceDir, generatorModel: tab.generatorModel }" />
     </div>
 
     <div v-if="gitTab" v-show="gitTab.id === store.activeTabId" class="right-panel-body">

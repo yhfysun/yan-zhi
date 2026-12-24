@@ -44,6 +44,7 @@
         <span class="file-thumb-ext">{{ extLabel(f) }}</span>
       </div>
       <span class="deliverable-file-name" :title="f.name">{{ f.name }}</span>
+      <span v-if="f.generatorModel" class="deliverable-file-model" :title="`生成模型：${f.generatorModel}`">模型 {{ f.generatorModel }}</span>
       <div class="deliverable-file-bottom">
         <span class="deliverable-file-meta">{{ formatTime(f.createdAt) }}</span>
         <div class="deliverable-file-actions" @click.stop>
@@ -76,6 +77,8 @@ import {
 } from '../../composables/useMediaPreview';
 // 媒体寻址与失败回退：与「会话图片总览带」共用同一份实现（见 utils/conversation-file-media.ts）
 import { isImage, isVideo, hasThumb, mediaOf, useConversationFileMedia } from '../../utils/conversation-file-media';
+import { plainSrc } from '../../utils/conversation-file-media';
+import { API_BASE, buildRequestHeaders, withMediaAuthQuery } from '../../api/client';
 // 移动端：交付物卡片没有右键，长按即弹出「另存为 / 打开目录 / 复制」菜单
 import { bindLongPress } from '../../composables/useLongPress';
 
@@ -200,15 +203,32 @@ function preview(f: ConversationFile) {
   const store = useChatStore();
   // ★ 必须带上 conversationId：FilePreview 的会话产物通道（file-stream，跨根探测+登记兜底）
   //   以它为前提 —— 漏传会退化到 workspace/file-stream，少一层兜底（2026-10-04）。
-  store.openTab({ kind: 'file', name: f.name, path: f.path, conversationId: f.conversationId });
+  store.openTab({
+    kind: 'file',
+    name: f.name,
+    path: f.path,
+    conversationId: f.conversationId,
+    generatorModel: f.generatorModel,
+  });
   store.showFilePopup = false;
 }
 
 async function download(f: ConversationFile) {
   try {
-    const base64 = await adapter.fs.readFileBase64(f.path);
-    const bin = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-    const blob = new Blob([bin], { type: f.mimeType || 'application/octet-stream' });
+    let blob: Blob;
+    if (adapter.platform === 'desktop') {
+      const base64 = await adapter.fs.readFileBase64(f.path);
+      const bin = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+      blob = new Blob([bin], { type: f.mimeType || 'application/octet-stream' });
+    } else {
+      const mediaSrc = f.conversationId && f.name
+        ? `${API_BASE}/conversations/${encodeURIComponent(f.conversationId)}/file-stream?name=${encodeURIComponent(f.name)}`
+        : plainSrc(f);
+      if (!mediaSrc) throw new Error('没有可下载的媒体地址');
+      const res = await fetch(withMediaAuthQuery(mediaSrc), { headers: buildRequestHeaders() });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      blob = await res.blob();
+    }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -338,6 +358,14 @@ async function reveal(f: ConversationFile) {
   align-items: center;
   justify-content: space-between;
   gap: 4px;
+}
+.deliverable-file-model {
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .deliverable-file-meta {
   font-size: 10.5px;

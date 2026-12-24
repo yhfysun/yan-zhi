@@ -16,6 +16,7 @@ import {
   getTaskBudgetConfig,
 } from '../services/usage-ledger.js';
 import { db } from '../db.js';
+import { getLocalUsageWindows } from '../services/usage-windows.js';
 import type { CostBudgetConfig, TaskBudgetConfig } from '@yan-zhi/shared';
 
 const router = Router();
@@ -72,6 +73,19 @@ router.put('/task-budget', (req: Request, res: Response) => {
     'INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
   ).run('task_budget', JSON.stringify(cfg), Date.now());
   res.json({ data: cfg });
+});
+
+// GET /api/cost-budget/usage-windows —— 当前用户本机滚动用量。
+// 这是本地 usage_event 的历史统计，不是模型供应商账号额度；官方额度只在供应商明确返回时另行展示。
+router.get('/usage-windows', (req: Request, res: Response) => {
+  res.json({
+    data: {
+      source: 'local-usage-ledger',
+      officialQuota: false,
+      generatedAt: Date.now(),
+      windows: getLocalUsageWindows(req.user!.userId),
+    },
+  });
 });
 
 // GET /api/cost-budget/conversation/:id/usage —— 会话费用明细

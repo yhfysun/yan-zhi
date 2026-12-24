@@ -12,9 +12,9 @@
       :closable="false"
       class="pcc-reason"
     />
-    <el-form label-width="90px" class="pcc-form">
+    <el-form label-width="90px" class="pcc-form" autocomplete="off">
       <el-form-item label="名称">
-        <el-input v-model="form.name" placeholder="如：OpenAI / DeepSeek" />
+        <el-input v-model="form.name" name="yz-platform-name" autocomplete="off" placeholder="如：OpenAI / DeepSeek" />
       </el-form-item>
       <el-form-item label="协议">
         <!-- 三格式（2026-10-17 方案 §2.1）；custom 是历史遗留值，仅编辑存量行时可见 -->
@@ -22,11 +22,12 @@
           <el-option label="OpenAI Chat Completions 格式" value="openai" />
           <el-option label="OpenAI Responses API 格式" value="openai-responses" />
           <el-option label="Anthropic Messages 格式" value="anthropic" />
+          <el-option label="Google Gemini 原生协议" value="gemini" />
           <el-option v-if="form.protocol === 'custom'" label="自定义（历史遗留，按 OpenAI 处理）" value="custom" />
         </el-select>
       </el-form-item>
       <el-form-item label="API URL">
-        <el-input v-model="form.apiUrl" placeholder="https://api.openai.com（照厂商文档填完整基础地址，含版本段如 /v2、/api/v3）" />
+        <el-input v-model="form.apiUrl" name="yz-platform-api-url" autocomplete="off" inputmode="url" placeholder="https://api.openai.com（照厂商文档填完整基础地址，含版本段如 /v2、/api/v3）" />
         <div class="pcc-tip">填厂商文档给的完整基础地址即可：带版本段的（讯飞星辰 /v2、火山 /api/v3、智谱 /api/paas/v4）照文档带上，OpenAI/DeepSeek 这类无版本段就填到域名；/chat/completions 等端点尾巴由系统自动拼接，别填进来</div>
       </el-form-item>
       <el-form-item label="API Key">
@@ -34,6 +35,8 @@
           v-model="form.apiKey"
           type="password"
           show-password
+          name="yz-platform-api-key"
+          autocomplete="new-password"
           :placeholder="mode === 'edit' ? '输入新 Token 可追加（留空不修改）' : 'sk-...'"
           @input="apiKeyDirty = true"
         />

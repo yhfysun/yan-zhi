@@ -350,7 +350,9 @@ export function buildSegmentFilters(opts: {
       : dir === 'out'
         ? `if(eq(on,1),1.25,max(zoom-${stepZ},1.0))`
         : `min(zoom+${stepZ},1.25)`;
-    filters.push(`scale=${W * 4}:-2`, `zoompan=z='${zExpr}':d=${frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${W}x${H}:fps=${fps}`);
+    // 输入已在 planSegmentStage 按目标 fps 循环成 frames 帧；这里每帧只产 1 帧（d=1），
+    // 避免 d=frames 对每个输入帧再展开一次导致 frames² 解码/编码。
+    filters.push(`scale=${W * 4}:-2`, `zoompan=z='${zExpr}':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${W}x${H}:fps=${fps}`);
     filters.push('setsar=1');
   } else {
     // ★ 这是段链里**唯一**把素材升到工程帧率的位置。
@@ -810,7 +812,10 @@ function planSegmentStage(
   // 从源读多少秒：变速前的原始长度（setpts 之后自然变成 segDur）
   const readDur = isImage ? segDur : (isRamp ? srcLen : segDur * speed);
   if (isImage) {
-    args.push('-loop', '1', '-i', seg.file, '-t', String(segDur));
+    // 按目标 fps 循环输入 frames 帧，zoompan 每帧只产 1 帧（d=1）。
+    // 旧写法 `-loop 1 -t`（默认 25fps）+ `zoompan d=frames` 会把帧数平方放大，
+    // 2.5s@30fps 实际处理约 5625 帧，1080P 单镜可慢到数分钟。
+    args.push('-loop', '1', '-framerate', String(fps), '-t', String(segDur), '-i', seg.file);
   } else {
     if (seg.trimStart != null && seg.trimStart > 0) args.push('-ss', String(seg.trimStart));
     // ★★ `-t` 必须紧跟在 `-ss` 之后、**本输入 `-i` 之前**。

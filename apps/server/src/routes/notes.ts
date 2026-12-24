@@ -8,6 +8,12 @@ import { executionProfileForRequest, isHostedNetworkProfile } from '../execution
 import { db } from '../db.js';
 import { createTask } from '../llm-task-manager.js';
 import { getDefaultModel } from '../services/im.js';
+import { findDefaultModel } from '../services/memory-llm.js';
+import {
+  commitMeetingActions,
+  extractMeetingReview,
+  storeMeetingReview,
+} from '../services/meeting-review.js';
 import { resolveNoteAudioFile, saveNoteAudioBuffer, saveNoteMedia } from '../notes/media.js';
 import { transcribeAudioFile } from '../services/audio-transcription.js';
 import { installFfmpeg, resolveFfmpeg } from '../mcp/ffmpeg-runtime.js';
@@ -406,6 +412,52 @@ router.post('/media', (req, res) => {
     if (!name || typeof base64 !== 'string' || !base64) { res.status(400).json({ error: 'name 与 base64 为必填项' }); return; }
     res.json({ data: saveNoteMedia(String(name), base64) });
   } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// POST /api/notes/meeting-extract —— 从会议转写提取「决议 / 行动项 / 未决问题」。
+// 只做提取和保存到笔记 data.meetingReviewJson，不创建任务；任务必须由用户确认后另一步提交。
+router.post('/meeting-extract', async (req: Request, res: Response) => {
+  const userId = userIdOf(req);
+  const { transcript, title, noteId } = (req.body ?? {}) as {
+    transcript?: string; title?: string; noteId?: string;
+  };
+  const text = String(transcript || '').trim();
+  if (!text) { res.status(400).json({ error: '转写文本为空，无法提取决议与行动项' }); return; }
+  if (noteId && !getNote(userId, String(noteId))) {
+    res.status(404).json({ error: '关联笔记不存在' });
+    return;
+  }
+  const model = findDefaultModel(userId);
+  if (!model) {
+    res.status(409).json({ error: '未找到可用模型，请先在「设置 → 模型」配置并启用一个默认语言模型' });
+    return;
+  }
+  try {
+    const review = await extractMeetingReview(model, { transcript: text, title: String(title || '会议记录') });
+    if (noteId) storeMeetingReview(userId, String(noteId), review);
+    res.json({ data: review });
+  } catch (e) {
+    res.status(502).json({ error: errOf(e) });
+  }
+});
+
+// POST /api/notes/meeting-review/:noteId/actions { actionIds: string[] }
+// 只有用户勾选并提交的行动项才会进入任务列表；固定写入 office 主归属，不自动跨模式。
+router.post('/meeting-review/:noteId/actions', (req: Request, res: Response) => {
+  try {
+    const actionIds = Array.isArray(req.body?.actionIds)
+      ? req.body.actionIds.map((id: unknown) => String(id))
+      : [];
+    const result = commitMeetingActions(
+      userIdOf(req),
+      String(req.params.noteId),
+      actionIds,
+      executionProfileForRequest(isLoopbackRequest(req)),
+    );
+    res.json({ data: result });
+  } catch (e) {
+    res.status(400).json({ error: errOf(e) });
+  }
 });
 
 // POST /api/notes/meeting-followup —— 「挂断即开工」（2026-12-16，Teamily 对标 P0-2）。

@@ -60,15 +60,16 @@ function isFailure(result: string): boolean {
 /** 插入一行 conversation_file 并广播（登记失败不抛：落盘已成功，这里只丢登记） */
 function registerFile(ctx: ToolHookContext, opt: {
   fileName: string; filePath: string; category: 'deliverable' | 'intermediate'; size: number;
+  generatorModel?: string;
   emit: (e: { type: string; conversationId: string }) => void;
 }): void {
   const cfId = 'cf_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   db.prepare(
-    'INSERT INTO conversation_file (id, conversation_id, user_id, space_id, name, path, category, mime_type, size, source, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO conversation_file (id, conversation_id, user_id, space_id, name, path, category, mime_type, generator_model, size, source, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   ).run(
     cfId, ctx.conversationId, ctx.userId, null,
     opt.fileName, opt.filePath, opt.category,
-    guessMime(opt.fileName), opt.size, 'agent', ctx.assistantMsgId || null, Date.now(),
+    guessMime(opt.fileName), opt.generatorModel || null, opt.size, 'agent', ctx.assistantMsgId || null, Date.now(),
   );
   db.prepare(
     'INSERT OR REPLACE INTO conversation_file_task (file_id, task_id, created_at) VALUES (?, ?, ?)',
@@ -78,6 +79,55 @@ function registerFile(ctx: ToolHookContext, opt: {
   //   采集器作用域（runSubAgent 收尾据此把返回值改写为「短结论+工件清单」）。
   //   无作用域（主智能体自己产出）时静默忽略。
   collectArtifact({ id: cfId, path: opt.filePath, name: opt.fileName, category: opt.category, size: opt.size });
+}
+
+/**
+ * 直接登记一个已经落盘的交付物（供确定性服务/后台任务使用，不经 LLM 工具钩子）。
+ * 同一会话同一路径幂等复用旧记录；登记失败不抛错（落盘已成功，调用方不应因此判任务失败）。
+ */
+export async function registerArtifactFile(input: {
+  conversationId: string;
+  userId: string;
+  filePath: string;
+  category?: 'deliverable' | 'intermediate';
+  name?: string;
+  taskId?: string;
+  source?: string;
+  generatorModel?: string;
+}): Promise<string | null> {
+  try {
+    if (!input.conversationId || !input.filePath) return null;
+    const info = await fsp.stat(input.filePath);
+    if (!info.isFile()) return null;
+    const fileName = String(input.name || '').trim() || input.filePath.split(/[/\\]/).pop() || input.filePath;
+    const category = input.category === 'intermediate' ? 'intermediate' : 'deliverable';
+    const existing = db.prepare(
+      'SELECT id FROM conversation_file WHERE conversation_id = ? AND path = ? LIMIT 1',
+    ).get(input.conversationId, input.filePath) as { id?: string } | undefined;
+    let cfId = String(existing?.id || '');
+    if (cfId) {
+      db.prepare(
+        'UPDATE conversation_file SET category = ?, mime_type = ?, generator_model = COALESCE(?, generator_model), size = ? WHERE id = ?',
+      ).run(category, guessMime(fileName), input.generatorModel || null, info.size, cfId);
+    } else {
+      cfId = 'cf_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      db.prepare(
+        'INSERT INTO conversation_file (id, conversation_id, user_id, space_id, name, path, category, mime_type, generator_model, size, source, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      ).run(
+        cfId, input.conversationId, input.userId, null,
+        fileName, input.filePath, category,
+        guessMime(fileName), input.generatorModel || null, info.size, input.source || 'commerce', null, Date.now(),
+      );
+    }
+    if (input.taskId) {
+      db.prepare(
+        'INSERT OR REPLACE INTO conversation_file_task (file_id, task_id, created_at) VALUES (?, ?, ?)',
+      ).run(cfId, input.taskId, Date.now());
+    }
+    return cfId;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -117,7 +167,7 @@ export function registerArtifactHooks(emit: (ctx: ToolHookContext, e: { type: st
   // ② 媒体产物 → 登记（产物由服务端直接写进会话交付目录；不登记则文件管理里永远看不到）
   registerAfterToolHook('artifact:media', async (toolName, _args, result, ctx) => {
     if (!MEDIA_TOOLS.has(toolName) || isFailure(result)) return;
-    let media: { type?: string; file?: string; ok?: boolean } | null = null;
+    let media: { type?: string; file?: string; ok?: boolean; model?: string } | null = null;
     try { media = JSON.parse(result); } catch { return; }
     const filePath = String(media?.file || '');
     // 产物落盘失败时工具只回远端 URL（没有本机文件），此时无处可登记
@@ -132,6 +182,7 @@ export function registerArtifactHooks(emit: (ctx: ToolHookContext, e: { type: st
       // 生图/生视频/语音默认归交付物（用户要的东西），与 mediaTarget 的落盘分类一致
       category: 'deliverable',
       size,
+      generatorModel: typeof media?.model === 'string' ? media.model.trim() : undefined,
       emit: (e) => emit(ctx, e),
     });
   });

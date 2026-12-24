@@ -58,6 +58,8 @@ export const TOOL_RISK: Record<string, RiskLevel> = {
   verify_sqli: 'intrusive',
   verify_xss: 'active',
   verify_ssrf: 'intrusive',
+  verify_jwt: 'intrusive',
+  active_web_checks: 'intrusive',
   finding_status: 'passive',
   // —— P3：基线与巡检（2026-10-17）——
   baseline_scan: 'active',

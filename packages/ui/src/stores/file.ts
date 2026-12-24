@@ -15,6 +15,7 @@ function rowToFile(r: any): ConversationFile {
     path: r.path,
     category: r.category,
     mimeType: r.mime_type ?? r.mimeType,
+    generatorModel: r.generator_model ?? r.generatorModel ?? undefined,
     size: r.size ?? 0,
     source: r.source ?? 'agent',
     messageId: r.message_id ?? r.messageId,
@@ -75,6 +76,7 @@ export const useFileStore = defineStore('conversationFile', () => {
     path: string;
     category?: FileCategory;
     mimeType?: string;
+    generatorModel?: string;
     size?: number;
     source?: 'user' | 'agent';
     messageId?: string;
@@ -84,6 +86,7 @@ export const useFileStore = defineStore('conversationFile', () => {
     if (isServerMode()) {
       const r = await api.post<any>(`/conversations/${data.conversationId}/files`, {
         name: data.name, path: data.path, category, mimeType: data.mimeType,
+        generatorModel: data.generatorModel,
         size: data.size, source, messageId: data.messageId,
       });
       if ('data' in r) {
@@ -97,8 +100,8 @@ export const useFileStore = defineStore('conversationFile', () => {
     const id = uid('cf_');
     const now = Date.now();
     await adapter.db.exec(
-      'INSERT INTO conversation_file (id, conversation_id, name, path, category, mime_type, size, source, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [id, data.conversationId, data.name, data.path, category, data.mimeType || null, data.size || 0, source, data.messageId || null, now],
+      'INSERT INTO conversation_file (id, conversation_id, name, path, category, mime_type, generator_model, size, source, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [id, data.conversationId, data.name, data.path, category, data.mimeType || null, data.generatorModel || null, data.size || 0, source, data.messageId || null, now],
     );
     await loadConversationFiles(data.conversationId);
     return id;

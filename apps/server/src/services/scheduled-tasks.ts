@@ -16,9 +16,14 @@ import { startAutomationRun } from './automation-runner.js';
 import { cancelAgentJob, createAgentJob } from './agent-jobs.js';
 import { userIsSuperAdmin } from '../rbac.js';
 import { getExecutionProfile, isHostedNetworkProfile, type ExecutionProfile } from '../execution-profile.js';
+import { acquireClusterLease, releaseClusterLease } from './cluster-leader-lease.js';
+import { getLeaseOwner } from './task-lease-store.js';
 const logger = createLogger('scheduled-tasks');
 
 const MINUTE_MS = 60_000;
+const SCHEDULER_LEASE_NAME = 'scheduled-task-scheduler';
+const SCHEDULER_ELECTION_MS = 10_000;
+const SCHEDULER_LEASE_TTL_MS = 45_000;
 
 export function effectiveTaskExecutionProfile(
   task: any,
@@ -696,10 +701,25 @@ function scheduledWorkspaceAvailable(userId: string, workspaceId: string): boole
 // ===== 60s 轮询调度器（按需启停：仅当存在启用中的任务时才轮询） =====
 let schedulerTimer: NodeJS.Timeout | null = null;
 let startupTimer: NodeJS.Timeout | null = null;
+let coordinatorTimer: NodeJS.Timeout | null = null;
+let isSchedulerLeader = false;
 let ticking = false;
+const schedulerOwner = getLeaseOwner();
 
 async function tick() {
   if (ticking) return; // 上一轮未跑完时跳过，避免重叠
+  if (!isSchedulerLeader) return;
+  if (!acquireClusterLease(
+    db,
+    SCHEDULER_LEASE_NAME,
+    schedulerOwner,
+    Date.now(),
+    SCHEDULER_LEASE_TTL_MS,
+  )) {
+    isSchedulerLeader = false;
+    stopSchedulerTimer('[scheduled-task] 调度租约已失效，停止本机调度');
+    return;
+  }
   ticking = true;
   try {
     const now = Date.now();
@@ -735,26 +755,66 @@ function hasEnabledTask(): boolean {
 }
 
 function startSchedulerTimer() {
-  if (schedulerTimer) return;
+  if (!isSchedulerLeader || schedulerTimer) return;
   schedulerTimer = setInterval(() => { tick().catch(() => {}); }, MINUTE_MS);
   // 启动 15s 后先跑一轮，补上停机期间到期的任务
   startupTimer = setTimeout(() => { tick().catch(() => {}); }, 15_000);
-  logger.info('[scheduled-task] 定时任务调度器已启动（每 60s 轮询）');
+  schedulerTimer.unref?.();
+  startupTimer.unref?.();
+  logger.info(`[scheduled-task] 本节点成为调度主节点 owner=${schedulerOwner}（每 60s 轮询）`);
 }
 
-function stopSchedulerTimer() {
+function stopSchedulerTimer(logMessage?: string | null) {
   if (schedulerTimer) { clearInterval(schedulerTimer); schedulerTimer = null; }
   if (startupTimer) { clearTimeout(startupTimer); startupTimer = null; }
-  logger.info('[scheduled-task] 无启用任务，调度器已停止');
+  if (logMessage) logger.info(logMessage);
+}
+
+function reconcileSchedulerLeadership() {
+  const now = Date.now();
+  const acquired = acquireClusterLease(
+    db,
+    SCHEDULER_LEASE_NAME,
+    schedulerOwner,
+    now,
+    SCHEDULER_LEASE_TTL_MS,
+  );
+  if (acquired) {
+    if (!isSchedulerLeader) {
+      isSchedulerLeader = true;
+      logger.info(`[scheduled-task] 已取得调度租约 owner=${schedulerOwner}`);
+    }
+    if (hasEnabledTask()) startSchedulerTimer();
+    else stopSchedulerTimer();
+    return;
+  }
+  if (isSchedulerLeader) {
+    isSchedulerLeader = false;
+    stopSchedulerTimer('[scheduled-task] 调度租约已转移，停止本机调度');
+  }
+}
+
+function ensureCoordinatorTimer() {
+  if (coordinatorTimer) return;
+  coordinatorTimer = setInterval(reconcileSchedulerLeadership, SCHEDULER_ELECTION_MS);
+  coordinatorTimer.unref?.();
+  process.once('exit', releaseScheduledTaskLeadership);
 }
 
 /** 按需启停：仅当存在启用中的任务时才运行轮询，全部停用/删除时停止，避免空轮询 */
 export function refreshScheduledTaskScheduler() {
-  if (hasEnabledTask()) startSchedulerTimer();
-  else stopSchedulerTimer();
+  ensureCoordinatorTimer();
+  reconcileSchedulerLeadership();
 }
 
 /** 兼容旧入口：启动时按需启停调度器 */
 export function startScheduledTaskScheduler() {
   refreshScheduledTaskScheduler();
+}
+
+/** 进程退出时主动让出租约，其他节点可在下一次竞选时立即接管。 */
+export function releaseScheduledTaskLeadership() {
+  stopSchedulerTimer();
+  releaseClusterLease(db, SCHEDULER_LEASE_NAME, schedulerOwner);
+  isSchedulerLeader = false;
 }

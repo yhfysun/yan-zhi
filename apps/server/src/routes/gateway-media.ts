@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Router, type Request, type Response } from 'express';
+import express, { Router, type Request, type Response } from 'express';
 import { LlmClient } from '@yan-zhi/core';
 import type { TokenUsageDetail } from '@yan-zhi/shared';
 import { db } from '../db.js';
@@ -124,7 +124,12 @@ function recordMedia(input: {
   candidate: ResolvedGatewayModel;
   billing: GatewayBillingSession | null;
   requestId: string;
-  protocol: 'openai-images' | 'openai-videos' | 'openai-audio-speech';
+  protocol:
+    | 'openai-images'
+    | 'openai-videos'
+    | 'openai-audio-speech'
+    | 'openai-audio-transcriptions'
+    | 'openai-audio-translations';
   requestedModel: string;
   status: 'ok' | 'error' | 'aborted';
   kind: 'image' | 'video' | 'audio';
@@ -435,5 +440,87 @@ router.post('/v1/audio/speech', gatewayAuth, enforceGatewayLimits, async (req: R
     gatewayError(res, error);
   }
 });
+
+async function handleAudioFile(
+  req: Request,
+  res: Response,
+  kind: 'transcriptions' | 'translations',
+): Promise<void> {
+  const key = res.locals.gatewayKey as GatewayClientKeyRecord;
+  const requestId = crypto.randomUUID();
+  const startedAt = Date.now();
+  res.setHeader('X-Yanzhi-Request-Id', requestId);
+  let billing: GatewayBillingSession | null = null;
+  try {
+    if (!Buffer.isBuffer(req.body)) {
+      throw upstreamError(400, '音频上传请求体无效', '音频上传请求体无效');
+    }
+    const prefix = req.body.subarray(0, Math.min(req.body.length, 64 * 1024)).toString('latin1');
+    const modelMatch = /name="model"\r?\n\r?\n([^\r\n]+)/.exec(prefix);
+    const requestedModel = String(req.query.model || modelMatch?.[1] || 'auto').trim();
+    const resolved = resolveGatewayCandidates(db, key.userId, requestedModel, key.allowedModels, 'audio');
+    if ('error' in resolved) {
+      const status = resolved.code === 'model_not_allowed' ? 403 : 404;
+      res.status(status).json(openAiError(status, resolved.code, resolved.error));
+      return;
+    }
+    billing = beginGatewayCallBilling(db, key, requestId, {
+      model: requestedModel,
+      file: 'multipart-audio',
+    }, resolved.candidates, startedAt, 'audio');
+    const contentType = String(req.headers['content-type'] || 'multipart/form-data');
+    const attempted = await runGatewayCandidate({
+      db,
+      userId: key.userId,
+      candidates: resolved.candidates,
+      run: async (candidate) => {
+        const upstream = await new LlmClient(candidate.platform, candidate.model).rawBodyRequest(
+          kind === 'transcriptions' ? 'audioTranscriptions' : 'audioTranslations',
+          new Uint8Array(req.body).buffer,
+          contentType,
+          { signal: AbortSignal.timeout(5 * 60 * 1000) },
+        );
+        const text = await upstream.text();
+        if (!upstream.ok) throw upstreamError(upstream.status, text, `音频 ${kind} 失败`);
+        try { return JSON.parse(text); } catch { throw upstreamError(502, text, '音频响应不是合法 JSON'); }
+      },
+    });
+    markSelectedRoute(res, attempted.candidate, attempted.failovers);
+    recordMedia({
+      key,
+      candidate: attempted.candidate,
+      billing,
+      requestId,
+      protocol: kind === 'transcriptions'
+        ? 'openai-audio-transcriptions'
+        : 'openai-audio-translations',
+      requestedModel,
+      status: 'ok',
+      kind: 'audio',
+      units: 1,
+      startedAt,
+    });
+    res.json(attempted.value);
+  } catch (error) {
+    cancelGatewayCallBilling(db, billing);
+    gatewayError(res, error);
+  }
+}
+
+router.post(
+  '/v1/audio/transcriptions',
+  gatewayAuth,
+  enforceGatewayLimits,
+  express.raw({ type: 'multipart/form-data', limit: '100mb' }),
+  (req: Request, res: Response) => { void handleAudioFile(req, res, 'transcriptions'); },
+);
+
+router.post(
+  '/v1/audio/translations',
+  gatewayAuth,
+  enforceGatewayLimits,
+  express.raw({ type: 'multipart/form-data', limit: '100mb' }),
+  (req: Request, res: Response) => { void handleAudioFile(req, res, 'translations'); },
+);
 
 export default router;

@@ -13,7 +13,7 @@ describe('移动端模式插件注册', () => {
     }
   });
 
-  it('仅 CICD / Java 继续保留桌面专属跳过', () => {
+  it('CICD / Java 保留桌面专属跳过，测试模式与移动端共用', () => {
     const start = INDEX.indexOf("await registerPkgOrSource('ops-shell'");
     const end = INDEX.indexOf('// ★ 随包的可后装插件', start);
     const block = INDEX.slice(start, end);
@@ -25,6 +25,7 @@ describe('移动端模式插件注册', () => {
     expect(guarded).toContain("registerPkgOrSource('cicd-pipeline'");
     expect(guarded).toContain("registerPkgOrSource('java-suite'");
     expect(guarded).toContain("await import('./plugins/cicd-pipeline.js')");
+    expect(guarded).not.toContain("registerPkgOrSource('qa-mode'");
     expect(guarded).toContain("await import('./plugins/java-suite.js')");
     expect(guarded).not.toContain("registerPkgOrSource('ops-shell'");
     expect(guarded).not.toContain("registerPkgOrSource('sec-lab'");

@@ -57,5 +57,63 @@ export function registerDiscoveryTools(m: Map<ApiModuleName, ToolDefinition[]>) 
         required: ['query'],
       },
     },
+    {
+      name: 'tool_activate',
+      description:
+        '按需激活当前会话的工具命名空间。会话采用工具分页时，browser、mcp:<服务短id>、office、news、notes、publish、task-board、scheduler、page-assets、automation、custom 等重工具族不会在首轮全部下发；' +
+        '先用无参数调用查看可用命名空间与数量，再传 namespace 激活。激活后从下一次模型请求起可用，最多同时保留 3 个，最早未使用的会被收回。' +
+        '文件、计划、用户确认、工具搜索和本工具始终常驻，无需激活。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          namespace: {
+            type: 'string',
+            description: '要激活的命名空间，如 browser / office / mcp:abcd1234。省略时只返回目录和当前激活状态。',
+          },
+        },
+        required: [],
+      },
+    },
+    {
+      name: 'fact_register',
+      description:
+        '登记一条只属于当前会话的短时工作事实，帮助长任务在压缩、续跑和多步工具调用后仍记住硬约束、已确认决策和失败过的路径。' +
+        '同 key 新值覆盖旧值，最多保留 12 条；这不是长期记忆，不会写入用户画像或 MEMORY.md。' +
+        '禁止登记密码、令牌、私钥和 API Key。只登记未来步骤仍会用到的一句话事实，不要把工具输出原样抄进来。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          key: {
+            type: 'string',
+            description: '稳定短键，如 language、db-choice、no-retry-path。最多 48 字。',
+          },
+          value: {
+            type: 'string',
+            description: '一句话事实，最多 240 字。',
+          },
+          kind: {
+            type: 'string',
+            enum: ['constraint', 'decision', 'failed'],
+            description: 'constraint=用户硬约束；decision=已确认决策；failed=失败且不要重复的路径。',
+          },
+        },
+        required: ['key', 'value', 'kind'],
+      },
+    },
+    {
+      name: 'fact_resolve',
+      description:
+        '移除当前会话里已经失效或已解决的短时工作事实。key 不存在时返回 removed=false，不报错。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          key: {
+            type: 'string',
+            description: '要移除的工作事实 key。',
+          },
+        },
+        required: ['key'],
+      },
+    },
   ]);
 }

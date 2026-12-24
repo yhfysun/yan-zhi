@@ -36,6 +36,7 @@ export type StepStatus = 'pending' | 'running' | 'success' | 'failed' | 'skipped
 
 /** 运行状态 */
 export type RunStatus = 'running' | 'success' | 'failed' | 'cancelled';
+export type CicdRunAction = 'release' | 'rollback';
 
 /** 打包步骤配置 */
 export interface BuildStepConfig {
@@ -147,6 +148,10 @@ export interface DeployTarget {
   restartScript: string;
   /** 发布后健康检查命令；失败时本次发布判为失败。 */
   healthCheckCommand?: string;
+  /** 发布后读取线上实际版本的单行命令。 */
+  versionCheckCommand?: string;
+  /** 期望版本，支持 ${version}/${gitCommit}/${gitShort} 变量；缺省使用本次 Git 提交。 */
+  expectedVersion?: string;
   /** 健康检查失败时使用的回滚命令。 */
   rollbackCommand?: string;
   /** true = 健康检查失败后自动执行 rollbackCommand。 */
@@ -213,6 +218,8 @@ export interface StepResult {
 /** 流水线执行记录 */
 export interface CicdRun {
   id: string;
+  /** 本次运行动作；旧记录缺省按 release 处理。 */
+  action?: CicdRunAction;
   pipelineId: string;
   pipelineName: string;
   targetId: string;
@@ -221,6 +228,12 @@ export interface CicdRun {
   approvalId?: string;
   /** 健康检查失败后是否已成功执行回滚。 */
   rolledBack?: boolean;
+  /** 本次发布冻结的不可变快照。 */
+  snapshot?: CicdReleaseSnapshot;
+  /** 版本核验的期望值与实际值。 */
+  expectedVersion?: string;
+  actualVersion?: string;
+  versionVerified?: boolean;
   status: RunStatus;
   startedAt: number;
   finishedAt?: number;
@@ -228,6 +241,51 @@ export interface CicdRun {
   stepResults: StepResult[];
   triggeredBy: string;
   logs: RunLogEntry[];
+}
+
+export interface CicdArtifactFingerprint {
+  path: string;
+  size: number;
+  sha256: string;
+}
+
+export interface CicdReleaseSnapshot {
+  schemaVersion: 1;
+  capturedAt: number;
+  pipeline: {
+    id: string;
+    name: string;
+    projectDir: string;
+    buildType: BuildType;
+    trigger: TriggerType;
+    preBuild?: string;
+    postDeploy?: string;
+    steps: PipelineStep[];
+  };
+  target: Omit<DeployTarget, 'env'> & { envKeys: string[] };
+  git: {
+    branch?: string;
+    commit?: string;
+    dirty?: boolean;
+    statusSummary?: string;
+  };
+  toolVersions: Record<string, string>;
+  envKeys: string[];
+  artifacts: CicdArtifactFingerprint[];
+  expectedVersion?: string;
+}
+
+export interface CicdPreflightCheck {
+  id: string;
+  label: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+}
+
+export interface CicdPreflightResult {
+  ok: boolean;
+  checkedAt: number;
+  checks: CicdPreflightCheck[];
 }
 
 /** 运行日志条目 */

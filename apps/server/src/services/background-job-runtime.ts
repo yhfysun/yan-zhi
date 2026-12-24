@@ -19,12 +19,19 @@ import {
   refreshDramaProductionJob,
 } from './drama-production-jobs.js';
 import { resumeCareerEvaluationBatchJob } from '../career/evaluation-jobs.js';
+import { createRemoteWorkspaceBackend } from './remote-workspace-backend.js';
+import {
+  cancelRemoteBackgroundJob,
+  parseRemoteWorkspaceFromJob,
+  readRemoteBackgroundJob,
+} from './remote-workspace-jobs.js';
 
 const logger = createLogger('background-job-runtime');
 const NATIVE_MONITOR_MS = 2_000;
 const BROWSER_JOB_SWEEP_MS = 30_000;
 const BROWSER_JOB_STALE_MS = 120_000;
 const monitors = new Map<string, ReturnType<typeof setInterval>>();
+const remoteTicks = new Set<string>();
 const dramaMonitors = new Map<string, ReturnType<typeof setInterval>>();
 let browserSweepTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -81,6 +88,13 @@ function tickNativeJob(jobId: string): void {
     stopMonitor(jobId);
     return;
   }
+  const remoteWorkspace = parseRemoteWorkspaceFromJob(job.spec);
+  if (remoteWorkspace) {
+    if (remoteTicks.has(jobId)) return;
+    remoteTicks.add(jobId);
+    void tickRemoteNativeJob(job, remoteWorkspace).finally(() => remoteTicks.delete(jobId));
+    return;
+  }
   const id = nativeJobId(job);
   if (!id) {
     finishBackgroundJob(job.id, {
@@ -134,6 +148,72 @@ function tickNativeJob(jobId: string): void {
       checkpoint: snapshot.status,
     });
     stopMonitor(jobId);
+  }
+}
+
+async function tickRemoteNativeJob(
+  job: BackgroundJob,
+  remoteWorkspace: NonNullable<ReturnType<typeof parseRemoteWorkspaceFromJob>>,
+): Promise<void> {
+  const id = nativeJobId(job);
+  if (!id) {
+    finishBackgroundJob(job.id, { status: 'failed', error: '远程后台任务缺少 nativeJobId，无法继续跟踪' });
+    stopMonitor(job.id);
+    return;
+  }
+  const backend = createRemoteWorkspaceBackend(job.userId, remoteWorkspace);
+  try {
+    const snapshot = await readRemoteBackgroundJob(backend, id, { tailBytes: 128 * 1024 });
+    const checkpoint = {
+      ...snapshot,
+      logPath: String(job.spec.logPath || ''),
+      jobDir: String(job.spec.jobDir || ''),
+    };
+    if (snapshot.state === 'starting' || snapshot.state === 'running') {
+      updateBackgroundJobProgress(job.id, {
+        status: snapshot.state === 'starting' ? 'starting' : 'running',
+        checkpoint,
+      });
+      return;
+    }
+    if (snapshot.state === 'completed') {
+      finishBackgroundJob(job.id, {
+        status: 'completed',
+        result: { exitCode: snapshot.exitCode, nativeJobId: id },
+        checkpoint,
+      });
+      stopMonitor(job.id);
+      return;
+    }
+    if (snapshot.state === 'failed') {
+      finishBackgroundJob(job.id, {
+        status: 'failed',
+        error: snapshot.error || `远程进程退出码 ${snapshot.exitCode ?? 'unknown'}`,
+        checkpoint,
+      });
+      stopMonitor(job.id);
+      return;
+    }
+    if (snapshot.state === 'cancelled') {
+      finishBackgroundJob(job.id, { status: 'cancelled', checkpoint });
+      stopMonitor(job.id);
+      return;
+    }
+    if (snapshot.state === 'missing' && Date.now() - job.createdAt < 30_000) {
+      updateBackgroundJobProgress(job.id, { status: 'starting', checkpoint });
+      return;
+    }
+    finishBackgroundJob(job.id, {
+      status: 'stalled',
+      error: snapshot.error || '远程后台进程已退出，但没有写入终态',
+      checkpoint,
+    });
+    stopMonitor(job.id);
+  } catch (error: any) {
+    // 单次 SSH 抖动不能把仍存活的远程进程判死；保留状态，下个周期重试。
+    logger.warn(`[background-job] 远程任务 ${job.id} 状态轮询失败: ${error?.message || error}`);
+  } finally {
+    await backend.dispose().catch(() => undefined);
   }
 }
 
@@ -262,11 +342,49 @@ function controlNativeProcess(
   return { ok: true, status: 'cancelled', job: finished.job };
 }
 
+async function controlRemoteNativeProcess(
+  job: BackgroundJob,
+  operation: BackgroundJobControlOperation,
+): Promise<BackgroundJobControlResult> {
+  if (operation !== 'cancel') {
+    return {
+      ok: false,
+      code: 'JOB_CONTROL_UNSUPPORTED',
+      error: '远程进程类后台任务只支持取消，不支持暂停/恢复',
+    };
+  }
+  const workspace = parseRemoteWorkspaceFromJob(job.spec);
+  const id = nativeJobId(job);
+  if (!workspace || !id) {
+    return { ok: false, code: 'JOB_CONTROL_FAILED', error: '远程后台任务缺少连接或作业标识' };
+  }
+  const backend = createRemoteWorkspaceBackend(job.userId, workspace);
+  try {
+    const result = await cancelRemoteBackgroundJob(backend, id);
+    if (!result.ok) {
+      return { ok: false, code: 'JOB_CONTROL_FAILED', error: result.error || '终止远程进程失败' };
+    }
+    const finished = finishBackgroundJob(job.id, {
+      status: 'cancelled',
+      error: '用户或智能体取消了远程后台任务',
+      checkpoint: { nativeJobId: id, pid: result.pid, cancelledAt: Date.now() },
+    });
+    stopMonitor(job.id);
+    return { ok: true, status: 'cancelled', job: finished.job };
+  } finally {
+    await backend.dispose().catch(() => undefined);
+  }
+}
+
 export async function controlBackgroundJobAdapter(
   job: BackgroundJob,
   operation: BackgroundJobControlOperation,
 ): Promise<BackgroundJobControlResult> {
   const ref = String(job.adapterRef || '');
+  if ((job.kind === 'python_process' || job.kind === 'command_process' || job.kind === 'package_build')
+    && ref.startsWith('remote-job:')) {
+    return controlRemoteNativeProcess(job, operation);
+  }
   if (job.kind === 'browser_download' && ref.startsWith('desktop-download:')) {
     return controlDesktopDownload(job, operation);
   }
@@ -290,8 +408,10 @@ export async function controlBackgroundJobAdapter(
  * - Python/命令/打包任务先重挂状态文件监视器；仍在运行就继续跟踪，已结束则补终态。
  * - 浏览器下载依赖 Electron/Playwright 进程内对象，服务重启后无法接管，统一收敛为 stalled。
  */
-export function startBackgroundJobRuntime(): { resumed: number; stalled: number } {
+export function startBackgroundJobRuntime(opts: { recover?: boolean } = {}): { resumed: number; stalled: number } {
   setBackgroundJobControlHandler(controlBackgroundJobAdapter);
+  // 多节点同库时，恢复/扫尾属于全局动作，只允许没有对等节点的首个节点执行。
+  if (opts.recover === false) return { resumed: 0, stalled: 0 };
   const active = listBackgroundJobs({ activeOnly: true, limit: 200 });
   let resumed = 0;
   let stalled = 0;

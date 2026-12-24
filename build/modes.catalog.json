@@ -239,11 +239,22 @@
       "pluginId": "video-commerce-pipeline",
       "views": ["views/VideoCommerceWorkbench.vue"],
       "markers": ["VideoCommerceWorkbench"]
+    },
+    "qa": {
+      "label": "测试模式",
+      "icon": "Aim",
+      "desc": "HTTP · WebSocket · TCP · UDP · 断言与证据",
+      "packagePort": 3121,
+      "route": "/qa",
+      "entry": "views/plugin/QaWorkbench.vue",
+      "pluginId": "qa-mode",
+      "views": ["views/plugin/QaWorkbench.vue", "components/qa/**"],
+      "markers": ["QaWorkbench"]
     }
   },
   "editionPresets": {
     "lite": ["office"],
     "basic": ["office", "wf", "dev", "rpa"],
-    "pro": ["office", "live", "wf", "dev", "embedded", "rpa", "clip", "director", "design-studio", "cnc-studio", "electronics-studio", "novel", "ops", "sec", "shop", "learning", "visual-learning", "career", "game-studio", "video-commerce"]
+    "pro": ["office", "live", "wf", "dev", "embedded", "rpa", "clip", "director", "design-studio", "cnc-studio", "electronics-studio", "novel", "ops", "sec", "shop", "learning", "visual-learning", "career", "game-studio", "video-commerce", "qa"]
   }
 }

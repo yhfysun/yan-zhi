@@ -8,8 +8,8 @@
   - 键盘：容器 tabindex=0，←/→ 转一档，Enter/空格 选中正面卡
   - 拖动 > 6px 视为拖拽，不触发点击
   - 降级（用户 2026-09-16 追加：「卡片宽度不够就变成轮播图或者按钮」）：
-      容器 < 640px 或 prefers-reduced-motion → 横向 swipe 列表（scroll-snap），无 3D；
-      < 400px → 卡片退化为图标+名称按钮行
+      容器 < 640px、卡片数量过多导致 3D 圆环半径放不下，或 prefers-reduced-motion
+      → 平铺横向轮播（scroll-snap），无 3D；< 240px → 图标+名称按钮行
   - ★ 卡片必须直接是 .stage 的子元素（不包一层容器）——
     中间层会断开 transform-style: preserve-3d 传递（历史坑：卡片叠在一起没立体感）
 -->
@@ -156,12 +156,16 @@ const theta = computed(() => 360 / N.value);
 // 若只按几何公式算固定半径，14 张卡时环宽可达 ~900px → 两侧卡片被裁切。
 const cardW = computed(() => (props.dense ? 124 : 148));
 const radius = computed(() => {
-  const ideal = (cardW.value / 2) / Math.tan(Math.PI / N.value) * 1.42;
-  // 可用半宽：容器宽的一半再留 12px 余量（给卡片自身宽度与阴影）
-  const availHalf = Math.max(containerW.value, 320) / 2 - 18;
-  // 上限 = 可用半宽；下限 = 卡宽 × 0.62（保证侧向卡仍能看见，不至于挤成一叠）
-  return Math.round(Math.min(Math.max(ideal, cardW.value * 0.62), Math.max(availHalf, cardW.value * 0.62)));
+  if (N.value <= 1) return 0;
+  const ideal = (cardW.value / 2) / Math.tan(Math.PI / N.value) * 1.32;
+  // 相邻卡片在正投影下至少留 12px 间距，避免只按透视公式算却贴在一起。
+  const minChord = (cardW.value + 12) / (2 * Math.sin(Math.PI / N.value));
+  return Math.round(Math.max(ideal, minChord));
 });
+/** 圆环完整落进容器所需的可用半径（减掉卡片自身半宽与左右安全边距）。 */
+const availableStageRadius = computed(() => Math.max(0, (containerW.value - cardW.value) / 2 - 16));
+/** 场景多到圆环放不下时不能用“压小半径”硬塞，否则必然叠卡，直接降级平铺轮播。 */
+const stageFits = computed(() => radius.value <= availableStageRadius.value);
 
 // 正面卡索引：k = ((round(-angle/θ) % N) + N) % N
 const frontIndex = computed(() => {
@@ -181,7 +185,7 @@ const activeScene = computed(() => props.scenes.find((s) => s.key === props.acti
 const reduced = ref(false);
 const mode = computed<'stage' | 'strip' | 'buttons'>(() => {
   if (reduced.value) return 'strip';
-  if (containerW.value >= 640) return 'stage';
+  if (containerW.value >= 640 && stageFits.value) return 'stage';
   return containerW.value >= 240 ? 'strip' : 'buttons';
 });
 
@@ -246,6 +250,24 @@ watch([mode, stripRef], () => {
   detachStrip = null;
   if (mode.value !== 'stage' && stripRef.value) detachStrip = attachDragScroll(stripRef.value);
 }, { flush: 'post', immediate: true });
+
+function scrollActiveStripCard() {
+  const strip = stripRef.value;
+  if (mode.value !== 'strip' || !strip) return;
+  const active = strip.querySelector<HTMLElement>('.sc-strip-card.is-active');
+  if (!active) return;
+  const stripRect = strip.getBoundingClientRect();
+  const activeRect = active.getBoundingClientRect();
+  const delta = activeRect.left - stripRect.left - (stripRect.width - activeRect.width) / 2;
+  strip.scrollTo({
+    left: Math.max(0, strip.scrollLeft + delta),
+    behavior: reduced.value ? 'auto' : 'smooth',
+  });
+}
+
+watch([mode, () => props.activeKey], () => {
+  void nextTick(scrollActiveStripCard);
+}, { flush: 'post' });
 
 /**
  * 3D 轮播的 pointer 绑定：**必须跟着形态走**。
@@ -656,6 +678,8 @@ defineExpose({
   gap: 10px;
   overflow-x: auto;
   overflow-y: hidden;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 2px;
   scrollbar-width: none;        /* Firefox 隐藏滚动条 */
   -ms-overflow-style: none;
   padding: 2px 0 6px;
@@ -667,6 +691,7 @@ defineExpose({
 .sc-strip-card {
   position: relative;
   flex: 0 0 auto;               /* 关键：不收缩，才能横向滚动 */
+  scroll-snap-align: start;
   width: 148px;
   height: 104px;
   opacity: 1;

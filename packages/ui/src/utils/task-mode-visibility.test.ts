@@ -11,10 +11,11 @@ const ALL_MODES = [
   'dev', 'embedded', 'ops', 'sec', 'wf', 'rpa', 'design-studio', 'cnc-studio', 'electronics-studio',
   'learning', 'visual-learning', 'career',
   'novel', 'director', 'clip', 'game-studio',
+  'qa',
 ];
 
 describe('任务与目录的模式隔离', () => {
-  it('20 个模式默认都只看到自己的任务和目录', () => {
+  it('21 个模式默认都只看到自己的任务和目录', () => {
     for (const mode of ALL_MODES) {
       const conv = { mode };
       const space = { modes: [mode] };

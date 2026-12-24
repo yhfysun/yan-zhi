@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { getApiToolRegistry, getToolRegistry } from '@yan-zhi/core';
+import { APP_GUIDE_DOCS, APP_GUIDE_VERSION } from '@yan-zhi/shared';
 import {
   buildBuiltinGuideDocs,
   collectBuiltinGuideTools,
@@ -98,5 +99,17 @@ describe('内置应用说明动态目录', () => {
     expect(source).toContain('ensureBuiltinAppGuide');
     expect(source).toContain('buildBuiltinGuideDocs');
     expect(source).toContain('builtinGuideVersion');
+  });
+
+  it('内置知识库包含测试模式、一键渗透验证和常用协议说明', () => {
+    expect(APP_GUIDE_VERSION).toBeGreaterThanOrEqual(14);
+    const docs = APP_GUIDE_DOCS.find((doc) => doc.name === '测试模式与一键渗透验证');
+    expect(docs).toBeTruthy();
+    expect(docs!.content).toContain('SSE');
+    expect(docs!.content).toContain('自定义');
+    expect(docs!.content).toContain('一键渗透验证');
+    expect(docs!.content).toContain('JWT');
+    expect(docs!.content).toContain('SQL 注入');
+    expect(docs!.content).toContain('AppScan');
   });
 });

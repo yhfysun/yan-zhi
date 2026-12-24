@@ -7,13 +7,13 @@
       <button
         type="button"
         class="mobile-chat-title"
-        :title="hasWorkspaceDir ? `工作目录：${workspaceDir}` : '未设置工作目录，点击选择'"
-        @click="showWorkspaceDir = true"
+        :title="hasWorkspaceDisplay ? `${activeRemoteWorkspace ? '远程目录' : '工作目录'}：${workspaceDisplayDir}` : '未设置工作目录，点击选择'"
+        @click="openWorkspaceDirPicker"
       >
         <strong>{{ currentConv?.title || '新任务' }}</strong>
         <small>
           <span v-if="convSpaceName">{{ convSpaceName }}</span>
-          <span v-if="hasWorkspaceDir">{{ workspaceShort }}</span>
+          <span v-if="hasWorkspaceDisplay">{{ workspaceShort }}</span>
           <span v-if="convCost.costCny > 0">¥{{ fmtCost(convCost.costCny) }}</span>
         </small>
       </button>
@@ -48,12 +48,12 @@
     <button
       type="button"
       class="conv-dir-chip"
-      :class="{ 'is-empty': !hasWorkspaceDir }"
-      :title="hasWorkspaceDir ? `工作目录：${workspaceDir}` : '未设置工作目录，点击选择一个'"
-      @click="showWorkspaceDir = true"
+      :class="{ 'is-empty': !hasWorkspaceDisplay }"
+      :title="hasWorkspaceDisplay ? `${activeRemoteWorkspace ? '远程目录' : '工作目录'}：${workspaceDisplayDir}` : '未设置工作目录，点击选择一个'"
+      @click="openWorkspaceDirPicker"
     >
       <el-icon :size="12"><FolderOpened /></el-icon>
-      <span class="conv-dir-path">{{ hasWorkspaceDir ? workspaceDir : '未设置工作目录' }}</span>
+      <span class="conv-dir-path">{{ hasWorkspaceDisplay ? workspaceDisplayDir : '未设置工作目录' }}</span>
     </button>
     <!-- 会话累计花费（2026-10-17 方案 §3.7）：等宽小字，点击展开明细（按模型/按来源）。
          ★ 不加大图标、不加 tip —— 它是"仪表读数"，不是入口。金额读库（切会话/刷新不丢），
@@ -128,7 +128,7 @@
         <button type="button" role="tab" :class="{ on: trajTab === 'traj' }" :aria-selected="trajTab === 'traj'" @click="trajTab = 'traj'">轨迹</button>
       </div>
 
-      <ChatFilePanel v-if="!isMobile" />
+      <ChatFilePanel v-if="!isMobile && !activeRemoteWorkspace" />
 
       <el-dropdown v-if="!isMobile" trigger="click">
         <el-button size="small" circle title="右侧栏视图" aria-label="右侧栏视图">
@@ -144,7 +144,7 @@
             </el-dropdown-item>
             <!-- ★ 移动端隐藏（2026-11-15 用户实报）：Git 文件/控制台依赖桌面工作区与右侧栏
                  面板形态，手机上没有这些能力 —— 入口存在但点了没用（或点出空壳），直接不渲染。 -->
-            <el-dropdown-item v-if="!isMobile" @click="openGitTab" :disabled="!hasWorkspaceDir">
+            <el-dropdown-item v-if="!isMobile" @click="openGitTab" :disabled="!hasWorkspaceDir || !!activeRemoteWorkspace">
               <el-icon><FolderOpened /></el-icon><span>Git 文件</span>
             </el-dropdown-item>
             <el-dropdown-item v-if="!isMobile" @click="openConsoleTab">
@@ -225,7 +225,8 @@ const {
   drawerOpen, currentConv, store, isMobile, authStore,
   contextSidebarOpen, toggleContextSidebar,
   startNewChat, costStore,
-  workspaceDir, hasWorkspaceDir, showWorkspaceDir, researchSources, openResearchTab,
+  workspaceDisplayDir, hasWorkspaceDisplay, hasWorkspaceDir, activeRemoteWorkspace, openWorkspaceDirPicker,
+  researchSources, openResearchTab,
 } = useChat();
 
 const settingsStore = useSettingsStore();
@@ -241,7 +242,11 @@ const convSpace = computed(() => {
 });
 const convSpaceName = computed(() => convSpace.value?.name || '');
 const workspaceShort = computed(() => {
-  const value = workspaceDir.value.replace(/[\\/]+$/, '');
+  if (activeRemoteWorkspace.value) {
+    const parts = activeRemoteWorkspace.value.rootPath.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean);
+    return `${activeRemoteWorkspace.value.platform}:${parts[parts.length - 1] || activeRemoteWorkspace.value.rootPath}`;
+  }
+  const value = workspaceDisplayDir.value.replace(/[\\/]+$/, '');
   if (!value) return '';
   const parts = value.split(/[\\/]/).filter(Boolean);
   return parts.slice(-2).join('/');
@@ -253,8 +258,12 @@ const convHeadTip = computed(() => {
     const dir = convSpace.value?.dirPath;
     lines.push(`所属空间：${convSpaceName.value}${dir ? `\n空间目录：${dir}` : ''}`);
   }
-  const ws = settingsStore.settings.workspaceDir;
-  if (ws) lines.push(`当前工作目录：${ws}`);
+  if (activeRemoteWorkspace.value) {
+    lines.push(`远程任务目录：${activeRemoteWorkspace.value.platform} · ${activeRemoteWorkspace.value.rootPath}`);
+  } else {
+    const ws = settingsStore.settings.workspaceDir;
+    if (ws) lines.push(`当前工作目录：${ws}`);
+  }
   return lines.join('\n');
 });
 onMounted(() => {

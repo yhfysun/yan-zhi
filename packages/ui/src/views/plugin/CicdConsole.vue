@@ -41,8 +41,14 @@
             <div class="detail-header">
               <h3>{{ selectedPipeline.name }}</h3>
               <div class="detail-actions">
+                <button class="btn" :disabled="!selectedPipeline.targets.length || preflightLoading" @click="runPreflight">
+                  {{ preflightLoading ? '预检中...' : '发布预检' }}
+                </button>
                 <button class="btn btn-primary" :disabled="!selectedPipeline.targets.length || running" @click="executePipeline">
                   {{ running ? '执行中...' : '▶ 一键发布' }}
+                </button>
+                <button class="btn" :disabled="!selectedPipeline.targets.length || rollbackLoading" @click="rollbackPipeline">
+                  {{ rollbackLoading ? '回滚中...' : '手工回滚' }}
                 </button>
                 <button class="btn" @click="openEdit">编辑</button>
                 <button class="btn btn-danger" @click="removePipeline">删除</button>
@@ -52,11 +58,22 @@
             <!-- 部署目标选择 -->
             <div class="target-selector" v-if="selectedPipeline.targets.length">
               <label>部署目标：</label>
-              <select v-model="selectedTargetId">
+              <select v-model="selectedTargetId" @change="preflightResult = null">
                 <option v-for="t in selectedPipeline.targets" :key="t.id" :value="t.id">
                   {{ t.name }} ({{ connName(t.connectionId) }})
                 </option>
               </select>
+            </div>
+
+            <div v-if="preflightResult" class="preflight-panel" :class="{ blocked: !preflightResult.ok }">
+              <div class="preflight-head">
+                <strong>{{ preflightResult.ok ? '预检通过' : '预检发现阻断项' }}</strong>
+                <span>{{ formatTime(preflightResult.checkedAt) }}</span>
+              </div>
+              <div v-for="check in preflightResult.checks" :key="check.id" class="preflight-row" :class="check.status">
+                <span class="preflight-label">{{ check.label }}</span>
+                <span class="preflight-detail">{{ check.detail }}</span>
+              </div>
             </div>
 
             <!-- 步骤列表 -->
@@ -94,12 +111,29 @@
               <div class="section-title">执行历史</div>
               <div class="history-list">
                 <div v-for="run in pipelineRuns" :key="run.id" class="history-item">
+                  <span v-if="run.action === 'rollback'" class="run-rollback">手工回滚</span>
                   <span class="run-status" :class="run.status">{{ run.status }}</span>
-                  <span v-if="run.rolledBack" class="run-rollback">已回滚</span>
+                  <span v-if="run.rolledBack && run.action !== 'rollback'" class="run-rollback">已回滚</span>
                   <span class="run-target">{{ run.targetName }}</span>
+                  <span v-if="run.expectedVersion || run.actualVersion" class="run-version">
+                    {{ run.actualVersion || '未识别' }} / {{ run.expectedVersion || '未设置' }}
+                  </span>
                   <span class="run-time">{{ formatTime(run.startedAt) }}</span>
                 </div>
                 <div v-if="!pipelineRuns.length" class="empty-state">暂无执行记录</div>
+              </div>
+              <div v-if="latestRun?.snapshot" class="snapshot-panel">
+                <div class="section-title">最近发布快照</div>
+                <div class="snapshot-grid">
+                  <span>分支</span><strong>{{ latestRun.snapshot.git.branch || '-' }}</strong>
+                  <span>提交</span><strong>{{ latestRun.snapshot.git.commit || '-' }}</strong>
+                  <span>工作区</span><strong>{{ latestRun.snapshot.git.dirty ? '有未提交改动' : '干净' }}</strong>
+                  <span>期望版本</span><strong>{{ latestRun.expectedVersion || '-' }}</strong>
+                  <span>实际版本</span><strong>{{ latestRun.actualVersion || '-' }}</strong>
+                  <span>版本核验</span><strong>{{ latestRun.versionVerified ? '一致' : (latestRun.expectedVersion ? '未通过' : '-') }}</strong>
+                  <span>构建工具</span><strong>{{ toolVersionLine(latestRun.snapshot.toolVersions) }}</strong>
+                  <span>产物指纹</span><strong>{{ artifactLine(latestRun.snapshot.artifacts) }}</strong>
+                </div>
               </div>
             </div>
           </div>
@@ -387,9 +421,19 @@
               <input v-model="t.rollbackCommand" placeholder="sh rollback.sh" />
             </div>
           </div>
+          <div class="form-row">
+            <div class="form-item">
+              <label>实际版本探测命令</label>
+              <input v-model="t.versionCheckCommand" placeholder="cat /srv/app/CURRENT_VERSION" />
+            </div>
+            <div class="form-item">
+              <label>期望版本</label>
+              <input v-model="t.expectedVersion" placeholder="${gitCommit} 或固定版本" />
+            </div>
+          </div>
           <label class="target-check">
             <input v-model="t.autoRollback" type="checkbox" />
-            健康检查失败后自动执行回滚命令
+            健康检查或版本核验失败后自动执行回滚命令
           </label>
           <button class="btn btn-sm btn-danger" @click="form.targets.splice(i, 1)">删除目标</button>
         </div>
@@ -409,7 +453,15 @@ import { ElDialog, ElMessage, ElMessageBox } from 'element-plus';
 import { useCicdStore } from '../../stores/cicd';
 import { useCodeStore } from '../../stores/code';
 import { api } from '../../api/client';
-import type { CicdPipeline, PipelineStep, DeployTarget, ProjectDetectResult, BuildType } from '@yan-zhi/shared';
+import type {
+  CicdPipeline,
+  PipelineStep,
+  DeployTarget,
+  ProjectDetectResult,
+  BuildType,
+  CicdPreflightResult,
+  CicdRun,
+} from '@yan-zhi/shared';
 
 const cicdStore = useCicdStore();
 const codeStore = useCodeStore();
@@ -417,6 +469,9 @@ const codeStore = useCodeStore();
 const selectedPipeline = ref<CicdPipeline | null>(null);
 const selectedTargetId = ref('');
 const running = ref(false);
+const rollbackLoading = ref(false);
+const preflightLoading = ref(false);
+const preflightResult = ref<CicdPreflightResult | null>(null);
 const dialogVisible = ref(false);
 const editing = ref(false);
 const detectResult = ref<ProjectDetectResult | null>(null);
@@ -431,6 +486,7 @@ const runStepStatus = computed(() => cicdStore.runStepStatus);
 const pipelineRuns = computed(() =>
   selectedPipeline.value ? cicdStore.runs.filter((r) => r.pipelineId === selectedPipeline.value!.id) : [],
 );
+const latestRun = computed<CicdRun | null>(() => pipelineRuns.value[pipelineRuns.value.length - 1] || null);
 
 interface FormStep extends PipelineStep { _jsonMode?: boolean }
 const form = ref<{
@@ -462,6 +518,16 @@ function stepSummary(step: PipelineStep): string {
 
 function formatTime(ts: number): string { return new Date(ts).toLocaleString('zh-CN'); }
 
+function toolVersionLine(versions: Record<string, string>): string {
+  const entries = Object.entries(versions || {});
+  return entries.length ? entries.map(([tool, version]) => `${tool}: ${version}`).join(' | ') : '-';
+}
+
+function artifactLine(artifacts: Array<{ path: string; size: number; sha256: string }>): string {
+  if (!artifacts?.length) return '-';
+  return artifacts.map((item) => `${item.path} (${item.size}B, ${item.sha256.slice(0, 12)})`).join(' | ');
+}
+
 function confirmPlan(text: string) {
   return h('pre', {
     style: {
@@ -480,7 +546,35 @@ function confirmPlan(text: string) {
 function selectPipeline(p: CicdPipeline) {
   selectedPipeline.value = p;
   selectedTargetId.value = p.targets[0]?.id || '';
+  preflightResult.value = null;
   cicdStore.refreshRuns(p.id);
+}
+
+async function fetchPreflight(targetId?: string): Promise<CicdPreflightResult | null> {
+  if (!selectedPipeline.value) return null;
+  const suffix = targetId ? '?targetId=' + encodeURIComponent(targetId) : '';
+  const url = '/plugin/cicd-pipeline/pipelines/' + selectedPipeline.value.id + '/preflight' + suffix;
+  const res = await api.get<CicdPreflightResult>(url);
+  if ('error' in res) {
+    ElMessage.error(String(res.error));
+    return null;
+  }
+  preflightResult.value = res.data;
+  return res.data;
+}
+
+async function runPreflight(): Promise<void> {
+  if (preflightLoading.value) return;
+  preflightLoading.value = true;
+  try {
+    const result = await fetchPreflight(selectedTargetId.value || undefined);
+    if (result && !result.ok) {
+      const detail = result.checks.filter((item) => item.status === 'fail').map((item) => item.detail).join('; ');
+      ElMessage.error('预检未通过：' + detail);
+    }
+  } finally {
+    preflightLoading.value = false;
+  }
 }
 
 async function executePipeline() {
@@ -492,12 +586,20 @@ async function executePipeline() {
     ElMessage.warning('未配置部署目标');
     return;
   }
+  const preflight = await fetchPreflight(target.id);
+  if (!preflight) return;
+  if (!preflight.ok) {
+    const detail = preflight.checks.filter((item) => item.status === 'fail').map((item) => item.detail).join('; ');
+    ElMessage.error('发布前预检未通过：' + detail);
+    return;
+  }
   const localDetail = [
     `流水线：${selectedPipeline.value.name}`,
     `目标：${target.name}（${conn ? `${conn.name} ${conn.host}` : '连接未设置'}）`,
     `发布目录：${target.remotePath || '（未设置）'}`,
     `重启脚本：${target.restartScript || '（未设置）'}`,
     `健康检查：${target.healthCheckCommand || '（未配置）'}`,
+    `版本核验：${target.versionCheckCommand || '（未配置）'} -> ${target.expectedVersion || '${gitCommit}'}`,
     `回滚命令：${target.rollbackCommand || '（未配置）'}${target.autoRollback ? '（自动）' : ''}`,
   ].join('\n');
 
@@ -552,6 +654,77 @@ async function executePipeline() {
     if (selectedPipeline.value) await cicdStore.refreshRuns(selectedPipeline.value.id);
   } finally {
     running.value = false;
+  }
+}
+
+async function rollbackPipeline() {
+  if (!selectedPipeline.value || rollbackLoading.value) return;
+  const target = selectedPipeline.value.targets.find((item) => item.id === selectedTargetId.value)
+    || selectedPipeline.value.targets[0];
+  if (!target) {
+    ElMessage.warning('未配置部署目标');
+    return;
+  }
+  if (!target.rollbackCommand?.trim()) {
+    ElMessage.warning('当前部署目标未配置回滚命令');
+    return;
+  }
+  const conn = connections.value.find((item) => item.id === target.connectionId);
+  rollbackLoading.value = true;
+  try {
+    const prep = await api.post<{
+      required: boolean;
+      approval?: { id: string; command: string; status: 'pending' | 'approved' | 'rejected' };
+    }>('/plugin/cicd-pipeline/pipelines/' + selectedPipeline.value.id + '/approval', {
+      targetId: target.id,
+      action: 'rollback',
+    });
+    if ('error' in prep) {
+      ElMessage.error(String(prep.error));
+      return;
+    }
+    if (prep.data.required && prep.data.approval) {
+      const approval = prep.data.approval;
+      if (approval.status === 'rejected') {
+        ElMessage.error('这次回滚已被拒绝');
+        return;
+      }
+      if (approval.status === 'pending') {
+        const ok = await ElMessageBox.confirm(confirmPlan(approval.command), '生产回滚审批', {
+          type: 'warning', confirmButtonText: '批准并回滚', cancelButtonText: '取消回滚',
+        }).then(() => true).catch(() => false);
+        const decided = ok
+          ? await api.post('/plugin/ops-shell/approvals/' + approval.id, { approve: true })
+          : await api.delete('/plugin/ops-shell/approvals/' + approval.id);
+        if ('error' in decided) {
+          ElMessage.error(String(decided.error));
+          return;
+        }
+        if (!ok) return;
+      }
+    } else {
+      const plan = [
+        '流水线：' + selectedPipeline.value.name,
+        '目标：' + target.name + '（' + (conn ? conn.name + ' ' + conn.host : '连接未设置') + '）',
+        '发布目录：' + (target.remotePath || '（未设置）'),
+        '回滚命令：' + target.rollbackCommand,
+      ].join('\n');
+      const ok = await ElMessageBox.confirm(confirmPlan(plan), '回滚确认', {
+        type: 'warning', confirmButtonText: '开始回滚', cancelButtonText: '取消',
+      }).then(() => true).catch(() => false);
+      if (!ok) return;
+    }
+    const result = await api.post<CicdRun>('/plugin/cicd-pipeline/pipelines/' + selectedPipeline.value.id + '/rollback', {
+      targetId: target.id,
+    });
+    if ('error' in result) {
+      ElMessage.error(String(result.error));
+      return;
+    }
+    ElMessage.success(result.data.status === 'success' ? '回滚命令已执行成功' : '回滚命令执行失败');
+    await cicdStore.refreshRuns(selectedPipeline.value.id);
+  } finally {
+    rollbackLoading.value = false;
   }
 }
 
@@ -650,7 +823,7 @@ function addTarget() {
     id: `target-${Date.now()}`,
     name: idx === 0 ? '生产' : idx === 1 ? '测试' : `目标${idx + 1}`,
     connectionId: '', remotePath: '', restartScript: 'sh restart.sh',
-    healthCheckCommand: '', rollbackCommand: '', autoRollback: false,
+    healthCheckCommand: '', rollbackCommand: '', versionCheckCommand: '', expectedVersion: '', autoRollback: false,
   });
 }
 
@@ -757,6 +930,19 @@ onMounted(async () => {
 .run-status.success { color: var(--color-success); }
 .run-status.failed { color: var(--color-danger); }
 .run-rollback { color: var(--color-warning); }
+.run-version { color: var(--color-text-secondary); font-family: var(--font-mono); }
+.preflight-panel, .snapshot-panel { margin: 10px 0; padding: 10px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); }
+.preflight-panel.blocked { border-color: var(--color-danger); }
+.preflight-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 12px; }
+.preflight-head span { color: var(--color-text-secondary); font-size: 11px; }
+.preflight-row { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; padding: 4px 0; font-size: 12px; }
+.preflight-row.fail .preflight-label, .preflight-row.fail .preflight-detail { color: var(--color-danger); }
+.preflight-row.warn .preflight-label { color: var(--color-warning); }
+.preflight-label { color: var(--color-text-secondary); }
+.preflight-detail { overflow-wrap: anywhere; }
+.snapshot-grid { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 5px 10px; font-size: 12px; }
+.snapshot-grid span { color: var(--color-text-secondary); }
+.snapshot-grid strong { font-weight: 500; overflow-wrap: anywhere; }
 .empty-state { padding: 16px; text-align: center; opacity: 0.5; font-size: 13px; }
 
 /* Dialog content */

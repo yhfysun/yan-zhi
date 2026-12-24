@@ -52,6 +52,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch, type Component } from 'vue';
 import {
+  Aim,
   ChatDotRound,
   Check,
   Close,
@@ -78,6 +79,7 @@ const firstOption = ref<HTMLButtonElement | null>(null);
 let previousBodyOverflow = '';
 
 const ICONS: Record<string, Component> = {
+  Aim,
   ChatDotRound,
   Cpu,
   DataAnalysis,

@@ -11,7 +11,11 @@ import path from 'node:path';
 
 const mocks = vi.hoisted(() => ({
   runPythonCode: vi.fn(
-    async (_code: string, _args: Record<string, unknown>, _opts?: { cwd?: string }) => ({
+    async (_code: string, _args: Record<string, unknown>, _opts?: {
+      cwd?: string;
+      executionProfile?: string;
+      sandboxWorkspace?: string;
+    }) => ({
       content: [],
       isError: false,
     }),
@@ -48,9 +52,13 @@ import { PythonExecTool } from './python-exec';
 
 const WS = process.platform === 'win32' ? 'C:\\proj\\demo' : '/proj/demo';
 
-function lastOptions(): { cwd?: string } | undefined {
+function lastOptions(): { cwd?: string; executionProfile?: string; sandboxWorkspace?: string } | undefined {
   const calls = mocks.runPythonCode.mock.calls;
-  return calls.length ? (calls[calls.length - 1][2] as { cwd?: string } | undefined) : undefined;
+  return calls.length ? (calls[calls.length - 1][2] as {
+    cwd?: string;
+    executionProfile?: string;
+    sandboxWorkspace?: string;
+  } | undefined) : undefined;
 }
 
 beforeEach(() => {
@@ -74,6 +82,18 @@ describe('PythonExecTool cwd', () => {
     await new PythonExecTool().execute({ code: 'print(1)' });
     expect(lastOptions()?.cwd).toBeUndefined();
   });
+
+  it('Web hosted 模式把执行域和受管工作区交给 Python 沙箱', async () => {
+    await new PythonExecTool().execute(
+      { code: 'print(1)' },
+      { workspaceDir: WS, executionProfile: 'hosted_network' },
+    );
+    expect(lastOptions()).toMatchObject({
+      cwd: WS,
+      executionProfile: 'hosted_network',
+      sandboxWorkspace: WS,
+    });
+  });
 });
 
 describe('PythonExecTool background（2026-10-24：长任务不再被 30s 超时连坐）', () => {
@@ -88,6 +108,15 @@ describe('PythonExecTool background（2026-10-24：长任务不再被 30s 超时
     expect(text).toContain('job_test_deadbeef');
     // 必须告诉模型怎么轮询，否则它会用前台重跑 → 再次被超时杀掉
     expect(text).toContain('job_status');
+  });
+
+  it('Web hosted 沙箱不走脱离进程的后台模式', async () => {
+    const r = await new PythonExecTool().execute(
+      { code: 'print(1)', background: true },
+      { workspaceDir: WS, executionProfile: 'hosted_network' },
+    );
+    expect(mocks.runPythonCodeBackground).not.toHaveBeenCalled();
+    expect((r as { content: Array<{ text: string }> }).content[0].text).toContain('暂不支持 background=true');
   });
 
   it('background 模式把 cwd / workspaceDir 透传给后台启动器', async () => {

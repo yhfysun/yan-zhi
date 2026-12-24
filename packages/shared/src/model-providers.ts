@@ -83,6 +83,17 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
     note: 'V4 亦支持 Responses 格式；另有 Anthropic 兼容端点',
   },
   {
+    key: 'google-gemini',
+    name: 'Google Gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com',
+    protocol: 'gemini',
+    keyUrl: 'https://aistudio.google.com/apikey',
+    brandColor: '#4285F4',
+    iconText: 'G',
+    defaultModelIds: ['gemini-4-hydrogen', 'gemini-3.5-flash'],
+    note: '原生 Gemini v1beta 协议；自动调用 /models 拉取当前 Key 可用模型',
+  },
+  {
     key: 'volces-ark',
     name: '火山引擎（方舟）',
     baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',

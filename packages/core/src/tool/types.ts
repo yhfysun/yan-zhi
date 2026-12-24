@@ -1,5 +1,6 @@
 // 内置工具类型定义
 import type { McpCallResult } from '../mcp/client';
+import type { FsAdapter, ShellAdapter } from '../platform/types';
 
 /** 工具定义元数据（JSON Schema 参数描述） */
 export interface ToolDefinition {
@@ -86,6 +87,10 @@ export interface ToolContext {
    *   不要各自拼路径（否则基准再次漂移）。
    */
   workspaceDir?: string;
+  /** 当前任务工作区实际使用的文件适配器；远程任务由后端注入远端实现，工具不得再回退本机 fs。 */
+  workspaceFs?: FsAdapter;
+  /** 当前任务工作区实际使用的命令适配器；远程任务由后端注入 SSH 实现。 */
+  workspaceShell?: ShellAdapter;
   /**
    * 任务中止信号（2026-10-23）：用户点「停止」时触发。
    * 长时间子进程工具（python_exec / cmd_exec / novel_tuiwen…）把它透传给 shell 适配器，

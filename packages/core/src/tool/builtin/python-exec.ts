@@ -44,7 +44,17 @@ export class PythonExecTool implements BuiltInTool {
     }
 
     if (args.background === true) {
-      if (typeof getPlatformAdapter().shell?.isRemote === 'function' && getPlatformAdapter().shell!.isRemote!()) {
+      if (ctx?.executionProfile === 'hosted_network') {
+        return toolError('Error: Web 沙箱中的 python_exec 暂不支持 background=true；请改为前台执行并合理设置 timeout。');
+      }
+      let remoteShell = false;
+      try {
+        const shell = getPlatformAdapter().shell;
+        remoteShell = typeof shell?.isRemote === 'function' && shell.isRemote();
+      } catch {
+        // 单测或无平台适配器的嵌入场景按本地执行处理。
+      }
+      if (remoteShell) {
         return toolError('Error: 远程壳模式暂不支持后台 Python 作业；请改用前台执行，或在本机完整桌面端运行后台任务。');
       }
       const bg = await runPythonCodeBackground(code, args, {
@@ -92,6 +102,12 @@ export class PythonExecTool implements BuiltInTool {
       };
     }
 
-    return runPythonCode(code, args || {}, { timeout, cwd, signal: ctx?.signal });
+    return runPythonCode(code, args || {}, {
+      timeout,
+      cwd,
+      signal: ctx?.signal,
+      executionProfile: ctx?.executionProfile,
+      ...(workspaceDir ? { sandboxWorkspace: workspaceDir } : {}),
+    });
   }
 }

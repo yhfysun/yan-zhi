@@ -57,7 +57,7 @@ export class GitWorktreeTool implements BuiltInTool {
   };
 
   async execute(args: Record<string, unknown>, ctx?: ToolContext): Promise<McpCallResult> {
-    const shell = getPlatformAdapter().shell;
+    const shell = ctx?.workspaceShell || getPlatformAdapter().shell;
     if (!shell) return toolError('git_worktree 仅在本机后端可用');
     const repo = args.repo ? resolveToolPath(String(args.repo), ctx?.workspaceDir) : (ctx?.workspaceDir || '');
     if (!repo) return toolError('git_worktree 需要仓库目录');

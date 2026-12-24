@@ -46,6 +46,7 @@
       @contextmenu="menu"
       v-on="bindLongPress((ev) => menu(ev))"
     />
+    <span v-if="media.model" class="tool-item-media-model" :title="`生成模型：${media.model}`">模型：{{ media.model }}</span>
   </div>
 </template>
 
@@ -105,6 +106,21 @@ function menu(e: MouseEvent) {
 <style scoped>
 .tool-item-media {
   margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.tool-item-media-model {
+  max-width: 100%;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--el-fill-color-light, rgba(0, 0, 0, .04));
+  color: var(--color-text-secondary);
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .tool-item-image {
   max-height: 96px;

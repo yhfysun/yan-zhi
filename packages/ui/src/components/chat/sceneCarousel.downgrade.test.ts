@@ -1,9 +1,12 @@
 // 场景轮播（components/chat/SceneCarousel.vue）—— 降级阈值与拖动状态机回归测试。
 //
 // 钉住的契约（2026-09-17 三处实修，均由 CDP 实测暴露）：
-//   1) 宽度降级阈值：≥640 → 3D 轮播；240~640 → 横向卡片条；<240 → 按钮行。
+//   1) 宽度降级阈值：足够宽且所有卡片的 3D 圆环半径放得下 → 3D 轮播；
+//      否则 240~宽 → 平铺横向卡片条；<240 → 按钮行。
 //      阈值曾是 320，而开发模式聊天列固定 420px（减去内边距后轮播容器实测 315px），
 //      卡在阈值之下 → 直接掉到「按钮行」，用户完全看不到卡片（表现为「卡片没有拖动效果」）。
+//      2026-12-23 补：欢迎页实测 17 张卡 + 680px 仍被硬塞进 3D 圆环而严重重叠，
+//      改为按圆环半径是否真的放得下判定，放不下自动改平铺横向轮播。
 //   2) 惯性滑动结束后必须复位 immediate，否则 is-dragging 常驻、CSS transition 永久关闭。
 //   3) 3D 轮播的 pointer 绑定必须跟随形态切换重新绑定（原实现只在 onMounted 绑一次）。
 //
@@ -18,27 +21,54 @@ import { describe, it, expect } from 'vitest';
 const STAGE_MIN = 640;
 const STRIP_MIN = 240;
 
-function modeOf(containerW: number, reduced = false): 'stage' | 'strip' | 'buttons' {
+function ringMetrics(containerW: number, sceneCount: number, dense = false) {
+  const cardW = dense ? 124 : 148;
+  const n = Math.max(sceneCount, 1);
+  const radius = n <= 1
+    ? 0
+    : Math.max(
+        (cardW / 2) / Math.tan(Math.PI / n) * 1.32,
+        (cardW + 12) / (2 * Math.sin(Math.PI / n)),
+      );
+  const available = Math.max(0, (containerW - cardW) / 2 - 16);
+  return { radius, available };
+}
+
+function modeOf(
+  containerW: number,
+  sceneCount = 6,
+  reduced = false,
+  dense = false,
+): 'stage' | 'strip' | 'buttons' {
   if (reduced) return 'strip';
-  if (containerW >= STAGE_MIN) return 'stage';
-  return containerW >= STRIP_MIN ? 'strip' : 'buttons';
+  if (containerW < STRIP_MIN) return 'buttons';
+  const { radius, available } = ringMetrics(containerW, sceneCount, dense);
+  return containerW >= STAGE_MIN && radius <= available ? 'stage' : 'strip';
 }
 
 describe('轮播降级阈值矩阵', () => {
-  it('办公模式宽容器（680px 实测）走 3D 轮播', () => {
-    expect(modeOf(680)).toBe('stage');
+  it('办公模式 680px 且场景数量适合时走 3D 轮播', () => {
+    expect(modeOf(680, 6)).toBe('stage');
+    expect(modeOf(680, 8)).toBe('stage');
+  });
+
+  it('680px 放不下 17 张场景的 3D 圆环 → 自动改平铺轮播，不能压小半径叠卡', () => {
+    expect(modeOf(680, 17)).toBe('strip');
+    expect(modeOf(680, 9)).toBe('strip');
+    const metrics = ringMetrics(680, 17);
+    expect(metrics.radius).toBeGreaterThan(metrics.available);
   });
 
   it('开发模式聊天列（轮播容器实测 315px）走卡片条 —— 不是按钮行', () => {
     // 回归点：阈值 320 时 315 会掉到 buttons，卡片形态完全不出现。
-    expect(modeOf(315)).toBe('strip');
+    expect(modeOf(315, 5)).toBe('strip');
   });
 
   it('阈值边界：640 与 240 都归入较大的形态（左闭）', () => {
-    expect(modeOf(STAGE_MIN)).toBe('stage');
-    expect(modeOf(STAGE_MIN - 1)).toBe('strip');
-    expect(modeOf(STRIP_MIN)).toBe('strip');
-    expect(modeOf(STRIP_MIN - 1)).toBe('buttons');
+    expect(modeOf(STAGE_MIN, 6)).toBe('stage');
+    expect(modeOf(STAGE_MIN - 1, 6)).toBe('strip');
+    expect(modeOf(STRIP_MIN, 6)).toBe('strip');
+    expect(modeOf(STRIP_MIN - 1, 6)).toBe('buttons');
   });
 
   it('极窄容器（<240）退化为按钮行', () => {
@@ -47,8 +77,8 @@ describe('轮播降级阈值矩阵', () => {
   });
 
   it('prefers-reduced-motion 恒走卡片条（不渲染 3D）', () => {
-    expect(modeOf(1200, true)).toBe('strip');
-    expect(modeOf(300, true)).toBe('strip');
+    expect(modeOf(1200, 6, true)).toBe('strip');
+    expect(modeOf(300, 6, true)).toBe('strip');
   });
 
   it('开发模式默认列宽 420px 减内边距后的区间必然落进卡片条（防止再次误调阈值）', () => {

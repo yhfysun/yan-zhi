@@ -2,7 +2,13 @@
 // 浏览器端通过 PlatformAdapter.llmProxyBase 走后端代理（/api/llm 下的接口），避免 CORS 且不暴露 API Key；
 // server 端（无 llmProxyBase）直连上游。
 import type { Platform, Model, Message, ChatChunk, ChatRequest, TokenUsageDetail } from '@yan-zhi/shared';
-import { isResponsesProtocol, isSubscriptionProtocol, isWebSessionProtocol, normalizeOpenAiUsage } from '@yan-zhi/shared';
+import {
+  isGeminiProtocol,
+  isResponsesProtocol,
+  isSubscriptionProtocol,
+  isWebSessionProtocol,
+  normalizeOpenAiUsage,
+} from '@yan-zhi/shared';
 import { getPlatformAdapter } from '../platform/types';
 import { parseSSE } from './stream';
 import { withUsageHook, type UsageCallback } from './usage-hook.js';
@@ -30,6 +36,13 @@ import {
   responsesResultToChunk,
   shouldRetryWithoutResponsesOnlyFields,
 } from './responses.js';
+import {
+  geminiModelUrl,
+  geminiModelsUrl,
+  geminiResponseToChunk,
+  parseGeminiSSE,
+  toGeminiRequest,
+} from './gemini.js';
 
 /**
  * 工具调用强制策略（2026-10-07，P0-1）。
@@ -75,6 +88,8 @@ export function buildProtocolHeaders(protocol: string, apiKey: string): Record<s
   if (protocol === 'anthropic') {
     h['x-api-key'] = apiKey || '';
     h['anthropic-version'] = '2023-06-01';
+  } else if (protocol === 'gemini') {
+    h['x-goog-api-key'] = apiKey || '';
   } else if (apiKey) {
     h['Authorization'] = `Bearer ${apiKey}`;
   }
@@ -542,13 +557,14 @@ export class LlmClient {
 
   private get baseUrl() { return this.platform.apiUrl.replace(/\/$/, ''); }
   private get isAnthropic() { return this.platform.protocol === 'anthropic'; }
+  private get isGemini() { return isGeminiProtocol(this.platform.protocol); }
   /** ★ Responses API（2026-10-17 新增）：与 Chat Completions 是**两条不同的请求体/事件结构**，
    *  不能复用 OpenAI 的组装与解析，也不能复用 Anthropic 的。三者在此分派。 */
   private get isResponses() { return isResponsesProtocol(this.platform.protocol); }
   private get isWebSession() { return isWebSessionProtocol(this.platform.protocol); }
   private get isSubscription() { return isSubscriptionProtocol(this.platform.protocol); }
   /** Anthropic 官方协议不提供 embeddings 接口，上层 UI 应据此隐藏相关入口。 */
-  get supportsEmbeddings() { return !this.isAnthropic && !this.isWebSession && !this.isSubscription; }
+  get supportsEmbeddings() { return !this.isAnthropic && !this.isGemini && !this.isWebSession && !this.isSubscription; }
 
   /** 后端 LLM 代理基址（浏览器端注入）；server 端无此字段则直连上游 */
   private get proxyBase(): string | undefined {
@@ -749,6 +765,114 @@ export class LlmClient {
     }
   }
 
+  private async geminiHeaders(apiKeyOverride?: string): Promise<HeadersInit> {
+    const adapter = getPlatformAdapter();
+    const apiKey = apiKeyOverride ?? await adapter.keyring.get(`platform:${this.platform.id}:apikey`);
+    return { ...buildProtocolHeaders('gemini', apiKey || ''), ...this.platform.headers };
+  }
+
+  private async geminiFetch(
+    url: string,
+    body?: Record<string, unknown>,
+    options?: { signal?: AbortSignal; method?: 'GET' | 'POST' },
+  ): Promise<Response> {
+    const adapter = getPlatformAdapter();
+    const pool = adapter.llmKeyPool;
+    const tried: string[] = [];
+    let tokenId: string | null = null;
+    let apiKeyOverride: string | undefined;
+    if (pool) {
+      try {
+        if (!pool.hasAny || await pool.hasAny(this.platform.id)) {
+          const token = await pool.acquire(this.platform.id, tried);
+          if (token) {
+            tokenId = token.id;
+            apiKeyOverride = token.apiKey;
+            tried.push(token.id);
+          } else {
+            apiKeyOverride = '';
+          }
+        }
+      } catch { /* fall back to keyring */ }
+    }
+    let keySwaps = 0;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const res = await this.directFetch(url, {
+        method: options?.method || (body ? 'POST' : 'GET'),
+        headers: await this.geminiHeaders(apiKeyOverride),
+        ...(body ? { body: JSON.stringify(body) } : {}),
+        signal: options?.signal,
+      });
+      if ((res.status === 401 || res.status === 403) && pool && keySwaps < MAX_KEY_SWAPS) {
+        if (tokenId) { try { pool.reportFailure(tokenId); } catch { /* ignore */ } }
+        try { await res.text(); } catch { /* ignore */ }
+        let next: { id: string; apiKey: string } | null = null;
+        try { next = await pool.acquire(this.platform.id, tried); } catch { next = null; }
+        if (!next) return res;
+        tokenId = next.id;
+        apiKeyOverride = next.apiKey;
+        tried.push(next.id);
+        keySwaps++;
+        continue;
+      }
+      if (tokenId) {
+        try {
+          if (res.ok) pool?.reportSuccess(tokenId);
+          else pool?.reportFailure(tokenId);
+        } catch { /* ignore */ }
+      }
+      return res;
+    }
+    return this.directFetch(url, {
+      method: options?.method || (body ? 'POST' : 'GET'),
+      headers: await this.geminiHeaders(apiKeyOverride),
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: options?.signal,
+    });
+  }
+
+  private async *geminiStream(
+    messages: Message[],
+    options?: { tools?: unknown[]; temperature?: number; maxTokens?: number; topP?: number; responseFormat?: { type: 'json_object' | 'json_schema'; json_schema?: unknown }; toolChoice?: ToolChoiceOption; signal?: AbortSignal },
+  ): AsyncIterable<ChatChunk> {
+    const cleaned = this.sanitizeToolMessages(
+      messages.map((message) => this.toApiMessage(message)),
+      !!options?.tools?.length,
+    ) as unknown as Message[];
+    const body = toGeminiRequest(cleaned, options);
+    const url = geminiModelUrl(this.baseUrl, this.model.modelId, true);
+    let res: Response;
+    try {
+      res = await this.geminiFetch(url, body, { signal: options?.signal });
+    } catch (error: any) {
+      if (options?.signal?.aborted || error?.name === 'AbortError') throw error;
+      throw new Error(`Gemini 请求失败（网络或代理不通）: ${error?.message || error}。URL: ${url}`);
+    }
+    if (!res.ok || !res.body) {
+      const text = await res.text().catch(() => '');
+      throw makeUpstreamError(res.status, res.statusText, url, text, 300);
+    }
+    yield* parseGeminiSSE(res.body);
+  }
+
+  private async geminiChat(
+    messages: Message[],
+    options?: { tools?: unknown[]; temperature?: number; maxTokens?: number; topP?: number; responseFormat?: { type: 'json_object' | 'json_schema'; json_schema?: unknown }; toolChoice?: ToolChoiceOption; signal?: AbortSignal },
+  ): Promise<ChatChunk> {
+    const cleaned = this.sanitizeToolMessages(
+      messages.map((message) => this.toApiMessage(message)),
+      !!options?.tools?.length,
+    ) as unknown as Message[];
+    const body = toGeminiRequest(cleaned, options);
+    const url = geminiModelUrl(this.baseUrl, this.model.modelId, false);
+    const res = await this.geminiFetch(url, body, { signal: options?.signal });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw makeUpstreamError(res.status, res.statusText, url, text, 500);
+    }
+    return geminiResponseToChunk(await res.json());
+  }
+
   async *chatStream(
     messages: Message[],
     options?: { tools?: unknown[]; temperature?: number; maxTokens?: number; topP?: number; frequencyPenalty?: number; presencePenalty?: number; reasoningEffort?: string; responseFormat?: { type: 'json_object' | 'json_schema'; json_schema?: unknown }; toolChoice?: ToolChoiceOption; signal?: AbortSignal; sessionId?: string; onUsage?: UsageCallback },
@@ -774,6 +898,10 @@ export class LlmClient {
     }
     if (this.isSubscription) {
       yield* this.subscriptionStream(messages, options);
+      return;
+    }
+    if (this.isGemini) {
+      yield* this.geminiStream(messages, options);
       return;
     }
     if (this.isResponses) {
@@ -1178,6 +1306,9 @@ export class LlmClient {
         ...(usage ? { usage } : {}),
       };
     }
+    if (this.isGemini) {
+      return this.geminiChat(messages, options);
+    }
     if (this.isResponses) {
       return this.responsesChat(messages, options);
     }
@@ -1277,6 +1408,24 @@ export class LlmClient {
 
   async listModels(): Promise<{ id: string; type?: string }[]> {
     if (this.isWebSession || this.isSubscription) return [];
+    if (this.isGemini) {
+      const res = await this.fetchModels();
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        throw new Error(`Gemini 模型列表返回 ${res.status}${text ? `：${text.slice(0, 300)}` : ''}`);
+      }
+      const data = await res.json().catch(() => null);
+      return (data?.models || [])
+        .filter((model: any) => {
+          const methods = model?.supportedGenerationMethods || model?.supported_generation_methods || [];
+          return !Array.isArray(methods) || methods.includes('generateContent');
+        })
+        .map((model: any) => ({
+          id: String(model?.name || model?.id || '').replace(/^models\//, ''),
+          type: 'llm',
+        }))
+        .filter((model: { id: string }) => !!model.id);
+    }
     if (this.isAnthropic) {
       // 拉取失败（上游不支持 /v1/models 等）时返回空列表，由 UI 引导手动添加模型 ID
       try {
@@ -1315,8 +1464,11 @@ export class LlmClient {
         headers: this.proxyAuthHeaders(),
       });
     }
-    const headers = this.isAnthropic ? await this.buildAnthropicHeaders() : await this.buildHeaders();
-    return this.directFetch(this.resolveUrl('models'), { headers });
+    const headers = this.isGemini
+      ? await this.geminiHeaders()
+      : this.isAnthropic ? await this.buildAnthropicHeaders() : await this.buildHeaders();
+    const url = this.isGemini ? geminiModelsUrl(this.baseUrl) : this.resolveUrl('models');
+    return this.directFetch(url, { headers });
   }
 
   async ping(): Promise<boolean> {
@@ -1647,6 +1799,25 @@ export class LlmClient {
     return this.upstreamFetchRetry(kind, body, { signal: options?.signal });
   }
 
+  /** 原样转发 multipart 等二进制请求体；鉴权与 URL 仍由同一客户端负责。 */
+  async rawBodyRequest(
+    kind: Extract<UpstreamKind, 'audioTranscriptions' | 'audioTranslations'>,
+    body: BodyInit,
+    contentType: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<Response> {
+    if (this.isWebSession || this.isSubscription) {
+      throw new Error('当前模型协议不支持该接口');
+    }
+    const headers = { ...(await this.buildHeaders()), 'Content-Type': contentType };
+    return this.directFetch(this.resolveUrl(kind), {
+      method: 'POST',
+      headers,
+      body,
+      signal: options?.signal,
+    });
+  }
+
   /**
    * 多模态图片分析：发一次性 vision 请求（非流式），返回模型文本回复。
    * 不走 Message 类型（content 仍为 string），仅在此方法内构造多模态 body。
@@ -1659,6 +1830,9 @@ export class LlmClient {
     prompt: string,
     options?: { maxTokens?: number; temperature?: number; signal?: AbortSignal },
   ): Promise<string> {
+    if (this.isWebSession || this.isSubscription) {
+      throw new Error('该模型使用网页会话/订阅账号协议，当前不支持图片输入；请改用 OpenAI/Anthropic 兼容的视觉模型');
+    }
     if (this.isAnthropic) {
       const body = {
         model: this.model.modelId,

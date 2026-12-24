@@ -24,6 +24,7 @@ use([
 ]);
 
 const props = defineProps<{ spec: ChartSpec; data: ChartData }>();
+const emit = defineEmits<{ (event: 'point-click', dataIndex: number): void }>();
 
 const el = ref<HTMLElement | null>(null);
 const chart = ref<EChartsType | null>(null);
@@ -202,6 +203,12 @@ onMounted(async () => {
   await nextTick();
   if (!el.value) return;
   chart.value = init(el.value, undefined, { renderer: 'canvas' });
+  chart.value.on('click', (params: unknown) => {
+    const dataIndex = (params as { dataIndex?: unknown })?.dataIndex;
+    if (typeof dataIndex === 'number' && Number.isFinite(dataIndex)) {
+      emit('point-click', dataIndex);
+    }
+  });
   render();
   observer = new ResizeObserver(() => chart.value?.resize());
   observer.observe(el.value);

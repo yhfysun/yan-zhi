@@ -115,6 +115,9 @@ describe('POST /api/design/ai-render', () => {
     const response = await post({ imageDataUrl: PNG_DATA_URL, prompt: '生成线稿效果图' });
     expect(response.status).toBe(412);
     expect(response.body.code).toBe('IMAGE_TO_IMAGE_MODEL_NOT_CONFIGURED');
+    expect(response.body.error).toContain('Text Only');
+    expect(response.body.error).toContain('不支持参考图');
+    expect(response.body.error).toContain('提示词');
     expect(generateMock).not.toHaveBeenCalled();
   });
 
@@ -136,6 +139,33 @@ describe('POST /api/design/ai-render', () => {
     expect(generateMock).not.toHaveBeenCalled();
   });
 
+  it('图生图额度耗尽且本机文生图可用时，提示本机模型入口但不冒充图生图', async () => {
+    const unavailable = {
+      ...I2I_MODEL,
+      available: false,
+      unavailableReason: '天材 AI 本小时网页会话额度已用尽（6/6）。',
+    };
+    const local = {
+      ...T2I_MODEL,
+      id: 'local::z-image-turbo',
+      platformId: 'local',
+      modelId: 'z-image-turbo',
+      label: '本机 Z-Image-Turbo · 本机模型（llm）',
+      provider: '本机模型（llm）',
+      protocol: 'openai',
+    };
+    listOptionsMock.mockReturnValue({
+      models: [unavailable, local],
+      needsToken: false,
+      reason: unavailable.unavailableReason,
+    });
+    const response = await post({ imageDataUrl: PNG_DATA_URL, prompt: '生成效果图' });
+    expect(response.status).toBe(429);
+    expect(response.body.error).toContain('本机 Z-Image-Turbo');
+    expect(response.body.error).toContain('不支持参考图');
+    expect(generateMock).not.toHaveBeenCalled();
+  });
+
   it('图生图模型之间失败才顺序降级', async () => {
     const second = { ...I2I_MODEL, id: 'codex::gpt-image-2', modelId: 'gpt-image-2', provider: 'Codex', source: 'codex' as const };
     listOptionsMock.mockReturnValue({ models: [I2I_MODEL, second], needsToken: false, reason: '' });
@@ -150,6 +180,14 @@ describe('POST /api/design/ai-render', () => {
     const response = await post({ imageDataUrl: PNG_DATA_URL, prompt: '生成效果图' });
     expect(response.status).toBe(200);
     expect(generateMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('生图服务同步抛异常时仍返回结构化错误，不让按钮永久生成中', async () => {
+    generateMock.mockRejectedValueOnce(new Error('服务端落盘失败'));
+    const response = await post({ imageDataUrl: PNG_DATA_URL, prompt: '生成效果图' });
+    expect(response.status).toBe(502);
+    expect(response.body.code).toBe('IMAGE_GENERATION_FAILED');
+    expect(response.body.error).toContain('服务端落盘失败');
   });
 
   it('所有生图模型都受限时明确说未生成图片，不返回任何兜底图', async () => {

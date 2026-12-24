@@ -23,8 +23,8 @@ const DEFAULT_API_PORT = 3001;
 /**
  * 开发实例默认端口。
  *
- * 开发与正式版共用同一份正式 data.db，但**端口必须错开**：
- *   正式版 3001 / 开发版 3002。
+ * dev 默认使用独立 data.db，显式设置 YANZHI_DEV_SHARE_DB=1 时共享正式库；
+ * 无论哪种模式，**端口必须错开**：正式版 3001 / 开发版 3002。
  * 这样 dev 前端永远只连 dev 后端，不会因为同端口串到安装版后端。
  * `resolveApiPort` 还会拒绝 dev 通过 `YANZHI_API_PORT=3001` 占回正式端口。
  */
@@ -36,7 +36,7 @@ const DEFAULT_USERDATA_NAME = 'yan-zhi';
  *
  * 默认数据库与 UI 状态都留在独立的 `yan-zhi-dev`，可与安装版并行。
  * 只有显式设置 YANZHI_DEV_SHARE_DB=1 时，dev 的 DATA_DIR 才指向正式目录
- * `%APPDATA%/yan-zhi/server-data`；这条模式仍受后端实例锁单写保护。
+ * `%APPDATA%/yan-zhi/server-data`；该模式支持单库多节点并行。
  */
 const DEV_USERDATA_NAME = 'yan-zhi-dev';
 

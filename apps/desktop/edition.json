@@ -73,8 +73,8 @@
     "shino",
     "sakurada"
   ],
-  "artifactSuffix": "-pro",
+  "artifactSuffix": "-local-enterprise",
   "authMode": "multi",
   "productMode": "enterprise",
-  "releaseChannel": "desktop-pro"
+  "releaseChannel": "local-enterprise"
 }

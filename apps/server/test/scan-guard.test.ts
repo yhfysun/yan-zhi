@@ -25,6 +25,34 @@ describe('扫描工具的风险分级', () => {
     expect(TOOL_RISK.scan_package).toBe('passive');
     expect(TOOL_RISK.scan_url).toBe('active');
     expect(TOOL_RISK.scan_self).toBe('active');
+    expect(TOOL_RISK.verify_jwt).toBe('intrusive');
+    expect(TOOL_RISK.active_web_checks).toBe('intrusive');
+  });
+});
+
+describe('guard · 主动漏洞验证必须同时满足交战与授权', () => {
+  it('只允许 active 的 scope 会拒绝主动验证', () => {
+    const r = guard({
+      ...base,
+      tool: 'active_web_checks',
+      target: 'https://example.com?q=1',
+      scopes: [scope({ maxRisk: 'active' })],
+      config: { ...DEFAULT_SEC_CONFIG, engagementMode: true },
+      confirmed: true,
+    });
+    expect(r.ok).toBe(false);
+  });
+
+  it('intrusive scope 且开启交战/确认后放行', () => {
+    const r = guard({
+      ...base,
+      tool: 'active_web_checks',
+      target: 'https://example.com?q=1',
+      scopes: [scope({ maxRisk: 'intrusive', environment: 'lab' })],
+      config: { ...DEFAULT_SEC_CONFIG, engagementMode: true },
+      confirmed: true,
+    });
+    expect(r.ok).toBe(true);
   });
 });
 

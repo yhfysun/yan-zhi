@@ -194,7 +194,8 @@
           >
             <el-icon class="tree-caret" :class="{ expanded: !spaceCollapsed[sp.id] }"><CaretRight /></el-icon>
             <el-icon class="tree-node-icon"><FolderOpened /></el-icon>
-            <span class="tree-node-label" :title="sp.dirPath || sp.name">{{ sp.name }}</span>
+            <span class="tree-node-label" :title="sp.remoteWorkspace ? `${sp.remoteWorkspace.platform} · ${sp.remoteWorkspace.rootPath}` : (sp.dirPath || sp.name)">{{ sp.name }}</span>
+            <span v-if="sp.remoteWorkspace" class="tree-remote-badge" title="服务器目录">远程</span>
             <!-- 任务模式徽标：点它直接打开编辑弹窗改模式（改模式是高频动作，只藏在右键菜单里不好找）。
                  @click.stop 防止冒泡到行上（行点击是"选中空间"，语义不同）。 -->
             <span
@@ -230,7 +231,8 @@
               >
                 <el-icon class="tree-caret" :class="{ expanded: !spaceCollapsed[child.id] }"><CaretRight /></el-icon>
                 <el-icon class="tree-node-icon"><FolderOpened /></el-icon>
-                <span class="tree-node-label" :title="child.dirPath || child.name">{{ child.name }}</span>
+                <span class="tree-node-label" :title="child.remoteWorkspace ? `${child.remoteWorkspace.platform} · ${child.remoteWorkspace.rootPath}` : (child.dirPath || child.name)">{{ child.name }}</span>
+                <span v-if="child.remoteWorkspace" class="tree-remote-badge" title="服务器目录">远程</span>
                 <span
                   v-if="child.taskType"
                   class="tree-task-badge tree-task-badge-click"
@@ -529,7 +531,8 @@
       <el-form-item label="名称">
         <el-input v-model="spaceEditForm.name" placeholder="空间名称" maxlength="50" />
       </el-form-item>
-      <el-form-item label="目录">
+      <SpaceWorkspaceFields :form="spaceEditForm" :connections="remoteConnections" />
+      <el-form-item v-if="spaceEditForm.workspaceSource === 'local'" label="本机目录">
         <div class="space-dir-row">
           <el-input v-model="spaceEditForm.dirPath" placeholder="绑定本地目录（可选）" clearable />
           <el-button @click="openPrimaryDirPicker">
@@ -539,7 +542,7 @@
       </el-form-item>
       <!-- 附加目录（2026-12-13「项目可添加多个目录」）：主目录之外再绑若干本地目录，
            有效目录 = 主目录 + 下列附加目录。资源/文件面会一并纳入。 -->
-      <el-form-item label="附加目录">
+      <el-form-item v-if="spaceEditForm.workspaceSource === 'local'" label="附加目录">
         <div class="space-extra-dirs">
           <div v-for="(d, i) in spaceEditForm.dirs" :key="i" class="space-dir-row">
             <el-input v-model="spaceEditForm.dirs[i]" placeholder="附加目录路径" clearable />
@@ -565,7 +568,7 @@
       </el-form-item>
       <!-- 任务类型：「目录即任务」——选定后自动生成资源目录骨架，模型按流程分步引导。
            父任务类型（如抖音运营）可缩进显示其子线：选父 = 一个目录管多条任务，每条任务再选线 -->
-      <el-form-item label="任务类型">
+      <el-form-item v-if="spaceEditForm.workspaceSource === 'local'" label="任务类型">
         <!-- 子目录与顶层用同一份列表（用户 2026-10-23 拍板：父任务下可再挂父任务，多级管理）：
              子目录也能绑「抖音运营 / 店铺运营」这类父类型，成为下一级多任务目录，
              新建任务时照常弹「选线」。不再限制「子目录只能选父目录的子线」。 -->
@@ -742,6 +745,7 @@ import { useMobileShell } from '../../composables/useMobileShell';
 import ChatFileTab from './ChatFileTab.vue';
 import WorkspaceDirDialog from '../WorkspaceDirDialog.vue';
 import FormDialog from '../FormDialog.vue';
+import SpaceWorkspaceFields from '../SpaceWorkspaceFields.vue';
 import EmptyState from '../common/EmptyState.vue';
 import ActionSheet from '../common/ActionSheet.vue';
 import type { ActionSheetAction } from '../common/ActionSheet.vue';
@@ -835,7 +839,7 @@ const {
   visibleRootSpaces, visibleChildSpacesOf,
   // 置顶分组（2026-10-09）
   pinnedRootConversations, unpinnedRootConversations, pinnedCollapsed, togglePinnedCollapse,
-  spaceStore, openSpaceMenu, openSpaceEdit, openSpaceCreate, showSpaceEdit, spaceEditForm,
+  spaceStore, remoteConnections, openSpaceMenu, openSpaceEdit, openSpaceCreate, showSpaceEdit, spaceEditForm,
   saveSpaceEdit, deleteSpaceConfirm, spaceMenuTarget, closeSpaceMenu, ctxMenu,
   syncSpaceSubdirsAction,
   openConvDir, openPathInSystem, openTaskWindow,

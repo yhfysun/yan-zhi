@@ -9,7 +9,7 @@
 // 现行口径（2026-12-22）：dev 默认使用独立 userData 与独立 data.db，可与安装版同时运行。
 //   · dev 后端固定 3002，正式后端固定 3001，dev 前端不会串到正式后端；
 //   · 设置 YANZHI_DEV_SHARE_DB=1 时 DATA_DIR 才改指 `%APPDATA%/yan-zhi/server-data`；
-//   · 共享模式下同一份 data.db 仍只允许一个后端写入。
+//   · 共享模式支持单库多节点，SQLite 用 WAL + busy_timeout 串行写入。
 //
 // 仍然守住的老约束：**前端不得把端口写死** —— 一律经
 //   ① `window.electronAPI.apiPort`（主进程 additionalArguments 下发，权威）

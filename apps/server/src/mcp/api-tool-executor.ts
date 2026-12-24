@@ -58,6 +58,18 @@ import {
   getMemoryNode, getMemoryNodeByPath, listMemoryNodes, type MemoryScope,
 } from '../services/memory-map.js';
 import { readSpaceMemory, appendSpaceMemory, readTaskProgressForConversation } from '../services/space-memory.js';
+import {
+  activateConversationToolNamespace,
+  getConversationToolState,
+  registerConversationWorkingFact,
+  resolveConversationWorkingFact,
+} from '../services/conversation-tool-state.js';
+import {
+  isWorkingFactKind,
+  namespaceOfTool,
+  normalizeNamespace,
+  type WorkingFactKind,
+} from '../services/tool-presentation.js';
 import { setSpaceTaskType, resolveSpaceResourceRoot } from '../services/space-resources.js';
 import { APP_GUIDE_DOCS, APP_GUIDE_VERSION, TASK_TYPE_IDS, getTaskType } from '@yan-zhi/shared';
 import { dramaExternalBatchQueueProgress } from '@yan-zhi/shared';
@@ -187,6 +199,13 @@ import {
   streamWebSessionChat,
 } from '../services/web-session-chat.js';
 import { parseStoredWebSessionConfig } from '../services/web-session-config.js';
+import {
+  isKeylessLocalMediaUrl,
+  LOCAL_MEDIA_GENERATION_TIMEOUT_MS,
+  mediaImagesEndpoint,
+  mediaGenerationTimeoutMs,
+} from '../services/media-endpoints.js';
+import { readLocalImageFileUrl } from '../services/media-local-file.js';
 import {
   generateCodexSubscriptionImage,
   searchCodexSubscription,
@@ -585,6 +604,7 @@ function rowToFile(r: any) {
     path: r.path,
     category: r.category,
     mimeType: r.mime_type,
+    generatorModel: r.generator_model ?? r.generatorModel ?? undefined,
     size: r.size,
     source: r.source,
     messageId: r.message_id,
@@ -634,7 +654,7 @@ export const SUPPORTED_API_TOOLS = new Set([
   // ★ 工具发现三件套：分类浏览在 tool_list（内置），
   //   这里补「查详情」与「关键词搜索」。同样受本白名单管辖 ——
   //   写 case 不写白名单 = 模型列不到（这条坑本文件顶上已记过，别再犯）。
-  'tool_detail', 'tool_search',
+  'tool_detail', 'tool_search', 'tool_activate', 'fact_register', 'fact_resolve',
   // 统一安装入口（2026-10-22）：ffmpeg/yt-dlp/whisper/DiffSinger/语音包 都走它。
   //   确认不靠白名单，靠 llm-task-manager.confirmResourceInstall（任何权限模式都弹）。
   'install_resource',
@@ -872,7 +892,9 @@ function resolveMediaPlatform(args: Record<string, unknown>, userId?: string | n
   if (!hasTokenPool(platRow.id) && platRow.api_key_enc) keys.push(platRow.api_key_enc);
   const baseUrl = String(platRow.api_url || '').replace(/\/+$/, '');
   if (!baseUrl) return { ok: false, error: '该平台未配置 API 地址，请先在模型平台里补全', baseUrl: '', keys: [], isAgnes: false };
-  if (!keys.length) return { ok: false, error: '该平台没有可用的 API Key（Token 均已停用或未配置）', baseUrl, keys: [], isAgnes: false };
+  if (!keys.length && !isKeylessLocalMediaUrl(baseUrl)) {
+    return { ok: false, error: '该平台没有可用的 API Key（Token 均已停用或未配置）', baseUrl, keys: [], isAgnes: false };
+  }
   return { ok: true, error: '', baseUrl, keys: [...new Set(keys)], isAgnes: /agnes-ai\.com/i.test(baseUrl) };
 }
 
@@ -1085,25 +1107,44 @@ async function finalizeImageResult(
   model: string,
   description: string,
   conversationId?: string,
+  opts: { allowLocalFileUrl?: boolean } = {},
 ): Promise<MpcToolExecutionResult> {
   let localFile = '';
   let localUrl = '';
-  try {
-    const buf = remoteUrl
-      ? await downloadGeneratedImageBinary(remoteUrl)
-      : (b64 ? Buffer.from(b64, 'base64') : null);
-    if (buf && buf.length > 0) {
+  const fileUrl = /^file:/i.test(remoteUrl);
+  let buf: Buffer | null = null;
+  if (b64) {
+    buf = Buffer.from(b64, 'base64');
+  } else if (fileUrl) {
+    if (!opts.allowLocalFileUrl) {
+      return fail('本机生图服务返回了仅该电脑可访问的 file:// 路径，当前服务器无法读取。请让本机网关返回 base64 或可访问的 HTTP 地址。');
+    }
+    buf = readLocalImageFileUrl(remoteUrl);
+    if (!buf) {
+      return fail(`本机生图服务返回的本地图片无法读取：${remoteUrl.slice(0, 180)}。请确认当前后端与生图服务在同一台电脑，或让网关返回 base64 / HTTP 地址。`);
+    }
+  } else if (remoteUrl) {
+    try {
+      buf = await downloadGeneratedImageBinary(remoteUrl);
+    } catch (e: unknown) {
+      // HTTP(S) 远端地址即使未落盘仍可由浏览器直接预览；file:// 已在上方严格拦截。
+      logger.warn(`[media] 生图产物落盘失败（来源：远端地址）：${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  if (buf && buf.length > 0) {
+    try {
       const target = mediaTarget({ conversationId, kind: 'images' });
       await mkdir(target.dir, { recursive: true });
       const file = joinAnyPath(target.dir, `image-${Date.now()}${extFromUrl(remoteUrl, '.png')}`);
       await writeFile(file, buf);
       localFile = file;
       localUrl = `${target.urlBase}/${basenameAnyPath(file)}`;
+    } catch (e: unknown) {
+      logger.warn(`[media] 生图产物落盘失败（来源：${fileUrl ? '本机文件' : remoteUrl ? '远端地址' : 'b64'}）：${e instanceof Error ? e.message : String(e)}`);
     }
-  } catch (e: unknown) {
-    // 落盘失败不影响对话（远端 url 仍可预览），但必须留痕：
-    // 产物没进交付目录 / 消息末尾没有交付卡片，根因往往就是这里。
-    logger.warn(`[media] 生图产物落盘失败（来源：${remoteUrl ? '远端地址' : 'b64'}）：${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (fileUrl && !localUrl) {
+    return fail('本机生图结果无法转存为可访问图片，请检查本机模型网关的返回格式（需要 base64 或 HTTP 地址）。');
   }
   if (!remoteUrl && !localUrl) return fail(`生图响应里没有图片地址：${model}`);
   return ok(JSON.stringify({
@@ -1122,12 +1163,20 @@ async function handleImageResult(
   model: string,
   prompt: string,
   conversationId?: string,
+  opts: { allowLocalFileUrl?: boolean } = {},
 ): Promise<MpcToolExecutionResult> {
   const item = j?.data?.[0] || {};
   const remoteUrl: string = typeof item.url === 'string' ? item.url : '';
   const description = String(item.revised_prompt || prompt || '').trim();
   if (!remoteUrl && !item.b64_json) return fail(`生图响应里没有图片地址：${JSON.stringify(j).slice(0, 300)}`);
-  return finalizeImageResult(remoteUrl, item.b64_json ? String(item.b64_json) : '', model, description, conversationId);
+  return finalizeImageResult(
+    remoteUrl,
+    item.b64_json ? String(item.b64_json) : '',
+    model,
+    description,
+    conversationId,
+    opts,
+  );
 }
 
 // ===== 百炼（DashScope）原生图像生成 driver =====
@@ -1764,7 +1813,13 @@ async function mediaGenerateImageOnce(
   if (!ctx.ok) return fail(ctx.error);
   const baseUrl = ctx.baseUrl;
   const keys = ctx.keys;
-  if (!keys.length) return fail('该平台没有可用的 API Key（Token 均已停用或未配置），无法生成');
+  const keylessLocal = isKeylessLocalMediaUrl(baseUrl);
+  if (!keys.length && !keylessLocal) {
+    return fail('该平台没有可用的 API Key（Token 均已停用或未配置），无法生成');
+  }
+  const authKeys = keys.length ? keys : [''];
+  const generationTimeoutMs = mediaGenerationTimeoutMs(keylessLocal);
+  const localTimeoutReason = `本机生图模型响应超时（超过 ${Math.round(LOCAL_MEDIA_GENERATION_TIMEOUT_MS / 60_000)} 分钟）`;
 
   // ★ 平台分派：百炼（DashScope）走原生端点；其余平台（agnes / 任意 OpenAI 兼容）走标准端点。
   //   实测：百炼 compatible-mode 下 /v1/images/generations 返回 404，必须走原生通道。
@@ -1782,38 +1837,40 @@ async function mediaGenerateImageOnce(
       blobs.push(r);
     }
     let lastErr = '';
-    for (const key of keys) {
+    for (const key of authKeys) {
       const fd = new FormData();
       fd.append('model', model);
       fd.append('prompt', size ? `${prompt}（目标尺寸 ${size}）` : prompt);
+      if (size) fd.append('size', size);
       for (const b of blobs) fd.append('image', b.blob, b.name);
       let res: Response;
       try {
-        res = await fetchWithTimeout(`${baseUrl}/v1/images/edits`, {
+        res = await fetchWithTimeout(mediaImagesEndpoint(baseUrl, 'edits'), {
           method: 'POST',
-          headers: { Authorization: `Bearer ${key}` },
+          headers: key ? { Authorization: `Bearer ${key}` } : {},
           body: fd,
-        }, 180000);
+        }, generationTimeoutMs);
       } catch (e: unknown) {
-        lastErr = e instanceof Error ? e.message : String(e);
+        const message = e instanceof Error ? e.message : String(e);
+        lastErr = keylessLocal && /abort/i.test(message) ? localTimeoutReason : message;
         continue;
       }
       const text = await res.text();
       if (res.status === 429 || res.status === 401 || res.status === 403) {
-        bumpAgensKeyFail(key);
+        if (key) bumpAgensKeyFail(key);
         lastErr = `HTTP ${res.status}: ${text.slice(0, 200)}`;
         continue;
       }
       if (!res.ok) return fail(`图生图请求失败 HTTP ${res.status}（平台编辑通道上游可能暂未开放）：${text.slice(0, 300)}`);
       let j: any;
       try { j = JSON.parse(text); } catch { return fail('图生图响应不是合法 JSON'); }
-      return await handleImageResult(j, model, prompt, conversationId);
+      return await handleImageResult(j, model, prompt, conversationId, { allowLocalFileUrl: keylessLocal });
     }
-    return fail(`所有 agnes Key 均不可用（限频或无效）：${lastErr}`);
+    return fail(keys.length ? `所有 agnes Key 均不可用（限频或无效）：${lastErr}` : (lastErr || '本地生图服务请求失败'));
   }
 
   let lastErr = '';
-  for (const key of keys) {
+  for (const key of authKeys) {
     // 移动端优先请求内联 base64：产物 CDN 在部分移动网络直连超时，
     // b64 响应可让服务端直接写入交付目录，不依赖第二次网络下载。
     // 平台若不支持 response_format，400 时自动去掉该参数重试同一 Key。
@@ -1821,22 +1878,26 @@ async function mediaGenerateImageOnce(
     for (const responseFormat of responseFormats) {
       let res: Response;
       try {
-        res = await fetchWithTimeout(`${baseUrl}/v1/images/generations`, {
+        res = await fetchWithTimeout(mediaImagesEndpoint(baseUrl, 'generations'), {
           method: 'POST',
-          headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+          headers: {
+            ...(key ? { Authorization: `Bearer ${key}` } : {}),
+            'Content-Type': 'application/json',
+          },
           body: JSON.stringify({
             model, prompt, n: 1,
             ...(size ? { size } : {}),
             ...(responseFormat ? { response_format: responseFormat } : {}),
           }),
-        }, 180000);
+        }, generationTimeoutMs);
       } catch (e: unknown) {
-        lastErr = e instanceof Error ? e.message : String(e);
+        const message = e instanceof Error ? e.message : String(e);
+        lastErr = keylessLocal && /abort/i.test(message) ? localTimeoutReason : message;
         break;
       }
       const text = await res.text();
       if (res.status === 429 || res.status === 401 || res.status === 403) {
-        bumpAgensKeyFail(key);
+        if (key) bumpAgensKeyFail(key);
         lastErr = `HTTP ${res.status}: ${text.slice(0, 200)}`;
         break;
       }
@@ -1849,10 +1910,10 @@ async function mediaGenerateImageOnce(
       }
       let j: any;
       try { j = JSON.parse(text); } catch { return fail('生图响应不是合法 JSON'); }
-      return await handleImageResult(j, model, prompt, conversationId);
+      return await handleImageResult(j, model, prompt, conversationId, { allowLocalFileUrl: keylessLocal });
     }
   }
-  return fail(`所有 agnes Key 均不可用（限频或无效）：${lastErr}`);
+  return fail(keys.length ? `所有 agnes Key 均不可用（限频或无效）：${lastErr}` : (lastErr || '本地生图服务请求失败'));
 }
 
 // ===== TTS（api_tts_speak）：模型层优先，系统语音兜底 =====
@@ -2440,7 +2501,7 @@ function runFfprobe(bin: string, args: string[], timeoutMs: number): Promise<{ o
  *   正解是给静音源显式 `-t <视频时长>`，再让 `-shortest` 只做兜底。
  *   所以这里一次探测把「有无音轨 + 时长」都拿回来，避免多跑一次 ffprobe。
  */
-async function probeMedia(ffprobe: string, file: string): Promise<{ hasAudio: boolean; durationSec: number; width: number; height: number }> {
+export async function probeMedia(ffprobe: string, file: string): Promise<{ hasAudio: boolean; durationSec: number; width: number; height: number }> {
   // ffprobe 参数与解析都走 clip-render 的单一出口（此前本函数自持一份 JSON 解析 —— 与
   // 路由层的探测会漂移成两个口径：一个报时长、一个不报，UI 与模型算出的时间轴就对不上）
   const r = await runFfprobe(ffprobe, probeArgs(file), 30000);
@@ -6002,8 +6063,8 @@ export async function executeApiTool(
         if (!name || !fpath) return fail('name 和 path 为必填项');
         const id = uuid();
         db.prepare(
-          `INSERT INTO conversation_file (id, conversation_id, user_id, space_id, name, path, category, mime_type, size, source, message_id, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO conversation_file (id, conversation_id, user_id, space_id, name, path, category, mime_type, generator_model, size, source, message_id, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           id,
           cid,
@@ -6013,6 +6074,7 @@ export async function executeApiTool(
           fpath,
           str(args, 'category') || 'intermediate',
           str(args, 'mimeType') || null,
+          str(args, 'generatorModel') || null,
           num(args, 'size', 0),
           str(args, 'source') || 'agent',
           str(args, 'messageId') || null,
@@ -6417,7 +6479,68 @@ export async function executeApiTool(
       case 'tool_detail':
         return await toolDetail(str(args, 'name'), userId);
       case 'tool_search':
-        return await toolSearch(args, userId);
+        return await toolSearch(args, userId, conversationId);
+      case 'tool_activate': {
+        const state = getConversationToolState(conversationId);
+        if (!state.conversationId) return fail('当前任务缺少 conversationId，无法激活工具命名空间');
+        const catalog = new Map<string, { namespace: string; toolCount: number; examples: string[] }>();
+        for (const row of collectSearchableTools(userId)) {
+          if (!row.executable) continue;
+          const namespace = namespaceOfTool(row.name);
+          if (!namespace) continue;
+          const item = catalog.get(namespace) || { namespace, toolCount: 0, examples: [] };
+          item.toolCount++;
+          if (item.examples.length < 3) item.examples.push(row.name);
+          catalog.set(namespace, item);
+        }
+        const requested = normalizeNamespace(str(args, 'namespace'));
+        if (!requested) {
+          return ok({
+            activeNamespaces: state.activeNamespaces.map((item) => item.namespace),
+            namespaces: [...catalog.values()].sort((a, b) => a.namespace.localeCompare(b.namespace)),
+            hint: '传 namespace 激活对应工具族；激活后从下一次模型请求起可用，最多同时保留 3 个。',
+          });
+        }
+        if (!catalog.has(requested)) {
+          return fail(
+            `未知命名空间：${requested}。可用：${[...catalog.keys()].sort().join('、') || '当前没有可分页工具族'}`,
+          );
+        }
+        const result = activateConversationToolNamespace(conversationId, requested);
+        return ok({
+          activated: requested,
+          evicted: result.evicted,
+          activeNamespaces: result.state.activeNamespaces.map((item) => item.namespace),
+          availableNextRequest: true,
+          hint: `命名空间 ${requested} 已激活；从现在开始调用其它工具，下一轮模型请求会看到该工具族。`,
+        });
+      }
+      case 'fact_register': {
+        const kindRaw = str(args, 'kind');
+        if (!isWorkingFactKind(kindRaw)) {
+          return fail('kind 必须是 constraint / decision / failed');
+        }
+        const result = registerConversationWorkingFact(conversationId, {
+          key: str(args, 'key'),
+          value: str(args, 'value'),
+          kind: kindRaw as WorkingFactKind,
+        });
+        return ok({
+          registered: result.fact.key,
+          kind: result.fact.kind,
+          evictedKey: result.evictedKey,
+          totalFacts: result.state.facts.length,
+          hint: '已登记到当前会话；后续步骤会自动带上这条工作事实。',
+        });
+      }
+      case 'fact_resolve': {
+        const result = resolveConversationWorkingFact(conversationId, str(args, 'key'));
+        return ok({
+          key: str(args, 'key'),
+          removed: result.removed,
+          totalFacts: result.state.facts.length,
+        });
+      }
 
       // Marketplace
       case 'api_marketplace_sources':
@@ -8256,24 +8379,17 @@ function sampleValue(p: any): unknown {
   }
 }
 
-/**
- * 按关键词搜索全部工具（2026-10-22 新增）。
- *
- * ★ 场景：模型不知道有哪个工具能干活时（"我想弄点声音出来"），
- *   直接搜「音频」「音乐」比逐个分类翻快得多。
- * ★ 排序：工具名精确 = 100 > 工具名包含 = 60 > 分类包含 = 40 > 描述包含 = 20。
- *   同分按名字字母序，保证结果稳定（模型可复现地选到同一个工具）。
- */
-async function toolSearch(args: Record<string, unknown>, userId?: string): Promise<MpcToolExecutionResult> {
-  const q = String(args.query ?? '').trim().toLowerCase();
-  if (!q) return fail('query 必填（关键词，如「音乐」「下载」）');
-  const sourceFilter = String(args.source ?? '').trim() as '' | 'api' | 'builtin' | 'custom' | 'mcp';
-  const page = num(args, 'page', 1);
-  const pageSize = num(args, 'pageSize', MAX_TOOLS_PER_CATEGORY);
+type SearchableToolRow = {
+  name: string;
+  summary: string;
+  source: 'api' | 'builtin' | 'custom' | 'mcp';
+  executable: boolean;
+  score: number;
+};
 
-  type Row = { name: string; summary: string; source: 'api' | 'builtin' | 'custom' | 'mcp'; executable: boolean; score: number };
-  const rows: Row[] = [];
-
+/** 工具搜索与命名空间目录共用这一份全量采集，防止“搜得到但激活目录里没有”。 */
+function collectSearchableTools(userId?: string): SearchableToolRow[] {
+  const rows: SearchableToolRow[] = [];
   for (const tools of getApiToolRegistry().values()) {
     for (const t of tools) {
       rows.push({
@@ -8327,6 +8443,28 @@ async function toolSearch(args: Record<string, unknown>, userId?: string): Promi
       }
     }
   } catch { /* 同上 */ }
+  return rows;
+}
+
+/**
+ * 按关键词搜索全部工具（2026-10-22 新增）。
+ *
+ * ★ 场景：模型不知道有哪个工具能干活时（"我想弄点声音出来"），
+ *   直接搜「音频」「音乐」比逐个分类翻快得多。
+ * ★ 排序：工具名精确 = 100 > 工具名包含 = 60 > 分类包含 = 40 > 描述包含 = 20。
+ *   同分按名字字母序，保证结果稳定（模型可复现地选到同一个工具）。
+ */
+async function toolSearch(
+  args: Record<string, unknown>,
+  userId?: string,
+  conversationId?: string,
+): Promise<MpcToolExecutionResult> {
+  const q = String(args.query ?? '').trim().toLowerCase();
+  if (!q) return fail('query 必填（关键词，如「音乐」「下载」）');
+  const sourceFilter = String(args.source ?? '').trim() as '' | 'api' | 'builtin' | 'custom' | 'mcp';
+  const page = num(args, 'page', 1);
+  const pageSize = num(args, 'pageSize', MAX_TOOLS_PER_CATEGORY);
+  const rows = collectSearchableTools(userId);
 
   const scored = rows
     .filter((r) => (sourceFilter ? r.source === sourceFilter : true))
@@ -8344,6 +8482,7 @@ async function toolSearch(args: Record<string, unknown>, userId?: string): Promi
     .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
 
   const pg = paginate(scored, page, pageSize);
+  const active = new Set(getConversationToolState(conversationId).activeNamespaces.map((item) => item.namespace));
   return ok({
     query: q,
     ...(sourceFilter ? { source: sourceFilter } : {}),
@@ -8351,7 +8490,20 @@ async function toolSearch(args: Record<string, unknown>, userId?: string): Promi
     total: pg.total,
     totalPages: pg.totalPages,
     // 搜索只回精简信息，详情让模型再调 tool_detail —— 避免一次塞满上下文
-    tools: pg.items.map((r) => ({ name: r.name, summary: r.summary, source: r.source, executable: r.executable })),
+    tools: pg.items.map((r) => {
+      const namespace = namespaceOfTool(r.name);
+      const activationRequired = !!namespace && !active.has(namespace);
+      return {
+        name: r.name,
+        summary: r.summary,
+        source: r.source,
+        executable: r.executable,
+        ...(namespace ? { namespace } : {}),
+        ...(activationRequired
+          ? { activationRequired: true, activationHint: `先调用 tool_activate({ namespace: "${namespace}" })，下一轮即可调用` }
+          : {}),
+      };
+    }),
     ...(pg.total === 0 ? { hint: '没搜到。换个关键词（如「音频」「图片」「下载」「git」），或用 tool_list({module:"list"}) 看全部分类。' } : {}),
     ...(pg.totalPages > pg.page ? { hint: `还有第 ${pg.page + 1} 页，传 page=${pg.page + 1}` } : {}),
   });

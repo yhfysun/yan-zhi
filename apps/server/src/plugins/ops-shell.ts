@@ -1299,6 +1299,34 @@ export function getSftp(conn: StoredConnection): Promise<SFTPWrapper> {
   );
 }
 
+/**
+ * 以指定用户身份复用运维连接池执行一次 SSH 工作区操作。
+ *
+ * 远程任务目录不复制凭据或连接池：连接归属过滤、跳板机、主机密钥校验和连接复用
+ * 全部沿用 ops-shell。回调里只能临时打开 SFTP 通道，关闭通道不能断开共享的 SSH 连接。
+ */
+export async function withUserSsh<T>(
+  userId: string,
+  connectionId: string,
+  fn: (conn: StoredConnection, client: Client) => Promise<T>,
+): Promise<T> {
+  if (!pluginStorage) throw new Error('SSH 连接管理未启用（ops-shell 插件不可用）');
+  const uid = String(userId || 'guest').trim() || 'guest';
+  return runWithOpsActor(uid, async () => {
+    const all = await loadAllConnections();
+    const conn = all.find((c) => c.id === connectionId);
+    if (!conn) throw new Error('SSH 连接不存在或无权访问');
+    if (!actorCanAccessOwner(conn.ownerUserId, actorForUser(uid))) {
+      throw new Error('SSH 连接不存在或无权访问');
+    }
+    if (conn.type !== 'ssh' && conn.type !== 'docker') {
+      throw new Error('该连接不是可用的 SSH 连接');
+    }
+    const client = await getSsh(conn);
+    return fn(conn, client);
+  });
+}
+
 /** 解析文件 mode → 是否为目录 / 符号链接 */
 function modeIsDir(mode: number): boolean {
   return ((mode >> 12) & 0xf) === 0x4; // S_IFDIR = 0o40000

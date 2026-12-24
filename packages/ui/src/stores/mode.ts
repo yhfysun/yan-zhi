@@ -22,8 +22,7 @@ import {
 } from '../components/learning/visual/custom-visual-modes';
 
 /**
- * 移动端模式白名单（2026-12-15 收敛）：手机仅开放真正可用的六个模式：
- * 办公、智造设计、小说、学习、视觉学习、求职。
+ * 移动端模式白名单：手机开放办公、测试、智造设计、小说、学习、视觉学习、求职七个模式。
  * 店铺/运维/安全本身是 desktopOnly；开发、工作流、自动化、剪辑、直播、多媒体工作室、
  * 嵌入式、游戏工作室和桌面操控/浏览器插件也不进入移动发行包。
  *
@@ -65,7 +64,7 @@ function isWebDesktopModeAllowed(mode: AppMode): boolean {
 }
 
 /** 构建期内置模式（type 只用于提示与兜底，运行时允许插件带来新 key） */
-export type BaseMode = 'office' | 'live' | 'dev' | 'embedded' | 'ops' | 'sec' | 'wf' | 'rpa' | 'clip' | 'director' | 'design-studio' | 'cnc-studio' | 'electronics-studio' | 'novel' | 'shop' | 'learning' | 'visual-learning' | 'career' | 'game-studio';
+export type BaseMode = 'office' | 'live' | 'dev' | 'embedded' | 'ops' | 'sec' | 'wf' | 'rpa' | 'clip' | 'director' | 'design-studio' | 'cnc-studio' | 'electronics-studio' | 'novel' | 'shop' | 'learning' | 'visual-learning' | 'career' | 'game-studio' | 'qa';
 /** 模式 key：内置之外，插件可贡献新模式（contributes.mode.key），故不是封闭联合 */
 export type AppMode = BaseMode | (string & {});
 /**
@@ -100,7 +99,7 @@ export const MODE_FORM_DESCRIPTIONS: Readonly<Record<ModeForm, string>> = {
  */
 export const DUAL_FORM_MODES: ReadonlySet<AppMode> = new Set<AppMode>([
   'office', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director',
-  'design-studio', 'cnc-studio', 'electronics-studio', 'novel', 'shop', 'career', 'game-studio',
+  'design-studio', 'cnc-studio', 'electronics-studio', 'novel', 'shop', 'career', 'game-studio', 'qa',
 ]);
 export function hasDualForms(m: AppMode): boolean {
   return DUAL_FORM_MODES.has(m);
@@ -127,6 +126,7 @@ const FIXED_AGENT_MODE_KEYS = new Set<AppMode>([
   'learning',
   'career',
   'game-studio',
+  'qa',
 ]);
 
 export interface ModeDef {

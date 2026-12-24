@@ -10,10 +10,13 @@
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { findPython, getPythonScript, runPythonScript } from '@yan-zhi/core';
 import { createLogger } from './logger.js';
 
 const logger = createLogger('ocr');
+const execFileAsync = promisify(execFile);
 
 export type OcrProvider = 'rapidocr' | 'tesseract';
 
@@ -56,6 +59,63 @@ export interface OcrResult {
 const OCR_TIMEOUT_MS = 60_000;
 const DEFAULT_LANG = 'chi_sim+eng';
 const SCORE_TO_PERCENT = 100;
+/** auto= RapidOCR 优先（桌面）；tesseract= 跳过 RapidOCR，直接用低内存原生 tesseract（小内存服务器）。 */
+const OCR_ENGINE = String(process.env.YZ_OCR_ENGINE || 'auto').trim().toLowerCase();
+const SKIP_RAPIDOCR = OCR_ENGINE === 'tesseract' || OCR_ENGINE === 'native' || OCR_ENGINE === 'tesseract-cli';
+
+function envInt(name: string, fallback: number, min: number, max: number): number {
+  const raw = Number(process.env[name]);
+  if (!Number.isFinite(raw)) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(raw)));
+}
+
+/** 单图大小上限（默认 25MB）：避免超大上传图把 OCR 的 Python/ONNX 进程内存打爆。 */
+export const OCR_MAX_INPUT_BYTES = envInt('YZ_OCR_MAX_INPUT_MB', 25, 1, 100) * 1024 * 1024;
+/** OCR 同时执行上限与排队上限：Web 多用户下保护服务器 CPU/内存。 */
+export const OCR_MAX_CONCURRENCY = envInt('YZ_OCR_MAX_CONCURRENCY', 2, 1, 16);
+export const OCR_MAX_QUEUE = envInt('YZ_OCR_MAX_QUEUE', 8, 0, 128);
+
+export class OcrInputTooLargeError extends Error {
+  readonly code = 'OCR_IMAGE_TOO_LARGE';
+  constructor(bytes: number) {
+    super(`图片超过 OCR 大小限制（${(bytes / 1048576).toFixed(1)}MB > ${(OCR_MAX_INPUT_BYTES / 1048576).toFixed(0)}MB）`);
+    this.name = 'OcrInputTooLargeError';
+  }
+}
+
+export class OcrBusyError extends Error {
+  readonly code = 'OCR_BUSY';
+  constructor() {
+    super(`OCR 当前繁忙（并发上限 ${OCR_MAX_CONCURRENCY}，排队上限 ${OCR_MAX_QUEUE}），请稍后重试`);
+    this.name = 'OcrBusyError';
+  }
+}
+
+let ocrActive = 0;
+const ocrWaiters: Array<() => void> = [];
+
+function acquireOcrSlot(): Promise<() => void> {
+  return new Promise((resolve, reject) => {
+    const grant = () => {
+      ocrActive += 1;
+      let released = false;
+      resolve(() => {
+        if (released) return;
+        released = true;
+        ocrActive -= 1;
+        const next = ocrWaiters.shift();
+        if (next) next();
+      });
+    };
+    if (ocrActive < OCR_MAX_CONCURRENCY) {
+      grant();
+    } else if (ocrWaiters.length < OCR_MAX_QUEUE) {
+      ocrWaiters.push(grant);
+    } else {
+      reject(new OcrBusyError());
+    }
+  });
+}
 
 let cachedPython: string | null = null;
 /** 环境级失败（没装 rapidocr / 缺脚本 / 没有 python）后本次进程内不再重试，避免每次 OCR 白等启动 */
@@ -154,7 +214,33 @@ async function ocrWithRapidOcr(buffer: Buffer): Promise<RapidOcrOutput> {
   }
 }
 
+async function ocrWithNativeTesseract(buffer: Buffer, lang: string): Promise<{ text: string; confidence?: number }> {
+  const safeLang = /^[a-zA-Z0-9_+]+$/.test(lang) ? lang : DEFAULT_LANG;
+  const tmp = path.join(os.tmpdir(), `yz_ocr_t_${Date.now()}_${Math.random().toString(36).slice(2)}.png`);
+  fs.writeFileSync(tmp, buffer);
+  try {
+    const { stdout } = await execFileAsync('tesseract', [tmp, 'stdout', '-l', safeLang, '--psm', '3'], {
+      timeout: OCR_TIMEOUT_MS,
+      maxBuffer: 8 * 1024 * 1024,
+      windowsHide: true,
+    });
+    return { text: String(stdout || ''), confidence: undefined };
+  } finally {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      /* 临时文件清理失败不影响结果 */
+    }
+  }
+}
+
 async function ocrWithTesseract(buffer: Buffer, lang: string): Promise<{ text: string; confidence?: number }> {
+  try {
+    return await ocrWithNativeTesseract(buffer, lang);
+  } catch (e: any) {
+    if (e?.code !== 'ENOENT') throw e;
+    logger.warn(`系统 tesseract 不可用，降级 tesseract.js: ${e?.message || e}`);
+  }
   const { createWorker } = await import('tesseract.js');
   const worker = await createWorker(lang, 1, { logger: () => {} });
   try {
@@ -174,10 +260,10 @@ async function ocrWithTesseract(buffer: Buffer, lang: string): Promise<{ text: s
  *  否则每次 OCR 都要先白等一次 python 启动（~1.5s）再降级。 */
 const ENV_LEVEL_ERRORS = [/rapidocr 不可用/, /缺少 ocr_rapid\.py/, /未找到 Python/, /ENOENT/];
 
-export async function runOcr(buffer: Buffer, opts: { lang?: string } = {}): Promise<OcrResult> {
+async function runOcrInner(buffer: Buffer, opts: { lang?: string } = {}): Promise<OcrResult> {
   const lang = opts.lang || DEFAULT_LANG;
-  let fallbackReason = rapidocrDisabled || undefined;
-  if (!rapidocrDisabled) {
+  let fallbackReason = rapidocrDisabled || (SKIP_RAPIDOCR ? `YZ_OCR_ENGINE=${OCR_ENGINE}` : undefined);
+  if (!rapidocrDisabled && !SKIP_RAPIDOCR) {
     try {
       const r = await ocrWithRapidOcr(buffer);
       return { text: r.text, confidence: r.confidence, provider: 'rapidocr', lines: r.lines, rows: r.rows, qr: r.qr };
@@ -193,4 +279,15 @@ export async function runOcr(buffer: Buffer, opts: { lang?: string } = {}): Prom
   }
   const t = await ocrWithTesseract(buffer, lang);
   return { text: t.text, confidence: t.confidence, provider: 'tesseract', fallbackReason };
+}
+
+export async function runOcr(buffer: Buffer, opts: { lang?: string } = {}): Promise<OcrResult> {
+  if (!buffer || buffer.length === 0) throw new Error('OCR 输入为空');
+  if (buffer.length > OCR_MAX_INPUT_BYTES) throw new OcrInputTooLargeError(buffer.length);
+  const release = await acquireOcrSlot();
+  try {
+    return await runOcrInner(buffer, opts);
+  } finally {
+    release();
+  }
 }

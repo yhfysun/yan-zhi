@@ -16,8 +16,8 @@ import { createApp, h, nextTick } from 'vue';
 import ConversationImageStrip from './ConversationImageStrip.vue';
 
 const FILES = [
-  { id: 'f1', conversationId: 'c1', name: 'a.png', path: '/x/a.png', category: 'deliverable', mimeType: 'image/png', createdAt: 1 },
-  { id: 'f2', conversationId: 'c1', name: 'b.jpg', path: '/x/b.jpg', category: 'deliverable', mimeType: 'image/jpeg', createdAt: 2 },
+  { id: 'f1', conversationId: 'c1', name: 'a.png', path: '/x/a.png', category: 'deliverable', mimeType: 'image/png', generatorModel: 'z-image-turbo', createdAt: 1 },
+  { id: 'f2', conversationId: 'c1', name: 'b.jpg', path: '/x/b.jpg', category: 'deliverable', mimeType: 'image/jpeg', generatorModel: 'sdxl', createdAt: 2 },
   { id: 'f3', conversationId: 'c1', name: 'clip.mp4', path: '/x/clip.mp4', category: 'deliverable', mimeType: 'video/mp4', createdAt: 3 },
   { id: 'f4', conversationId: 'c1', name: 'doc.docx', path: '/x/doc.docx', category: 'deliverable', mimeType: '', createdAt: 4 },
 ] as any[];
@@ -46,6 +46,7 @@ describe('ConversationImageStrip', () => {
     expect(cells.length).toBe(2);
     expect((document.querySelector('.cis-count')?.textContent || '').trim()).toBe('2');
     expect(document.body.textContent).not.toContain('clip.mp4');
+    expect(document.querySelector('.cis-model')?.textContent).toContain('z-image-turbo');
     app.unmount();
   });
 
@@ -61,6 +62,7 @@ describe('ConversationImageStrip', () => {
     const arg = openMediaViewerSpy.mock.calls[0][0] as any;
     expect(arg.kind).toBe('image');
     expect(String(arg.name)).toBe('b.jpg');
+    expect(arg.model).toBe('sdxl');
     app.unmount();
   });
 

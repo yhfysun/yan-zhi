@@ -17,6 +17,7 @@ import { getPressureRuntime, pressureThresholdsFromEnv } from '../services/syste
 import {
   listPressureHistory, type PressureHistoryRange,
 } from '../services/system-pressure-history.js';
+import { listNearestProcessSnapshot } from '../services/system-process-attribution.js';
 import { getTasksPausedByResourcePressure } from '../llm-task-manager.js';
 import { getAuthMode, userIsSuperAdmin } from '../rbac.js';
 
@@ -123,6 +124,23 @@ adminSystemRouter.get('/pressure/history', (req: Request, res: Response) => {
       history: listPressureHistory(range),
     },
   });
+});
+
+// GET /api/system-admin/pressure/processes?at=<毫秒时间戳>&windowMs=<前后窗口>
+// 返回所选时刻附近最近的一份 Top 进程快照；只含进程名、PID、CPU、内存。
+adminSystemRouter.get('/pressure/processes', (req: Request, res: Response) => {
+  if (!canViewComputerStatus(req)) {
+    res.status(403).json({ error: '仅管理员可查看电脑资源状态', code: 'SUPER_ADMIN_REQUIRED' });
+    return;
+  }
+  const at = Number(req.query.at);
+  if (!Number.isFinite(at) || at <= 0) {
+    res.status(400).json({ error: 'at 必须是有效的毫秒时间戳' });
+    return;
+  }
+  const requestedWindow = Number(req.query.windowMs);
+  const windowMs = Number.isFinite(requestedWindow) ? requestedWindow : 90_000;
+  res.json({ data: listNearestProcessSnapshot(at, windowMs) });
 });
 
 export default router;

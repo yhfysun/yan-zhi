@@ -138,13 +138,15 @@
  * 这里把解析好的附件渲染成气泡下方的预览：图片给缩略图（点开灯箱）、
  * 其它文件给图标+名称+大小（点开站内预览），失败的落盘只给失败标记。
  *
- * 缩略图地址走 `/api/workspace/file-stream?path=`：上传文件在会话产物根内，
- * 命中 path-guard 允许根即可直出字节（不用前端读 base64，也不怕大图）。
+ * 缩略图优先走 `/api/conversations/:id/file-stream?name=`：Web/移动端的附件在服务器
+ * 托管工作区，不能走 `/api/workspace/*`（网络版该前缀要求在线本机壳，会返回 403）。
+ * 会话文件流不可用时再回退旧 workspace 通道，并最终退成文件胶囊，绝不留破图占位。
  */
 import { computed, onBeforeUnmount, ref } from 'vue';
 import { ArrowRight, ArrowUp, ChatDotRound, Document, Folder, Picture, Link } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { API_BASE, mediaAuthQuery } from '../../api/client';
+import { conversationFileStreamUrl, fileNameFromAnyPath } from '../../composables/chat/server-file-access';
 import { openMediaViewer, openMediaMenu, openMediaHover, closeMediaHover, type MediaTarget } from '../../composables/useMediaPreview';
 import { useChat } from '../../composables/chat/useChat';
 import { usePlatform } from '../../composables/usePlatform';
@@ -157,6 +159,8 @@ const props = defineProps<{
   annotations?: UserAnnotation[];
   /** 批注截图路径：可点开查看当时标注的整页画面 */
   annotationShot?: string;
+  /** 当前会话 ID：优先用会话文件流读取服务器附件，避免网络版 workspace 路由的壳闸门 */
+  conversationId?: string;
 }>();
 
 const links = computed(() => props.links || []);
@@ -168,7 +172,11 @@ const shotBroken = ref(false);
 const itemShotBroken = ref<Record<number, boolean>>({});
 const shotSrc = computed(() =>
   props.annotationShot
-    ? srcOf({ name: '批注截图.png', path: props.annotationShot, kind: 'image' })
+    ? srcOf({
+        name: fileNameFromAnyPath(props.annotationShot) || '批注截图.png',
+        path: props.annotationShot,
+        kind: 'image',
+      })
     : '',
 );
 
@@ -181,7 +189,7 @@ function openAnnotationShot() {
 
 function shotSrcOfPath(path?: string): string {
   if (!path) return '';
-  return `${API_BASE}/workspace/file-stream?path=${encodeURIComponent(path)}${mediaAuthQuery()}`;
+  return srcOf({ name: fileNameFromAnyPath(path), path, kind: 'image' });
 }
 
 function openItemShot(path?: string) {
@@ -226,9 +234,27 @@ const TEXT_EXT = new Set([
 
 /** 加载失败的缩略图路径：不再反复裂图，改成文件胶囊 */
 const broken = ref<Record<string, boolean>>({});
+const workspaceFallback = ref<Record<string, boolean>>({});
+
+function attachmentKey(a: UserAttachment): string {
+  return a.path || a.name;
+}
+
+function conversationStreamOf(a: UserAttachment): string {
+  if (!props.conversationId || !a.path || a.error) return '';
+  return conversationFileStreamUrl(
+    props.conversationId,
+    a.name || fileNameFromAnyPath(a.path),
+  );
+}
 
 function srcOf(a: UserAttachment): string {
   if (!a.path) return '';
+  const key = attachmentKey(a);
+  const conversationUrl = conversationStreamOf(a);
+  if (conversationUrl && !workspaceFallback.value[key]) {
+    return conversationUrl + mediaAuthQuery();
+  }
   return `${API_BASE}/workspace/file-stream?path=${encodeURIComponent(a.path)}${mediaAuthQuery()}`;
 }
 
@@ -238,7 +264,12 @@ function titleOf(a: UserAttachment): string {
 }
 
 function onThumbError(a: UserAttachment) {
-  broken.value = { ...broken.value, [a.path || a.name]: true };
+  const key = attachmentKey(a);
+  if (conversationStreamOf(a) && !workspaceFallback.value[key]) {
+    workspaceFallback.value = { ...workspaceFallback.value, [key]: true };
+    return;
+  }
+  broken.value = { ...broken.value, [key]: true };
 }
 
 function canReference(a: UserAttachment): boolean {

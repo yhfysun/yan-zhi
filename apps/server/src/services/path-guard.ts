@@ -34,6 +34,12 @@ interface PathArgSpec {
   field: string;
   /** 读还是写 */
   action: PathAction;
+  /** 字段本身是字符串数组（如 file_transcode.paths）。 */
+  array?: boolean;
+  /** 字段是对象数组时，取每个元素中的路径子字段（如 build_dashboard_dsl.charts[].chart_file）。 */
+  itemField?: string;
+  /** 允许 URL / dataURL / 裸 base64 作为非路径引用，只校验本机路径形态的值。 */
+  skipImageRef?: boolean;
 }
 
 /**
@@ -55,11 +61,29 @@ const TOOL_PATH_ARGS: Record<string, PathArgSpec[]> = {
   file_read: [{ field: 'path', action: 'read' }],
   file_list: [{ field: 'path', action: 'read' }],
   file_grep: [{ field: 'path', action: 'read' }],
-  file_to_markdown: [{ field: 'path', action: 'read' }],
+  file_to_markdown: [
+    { field: 'path', action: 'read' },
+    { field: 'output', action: 'write' },
+  ],
   image_analyze: [{ field: 'path', action: 'read' }],
   // ── 文件族（写）──
   file_write: [{ field: 'path', action: 'write' }],
   file_edit: [{ field: 'path', action: 'write' }],
+  file_transcode: [
+    { field: 'path', action: 'write' },
+    { field: 'file_path', action: 'write' },
+    { field: 'paths', action: 'write', array: true },
+  ],
+  // Office 文档读写：Web 普通成员可用，但只能落在当前用户受管工作区。
+  office_create: [{ field: 'dir', action: 'write' }],
+  office_read: [{ field: 'path', action: 'read' }],
+  office_write: [{ field: 'path', action: 'write' }],
+  office_search: [{ field: 'path', action: 'read' }],
+  // 数据产物 → 图表 → 看板：上游路径由模型传入，必须经过同一边界表。
+  build_chart_dsl: [{ field: 'data_path', action: 'read' }],
+  build_dashboard_dsl: [{ field: 'charts', itemField: 'chart_file', action: 'read' }],
+  api_image_generate: [{ field: 'images', action: 'read', array: true, skipImageRef: true }],
+  api_codex_image_generate: [{ field: 'images', action: 'read', array: true, skipImageRef: true }],
   // ── 源码族（读）──
   code_search: [{ field: 'path', action: 'read' }],
   code_outline: [{ field: 'path', action: 'read' }],
@@ -257,36 +281,54 @@ export function collectPathArgs(
   for (const spec of specs) {
     const raw = (args as Record<string, unknown>)[spec.field];
     if (raw === undefined || raw === null || raw === '') continue; // 未给 / 空串 → 不触发授权
-    // ★ 声明为路径字段却给了非字符串（数组/对象）：不能跳过 ——
-    //   `String([...])` 强转后能拿到真实路径（2026-10-24 审查发现的绕过），
-    //   这里把它当作越界项交给判定，绝不静默放行。
-    if (typeof raw !== 'string') {
+    const pushPath = (value: unknown): void => {
+      if (value === undefined || value === null || value === '') return;
+      // ★ 声明为路径字段却给了非字符串：不能跳过 —— String([...]) 强转可绕过边界。
+      if (typeof value !== 'string') {
+        out.push({
+          toolName,
+          action: spec.action,
+          rawPath: `[${typeof value} 非字符串路径参数]`,
+          absPath: '',
+        });
+        return;
+      }
+      const rawPath = value.trim();
+      if (!rawPath) return;
+      if (
+        spec.skipImageRef
+        && (
+          /^(?:https?:\/\/|data:image\/)/i.test(rawPath)
+          || (rawPath.length > 512 && /^[A-Za-z0-9+/=\r\n]+$/.test(rawPath.slice(0, 512)))
+        )
+      ) {
+        return;
+      }
+      // ★★★ 无工作目录 + 相对路径 → 不参与判定（与既有口径一致）。
+      if (!ws && !isAbsolutePath(rawPath)) return;
       out.push({
         toolName,
         action: spec.action,
-        rawPath: `[${typeof raw} 非字符串路径参数]`,
-        absPath: '',
+        rawPath,
+        absPath: resolveToolPath(rawPath, workspaceDir),
       });
+    };
+    if (Array.isArray(raw)) {
+      if (spec.itemField) {
+        for (const item of raw) {
+          pushPath(item && typeof item === 'object'
+            ? (item as Record<string, unknown>)[spec.itemField]
+            : undefined);
+        }
+      } else if (spec.array) {
+        for (const value of raw) pushPath(value);
+      } else {
+        // 未声明为数组的字段收到数组：保持 fail-closed，交给上层拒绝。
+        pushPath(raw);
+      }
       continue;
     }
-    const rawPath = raw.trim();
-    if (!rawPath) continue;
-    // ★★★ 无工作目录 + 相对路径 → **不参与判定**（2026-10-08 实测缺陷）。
-    //   为什么：`resolveToolPath(raw, '')` 对无工作目录的相对路径**原样返回**
-    //   （fs-walk.ts:67 的"旧行为"），于是 absPath 是 `"some-name"` 这种相对串，
-    //   与任何绝对根比较都"不在内" → 被误判为越界 → 走授权。
-    //   后果（实测）：纯聊天会话里模型调 file_read 会被弹授权窗（骚扰）；
-    //   **无前端时永久挂起**（授权弹窗有意不设超时），react-loop 集成测试因此 8s 超时。
-    //   判据：相对路径的语义是「以工作目录为基准」，没有工作目录是**缺配置**，
-    //   不是「访问了外面的世界」—— 要求用户为 `"2026年值得入手的手机推荐"` 授权本身说不通。
-    //   真正的绝对路径越界（C:\Windows\...）仍照常 need-auth（下面的分支保证）。
-    if (!ws && !isAbsolutePath(rawPath)) continue;
-    out.push({
-      toolName,
-      action: spec.action,
-      rawPath,
-      absPath: resolveToolPath(rawPath, workspaceDir),
-    });
+    pushPath(raw);
   }
 
   // ★ file_edit 的 patch 模式（2026-10-19）：目标路径写在补丁段头里，args.path 为空。

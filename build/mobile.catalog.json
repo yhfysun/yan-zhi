@@ -28,10 +28,11 @@
   },
   "profiles": {
     "default": {
-      "label": "正式发行（六模式）",
-      "desc": "办公 + 智造设计 + 小说 + 学习 + 视觉学习 + 求职；桌面专属的店铺/运维/安全不进入手机包",
+      "label": "正式发行（七模式）",
+      "desc": "办公 + 测试 + 智造设计 + 小说 + 学习 + 视觉学习 + 求职；桌面专属的店铺/运维/安全不进入手机包",
       "modes": [
         "office",
+        "qa",
         "design-studio",
         "novel",
         "learning",
@@ -40,6 +41,7 @@
       ],
       "plugins": [
         "office-core",
+        "qa-mode",
         "design-studio",
         "novel-studio",
         "learning-mode",

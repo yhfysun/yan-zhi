@@ -52,7 +52,7 @@ export class CodeGraphTool implements BuiltInTool {
   };
 
   async execute(args: Record<string, unknown>, ctx?: ToolContext): Promise<McpCallResult> {
-    const { fs } = getPlatformAdapter();
+    const fs = ctx?.workspaceFs || getPlatformAdapter().fs;
     const focus = String(args.symbol || '').trim();
     if (focus && !/^[\w$]+$/.test(focus)) {
       return toolError('Error: symbol 必须是合法标识符');

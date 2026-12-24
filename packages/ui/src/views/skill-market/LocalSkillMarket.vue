@@ -11,6 +11,9 @@
             <el-option label="全部分类" value="all" />
             <el-option v-for="c in categoryOptions" :key="c.key" :label="c.label" :value="c.key" />
           </el-select>
+          <el-tooltip content="按任务帮我选 Skill">
+            <el-button @click="openRecommend" class="yz-icon-btn"><el-icon :size="16"><MagicStick /></el-icon></el-button>
+          </el-tooltip>
           <el-button
             v-if="isMobileShell"
             type="primary"
@@ -79,6 +82,7 @@
               <el-switch :model-value="s.enabled" size="small" @change="(v: boolean) => toggle(s.id, v)" />
               <el-tooltip content="导出（.zip，含子目录）" placement="top"><el-button size="small" circle @click="exportSkill(s)"><el-icon :size="14"><Download /></el-icon></el-button></el-tooltip>
               <el-tooltip v-if="s.source === 'local' && !s.shared" content="推送到企业商城" placement="top"><el-button size="small" circle @click="openPush(s)"><el-icon :size="14"><Upload /></el-icon></el-button></el-tooltip>
+              <el-tooltip content="体检：检查预算、触发词与危险指令" placement="top"><el-button size="small" circle @click="runAudit(s)"><el-icon :size="14"><CircleCheck /></el-icon></el-button></el-tooltip>
               <el-tooltip v-if="s.source === 'local'" content="编辑" placement="top"><el-button size="small" circle @click="openEdit(s)"><el-icon :size="14"><Edit /></el-icon></el-button></el-tooltip>
               <el-tooltip :content="s.source === 'local' ? '删除' : '卸载'" placement="top"><el-button size="small" circle type="danger" @click="removeSkill(s.id)"><el-icon :size="14"><Delete /></el-icon></el-button></el-tooltip>
             </template>
@@ -208,6 +212,80 @@
       <pre v-else class="preview-content">{{ previewContent }}</pre>
     </el-dialog>
 
+    <el-dialog v-model="showAudit" :title="`Skill 体检 · ${auditTargetName}`" width="720px">
+      <div v-if="auditLoading" class="skill-audit-loading">正在检查正文预算、触发词、危险指令与子文件…</div>
+      <div v-else-if="auditError" class="skill-audit-error">{{ auditError }}</div>
+      <template v-else-if="auditResult">
+        <div class="skill-audit-summary" :class="`is-${auditResult.status}`">
+          <el-icon :size="22">
+            <CircleCheck v-if="auditResult.status === 'pass'" />
+            <Warning v-else-if="auditResult.status === 'warn'" />
+            <CircleClose v-else />
+          </el-icon>
+          <div>
+            <strong>{{ auditStatusText(auditResult.status) }}</strong>
+            <span>{{ auditResult.summary }}</span>
+          </div>
+        </div>
+        <div class="skill-audit-metrics">
+          <span>正文 {{ auditResult.bodyChars }} / {{ auditResult.bodyBudget }} 字</span>
+          <span>子文件 {{ auditResult.fileCount }} 个</span>
+          <span>子文件合计 {{ auditResult.totalFileChars }} 字</span>
+        </div>
+        <div class="skill-audit-checks">
+          <div v-for="check in auditResult.checks" :key="check.id" class="skill-audit-check" :class="`is-${check.status}`">
+            <el-tag size="small" :type="auditTagType(check.status)" effect="light">{{ auditStatusText(check.status) }}</el-tag>
+            <div>
+              <strong>{{ check.label }}</strong>
+              <span>{{ check.detail }}</span>
+            </div>
+          </div>
+        </div>
+        <p class="skill-audit-note">体检是只读静态检查，不会执行 Skill、子文件或其中的命令，也不能替代来源与许可证复核。</p>
+      </template>
+      <template #footer>
+        <el-button @click="showAudit = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="showRecommend" title="按任务选 Skill" width="720px">
+      <div class="skill-recommend-intro">
+        描述你手头要做的事，会从当前可见 Skill 中按触发词、名称、描述和分类做确定性匹配，不会自动安装或挂载。
+      </div>
+      <el-input
+        v-model="recommendGoal"
+        type="textarea"
+        :rows="3"
+        placeholder="例如：把两张 Excel 按商品编号对齐，找出销量下降最多的 10 个商品，并做成图表"
+      />
+      <div class="skill-recommend-actions">
+        <el-button type="primary" :loading="recommendLoading" :disabled="!recommendGoal.trim()" @click="loadRecommendations">
+          推荐 Skill
+        </el-button>
+      </div>
+      <div v-if="recommendError" class="skill-audit-error">{{ recommendError }}</div>
+      <div v-else-if="recommendations.length" class="skill-recommend-list">
+        <div v-for="item in recommendations" :key="item.skill.id" class="skill-recommend-row">
+          <div class="skill-recommend-head">
+            <strong>{{ item.skill.name }}</strong>
+            <el-tag v-if="!item.skill.enabled" size="small" type="info">未启用</el-tag>
+            <span class="skill-recommend-score">{{ item.score }} 分</span>
+          </div>
+          <p>{{ item.skill.description }}</p>
+          <div class="skill-recommend-reasons">
+            <span v-for="reason in item.reasons" :key="reason">{{ reason }}</span>
+          </div>
+          <el-button size="small" text type="primary" @click="openRecommendedSkill(item.skill)">查看 Skill</el-button>
+        </div>
+      </div>
+      <div v-else-if="recommendSearched && !recommendLoading" class="skill-audit-loading">
+        没有足够的词面匹配，请把任务里的数据类型、动作和输出写得更具体。
+      </div>
+      <template #footer>
+        <el-button @click="showRecommend = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 导入弹窗 -->
     <el-dialog v-model="showImport" title="从 Markdown 导入" width="640px" :close-on-click-modal="false">
       <el-input v-model="importText" type="textarea" :rows="12" placeholder="粘贴 Skill Markdown（含 frontmatter）" />
@@ -243,17 +321,22 @@ import ResourceAclDialog from '../../components/common/ResourceAclDialog.vue';
 import PageFrame from '../../components/common/PageFrame.vue';
 import { useResizable } from '../../composables/useResizable';
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue';
-import { Plus, Files, ArrowLeft, Edit, Delete, FolderOpened, Folder, UploadFilled, Upload, Box, Document, Download, CaretRight, CaretBottom, Close } from '@element-plus/icons-vue';
+import { Plus, Files, ArrowLeft, Edit, Delete, FolderOpened, Folder, UploadFilled, Upload, Box, Document, Download, CaretRight, CaretBottom, Close, CircleCheck, Warning, CircleClose, MagicStick } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useSkillStore, useAuthStore } from '../../stores';
 import { getPlatformAdapter } from '@yan-zhi/core';
-import type { Skill } from '../../stores/skill';
+import type { Skill, SkillAuditResult, SkillRecommendation } from '../../stores/skill';
 import SearchToolbar from '../../components/common/SearchToolbar.vue';
 import { useMobileShell } from '../../composables/useMobileShell';
 import GlassCard from '../../components/common/GlassCard.vue';
 import CardGrid from '../../components/common/CardGrid.vue';
 import CollapsibleCategory from '../../components/common/CollapsibleCategory.vue';
 import { marketplaceHubApi, type MarketChannel } from '../../api/marketplace-hub';
+import {
+  agentPluginIgnoredEntryKinds,
+  parseAgentPluginManifest,
+  type AgentPluginManifestSummary,
+} from '../../utils/agentPluginBundle';
 
 const store = useSkillStore();
 const isMobileShell = useMobileShell();
@@ -304,6 +387,17 @@ async function submitPush() {
 const showEditor = ref(false);
 const showPreview = ref(false);
 const showImport = ref(false);
+const showAudit = ref(false);
+const auditLoading = ref(false);
+const auditError = ref('');
+const auditTargetName = ref('');
+const auditResult = ref<SkillAuditResult | null>(null);
+const showRecommend = ref(false);
+const recommendGoal = ref('');
+const recommendLoading = ref(false);
+const recommendError = ref('');
+const recommendSearched = ref(false);
+const recommendations = ref<SkillRecommendation[]>([]);
 
 // ===== 右侧编辑详情（P1-2，2026-11-02）：宽屏容器编辑，窄屏弹窗 =====
 const wide = ref(typeof window !== 'undefined' ? window.innerWidth >= 1100 : true);
@@ -490,6 +584,60 @@ function previewSkill(s: Skill) {
   showPreview.value = true;
 }
 
+function auditStatusText(status: SkillAuditResult['status']): string {
+  if (status === 'pass') return '通过';
+  if (status === 'warn') return '提醒';
+  return '需修正';
+}
+
+function auditTagType(status: SkillAuditResult['status']): 'success' | 'warning' | 'danger' {
+  if (status === 'pass') return 'success';
+  if (status === 'warn') return 'warning';
+  return 'danger';
+}
+
+async function runAudit(skill: Skill) {
+  auditTargetName.value = skill.name;
+  auditResult.value = null;
+  auditError.value = '';
+  showAudit.value = true;
+  auditLoading.value = true;
+  try {
+    auditResult.value = await store.auditSkill(skill);
+  } catch (e: any) {
+    auditError.value = e?.message || 'Skill 体检失败';
+  } finally {
+    auditLoading.value = false;
+  }
+}
+
+function openRecommend() {
+  recommendError.value = '';
+  recommendSearched.value = false;
+  recommendations.value = [];
+  showRecommend.value = true;
+}
+
+async function loadRecommendations() {
+  if (!recommendGoal.value.trim() || recommendLoading.value) return;
+  recommendLoading.value = true;
+  recommendError.value = '';
+  recommendSearched.value = true;
+  try {
+    recommendations.value = await store.recommendSkills(recommendGoal.value);
+  } catch (e: any) {
+    recommendations.value = [];
+    recommendError.value = e?.message || 'Skill 推荐失败';
+  } finally {
+    recommendLoading.value = false;
+  }
+}
+
+function openRecommendedSkill(skill: Skill) {
+  showRecommend.value = false;
+  openEdit(skill);
+}
+
 async function exportSkill(s: Skill) {
   const files = (s.files || []).filter(f => f.path && f.content);
   if (files.length === 0) {
@@ -643,6 +791,18 @@ async function importGrouped(
   return imported;
 }
 
+function pluginImportSuccess(
+  sourceLabel: string,
+  imported: number,
+  manifest: AgentPluginManifestSummary | null,
+  ignored: string[],
+): string {
+  if (!manifest) return `已从${sourceLabel}导入 ${imported} 个 Skill`;
+  const version = manifest.version ? ` v${manifest.version}` : '';
+  const ignoredText = ignored.length ? `；未启用：${ignored.join('、')}` : '';
+  return `已从 Agent Plugins 1.0「${manifest.name}${version}」导入 ${imported} 个 Skill${ignoredText}`;
+}
+
 async function importFolder() {
   try {
     const adapter = getPlatformAdapter();
@@ -666,7 +826,9 @@ async function importFolder() {
           await scan(full);
         } catch {
           // 是文件
-          if (name.endsWith('.md')) items.push({ path: full, text: await adapter.fs.readFile(full) });
+          if (name.endsWith('.md') || name.toLowerCase() === 'plugin.json') {
+            items.push({ path: full, text: await adapter.fs.readFile(full) });
+          }
         }
       }
     }
@@ -678,8 +840,10 @@ async function importFolder() {
     // 含 SKILL.md 的目录结构 → 按 skill 分组导入（子目录文件随 files 落库）
     const hasSkillMd = items.some(it => it.path.replace(/\\/g, '/').toLowerCase().endsWith('skill.md'));
     if (hasSkillMd) {
+      const manifestItem = items.find((it) => it.path.replace(/\\/g, '/').toLowerCase().endsWith('plugin.json'));
+      const manifest = manifestItem ? parseAgentPluginManifest(manifestItem.text) : null;
       const imported = await importGrouped(groupEntriesToSkills(items));
-      if (imported > 0) ElMessage.success(`已从文件夹导入 ${imported} 个 Skill（含子目录文件）`);
+      if (imported > 0) ElMessage.success(pluginImportSuccess('文件夹', imported, manifest, ['脚本/MCP/Hook']));
       else ElMessage.info('没有可导入的新 Skill（可能是名称重复）');
       return;
     }
@@ -710,11 +874,15 @@ async function onZipFile(e: Event) {
     const JSZip = (await import('jszip')).default;
     const zip = await JSZip.loadAsync(await file.arrayBuffer());
     const items: { path: string; text: string }[] = [];
+    const allPaths: string[] = [];
     for (const entry of Object.values(zip.files)) {
       if (entry.dir) continue;
-      if (!entry.name.toLowerCase().endsWith('.md')) continue;
-      // 跳过 macOS 元数据与隐藏文件
-      if (entry.name.startsWith('__MACOSX') || /(^|\/)\./.test(entry.name)) continue;
+      allPaths.push(entry.name);
+      const lower = entry.name.toLowerCase();
+      const isManifest = lower.endsWith('plugin.json');
+      if (!lower.endsWith('.md') && !isManifest) continue;
+      // 跳过 macOS 元数据与普通隐藏文件；Agent Plugins 清单仍可读取
+      if (entry.name.startsWith('__MACOSX') || (/(^|\/)\./.test(entry.name) && !isManifest)) continue;
       items.push({ path: entry.name, text: await entry.async('string') });
     }
     if (items.length === 0) {
@@ -724,8 +892,17 @@ async function onZipFile(e: Event) {
     // 含 SKILL.md 的压缩包结构 → 按 skill 分组导入（子目录文件随 files 落库）
     const hasSkillMd = items.some(it => it.path.replace(/\\/g, '/').toLowerCase().endsWith('skill.md'));
     if (hasSkillMd) {
+      const manifestItem = items.find((it) => it.path.replace(/\\/g, '/').toLowerCase().endsWith('plugin.json'));
+      const manifest = manifestItem ? parseAgentPluginManifest(manifestItem.text) : null;
       const imported = await importGrouped(groupEntriesToSkills(items));
-      if (imported > 0) ElMessage.success(`已从压缩包导入 ${imported} 个 Skill（含子目录文件）`);
+      if (imported > 0) {
+        ElMessage.success(pluginImportSuccess(
+          '压缩包',
+          imported,
+          manifest,
+          agentPluginIgnoredEntryKinds(allPaths),
+        ));
+      }
       else ElMessage.info('没有可导入的新 Skill（可能是名称重复）');
       return;
     }
@@ -861,6 +1038,37 @@ function parseSkillMd(md: string): { frontmatter: any; bodyMd: string; body: str
 .subfile-row { display: flex; gap: 6px; align-items: center; }
 .subfile-path { flex: 1; }
 .subfile-editor { margin-top: 8px; }
+.skill-audit-loading, .skill-audit-error { padding: 22px 4px; text-align: center; font-size: 13px; color: var(--color-text-secondary); }
+.skill-audit-error { color: var(--el-color-danger); }
+.skill-audit-summary {
+  display: flex; align-items: center; gap: 12px; padding: 13px 14px;
+  border-radius: 8px; border-left: 3px solid #22c55e;
+  background: color-mix(in srgb, #22c55e 8%, var(--color-surface));
+}
+.skill-audit-summary.is-warn { border-left-color: #e6a23c; background: color-mix(in srgb, #e6a23c 9%, var(--color-surface)); }
+.skill-audit-summary.is-fail { border-left-color: #ef4444; background: color-mix(in srgb, #ef4444 9%, var(--color-surface)); }
+.skill-audit-summary strong { display: block; margin-bottom: 2px; font-size: 14px; }
+.skill-audit-summary span { font-size: 12px; color: var(--color-text-secondary); }
+.skill-audit-metrics { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 12px 2px; font-size: 12px; color: var(--color-text-secondary); }
+.skill-audit-checks { display: flex; flex-direction: column; border-top: 1px solid var(--color-border); }
+.skill-audit-check { display: flex; align-items: flex-start; gap: 10px; padding: 11px 2px; border-bottom: 1px solid var(--color-border); }
+.skill-audit-check :deep(.el-tag) { flex: 0 0 auto; min-width: 54px; justify-content: center; }
+.skill-audit-check strong { display: block; margin-bottom: 3px; font-size: 13px; }
+.skill-audit-check span { font-size: 12px; line-height: 1.55; color: var(--color-text-secondary); }
+.skill-audit-note { margin: 12px 2px 0; font-size: 11.5px; line-height: 1.5; color: var(--color-text-secondary); }
+.skill-recommend-intro { margin-bottom: 10px; font-size: 12px; line-height: 1.55; color: var(--color-text-secondary); }
+.skill-recommend-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
+.skill-recommend-list { margin-top: 14px; border-top: 1px solid var(--color-border); }
+.skill-recommend-row { padding: 12px 2px; border-bottom: 1px solid var(--color-border); }
+.skill-recommend-head { display: flex; align-items: center; gap: 8px; }
+.skill-recommend-head strong { font-size: 13px; }
+.skill-recommend-score { margin-left: auto; font-size: 11px; color: var(--color-text-secondary); }
+.skill-recommend-row p { margin: 5px 0; font-size: 12px; line-height: 1.55; color: var(--color-text-secondary); }
+.skill-recommend-reasons { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 4px; }
+.skill-recommend-reasons span {
+  padding: 2px 7px; border-radius: 999px; font-size: 10.5px; color: var(--el-color-primary);
+  background: color-mix(in srgb, var(--el-color-primary) 9%, transparent);
+}
 
 /* ===== Mobile ===== */
 @media (max-width: 767px) {

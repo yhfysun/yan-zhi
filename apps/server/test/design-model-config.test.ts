@@ -252,6 +252,63 @@ describe('智造设计模型角色配置', () => {
     if (!validation.ok) expect(validation.error).toContain('能力不匹配');
   });
 
+  it('无 API Key 的本机 /local-llm 生图模型进入文生图候选，但不冒充参考图编辑模型', () => {
+    insertPlatform('p-local', '本机模型（llm）', 'openai', 'https://vigorduovex.xyz/local-llm/v1');
+    insertModel({ id: 'm-local-zimage', platformId: 'p-local', modelId: 'z-image-turbo', type: 'image', capabilities: ['image'], created: 9 });
+    insertModel({ id: 'm-local-sdxl', platformId: 'p-local', modelId: 'sdxl', type: 'image', capabilities: [], created: 10 });
+
+    const options = listPromptImageOptions(USER, 'text-to-image').models;
+    expect(options.find((item) => item.modelId === 'z-image-turbo')).toMatchObject({
+      provider: '本机模型（llm）',
+      supportsTextToImage: true,
+      supportsReferenceImage: false,
+      available: true,
+    });
+    expect(options.find((item) => item.modelId === 'sdxl')?.supportsReferenceImage).toBe(false);
+
+    expect(validateDesignModelConfigInput(USER, { textToImageModelId: 'm-local-zimage' }).ok).toBe(true);
+    const rejected = validateDesignModelConfigInput(USER, { imageToImageModelId: 'm-local-zimage' });
+    expect(rejected.ok).toBe(false);
+    if (!rejected.ok) expect(rejected.error).toContain('能力不匹配');
+  });
+
+  it('百炼 z-image 与文本 qwen-image 不冒充图生图，显式声明编辑能力的模型才可进入', () => {
+    insertPlatform('p-dashscope', '阿里百炼', 'openai', 'https://dashscope.aliyuncs.com/compatible-mode/v1');
+    db.prepare('UPDATE platform SET api_key_enc = ? WHERE id = ?').run('test-dashscope-key', 'p-dashscope');
+    insertModel({ id: 'm-zimage', platformId: 'p-dashscope', modelId: 'z-image-turbo', type: 'image', capabilities: ['image'], created: 20 });
+    insertModel({ id: 'm-qwen-image', platformId: 'p-dashscope', modelId: 'qwen-image-3.0-pro', type: 'image', capabilities: ['image'], created: 21 });
+    insertModel({ id: 'm-qwen-edit', platformId: 'p-dashscope', modelId: 'qwen-image-edit-plus', type: 'image', capabilities: ['image', 'image-to-image'], created: 22 });
+
+    const options = listPromptImageOptions(USER, 'image-to-image').models;
+    expect(options.find((item) => item.modelId === 'z-image-turbo')?.supportsReferenceImage).toBe(false);
+    expect(options.find((item) => item.modelId === 'qwen-image-3.0-pro')?.supportsReferenceImage).toBe(false);
+    expect(options.find((item) => item.modelId === 'qwen-image-edit-plus')?.supportsReferenceImage).toBe(true);
+
+    const rejected = validateDesignModelConfigInput(USER, { imageToImageModelId: 'm-zimage' });
+    expect(rejected.ok).toBe(false);
+    if (!rejected.ok) expect(rejected.error).toContain('能力不匹配');
+    expect(validateDesignModelConfigInput(USER, { imageToImageModelId: 'm-qwen-edit' }).ok).toBe(true);
+  });
+
+  it('本机生图模型运行时报错转为可行动提示，不堆整段上游日志', () => {
+    const result = friendlyGenerationError(
+      '生图请求失败 HTTP 500: {"error":{"message":"image generation error: KeyError: \'diffusion_model.layers.23.ffn_norm1.weight\'"}}',
+      false,
+    );
+    expect(result).toMatchObject({ status: 502, code: 'IMAGE_LOCAL_MODEL_FAILED' });
+    expect(result.error).toContain('本机生图模型运行失败');
+    expect(result.error).toContain('diffusion_model.layers.23.ffn_norm1.weight');
+    expect(result.error).toContain('模型权重与推理服务');
+  });
+
+  it('本机生图超时给出 6 分钟和家里电脑检查建议，不误报成天材网页会话超时', () => {
+    const result = friendlyGenerationError('本机生图模型响应超时（超过 6 分钟）', false);
+    expect(result).toMatchObject({ status: 504, code: 'IMAGE_GENERATION_TIMEOUT' });
+    expect(result.error).toContain('超过 6 分钟未完成');
+    expect(result.error).toContain('家里电脑');
+    expect(result.error).not.toContain('验证码或登录状态');
+  });
+
   it('文生视频 / 图生视频分别配置并进入媒体偏好解析', () => {
     expect(resolveDesignMediaPreference(USER, 'text-to-video')).toBeNull();
     const validation = validateDesignModelConfigInput(USER, {

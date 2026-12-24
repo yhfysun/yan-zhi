@@ -73,6 +73,7 @@
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
+  Aim,
   Check,
   Lock,
   Box,
@@ -193,7 +194,7 @@ function goCurrentMode() {
 // 注：VideoCamera（剪辑模式）是历史漏登记项 —— 2026-10-12 补 douyin 时一并补上；
 //     douyin 模式已于 2026-10-16 下线，其图标 Promotion 随之从本表移除。
 const ICONS: Record<string, unknown> = {
-  ChatDotRound, Monitor, Platform, Lock, Box, Connection, VideoCamera, VideoPlay, Film, Grid, Shop, Reading, MagicStick,
+  Aim, ChatDotRound, Monitor, Platform, Lock, Box, Connection, VideoCamera, VideoPlay, Film, Grid, Shop, Reading, MagicStick,
   Suitcase, DataAnalysis, Cpu, Histogram, Star,
 };
 function iconOf(name: string) {

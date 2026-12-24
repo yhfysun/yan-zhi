@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="言智使用手册：版本选择、五条产品线、安全边界、20 个模式、开发与媒体工作流、运维、备份和故障排查。"
+      content="言智使用手册：版本选择、五条产品线、安全边界、21 个模式、测试与一键渗透验证、开发与媒体工作流、运维、备份和故障排查。"
     />
     <meta name="theme-color" content="#14201d" />
     <title>使用手册 · 言智</title>
@@ -44,16 +44,16 @@
       <section class="manual-hero">
         <div class="manual-hero-inner">
           <div>
-            <p class="kicker">言智使用手册 · 2026-12-22</p>
+            <p class="kicker">言智使用手册 · 2026-12-23</p>
             <h1>从选版本，到把任务放对执行位置</h1>
-            <p>这份手册覆盖本地完整桌面、网络版浏览器客户端、网络版 Windows 客户端、Android、授权分档、20 个模式、开发与媒体工作流、运维安全边界、数据备份和常见故障。</p>
+            <p>这份手册覆盖本地完整桌面、网络版浏览器客户端、网络版 Windows 客户端、Android、授权分档、21 个模式、测试与一键渗透验证、开发与媒体工作流、运维安全边界、数据备份和常见故障。</p>
             <a class="manual-back" href="/promo/">返回产品介绍与下载</a>
           </div>
           <dl class="manual-hero-meta">
             <div><dt>适用版本</dt><dd>0.1.1</dd></div>
             <div><dt>桌面模式</dt><dd>20 个</dd></div>
             <div><dt>移动模式</dt><dd>6 个</dd></div>
-            <div><dt>网络边界</dt><dd>不执行宿主机命令</dd></div>
+            <div><dt>网络边界</dt><dd>受管 Web 工具 + 沙箱隔离</dd></div>
           </dl>
         </div>
       </section>
@@ -68,10 +68,10 @@
             <a href="#install">3. 安装与登录</a>
             <a href="#security">4. 安全边界与权限</a>
             <a class="toc-sub" href="#surfaces">执行面</a>
-            <a class="toc-sub" href="#readonly">网络版只读</a>
+            <a class="toc-sub" href="#readonly">Web 工具面与边界</a>
             <a class="toc-sub" href="#client">客户端授权</a>
             <a class="toc-sub" href="#disabled">当前禁用能力</a>
-            <a href="#modes">5. 20 个模式</a>
+            <a href="#modes">5. 21 个模式</a>
             <a href="#dev">6. 开发模式</a>
             <a href="#clip">7. 剪辑与多媒体工作室</a>
             <a href="#career">8. 求职工作台</a>
@@ -158,7 +158,7 @@
                 <tbody>
                   <tr><th>Lite 精简档</th><td>办公</td><td>只保留办公与基础任务</td></tr>
                   <tr><th>Basic 基础档</th><td>办公、工作流、开发、自动化</td><td>覆盖办公、流程、开发与固定自动化</td></tr>
-                  <tr><th>Pro 高级档</th><td>全部 20 个模式</td><td>开放媒体、导演、设计、数控、电子、带货视频、安全、求职、游戏等专业工作台</td></tr>
+                  <tr><th>Pro 高级档</th><td>全部 21 个模式</td><td>开放测试、媒体、导演、设计、数控、电子、带货视频、安全、求职、游戏等专业工作台</td></tr>
                 </tbody>
               </table>
             </div>
@@ -201,7 +201,7 @@
             <ol class="manual-steps">
               <li>打开 <a href="https://vigorduovex.xyz/index.html#/login">https://vigorduovex.xyz/index.html#/login</a> 或企业登录地址。</li>
               <li>输入企业编码和账号密码，进入所属企业空间。</li>
-              <li>Web 端不执行后端宿主机命令；需要本机项目、命令、媒体或浏览器时，连接已登录账号的 Windows 客户端。</li>
+              <li>Web 端可直接分析图片/OCR、上传文件、把 Word/Excel/PPT/PDF 转 Markdown 并分析表格数据；Python 在无网络受管沙箱中运行。需要本机项目、命令、媒体或浏览器时，再连接已登录账号的 Windows 客户端。</li>
             </ol>
 
             <h3>3.4 网络版 Windows 客户端</h3>
@@ -240,7 +240,7 @@
             <ol class="manual-steps">
               <li>安装版与开发版默认完全隔离：安装版在 <code>%APPDATA%/yan-zhi</code>，开发版在 <code>%APPDATA%/yan-zhi-dev</code>，窗口状态和数据库均独立，可同时运行。</li>
               <li>安装版后端固定 <code>3001</code>，开发版后端固定 <code>3002</code>；开发版 Vite 代理不得回落到正式端口。</li>
-              <li>需要让开发版直连正式库时显式设置 <code>YANZHI_DEV_SHARE_DB=1</code>；共享模式必须先退出安装版后端。</li>
+              <li>需要让开发版直连正式库时显式设置 <code>YANZHI_DEV_SHARE_DB=1</code>；共享模式走单库多节点，通过节点心跳和 SQLite WAL 协调，定时任务用数据库租约选主。</li>
               <li>全部模式的任务与目录默认隔离并按“目录 → 子目录 → 任务”树形显示；固定项目、命令面板、移动空间、归档/回收站计数与自动同步子目录遵循同一规则，只有显式加入另一个模式才跨模式出现。</li>
             </ol>
           </section>
@@ -260,22 +260,23 @@
                   <tr><th>服务器控制面</th><td>租户数据、知识库、会话、业务库、模型代理</td><td>允许，受登录、RBAC 和租户隔离</td></tr>
                   <tr><th>绑定客户端</th><td>用户主动连接的 Windows 设备与授权工作区</td><td>允许，设备和目录明确绑定</td></tr>
                   <tr><th>远程运维目标</th><td>已保存的 SSH / Docker / 数据库 / SFTP 连接</td><td>Web 允许，受 ACL、审批和审计</td></tr>
-                  <tr><th>服务器宿主机</th><td>Web 后端的任意文件、进程和 Linux 命令</td><td>网络版禁止</td></tr>
+                  <tr><th>服务器宿主机</th><td>Web 后端的任意文件、进程和 Linux 命令</td><td>任意宿主机 shell 禁止；受管 Web 工具只进入当前用户工作区，Python 走无网络沙箱</td></tr>
                 </tbody>
               </table>
             </div>
 
-            <h3 id="readonly">4.2 “网络版只读”的准确含义</h3>
-            <p>网络版对通用 Agent 的文件、命令、Python、工作区写盘和宿主机插件能力强制只读：</p>
+            <h3 id="readonly">4.2 网络版 Web 工具面与宿主机边界</h3>
+            <p>网络版不再把远程成员一刀切降成只读。所有登录成员都可以直接分析图片、文件和表格数据：</p>
             <ul class="manual-check-list">
-              <li>不能在网络版通过会话菜单选择 <code>All</code> 或标准写权限来解锁 Web 后端宿主机。</li>
-              <li><code>server_host_exec</code>、<code>host_exec</code>、<code>shell_exec</code> 等宿主机命令入口不会注册，也不会执行。</li>
-              <li>修改历史权限值、伪造前端参数或伪造请求头都不能解锁宿主机。</li>
-              <li>需要写本机文件或运行命令时，任务必须绑定当前登录用户的在线客户端，并在授权工作区内执行。</li>
-              <li>客户端写文件、命令和 Python 需要用户明确授权；授权票据绑定用户、工具和参数摘要，并一次性消费。</li>
+              <li>图片理解、OCR、文件读写、Word/Excel/PPT/PDF 转 Markdown 解析、CSV/表格数据分析、数据产物和图表生成属于普通成员默认可用的 Web 工具面；文档解析走纯 JS，不要求服务器安装 Office 或 Python 文档库。</li>
+              <li>未连接本机客户端时，这些工具只操作当前用户的 <code>DATA_DIR/hosted-workspaces/&lt;userId&gt;</code> 受管目录，不读取其他成员目录或服务器敏感文件。</li>
+              <li><code>python_exec</code> / <code>py_save_exec</code> 在 Linux Web 服务端进入 <code>bubblewrap</code> 无网络沙箱：系统目录只读、只挂载当前用户工作区与 Python 运行时、清空宿主环境变量，并由 <code>prlimit</code> 限制内存、单文件大小和文件句柄。</li>
+              <li>Web 与桌面共用只读/标准/All 权限选项；任意 <code>server_host_exec</code>、<code>shell_exec</code>、运行时插件代码和跨租户路径仍保持硬拒绝，不能靠选择 <code>All</code> 解锁。</li>
+              <li>需要操作自己电脑上的项目、浏览器或原生软件时，任务仍应绑定到当前登录用户的在线 Windows 客户端，并在授权工作区内执行。</li>
+              <li>客户端写文件、命令和 Python 仍需要用户明确授权；授权票据绑定用户、工具和参数摘要，并一次性消费。</li>
             </ul>
             <div class="manual-callout">
-              <p><strong>运维是独立能力。</strong> Web 端可以通过已保存的 SSH、Docker、数据库和 SFTP 连接管理远程服务器。它不是通用 Agent 访问 Web 宿主机，也不受“通用工具只读”的误限制。</p>
+              <p><strong>运维是独立能力。</strong> Web 端可以通过已保存的 SSH、Docker、数据库和 SFTP 连接管理远程服务器；它与受管 Web 工具面分开，仍走独立 ACL、审批和审计。</p>
             </div>
 
             <h3 id="client">4.3 网络版客户端授权原则</h3>
@@ -336,7 +337,7 @@
           </section>
 
           <section class="manual-section" id="modes">
-            <h2>5. 20 个模式</h2>
+            <h2>5. 21 个模式</h2>
             <div class="manual-table-wrap">
               <table class="manual-table">
                 <thead>
@@ -347,6 +348,7 @@
                   <tr><th>直播</th><td>屏幕、摄像头、麦克风、推流与录制</td><td>支持</td><td>不采集服务器设备</td><td>当前以完整桌面为主</td></tr>
                   <tr><th>工作流</th><td>节点编排、调试、定时</td><td>支持</td><td>控制面</td><td>本地节点需在线客户端</td></tr>
                   <tr><th>开发</th><td>项目、代码理解、Git、命令与测试</td><td>支持</td><td>不读宿主机项目</td><td>项目工具链由客户端执行</td></tr>
+                  <tr><th>测试</th><td>HTTP/HTTPS、SSE、WebSocket、TCP/UDP、自定义协议、性能压测、一键渗透与 AppScan</td><td>支持</td><td>禁用宿主机协议与主动验证</td><td>仅本机运行时可用</td></tr>
                   <tr><th>嵌入式开发</th><td>板卡、编译烧录、串口、证据</td><td>支持</td><td>禁用</td><td>当前禁用</td></tr>
                   <tr><th>自动化</th><td>录制、脚本、试跑与运行记录</td><td>支持</td><td>控制面</td><td>浏览器、桌面、文件步骤由客户端执行</td></tr>
                   <tr><th>剪辑</th><td>工程、字幕、音频、特效与成片</td><td>支持</td><td>不跑服务器媒体进程</td><td>标准链路由客户端执行</td></tr>
@@ -366,6 +368,14 @@
                 </tbody>
               </table>
             </div>
+            <h3>测试模式与一键渗透验证</h3>
+            <ul>
+              <li>接口与协议：HTTP/HTTPS、SSE、WebSocket、TCP/UDP 和自定义分帧字段；支持环境变量、secret 脱敏、确定性断言、批量运行和原始证据。</li>
+              <li>性能：HTTP/HTTPS 并发压测输出 RPS、错误、P50/P95/P99 和最大延迟，最近 50 次结果可回看。</li>
+              <li>一键渗透：在测试模式内确认一次授权即可自动申请一次性目标授权并开扫，不要求跳转安全模式，也不修改长期交战配置。</li>
+              <li>自动范围：查询参数 SQL 注入、反射型 XSS、JWT <code>alg=none</code>/篡改/弱 HMAC 密钥、CORS 凭据暴露、开放重定向与 14 类常见暴露模板。</li>
+              <li>边界：不自动写业务接口；SSRF、爆破、存储型/DOM XSS、JSON 体注入和业务逻辑利用仍需单独授权。托管 Web 版禁止在服务器宿主机执行测试协议、压测和主动安全扫描。</li>
+            </ul>
           </section>
 
           <section class="manual-section" id="dev">

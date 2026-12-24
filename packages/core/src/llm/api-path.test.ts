@@ -65,6 +65,7 @@ describe('joinUpstreamPath / resolveUpstreamUrl', () => {
     for (const base of bases) {
       for (const kind of [
         'chat', 'messages', 'responses', 'embeddings', 'models', 'images', 'videos', 'rerank', 'audioSpeech',
+        'audioTranscriptions', 'audioTranslations',
       ] as const) {
         const url = resolveUpstreamUrl(base, kind);
         // 不变量 1：以正确的相对路径结尾

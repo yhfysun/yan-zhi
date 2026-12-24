@@ -8,7 +8,7 @@
     @update:model-value="(v: boolean) => emit('update:modelValue', v)"
     @closed="reset"
   >
-    <el-form label-width="90px" @submit.prevent>
+    <el-form label-width="90px" autocomplete="off" @submit.prevent>
       <el-form-item label="API 格式">
         <el-select v-model="form.protocol" style="width: 100%" @change="onProtocolChange">
           <el-option
@@ -22,12 +22,12 @@
         <div class="cm-tip">厂商支持的格式之外已禁用（与目录端点对齐）</div>
       </el-form-item>
       <el-form-item label="API 地址">
-        <el-input v-model="form.apiUrl" placeholder="https://..." />
+        <el-input v-model="form.apiUrl" name="yz-platform-api-url" autocomplete="off" inputmode="url" placeholder="https://..." />
         <div class="cm-tip">已按厂商默认值预填；用户手改过的中转地址不会被协议切换覆盖</div>
       </el-form-item>
       <el-form-item label="API 密钥" required>
         <div style="display:flex;gap:8px;width:100%">
-          <el-input v-model="form.apiKey" type="password" show-password placeholder="sk-..." style="flex:1" />
+          <el-input v-model="form.apiKey" type="password" show-password name="yz-platform-api-key" autocomplete="new-password" placeholder="sk-..." style="flex:1" />
           <el-button v-if="preset?.keyUrl" size="small" @click="openKeyUrl">去获取</el-button>
         </div>
       </el-form-item>
@@ -78,6 +78,7 @@ const API_FORMATS = [
   { value: 'openai', label: 'OpenAI Chat Completions 格式' },
   { value: 'openai-responses', label: 'OpenAI Responses API 格式' },
   { value: 'anthropic', label: 'Anthropic Messages 格式' },
+  { value: 'gemini', label: 'Google Gemini 原生协议' },
 ] as const;
 
 const form = reactive({

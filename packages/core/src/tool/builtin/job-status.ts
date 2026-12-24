@@ -96,6 +96,15 @@ function renderUnified(job: BackgroundJobView): string {
     lines.push('产物：');
     for (const artifact of job.artifactPaths) lines.push(`- ${artifact}`);
   }
+  const remoteCheckpoint = job.checkpoint && typeof job.checkpoint === 'object'
+    ? job.checkpoint as Record<string, unknown>
+    : null;
+  if (typeof remoteCheckpoint?.logPath === 'string' && remoteCheckpoint.logPath) {
+    lines.push(`日志：${remoteCheckpoint.logPath}`);
+  }
+  if (typeof remoteCheckpoint?.logTail === 'string' && remoteCheckpoint.logTail) {
+    lines.push('', '--- 日志尾部 ---', capToolOutput(remoteCheckpoint.logTail));
+  }
   if (['completed', 'failed', 'cancelled', 'stalled'].includes(job.status)) {
     lines.push('', job.status === 'completed'
       ? '任务已结束：按上面的产物路径继续后续处理，不要重新启动同一个任务。'

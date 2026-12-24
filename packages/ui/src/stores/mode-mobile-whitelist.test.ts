@@ -1,6 +1,6 @@
 // 移动端模式白名单（stores/mode.ts 的 isModeAvailable 平台维度）—— 回归测试。
 //
-// 背景（2026-12-15 收敛）：手机只开放「办公、智造设计、小说、学习、视觉学习、求职」六个模式；
+// 手机开放「办公、测试、智造设计、小说、学习、视觉学习、求职」七个模式；
 // 店铺/运维/安全为 desktopOnly，其余桌面重工作台不进入移动发行包。
 //
 // 钉住的契约：
@@ -9,7 +9,7 @@
 //   2) 收口在 isModeAvailable：visibleModeDefs（下拉/侧栏数据源）随之收敛；
 //   3) 当前模式失权回落：启动时 localStorage 停在白名单外模式（如 dev），
 //      授权信息到达触发 setLicensedModes → 回落白名单内第一个模式（office）；
-//   4) 移动 Web 与原生壳同口径，只保留六个移动模式；
+//   4) 移动 Web 与原生壳同口径，只保留七个移动模式；
 //   5) Web 桌面版去掉开发模式，并隐藏所有 desktopOnly 模式；桌面安装版保持全量。
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -27,7 +27,7 @@ type ModeModule = typeof import('./mode');
 
 const ALL = MODE_DEFS.map((d) => d.key);
 // 白名单模式必须真的存在于构建期清单里：清单改名/删模式时这里第一时间变红
-const MOBILE_ALLOWED = ALL.filter((k) => ['office', 'design-studio', 'novel', 'learning', 'visual-learning', 'career'].includes(k));
+const MOBILE_ALLOWED = ALL.filter((k) => ['office', 'qa', 'design-studio', 'novel', 'learning', 'visual-learning', 'career'].includes(k));
 
 const REAL_WINDOW = globalThis.window; // 原始 window 引用（测试间恢复，避免污染泄漏）
 
@@ -63,17 +63,18 @@ async function freshModule(
 }
 
 describe('移动端模式白名单（isCapacitor）', () => {
-  it('★ 白名单模式存在性卫兵：六个移动模式必须在构建期清单里（清单漂移即红）', () => {
-    expect(MOBILE_ALLOWED).toEqual(['office', 'design-studio', 'novel', 'learning', 'visual-learning', 'career']);
+  it('★ 白名单模式存在性卫兵：七个移动模式必须在构建期清单里（清单漂移即红）', () => {
+    expect(MOBILE_ALLOWED).toEqual(['office', 'qa', 'design-studio', 'novel', 'learning', 'visual-learning', 'career']);
   });
 
-  it('原生壳下只显示六个移动模式，桌面重工作台不可见', async () => {
+  it('原生壳下只显示七个移动模式，桌面重工作台不可见', async () => {
     const m = await freshModule(true);
     m.setLicensedModes(null); // 未拿到授权：桌面全可见，移动端仍收敛
     const keys = m.visibleModeDefs.value.map((d) => d.key);
     expect(keys).toEqual(MOBILE_ALLOWED);
     expect(m.isModeAvailable('dev')).toBe(false);
     expect(m.isModeAvailable('office')).toBe(true);
+    expect(m.isModeAvailable('qa')).toBe(true);
     expect(m.isModeAvailable('ops')).toBe(false);
     expect(m.isModeAvailable('sec')).toBe(false);
     expect(m.isModeAvailable('design-studio')).toBe(true);
@@ -108,7 +109,7 @@ describe('移动端模式白名单（isCapacitor）', () => {
     expect(m.isModeAvailable('douyin-x')).toBe(false);
   });
 
-  it('移动端 Web 与原生壳同一白名单：只显示六个移动模式', async () => {
+  it('移动端 Web 与原生壳同一白名单：只显示七个移动模式', async () => {
     const m = await freshModule(false, new LocalStorageStub() as unknown as Storage, {
       platform: 'web',
       narrow: true,

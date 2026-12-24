@@ -4,6 +4,7 @@
     <div v-if="!loading && !error" class="fp-meta">
       <span class="fp-meta-name" :title="file.path">{{ file.name }}</span>
       <span class="fp-meta-badge">{{ kindBadge }}</span>
+      <span v-if="file.generatorModel" class="fp-meta-model" :title="`生成模型：${file.generatorModel}`">模型：{{ file.generatorModel }}</span>
       <!-- 非 UTF-8 文本：如实告知识别到的编码（GBK 等），否则用户改完保存会以为编码莫名变了 -->
       <span
         v-if="detectedEncoding && detectedEncoding !== 'utf-8'"
@@ -420,6 +421,8 @@ const props = defineProps<{
     /** 目录级资源文件：空间 id + 资源目录名（Web 端唯一可用的读取通道） */
     spaceId?: string;
     resourceDir?: string;
+    /** 媒体产物实际使用的生成模型 */
+    generatorModel?: string;
   };
 }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
@@ -802,6 +805,20 @@ async function saveAs() {
     }
     const { getPlatformAdapter } = await import('@yan-zhi/core');
     const pa = getPlatformAdapter();
+    if (pa.platform !== 'desktop') {
+      const mediaUrl = await resolveMediaUrl();
+      if (mediaUrl) {
+        const resp = await fetch(mediaUrl);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const url = URL.createObjectURL(await resp.blob());
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = defaultName;
+        a.click();
+        URL.revokeObjectURL(url);
+        return;
+      }
+    }
     const b64 = await readFileWithFallback(pa);
     const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     const url = URL.createObjectURL(new Blob([bin]));
@@ -1856,9 +1873,9 @@ async function loadFile() {
     if (IMG_EXTS.includes(e)) {
       // 二进制图片：以 base64 读取原始字节，构造 data URL 才能正确渲染
       // ★ 走 readFileWithFallback：登记路径失效时自动向服务端要真实路径（产物根漂移兜底）
-      // 移动端优先走内嵌后端的 HTTP 文件流：Capacitor 的 file:// 读取受 ROM / 插件影响，
-      // 同一个文件服务端已能访问；加载失败再由 onImageLoadError 回退原生字节读取。
-      const httpUrl = adapter.platform === 'mobile' ? await resolveMediaUrl() : null;
+      // Web / 移动端走服务端 HTTP 文件流：浏览器 WebFs 读不到服务器的 /opt 等绝对路径，
+      // Capacitor 的 file:// 读取也受 ROM / 插件影响；加载失败再由 onImageLoadError 回退原生字节读取。
+      const httpUrl = adapter.platform !== 'desktop' ? await resolveMediaUrl() : null;
       if (httpUrl) {
         imageSrc.value = httpUrl;
         kind.value = 'image';
@@ -2274,6 +2291,15 @@ watch(() => props.file?.path, () => {
   flex-shrink: 0; padding: 1px 8px; border-radius: 4px;
   background: var(--el-color-primary-light-9, rgba(124, 58, 237, 0.08));
   color: var(--el-color-primary, #7c3aed); font-size: 11px;
+}
+.fp-meta-model {
+  flex-shrink: 1; min-width: 0; max-width: 42%;
+  padding: 1px 6px; border-radius: 4px;
+  font-size: 11px; line-height: 16px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: var(--el-fill-color-light, #f1f5f9);
+  color: var(--el-text-color-secondary, #64748b);
+  border: 1px solid var(--el-border-color-lighter, color-mix(in srgb, var(--color-text) 10%, transparent));
 }
 .fp-meta-size { flex-shrink: 0; margin-left: auto; }
 /* 非 UTF-8 文本的编码提示（GBK 等）：中性灰底，不做成警告色 —— 能正确解码不是错误 */

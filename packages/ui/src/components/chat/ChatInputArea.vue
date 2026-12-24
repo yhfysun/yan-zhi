@@ -627,11 +627,11 @@
                   <span class="plus-menu-ic"><el-icon><VideoCamera /></el-icon></span>
                   <div class="plus-menu-info"><div class="plus-menu-label">摄像头拍一张</div></div>
                 </div>
-                <div class="plus-menu-item" @mouseenter="closeSubNow" @click="closePlus(() => { showWorkspaceDir = true; })">
+                <div class="plus-menu-item" @mouseenter="closeSubNow" @click="closePlus(openWorkspaceDirPicker)">
                   <span class="plus-menu-ic"><el-icon><FolderOpened /></el-icon></span>
                   <div class="plus-menu-info">
                     <div class="plus-menu-label">工作目录</div>
-                    <div class="plus-menu-desc">{{ hasWorkspaceDir ? workspaceDir : '未设置' }}</div>
+                    <div class="plus-menu-desc">{{ hasWorkspaceDisplay ? workspaceDisplayDir : '未设置' }}</div>
                   </div>
                 </div>
                 <div class="plus-menu-divider"></div>
@@ -915,6 +915,7 @@
                       @click="pickModel(m.id)"
                     >
                       <span class="pop-select-name">{{ m.alias || m.modelId }}<em v-if="m.shared" class="yz-team-tag">团队</em></span>
+                      <span class="pop-select-price" :title="modelPriceTitle(m)">{{ modelPriceShort(m) }}</span>
                       <span class="pop-select-ctx">{{ formatContextWindow(m.contextWindow) }}</span>
                     </div>
                   </template>
@@ -1047,6 +1048,7 @@
                       @click="pickModel(m.id)"
                     >
                       <span class="pop-select-name">{{ m.alias || m.modelId }}<em v-if="m.shared" class="yz-team-tag">团队</em></span>
+                      <span class="pop-select-price" :title="modelPriceTitle(m)">{{ modelPriceShort(m) }}</span>
                       <span class="pop-select-ctx">{{ formatContextWindow(m.contextWindow) }}</span>
                     </div>
                   </template>
@@ -1220,14 +1222,13 @@ import { useTaskBudgetStore } from '../../stores/taskBudget';
 import { poolModelsOf } from '../../utils/model-pools';
 import { useScreenRecorderStore } from '../../stores/screen-recorder';
 import { formatContextWindow } from '../../utils/context-window';
-import type { Model, GoalTemplate } from '@yan-zhi/shared';
+import { normalizePricing, resolvePresetPricing, type Model, type GoalTemplate } from '@yan-zhi/shared';
 import { useRouter } from 'vue-router';
 import AgentAvatar from '../AgentAvatar.vue';
 import AgentPicker from './AgentPicker.vue';
 import ModeTeamPicker from './ModeTeamPicker.vue';
 import WebConnectorPicker from './WebConnectorPicker.vue';
 import { useComputerUseStore } from '../../stores/computer-use';
-import { useNetworkEdition } from '../../composables/useNetworkEdition';
 
 const props = defineProps<{
   hideAgentBar?: boolean;
@@ -1239,7 +1240,8 @@ const agentBarHidden = computed(() => !!props.hideAgentBar || agentSwitchLocked.
 const agentSwitchBlocked = computed(() => agentBarHidden.value);
 
 const {
-  inputFocused, workspaceDir, hasWorkspaceDir, clearWorkspaceDir, showWorkspaceDir, showMount, store, showSkills, mountedSkillIds,
+  inputFocused, workspaceDir, hasWorkspaceDir, workspaceDisplayDir, hasWorkspaceDisplay, openWorkspaceDirPicker,
+  clearWorkspaceDir, showWorkspaceDir, showMount, store, showSkills, mountedSkillIds,
   skillStore, skillSearch, filteredSkillStore, toggleSkillMountLive,
   mountableServers, mcpStore, isAllToolsMounted, toggleAllTools, saveMount, initMountSelection,
   isToolMounted, toggleMountTool,
@@ -1542,24 +1544,15 @@ const PERMISSION_OPTIONS: Array<{ value: PermissionMode; label: string; desc: st
   // 危险命令护栏（rm -rf / 格式化 / 强推…）是独立 P1 护栏，all 档下仍会单独确认。
   { value: 'all', label: 'All（不确认）', desc: '全放行且不再弹授权确认：访问工作目录之外的路径、执行脚本/命令都直接执行' },
 ];
-const { isNetworkEdition } = useNetworkEdition();
-const permissionOptions = computed(() =>
-  isNetworkEdition.value
-    ? PERMISSION_OPTIONS.filter((p) => p.value === 'readonly')
-    : PERMISSION_OPTIONS,
-);
+// Web 与桌面共用同一套会话权限选项。图片、文件、数据分析等 Web 工具由服务端
+// 受管工作区能力面直接提供，不再因为运行在 Web 就强迫会话保持只读。
+const permissionOptions = computed(() => PERMISSION_OPTIONS);
 const permissionLabel = computed(() =>
   permissionOptions.value.find((p) => p.value === store.permissionMode)?.label || '只读（默认）',
 );
 function onPermissionChange(mode: PermissionMode) {
   void store.setPermissionMode(mode);
 }
-watch(isNetworkEdition, (network) => {
-  if (network && store.permissionMode !== 'readonly') {
-    void store.setPermissionMode('readonly');
-  }
-}, { immediate: true });
-
 // ===== 截图（桌面端专属）：调主进程全屏框选截图，结果作为图片附件加入输入框 =====
 // 仅 electronAPI.screenshot 存在（桌面 preload 注入）时显示按钮；web / 移动端自动隐藏。
 const canScreenshot = typeof window !== 'undefined' && !!(window as any).electronAPI?.screenshot;
@@ -2275,6 +2268,28 @@ const currentModelName = computed(() => {
   }
   return '选择模型';
 });
+
+function resolvedModelPrice(model: any) {
+  const manual = normalizePricing(model?.pricing);
+  if (manual?.configured) return { pricing: manual, manual: true };
+  const preset = resolvePresetPricing(String(model?.modelId || ''));
+  return preset ? { pricing: preset.pricing, manual: false } : null;
+}
+
+function modelPriceShort(model: any): string {
+  const resolved = resolvedModelPrice(model);
+  if (!resolved) return '未配价';
+  const p = resolved.pricing;
+  const symbol = p.currency === 'USD' ? '$' : '¥';
+  return `${resolved.manual ? '' : '≈'}${symbol}${p.input}/${symbol}${p.output}`;
+}
+
+function modelPriceTitle(model: any): string {
+  const resolved = resolvedModelPrice(model);
+  if (!resolved) return '未配置价格，调用费用会标记为未计价';
+  const p = resolved.pricing;
+  return `${resolved.manual ? '手动价格' : '内置参考价'}：输入 ${p.input} / 输出 ${p.output}，每百万 tokens${p.perRequest ? `，每次另收 ${p.perRequest}` : ''}`;
+}
 
 // ===== 思考强度（reasoning_effort API 参数）=====
 // 概念归属（2026-10-18 用户拍板）：「+」菜单·模式 = 工作模式（深度思考/计划/仅回答，提示词层）；

@@ -11,7 +11,7 @@ import {
   hasTokenPool,
   getAvailableTokenCount,
 } from '../services/token-pool.js';
-import { buildProtocolHeaders, resolveUpstreamUrl, type UpstreamKind } from '@yan-zhi/core';
+import { buildProtocolHeaders, geminiModelsUrl, resolveUpstreamUrl, type UpstreamKind } from '@yan-zhi/core';
 import {
   isMissingUsage,
   normalizeOpenAiUsage,
@@ -537,6 +537,20 @@ router.post('/images/generations', async (req: Request, res: ExpressResponse) =>
     if (!out.ok || !out.url) { res.status(out.status || 502).json({ error: out.error || '百炼生图失败' }); return; }
     // 回成 OpenAI 形状 —— 客户端（能力测试 / UI）无需任何改动
     res.json({ data: [{ url: out.url }] });
+    return;
+  }
+  if (p.protocol === 'gemini') {
+    try {
+      const token = pickToken(p.id);
+      const apiKey = token?.apiKey || fallbackKeyOf(p) || '';
+      const upstream = await fetchOutbound(geminiModelsUrl(baseUrl(p)), {
+        headers: buildProtocolHeaders('gemini', apiKey),
+      }, { label: '模型平台地址' });
+      res.status(upstream.status).setHeader('Content-Type', upstream.headers.get('content-type') || 'application/json');
+      res.send(await upstream.text());
+    } catch (error: any) {
+      res.status(502).json({ error: `拉取 Gemini 模型失败: ${error?.message || error}` });
+    }
     return;
   }
   try {

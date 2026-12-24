@@ -32,10 +32,10 @@ describe('内置应用使用说明', () => {
     ]) {
       expect(APP_GUIDE_DOCS.some((doc) => doc.name === name)).toBe(true);
     }
-    // v12（2026-12-22）：补充 CodeGraph 图谱/同步可观测口径、生图额度分类与同站排队/降级
-    expect(APP_GUIDE_VERSION).toBe(12);
-    expect(allContent).toContain('桌面端当前提供 20 个产品模式');
-    expect(allContent).toContain('pro 为全部 20 项模式');
+    // v13（2026-12-24）：新增测试模式，产品模式口径更新为 21 个
+    expect(APP_GUIDE_VERSION).toBe(13);
+    expect(allContent).toContain('桌面端当前提供 21 个产品模式');
+    expect(allContent).toContain('pro 为全部 21 项模式');
     expect(allContent).not.toContain('17 个产品模式');
     expect(allContent).not.toContain('全部 17 项模式');
     expect(allContent).toContain('数控工作室');
@@ -43,11 +43,12 @@ describe('内置应用使用说明', () => {
     expect(allContent).toContain('带货视频');
     expect(allContent).toContain('视觉学习：数学图像');
     expect(allContent).toContain('游戏工作室');
+    expect(allContent).toContain('接口与协议测试工作台');
     expect(allContent).toContain('AI 导演');
     expect(allContent).toContain('多媒体制作人');
     expect(allContent).toContain('剪辑模式继续独立保留');
     expect(allContent).toContain('定制简历');
-    expect(allContent).toContain('移动端收敛为办公、智造设计、小说、学习、视觉学习、求职六个模式');
+    expect(allContent).toContain('移动端提供办公、测试、智造设计、小说、学习、视觉学习、求职七个模式');
     expect(allContent).toContain('22 个学科');
     expect(allContent).toContain('固定角色助手');
     expect(allContent).toContain('试玩 / 制作 / 素材 / AI');

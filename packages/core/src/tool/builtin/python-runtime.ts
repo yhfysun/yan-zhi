@@ -377,7 +377,14 @@ export async function findPython(): Promise<string> {
 export async function runPythonCode(
   code: string,
   args: Record<string, unknown> = {},
-  opts: { timeout?: number; pythonPath?: string; cwd?: string; signal?: AbortSignal } = {},
+  opts: {
+    timeout?: number;
+    pythonPath?: string;
+    cwd?: string;
+    signal?: AbortSignal;
+    executionProfile?: 'local_desktop' | 'hosted_network';
+    sandboxWorkspace?: string;
+  } = {},
 ): Promise<McpCallResult> {
   const shell = getPlatformAdapter().shell;
   if (!shell) {
@@ -408,6 +415,14 @@ export async function runPythonCode(
       signal: opts.signal,
       // 脚本走绝对临时路径，cwd 只影响代码里的相对路径（产物落点）
       ...(opts.cwd ? { cwd: opts.cwd } : {}),
+      ...(opts.executionProfile === 'hosted_network'
+        ? {
+            sandbox: 'hosted-web' as const,
+            ...(opts.sandboxWorkspace || opts.cwd
+              ? { sandboxWorkspace: opts.sandboxWorkspace || opts.cwd }
+              : {}),
+          }
+        : {}),
     });
     const lines: string[] = [];
     if (r.stdout) lines.push(capToolOutput(r.stdout));
@@ -681,6 +696,9 @@ export async function runPythonScript(
     cwd: opts.cwd,
     env,
     signal: opts.signal,
+    // runPythonScript 只运行随应用分发的内置脚本，不接收模型提供的脚本正文。
+    // Web 托管端仍允许这些受信任脚本（OCR/Office 解析等），但通用用户代码另有 bwrap 沙箱。
+    trustedBundledScript: true,
   });
 }
 

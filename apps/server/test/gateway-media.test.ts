@@ -44,6 +44,8 @@ beforeAll(async () => {
     res.setHeader('Content-Type', 'audio/mpeg');
     res.send(Buffer.from('fake-mp3'));
   });
+  mock.post('/v1/audio/transcriptions', (_req, res) => res.json({ text: 'transcribed' }));
+  mock.post('/v1/audio/translations', (_req, res) => res.json({ text: 'translated' }));
   upstream = createServer(mock);
   await listen(upstream);
   const upstreamBase = `http://127.0.0.1:${(upstream.address() as any).port}`;
@@ -109,6 +111,17 @@ async function call(path: string, body: unknown): Promise<Response> {
   });
 }
 
+async function upload(path: string): Promise<Response> {
+  const form = new FormData();
+  form.append('model', 'tts-test');
+  form.append('file', new Blob(['fake-audio'], { type: 'audio/mpeg' }), 'audio.mp3');
+  return fetch(`${base}${path}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey}` },
+    body: form,
+  });
+}
+
 describe('统一网关媒体与扩展接口', () => {
   it('图片、视频、Rerank、语音共用客户令牌并按各自价格扣款', async () => {
     let res = await call('/v1/images/generations', { model: 'image-test', prompt: 'cat', n: 2 });
@@ -128,13 +141,22 @@ describe('统一网关媒体与扩展接口', () => {
     expect(res.headers.get('content-type')).toContain('audio/mpeg');
     expect(Buffer.from(await res.arrayBuffer()).toString()).toBe('fake-mp3');
 
+    res = await upload('/v1/audio/transcriptions');
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect((await res.json()).text).toBe('transcribed');
+    res = await upload('/v1/audio/translations');
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect((await res.json()).text).toBe('translated');
+
     const rows = db.prepare('SELECT protocol, cost_cny FROM gateway_usage ORDER BY created_at').all() as any[];
     const costs = Object.fromEntries(rows.map((row) => [row.protocol, Number(row.cost_cny)]));
     expect(costs['openai-images']).toBeCloseTo(1, 8);
     expect(costs['openai-videos']).toBeCloseTo(0.5, 8);
     expect(costs['openai-rerank']).toBeCloseTo(0.0001, 8);
     expect(costs['openai-audio-speech']).toBeCloseTo(0.2, 8);
+    expect(costs['openai-audio-transcriptions']).toBeCloseTo(0.2, 8);
+    expect(costs['openai-audio-translations']).toBeCloseTo(0.2, 8);
     expect(getGatewayAccount(db, accountId)).toMatchObject({ reservedCny: 0, totalSpentCny: expect.any(Number) });
-    expect(getGatewayAccount(db, accountId)!.balanceCny).toBeCloseTo(8.2999, 6);
+    expect(getGatewayAccount(db, accountId)!.balanceCny).toBeCloseTo(7.8999, 6);
   });
 });

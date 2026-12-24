@@ -94,9 +94,10 @@ describe('平台分派：百炼走原生、标准平台走标准通道（两者�
     expect(EXECUTOR).toMatch(/return await mediaGenerateImageDashscope\(/);
   });
 
-  it('★★★ 标准通道保留：/v1/images/generations 与 /v1/images/edits 仍在（agnes 免费能力不丢）', () => {
-    expect(EXECUTOR).toMatch(/`\$\{baseUrl\}\/v1\/images\/generations`/);
-    expect(EXECUTOR).toMatch(/`\$\{baseUrl\}\/v1\/images\/edits`/);
+  it('★★★ 标准通道保留，且统一按平台 base 解析版本段（不重复拼 /v1）', () => {
+    expect(EXECUTOR).toMatch(/mediaImagesEndpoint\(baseUrl,\s*'generations'\)/);
+    expect(EXECUTOR).toMatch(/mediaImagesEndpoint\(baseUrl,\s*'edits'\)/);
+    expect(EXECUTOR).toMatch(/if \(size\) fd\.append\('size', size\)/);
   });
 
   it('★ 无 model/platformId 时仍默认走 agnes（免费通道默认不变）', () => {

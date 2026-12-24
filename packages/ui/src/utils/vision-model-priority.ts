@@ -50,6 +50,10 @@ export function orderVisionCandidates(
     seen.add(m.id);
     if (!m.enabled || m.visible === false || !isLikelyVisionModel(m)) continue;
     const platform = platformById.get(m.platformId);
+    // 网页会话/订阅账号协议目前只有文字对话通道，没有图片消息实现；不能因为模型名像
+    // gemini/gpt-4o 就把它们排进视觉候选，否则会误打 /api/llm/chat/completions 返回 502。
+    const protocol = String(platform?.protocol || '').toLowerCase();
+    if (protocol === 'web-session' || protocol === 'subscription') continue;
     const explicitVision = (m.capabilities || []).some((c) => String(c).toLowerCase() === 'vision');
     const rank = isHomeLocalVisionModel(m, platform)
       ? 0

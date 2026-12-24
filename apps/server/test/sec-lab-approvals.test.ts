@@ -35,6 +35,8 @@ describe('高危动作识别', () => {
     expect(highRiskKind('android_launch', { avd: 'pixel' })).toBe('shell');
     expect(highRiskKind('verify_sqli', SQLI)).toBe('intrusive');
     expect(highRiskKind('verify_ssrf', { target: 'https://lab.example.com/x' })).toBe('intrusive');
+    expect(highRiskKind('verify_jwt', { target: 'https://lab.example.com/me', confirmed: true })).toBe('intrusive');
+    expect(highRiskKind('active_web_checks', { target: 'https://lab.example.com/?q=1', confirmed: true })).toBe('intrusive');
     expect(highRiskKind('brute', { protocol: 'http', target: 'https://lab.example.com' })).toBe('intrusive');
     expect(highRiskKind('portscan', { target: '10.0.0.5' })).toBeNull();
     expect(requiresExecutionApproval('webprobe', { target: 'x' })).toBe(false);
@@ -241,5 +243,20 @@ describe('withGuard 接线：pending → 人工批准 → 原样重试放行', (
     const text = r.content?.[0]?.text || '';
     expect(text).not.toContain('高危动作需要人工逐条批准');
     expect(mem.get('approvals')).toBeUndefined();
+  });
+
+  it('scan_url 开启主动漏洞验证时按 active_web_checks 进入审批门', async () => {
+    const tool = tools.find((t) => t.name === 'scan_url');
+    expect(tool).toBeTruthy();
+    const r = await tool.execute({
+      target: 'http://127.0.0.1:1/?id=1',
+      profile: 'deep',
+      activeChecks: true,
+      activeConfirmed: true,
+    });
+    expect(r.content?.[0]?.text || '').toContain('高危动作需要人工逐条批准');
+    const list = mem.get('approvals') as ExecutionApproval[];
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ tool: 'active_web_checks', kind: 'intrusive' });
   });
 });

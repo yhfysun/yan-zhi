@@ -93,6 +93,7 @@ describe('models.dev 官方参考价同步', () => {
   it('按平台预设和域名选择厂商；未知模型明确列入 unmatched', () => {
     expect(providerKeyForPlatform({ preset_key: 'aliyun-bailian', api_url: '' })).toBe('alibaba-cn');
     expect(providerKeyForPlatform({ preset_key: null, api_url: 'https://api.deepseek.com' })).toBe('deepseek');
+    expect(providerKeyForPlatform({ preset_key: 'google-gemini', api_url: '' })).toBe('google');
     const preview = buildModelsDevPriceSyncPreview(db, parseModelsDevCatalog(CATALOG), { markupPercent: 20 });
     expect(preview.entries.map((e) => e.key).sort()).toEqual(['p_bl:qwen-plus', 'p_ds:deepseek-v4-pro']);
     expect(preview.entries.find((e) => e.modelId === 'qwen-plus')?.suggestedSalePricing.input)

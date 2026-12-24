@@ -375,6 +375,8 @@ export const BUILTIN_OVERWRITE_MODE: BuiltinOverwriteMode = resolveOverwriteMode
 /** 强制覆盖是否开启（always 时内置定义以代码为准） */
 const overwriteEnabled = BUILTIN_OVERWRITE_MODE === 'always';
 
+// 单库多节点并发启动时，DDL/种子写入靠 SQLite 自己的写锁排队，不再用进程级独占文件。
+db.pragma('busy_timeout = 15000');
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
@@ -787,6 +789,15 @@ db.exec(`
     created_at INTEGER NOT NULL
   );
 
+  -- 会话级工具呈现状态（2026-12-23）：已激活工具命名空间 + 短时工作事实。
+  -- 这是当前会话的运行时治理态，不是长期记忆；压缩不删，重启可恢复。
+  CREATE TABLE IF NOT EXISTS conversation_tool_state (
+    conversation_id TEXT PRIMARY KEY REFERENCES conversation(id) ON DELETE CASCADE,
+    active_namespaces_json TEXT NOT NULL DEFAULT '[]',
+    facts_json TEXT NOT NULL DEFAULT '[]',
+    updated_at INTEGER NOT NULL
+  );
+
   -- 动态实测窗口（2026-12-13）：按 (platform, model, endpoint) 记录真实 token 边界。
   -- overflow_at = 触发上游 token 溢出的最小估算输入（只收紧）；max_success_tokens = 成功过的最大 prompt_tokens（夹逼下界）。
   CREATE TABLE IF NOT EXISTS model_runtime_window (
@@ -1026,6 +1037,7 @@ CREATE INDEX IF NOT EXISTS idx_space_user ON space(user_id);
     path TEXT NOT NULL,
     category TEXT NOT NULL DEFAULT 'intermediate',
     mime_type TEXT,
+    generator_model TEXT,
     size INTEGER DEFAULT 0,
     source TEXT DEFAULT 'agent',
     message_id TEXT,
@@ -1264,6 +1276,9 @@ try { db.exec('ALTER TABLE task_plan_item ADD COLUMN reject_count INTEGER NOT NU
 try { db.exec('ALTER TABLE file_change ADD COLUMN step INTEGER'); } catch { /* 已存在 */ }
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_file_change_task_step ON file_change(task_id, step)'); } catch { /* ignore */ }
 
+// 媒体产物记录实际生成模型（生图/生视频工具回执里的 model），供交付卡片和预览显示来源。
+try { db.exec('ALTER TABLE conversation_file ADD COLUMN generator_model TEXT'); } catch { /* 已存在 */ }
+
 // 迁移 mcp_tool 表（添加 alias, remark 列）
 for (const col of ['alias', 'remark']) {
   try { db.exec(`ALTER TABLE mcp_tool ADD COLUMN ${col} TEXT`); } catch {}
@@ -1405,6 +1420,40 @@ db.exec(`
 
 // 本地模型网关客户密钥：明文只在创建响应返回一次，库内只存 SHA-256 哈希。
 // 每把密钥可绑定独立 API 客户，模型白名单、IP 白名单、总额度、每日额度和 RPM 独立生效。
+// ★ 增量迁移必须先于建表/建索引执行（2026-12-23 修）：下面是 `CREATE TABLE IF NOT EXISTS`
+//   + `CREATE INDEX ... (account_id)`。对**旧库存量库**而言表已存在、CREATE TABLE 被跳过，
+//   但索引仍引用旧表里没有的 account_id 列 → db.exec 抛 `no such column: account_id`，
+//   后端启动即崩（实测 dev 与正式两份存量库都炸）。补列迁移提到最前；新库 PRAGMA 为空、
+//   ALTER 跳过，语义不变。
+const gatewayKeyExistingCols = new Set(
+  (db.prepare('PRAGMA table_info(gateway_client_key)').all() as any[]).map((c) => String(c.name)),
+);
+for (const [name, def] of [
+  ['account_id', 'TEXT'],
+  ['allowed_ips_json', `TEXT NOT NULL DEFAULT '[]'`],
+  ['total_token_limit', 'INTEGER NOT NULL DEFAULT 0'],
+  ['total_cost_limit_cny', 'REAL NOT NULL DEFAULT 0'],
+] as const) {
+  if (!gatewayKeyExistingCols.has(name)) {
+    try { db.exec(`ALTER TABLE gateway_client_key ADD COLUMN ${name} ${def}`); } catch {}
+  }
+}
+
+const gatewayUsageExistingCols = new Set(
+  (db.prepare('PRAGMA table_info(gateway_usage)').all() as any[]).map((c) => String(c.name)),
+);
+for (const [name, def] of [
+  ['account_id', 'TEXT'],
+  ['reservation_id', 'TEXT'],
+  ['upstream_cost_cny', 'REAL NOT NULL DEFAULT 0'],
+  ['sale_price_snapshot_json', 'TEXT'],
+  ['cost_price_snapshot_json', 'TEXT'],
+] as const) {
+  if (!gatewayUsageExistingCols.has(name)) {
+    try { db.exec(`ALTER TABLE gateway_usage ADD COLUMN ${name} ${def}`); } catch {}
+  }
+}
+
 db.exec(`
   CREATE TABLE IF NOT EXISTS gateway_client_key (
     id TEXT PRIMARY KEY,
@@ -1467,35 +1516,8 @@ db.exec(`
     ON gateway_usage(account_id, created_at DESC);
 `);
 
-// 增量迁移：旧库中的网关密钥和用量表补齐客户账户、总额度、IP 白名单与双价格字段。
-const gatewayKeyExistingCols = new Set(
-  (db.prepare('PRAGMA table_info(gateway_client_key)').all() as any[]).map((c) => String(c.name)),
-);
-for (const [name, def] of [
-  ['account_id', 'TEXT'],
-  ['allowed_ips_json', `TEXT NOT NULL DEFAULT '[]'`],
-  ['total_token_limit', 'INTEGER NOT NULL DEFAULT 0'],
-  ['total_cost_limit_cny', 'REAL NOT NULL DEFAULT 0'],
-] as const) {
-  if (!gatewayKeyExistingCols.has(name)) {
-    try { db.exec(`ALTER TABLE gateway_client_key ADD COLUMN ${name} ${def}`); } catch {}
-  }
-}
-
-const gatewayUsageExistingCols = new Set(
-  (db.prepare('PRAGMA table_info(gateway_usage)').all() as any[]).map((c) => String(c.name)),
-);
-for (const [name, def] of [
-  ['account_id', 'TEXT'],
-  ['reservation_id', 'TEXT'],
-  ['upstream_cost_cny', 'REAL NOT NULL DEFAULT 0'],
-  ['sale_price_snapshot_json', 'TEXT'],
-  ['cost_price_snapshot_json', 'TEXT'],
-] as const) {
-  if (!gatewayUsageExistingCols.has(name)) {
-    try { db.exec(`ALTER TABLE gateway_usage ADD COLUMN ${name} ${def}`); } catch {}
-  }
-}
+// ★ 增量迁移必须**先于**建表/建索引执行（2026-12-23 修）：两段 ALTER 已上移到
+//   gateway_client_key / gateway_usage 建表块之前，此处只保留数据回填。
 try {
   db.exec(`
     UPDATE gateway_usage
@@ -1607,6 +1629,7 @@ try { db.exec('CREATE INDEX IF NOT EXISTS idx_conversation_mode ON conversation(
 //     mode 列语义不变（仍是创建/主归属模式，智能体绑定等既有逻辑不受影响）。
 try { db.exec("ALTER TABLE space ADD COLUMN modes_json TEXT"); } catch {}
 try { db.exec("ALTER TABLE space ADD COLUMN dirs_json TEXT"); } catch {}
+try { db.exec("ALTER TABLE space ADD COLUMN remote_json TEXT"); } catch {}
 try { db.exec("ALTER TABLE conversation ADD COLUMN modes_json TEXT"); } catch {}
 // 存量目录归属回填（幂等：只动 modes_json 仍为 NULL 的行）——
 //   取该目录下会话 mode 的去重并集；目录内没有会话 → ["office"]（与存量会话归属口径一致）。
@@ -2322,7 +2345,7 @@ const IMAGE_ANALYZE_PROMPT_BLOCK = `【看图 · 视觉模型优先】
 - 用户发来图片并要求“分析 / 看看 / 识别 / 描述 / 这张图是什么”时，直接调用 image_analyze { path, prompt }，使用默认 engine=auto；禁止传 engine="ocr"。
 - engine="ocr" 仅限用户明确要求“只要提取文字 / OCR / 转文字 / 逐字转录”时使用。
 - 当前对话模型不能看图时，image_analyze 会自动尝试其它可用视觉模型；不要自行先用 OCR 探测，也不要在 OCR 失败后反复重试。
-- 网络版 Web 后端禁止在服务器宿主机执行 OCR/Python 进程；遇到该限制直接改用视觉模型或如实说明缺少视觉模型。`;
+- Web 端同样提供受管工作区内的图片 OCR、文件解析与 Python 数据分析工具；普通看图仍先走 image_analyze，只有明确逐字提取或视觉不可用时才用 api_tool_ocr。`;
 // 网页登录/页面操作指引块：所有智能体共用 shared 中的单一定义。
 // 旧库按标记增量追加，避免普通种子的 COALESCE 让老用户永远拿不到新说明。
 const WEB_PAGE_OPERATION_PROMPT_BLOCK = BROWSER_DELEGATION_PROMPT;
@@ -5785,7 +5808,7 @@ body: `# 视频镜头提示词工程\n\n让视频大模型一次生成对的分�
 | 来源 | 做法 |
 |---|---|
 | .docx/.xlsx/.pptx/.pdf | 先 file_to_markdown 转 md，再 file_read 读；要改结构/表格时改用 office_read 直接读结构化内容（Word/Excel/PPT） |
-| 图片 / 扫描件 / 拍照件 | 先用 image_analyze（默认视觉模型）看版式、内容与文字；只有用户明确要求逐字 OCR 或视觉不可用时再用 api_tool_ocr（网络版不可用时不要重试） |
+| 图片 / 扫描件 / 拍照件 | 先用 image_analyze（默认视觉模型）看版式、内容与文字；只有用户明确要求逐字 OCR 或视觉不可用时再用 api_tool_ocr |
 | 网页原文 | browser_navigate + browser_get_page_content 取正文；多步网站操作委派 pageAgent |
 | 纯文本 | file_read 直接读 |
 
@@ -6853,8 +6876,8 @@ file_write 生成 Markdown/PDF，对话给摘要与路径。`,
     },
     {
       id: 'skill_sec_api_scan', name: '接口安全扫描', category: '安全',
-      description: '接口扫描与鉴权矩阵：端点枚举、未授权访问判定、IDOR 嫌疑识别、只读优先原则与证据记录。',
-      triggers: ['接口扫描', 'API 安全', '鉴权', '越权', 'IDOR', 'OpenAPI'],
+      description: '接口扫描与鉴权矩阵：端点枚举、未授权访问、IDOR、SQLi、反射型 XSS、JWT 伪造、CORS 与只读优先原则。',
+      triggers: ['接口扫描', 'API 安全', '鉴权', '越权', 'IDOR', 'OpenAPI', 'SQL注入', 'XSS', 'JWT伪造'],
       body: `# 接口安全扫描
 ## 端点来源
 - OpenAPI / Swagger 文档、HAR、代理抓包记录、页面 JS 里抽出的接口路径。
@@ -6865,11 +6888,16 @@ file_write 生成 Markdown/PDF，对话给摘要与路径。`,
 - 同族端点横向对比（/api/user/1 与 /api/user/2）：不同用户数据可互读即 IDOR 嫌疑。
 ## 只读优先
 - 默认只做 GET/HEAD；写操作（POST/PUT/DELETE）可能改变业务数据，必须单独确认后执行。
-- 注入类验证只在授权与交战模式开启时进行。
+- 测试模式“一键渗透验证”只由人工确认触发：服务端创建一次性目标授权，仅本次扫描临时具备 intrusive + lab 与交战能力；AI 不能伪造或复用授权。
+- 主动验证覆盖：查询参数 SQLi 错误/布尔差分、反射型 XSS、JWT alg=none / payload 篡改 / 弱 HMAC 密钥、CORS 凭据暴露、开放重定向。
+- 自动路径不含写接口；SSRF、爆破、存储型/DOM XSS、JSON 体注入与业务逻辑利用必须另行授权。
+## 常见暴露
+- 先跑只读模板：.git / .env / SVN / SQL 导出 / 备份包 / Source Map / OpenAPI / Actuator / phpinfo / Apache status / 应用配置。
+- 模板命中后只截取必要证据，密钥一律脱敏并建议立即轮换。
 ## 证据
 - 每结论附请求方法、路径、关键头、响应状态与数据摘要；敏感字段脱敏。
 ## 输出
-鉴权矩阵表 + 问题清单（未授权 / 越权 / 信息泄露 / 配置错误），每条给复现步骤与修复建议。`,
+鉴权矩阵表 + 主动验证结果 + 问题清单（未授权 / 越权 / SQLi / XSS / JWT / CORS / 信息泄露 / 配置错误），每条给复现步骤与修复建议。`,
     },
     {
       id: 'skill_office_finance', name: '财务分析', category: '办公',
@@ -9578,9 +9606,25 @@ db.exec(`
     content BLOB NOT NULL,
     PRIMARY KEY (request_id, position)
   );
+  CREATE TABLE IF NOT EXISTS design_gallery_image (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    project_title TEXT,
+    revision INTEGER NOT NULL DEFAULT 0,
+    floor_id TEXT NOT NULL,
+    floor_label TEXT,
+    drawing_key TEXT NOT NULL,
+    label TEXT NOT NULL,
+    image_url TEXT NOT NULL,
+    model TEXT,
+    created_at INTEGER NOT NULL
+  );
   CREATE INDEX IF NOT EXISTS idx_design_image_request_created ON design_image_request_log(created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_design_image_request_user ON design_image_request_log(user_id, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_design_image_request_status ON design_image_request_log(status, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_design_gallery_project ON design_gallery_image(project_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_design_gallery_binding ON design_gallery_image(project_id, revision, floor_id, drawing_key, created_at DESC);
 `);
 
 export function loadEffectiveTaskTypes(userId?: string): TaskTypeSpec[] {

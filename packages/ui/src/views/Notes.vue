@@ -60,6 +60,12 @@ import {
 } from '../components/notes/notes-view-model';
 import { planChipState, planChipLabel, toLocalInputValue, fromLocalInputValue, noteTimeLabel } from '../utils/notePlan';
 import { formatRecTime, pickRecorderMime, recordingFileName } from '../utils/clip-recording';
+import {
+  parseNoteRecordingRecovery,
+  withNoteRecordingRecovery,
+  withoutNoteRecordingRecovery,
+  type NoteRecordingRecovery,
+} from '../utils/noteRecordingRecovery';
 import { useAuthStore } from '../stores/auth';
 import { useMobileShell } from '../composables/useMobileShell';
 
@@ -74,6 +80,26 @@ type CategoryItem = {
   count: number;
 };
 type DueItem = { id: string; text: string };
+type MeetingReviewDecision = { id: string; text: string; evidence: string };
+type MeetingReviewAction = {
+  id: string;
+  text: string;
+  owner: string;
+  due: string;
+  evidence: string;
+  taskConversationId?: string;
+  selected?: boolean;
+};
+type MeetingReviewQuestion = { id: string; text: string; evidence: string };
+type MeetingReview = {
+  version: 1;
+  title: string;
+  generatedAt: number;
+  decisions: MeetingReviewDecision[];
+  actions: MeetingReviewAction[];
+  openQuestions: MeetingReviewQuestion[];
+  committedAt?: number;
+};
 
 const route = useRoute();
 const router = useRouter();
@@ -145,6 +171,7 @@ function onGlobalKeydown(e: KeyboardEvent) {
 watch(immersive, (active) => {
   document.documentElement.classList.toggle('yz-notes-immersive', active);
 }, { flush: 'sync' });
+watch(() => draft.value?.id, () => hydrateMeetingReviewFromDraft());
 
 // ── 双栏分隔拖拽：编辑/预览宽度比例可调（20%-80%）──
 const splitRatio = ref(50); // 编辑区占 body 宽度百分比
@@ -184,6 +211,17 @@ function setHangupAction(v: HangupAction): void {
   try { localStorage.setItem(HANGUP_ACTION_KEY, v); } catch { /* 忽略 */ }
 }
 const hangupNotice = ref('');
+let hangupNoticeTimer: ReturnType<typeof setTimeout> | null = null;
+const meetingReview = ref<MeetingReview | null>(null);
+const meetingReviewOpen = ref(false);
+const meetingExtracting = ref(false);
+const meetingCommitting = ref(false);
+const meetingReviewError = ref('');
+const meetingTaskResults = ref<Array<{ actionId: string; conversationId: string; title: string }>>([]);
+const recoveryNoticeShown = ref(false);
+const recoveredRecordingNote = computed(() => notes.value.find((note) => (
+  !!parseNoteRecordingRecovery(note.data)
+)));
 
 const NOTE_RECORDING_MAX_MS = 2 * 60 * 60 * 1000;
 const TRANSCRIBE_SEGMENT_MS = 20 * 1000;
@@ -252,6 +290,8 @@ function cleanupNoteRecording(): void {
 
 function cancelNoteRecording(): void {
   if (recordingState.value === 'saving' || recordingState.value === 'transcribing') return;
+  const noteId = draft.value?.id || '';
+  if (noteId) void setRecordingRecoveryMarker(noteId, null);
   cleanupNoteRecording();
 }
 
@@ -259,6 +299,52 @@ function recordingTitle(): string {
   const now = new Date();
   const pad = (value: number) => String(value).padStart(2, '0');
   return `录音笔记 ${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
+async function setRecordingRecoveryMarker(
+  noteId: string,
+  marker: NoteRecordingRecovery | null,
+): Promise<void> {
+  if (!noteId) return;
+  const target = draft.value?.id === noteId
+    ? draft.value
+    : notes.value.find((note) => note.id === noteId);
+  if (!target) return;
+  const data = marker
+    ? withNoteRecordingRecovery(target.data, marker)
+    : withoutNoteRecordingRecovery(target.data);
+  try {
+    const saved = unwrap<NoteItem>(await api.patch(`/notes/notes/${noteId}`, { data }));
+    if (!saved) return;
+    const row = notes.value.find((note) => note.id === noteId);
+    if (row) row.data = { ...saved.data };
+    if (draft.value?.id === noteId && recordingState.value !== 'saving') {
+      draft.value.data = { ...saved.data };
+    }
+  } catch { /* 恢复标记是旁路，不阻断录音与保存 */ }
+}
+
+function recoveryMarker(segments = 0): NoteRecordingRecovery {
+  return {
+    version: 1,
+    startedAt: noteRecorderStartedAt || Date.now(),
+    updatedAt: Date.now(),
+    segments: Math.max(0, segments),
+  };
+}
+
+function openRecoveredRecording(): void {
+  if (!recoveredRecordingNote.value) return;
+  void selectNote(recoveredRecordingNote.value);
+  setHangupNotice('已打开上次未正常收尾的录音笔记，已保存的转写仍在。', 6000);
+}
+
+function dismissRecoveredRecording(): void {
+  const note = recoveredRecordingNote.value;
+  if (!note) return;
+  void setRecordingRecoveryMarker(note.id, null).then(() => {
+    note.data = withoutNoteRecordingRecovery(note.data);
+  });
 }
 
 function responseError(response: unknown): string {
@@ -319,6 +405,7 @@ function appendLiveTranscript(text: string): void {
   editing.value = true;
   viewMode.value = 'split';
   persistRecordingDraft();
+  void setRecordingRecoveryMarker(draft.value.id, recoveryMarker(segmentIndex));
 }
 
 async function uploadAudioChunk(blob: Blob, name: string): Promise<string> {
@@ -471,6 +558,7 @@ async function startNoteRecording(): Promise<void> {
     };
     recorder.start(250);
     noteRecorderStartedAt = Date.now();
+    if (draft.value?.id) void setRecordingRecoveryMarker(draft.value.id, recoveryMarker(0));
     recordingState.value = 'recording';
     startSegmentRecorder();
     noteRecorderTimer = setInterval(() => {
@@ -535,7 +623,9 @@ async function saveRecordingToNote(): Promise<void> {
     const firedTitle = String(draft.value.title || '').trim() || '会议记录';
     const firedAudio = recordingFinalAudioUrl.value || '';
     const shouldFollowup = hangupAction.value === 'summary' && !!firedTranscript;
+    const firedNoteId = draft.value.id;
     await saveDraft();
+    await setRecordingRecoveryMarker(firedNoteId, null);
     if (isMobileShell.value && draft.value) {
       mobileFilter.value = 'all';
       await loadNotes();
@@ -544,7 +634,10 @@ async function saveRecordingToNote(): Promise<void> {
     }
     recordingState.value = 'idle';
     cleanupNoteRecording();
-    if (shouldFollowup) void runMeetingFollowup(firedTranscript, firedTitle, firedAudio);
+    if (shouldFollowup) {
+      void runMeetingFollowup(firedTranscript, firedTitle, firedAudio);
+      void runMeetingReviewExtraction(firedTranscript, firedTitle, firedNoteId);
+    }
   } catch (error) {
     recordingState.value = 'review';
     recordingError.value = error instanceof Error ? error.message : String(error);
@@ -553,8 +646,22 @@ async function saveRecordingToNote(): Promise<void> {
 
 // 挂断即开工：后台派发纪要任务，不阻塞保存、不切换当前会话。
 // api.post 返回 {data} 或 {error}，不抛异常——用仓库既有的 responseError/unwrap 归一。
+function setHangupNotice(message: string, clearAfterMs = 0): void {
+  if (hangupNoticeTimer) {
+    clearTimeout(hangupNoticeTimer);
+    hangupNoticeTimer = null;
+  }
+  hangupNotice.value = message;
+  if (message && clearAfterMs > 0) {
+    hangupNoticeTimer = setTimeout(() => {
+      hangupNotice.value = '';
+      hangupNoticeTimer = null;
+    }, clearAfterMs);
+  }
+}
+
 async function runMeetingFollowup(transcript: string, title: string, audioUrl: string): Promise<void> {
-  hangupNotice.value = '正在生成会议纪要…';
+  setHangupNotice('纪要正在后台生成…');
   try {
     const response = await api.post<{ conversationId?: string; title?: string }>(
       '/notes/meeting-followup',
@@ -562,18 +669,131 @@ async function runMeetingFollowup(transcript: string, title: string, audioUrl: s
     );
     const error = responseError(response);
     if (error) {
-      hangupNotice.value = `纪要任务派发失败：${error}`;
+      setHangupNotice(`纪要任务派发失败：${error}`, 8000);
     } else {
       const data = unwrap<{ conversationId?: string; title?: string }>(response);
-      hangupNotice.value = data?.conversationId
+      setHangupNotice(data?.conversationId
         ? `已建「${data.title || '会议纪要'}」，可在会话列表查看`
-        : '';
+        : '', 8000);
     }
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
-    hangupNotice.value = `纪要任务派发失败：${msg}`;
+    setHangupNotice(`纪要任务派发失败：${msg}`, 8000);
+  }
+}
+
+function hydrateMeetingReviewFromDraft(): void {
+  meetingReviewError.value = '';
+  meetingTaskResults.value = [];
+  const raw = draft.value?.data?.meetingReviewJson;
+  if (typeof raw !== 'string' || !raw.trim()) {
+    meetingReview.value = null;
+    return;
+  }
+  try {
+    const parsed = JSON.parse(raw) as MeetingReview;
+    if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.actions)) {
+      meetingReview.value = null;
+      return;
+    }
+    parsed.actions = parsed.actions.map((action) => ({
+      ...action,
+      selected: !action.taskConversationId,
+    }));
+    meetingReview.value = parsed;
+  } catch {
+    meetingReview.value = null;
+  }
+}
+
+async function runMeetingReviewExtraction(
+  transcript: string,
+  title: string,
+  noteId: string,
+): Promise<void> {
+  meetingExtracting.value = true;
+  meetingReviewError.value = '';
+  meetingTaskResults.value = [];
+  setHangupNotice('正在提取决议与行动项…');
+  try {
+    const response = await api.post<MeetingReview>(
+      '/notes/meeting-extract',
+      { transcript, title, noteId },
+    );
+    const error = responseError(response);
+    if (error) throw new Error(error);
+    const review = unwrap<MeetingReview>(response);
+    if (!review) throw new Error('没有拿到会议行动项');
+    review.actions = review.actions.map((action) => ({
+      ...action,
+      selected: !action.taskConversationId,
+    }));
+    meetingReview.value = review;
+    const raw = JSON.stringify(review);
+    const row = notes.value.find((note) => note.id === noteId);
+    if (row) row.data = { ...row.data, meetingReviewJson: raw };
+    if (draft.value?.id === noteId) {
+      draft.value.data = { ...draft.value.data, meetingReviewJson: raw };
+    }
+    meetingReviewOpen.value = true;
+    setHangupNotice(
+      review.actions.length
+        ? `已提取 ${review.actions.length} 个行动项，请确认后转为任务`
+        : '已提取会议收口，没有发现明确行动项',
+      8000,
+    );
+  } catch (error) {
+    meetingReviewError.value = error instanceof Error ? error.message : String(error);
+    setHangupNotice(`行动项提取失败：${meetingReviewError.value}`, 8000);
   } finally {
-    setTimeout(() => { hangupNotice.value = ''; }, 8000);
+    meetingExtracting.value = false;
+  }
+}
+
+const selectedMeetingActionCount = computed(() => (
+  meetingReview.value?.actions.filter((action) => action.selected && !action.taskConversationId).length || 0
+));
+
+async function commitSelectedMeetingActions(): Promise<void> {
+  if (!draft.value || !meetingReview.value || meetingCommitting.value) return;
+  const actionIds = meetingReview.value.actions
+    .filter((action) => action.selected && !action.taskConversationId)
+    .map((action) => action.id);
+  if (!actionIds.length) return;
+  meetingCommitting.value = true;
+  meetingReviewError.value = '';
+  try {
+    const response = await api.post<{
+      review: MeetingReview;
+      created: Array<{ actionId: string; conversationId: string; title: string }>;
+      skipped: string[];
+    }>(`/notes/meeting-review/${draft.value.id}/actions`, { actionIds });
+    const error = responseError(response);
+    if (error) throw new Error(error);
+    const result = unwrap<{
+      review: MeetingReview;
+      created: Array<{ actionId: string; conversationId: string; title: string }>;
+      skipped: string[];
+    }>(response);
+    if (!result) throw new Error('任务创建结果为空');
+    result.review.actions = result.review.actions.map((action) => ({
+      ...action,
+      selected: !action.taskConversationId,
+    }));
+    meetingReview.value = result.review;
+    meetingTaskResults.value = result.created;
+    const raw = JSON.stringify(result.review);
+    draft.value.data = { ...draft.value.data, meetingReviewJson: raw };
+    const row = notes.value.find((note) => note.id === draft.value?.id);
+    if (row) row.data = { ...row.data, meetingReviewJson: raw };
+    setHangupNotice(
+      result.created.length ? `已创建 ${result.created.length} 个办公任务` : '所选行动项已创建过任务',
+      6000,
+    );
+  } catch (error) {
+    meetingReviewError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    meetingCommitting.value = false;
   }
 }
 
@@ -706,6 +926,10 @@ async function loadNotes() {
   params.set('sort', sort.value);
   const data = unwrap<NoteItem[]>(await api.get(`/notes/notes?${params.toString()}`));
   notes.value = data || [];
+  if (!recoveryNoticeShown.value && recoveredRecordingNote.value) {
+    recoveryNoticeShown.value = true;
+    setHangupNotice('检测到上次未正常收尾的录音，已保存的转写仍在笔记中。', 8000);
+  }
 }
 
 async function loadDue() {
@@ -913,6 +1137,7 @@ async function selectNote(n: NoteItem) {
   editing.value = false;
   viewMode.value = 'view';
   draft.value = { ...n };
+  hydrateMeetingReviewFromDraft();
 }
 
 async function toggleStar(n: NoteItem) {
@@ -1275,6 +1500,11 @@ const isGuest = computed(() => !auth.isLoggedIn);
         <span class="np-due-dot"></span>{{ dueItems.length }} 条到期提醒
         <button class="np-mini" @click="ackDue">知道了</button>
       </div>
+      <div v-if="recoveredRecordingNote" class="np-due-bar np-recovery-bar">
+        <span class="np-due-dot"></span>上次录音未正常收尾
+        <button class="np-mini" @click="openRecoveredRecording">打开</button>
+        <button class="np-mini" @click="dismissRecoveredRecording">忽略</button>
+      </div>
       <div class="np-list">
         <div v-if="loading" class="np-empty">加载中…</div>
         <div v-else-if="!notes.length" class="np-empty">暂无笔记</div>
@@ -1349,6 +1579,15 @@ const isGuest = computed(() => !auth.isLoggedIn);
           </template>
           <button class="np-mini np-record-btn" type="button" :disabled="recordingState !== 'idle'" @click="startNoteRecording">
             <Mic :size="14" />录音
+          </button>
+          <button
+            v-if="draft && meetingReview"
+            class="np-mini np-record-btn"
+            type="button"
+            @click="meetingReviewOpen = true"
+          >
+            <Check :size="14" />会议收口
+            <span v-if="meetingReview.actions.length"> · {{ meetingReview.actions.length }} 项</span>
           </button>
           <button class="np-mini np-focus-btn" @click="toggleImmersive">
             <Minimize2 v-if="immersive" :size="14" />
@@ -1486,7 +1725,7 @@ const isGuest = computed(() => !auth.isLoggedIn);
           <label class="nr-hangup" title="保存录音后自动做什么">
             挂断后
             <select :value="hangupAction" @change="setHangupAction(($event.target as HTMLSelectElement).value as HangupAction)">
-              <option value="summary">出纪要</option>
+              <option value="summary">出纪要 + 行动项</option>
               <option value="off">不做</option>
             </select>
           </label>
@@ -1520,6 +1759,83 @@ const isGuest = computed(() => !auth.isLoggedIn);
   </Transition>
 
   <div v-if="hangupNotice" class="nr-hangup-notice" role="status" aria-live="polite">{{ hangupNotice }}</div>
+
+  <el-dialog v-model="meetingReviewOpen" title="会议收口 · 确认后才进入任务" width="760px" append-to-body>
+    <div v-if="meetingExtracting" class="meeting-review-loading">
+      <LoaderCircle :size="18" class="nr-spin" />正在从转写中提取决议与行动项…
+    </div>
+    <div v-else-if="meetingReviewError && !meetingReview" class="meeting-review-error">
+      {{ meetingReviewError }}
+    </div>
+    <template v-else-if="meetingReview">
+      <div class="meeting-review-head">
+        <div>
+          <strong>{{ meetingReview.title }}</strong>
+          <span>决议 {{ meetingReview.decisions.length }} 条 · 行动项 {{ meetingReview.actions.length }} 个 · 未决 {{ meetingReview.openQuestions.length }} 个</span>
+        </div>
+        <span class="meeting-review-guard">行动项不会自动执行</span>
+      </div>
+
+      <section v-if="meetingReview.decisions.length" class="meeting-review-section">
+        <h3>已形成的决议</h3>
+        <div v-for="item in meetingReview.decisions" :key="item.id" class="meeting-review-row">
+          <div>
+            <strong>{{ item.text }}</strong>
+            <blockquote v-if="item.evidence">{{ item.evidence }}</blockquote>
+          </div>
+        </div>
+      </section>
+
+      <section class="meeting-review-section">
+        <h3>需要确认的行动项</h3>
+        <div v-if="!meetingReview.actions.length" class="meeting-review-empty">没有发现明确的行动项。</div>
+        <label
+          v-for="action in meetingReview.actions"
+          :key="action.id"
+          class="meeting-review-action"
+          :class="{ done: !!action.taskConversationId, picked: action.selected && !action.taskConversationId }"
+        >
+          <input v-model="action.selected" type="checkbox" :disabled="!!action.taskConversationId" />
+          <div>
+            <strong>{{ action.text }}</strong>
+            <div class="meeting-review-meta">
+              <span v-if="action.owner">负责人：{{ action.owner }}</span>
+              <span v-if="action.due">时间：{{ action.due }}</span>
+              <span v-if="!action.owner && !action.due">原话未明确负责人和时间</span>
+              <span v-if="action.taskConversationId" class="meeting-review-created">已创建办公任务</span>
+            </div>
+            <blockquote v-if="action.evidence">{{ action.evidence }}</blockquote>
+          </div>
+        </label>
+      </section>
+
+      <section v-if="meetingReview.openQuestions.length" class="meeting-review-section">
+        <h3>尚未决定</h3>
+        <div v-for="item in meetingReview.openQuestions" :key="item.id" class="meeting-review-row">
+          <div>
+            <strong>{{ item.text }}</strong>
+            <blockquote v-if="item.evidence">{{ item.evidence }}</blockquote>
+          </div>
+        </div>
+      </section>
+
+      <div v-if="meetingReviewError" class="meeting-review-error">{{ meetingReviewError }}</div>
+      <div v-if="meetingTaskResults.length" class="meeting-review-result">
+        已创建 {{ meetingTaskResults.length }} 个办公模式任务，可在任务列表继续处理。
+      </div>
+    </template>
+    <template #footer>
+      <el-button @click="meetingReviewOpen = false">关闭</el-button>
+      <el-button
+        type="primary"
+        :loading="meetingCommitting"
+        :disabled="selectedMeetingActionCount === 0 || meetingExtracting"
+        @click="commitSelectedMeetingActions"
+      >
+        转为任务（{{ selectedMeetingActionCount }}）
+      </el-button>
+    </template>
+  </el-dialog>
 
   <Transition name="nmd">
     <div v-if="isMobileShell && mobileDetailOpen && mobileDetailNote" class="nmd-mask" @click.self="closeMobileNote">
@@ -2116,6 +2432,22 @@ const isGuest = computed(() => !auth.isLoggedIn);
   background: transparent;
   color: #a61b1b;
   font-size: 9px;
+}
+
+.np-recovery-bar {
+  border-color: color-mix(in srgb, #d97706 28%, var(--np-line));
+  background: color-mix(in srgb, #fffbeb 82%, var(--np-paper));
+  color: #92400e;
+}
+
+.np-recovery-bar .np-due-dot { background: #d97706; }
+.np-recovery-bar .np-mini {
+  border-color: color-mix(in srgb, #d97706 28%, var(--np-line));
+  color: #92400e;
+}
+
+.np-recovery-bar .np-mini + .np-mini {
+  margin-left: 0;
 }
 
 .np-list {
@@ -3197,5 +3529,54 @@ const isGuest = computed(() => !auth.isLoggedIn);
   .nmd-leave-active {
     transition: none;
   }
+}
+.meeting-review-loading,
+.meeting-review-error {
+  padding: 20px 4px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+.meeting-review-loading { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.meeting-review-error { color: var(--el-color-danger); }
+.meeting-review-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
+  padding: 12px 14px; border-radius: 8px;
+  background: color-mix(in srgb, var(--el-color-primary) 7%, var(--color-surface));
+}
+.meeting-review-head strong { display: block; margin-bottom: 3px; font-size: 14px; }
+.meeting-review-head span { font-size: 12px; color: var(--color-text-secondary); }
+.meeting-review-guard { flex: 0 0 auto; }
+.meeting-review-section { margin-top: 16px; }
+.meeting-review-section h3 { margin: 0 0 8px; font-size: 13px; }
+.meeting-review-row { padding: 9px 2px; border-bottom: 1px solid var(--color-border); }
+.meeting-review-row strong, .meeting-review-action strong { font-size: 13px; line-height: 1.5; }
+.meeting-review-row blockquote, .meeting-review-action blockquote {
+  margin: 5px 0 0; padding-left: 9px; border-left: 2px solid var(--color-border);
+  font-size: 11.5px; line-height: 1.5; color: var(--color-text-secondary);
+}
+.meeting-review-action {
+  display: flex; align-items: flex-start; gap: 10px; margin-bottom: 7px; padding: 10px 11px;
+  border: 1px solid var(--color-border); border-radius: 8px; cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.meeting-review-action.picked {
+  border-color: color-mix(in srgb, var(--el-color-primary) 55%, var(--color-border));
+  background: color-mix(in srgb, var(--el-color-primary) 6%, var(--color-surface));
+}
+.meeting-review-action.done {
+  opacity: 0.72; cursor: default;
+  background: color-mix(in srgb, #22c55e 6%, var(--color-surface));
+}
+.meeting-review-action input { margin-top: 3px; flex: 0 0 auto; }
+.meeting-review-meta {
+  display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 4px;
+  font-size: 11.5px; color: var(--color-text-secondary);
+}
+.meeting-review-created { color: #15803d; }
+.meeting-review-empty { padding: 12px 2px; font-size: 12px; color: var(--color-text-secondary); }
+.meeting-review-result {
+  margin-top: 12px; padding: 9px 11px; border-radius: 7px; font-size: 12px;
+  color: #15803d; background: rgba(34, 197, 94, 0.1);
 }
 </style>

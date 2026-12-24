@@ -172,13 +172,16 @@ export function lineArtFileStem(options: Pick<DesignLineArtOptions, 'mode' | 'fl
  */
 export async function rasterizeLineArtSvg(
   svg: string,
-  options: { longSide?: number } = {},
+  options: { longSide?: number; minLongSide?: number } = {},
 ): Promise<string> {
   const viewBox = /viewBox=["']([^"']+)["']/i.exec(svg)?.[1] || '';
   const [, , rawWidth, rawHeight] = viewBox.trim().split(/\s+/).map(Number);
   const viewWidth = Number.isFinite(rawWidth) && rawWidth > 0 ? rawWidth : 1600;
   const viewHeight = Number.isFinite(rawHeight) && rawHeight > 0 ? rawHeight : 1000;
-  const longSide = Math.max(1200, Math.min(4096, options.longSide || 2400));
+  const longSide = Math.max(
+    options.minLongSide ?? 1200,
+    Math.min(4096, options.longSide || 2400),
+  );
   const scale = longSide / Math.max(viewWidth, viewHeight);
   const width = Math.max(1, Math.round(viewWidth * scale));
   const height = Math.max(1, Math.round(viewHeight * scale));

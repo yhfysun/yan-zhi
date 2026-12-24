@@ -114,7 +114,11 @@ describe('运维「发布」页签 + 发布确认', () => {
   it('发布目标可配置健康检查、回滚命令与自动回滚', () => {
     expect(CICD).toContain('健康检查命令');
     expect(CICD).toContain('回滚命令');
-    expect(CICD).toContain('健康检查失败后自动执行回滚命令');
+    expect(CICD).toContain('健康检查或版本核验失败后自动执行回滚命令');
+    expect(CICD).toContain('实际版本探测命令');
+    expect(CICD).toContain('发布前预检');
+    expect(CICD).toContain('手工回滚');
+    expect(CICD).toContain('/rollback');
     expect(PANEL).toContain('健康检查命令');
     expect(PANEL).toContain('健康检查失败后自动回滚');
   });

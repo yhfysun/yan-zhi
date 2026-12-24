@@ -265,3 +265,95 @@ describe('PlatformDetail 真挂载 · 拉取后同步外层平台计数', () => 
     expect(onModelsChanged).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('PlatformDetail 真挂载 · 模型编辑弹窗分类与操作栏', () => {
+  async function openEditor(): Promise<{ host: HTMLElement; dialog: HTMLElement }> {
+    const host = await mount();
+    (cards(host)[0] as HTMLElement).click();
+    await nextTick();
+    await nextTick();
+    const dialog = (host.querySelector('.model-edit-dialog') || document.querySelector('.model-edit-dialog')) as HTMLElement;
+    expect(dialog, '点击模型卡片后应打开编辑模型弹窗').toBeTruthy();
+    return { host, dialog };
+  }
+  function cleanup(host: HTMLElement): void {
+    app?.unmount();
+    app = null;
+    host.remove();
+  }
+
+  it('默认打开「常用」Tab，弹窗自适应高度且带四个分类 Tab', async () => {
+    const { host, dialog } = await openEditor();
+    expect(dialog.className).toContain('compact-dialog');
+    const tabs = [...dialog.querySelectorAll('.model-dialog-tab')] as HTMLElement[];
+    expect(tabs.map((tab) => tab.textContent?.replace(/\d+/g, '').trim())).toEqual(['常用', '能力', '调度', '价格']);
+    expect(tabs[0].classList.contains('active')).toBe(true);
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+    const basic = dialog.querySelector('[aria-label="常用信息"]') as HTMLElement;
+    const capabilities = dialog.querySelector('[aria-label="能力测试"]') as HTMLElement;
+    expect(basic.style.display).not.toBe('none');
+    expect(capabilities.style.display).toBe('none');
+    expect(dialog.textContent).toContain('模型 ID');
+    expect(dialog.textContent).toContain('显示别名');
+    expect(dialog.textContent).toContain('上下文窗口');
+    cleanup(host);
+  });
+
+  it('能力 Tab 用双列能力卡展示，测试按钮可点且与复选框对齐', async () => {
+    const { host, dialog } = await openEditor();
+    const tabs = [...dialog.querySelectorAll('.model-dialog-tab')] as HTMLElement[];
+    tabs[1].click();
+    await nextTick();
+    await nextTick();
+    expect(tabs[1].classList.contains('active')).toBe(true);
+    const rows = [...dialog.querySelectorAll('.cap-row')] as HTMLElement[];
+    expect(rows).toHaveLength(5);
+    const testButtons = [...dialog.querySelectorAll('.cap-row .cap-test-btn')] as HTMLButtonElement[];
+    expect(testButtons).toHaveLength(5);
+    expect(testButtons[0].disabled).toBe(false);
+    expect(dialog.querySelector('.cap-row-main .el-checkbox')).toBeTruthy();
+    expect(dialog.textContent).toContain('工具 / MCP 调用');
+    cleanup(host);
+  });
+
+  it('调度 Tab 五个优先级单选一行排布，价格 Tab 四栏与币种分组展示', async () => {
+    const { host, dialog } = await openEditor();
+    const tabs = [...dialog.querySelectorAll('.model-dialog-tab')] as HTMLElement[];
+    tabs[2].click();
+    await nextTick();
+    await nextTick();
+    expect(dialog.querySelectorAll('.priority-options .priority-option')).toHaveLength(5);
+    expect(dialog.querySelectorAll('.priority-options .priority-option.active')).toHaveLength(0);
+    expect((dialog.querySelector('.priority-custom input') as HTMLInputElement)?.value).toBe('80');
+    tabs[3].click();
+    await nextTick();
+    await nextTick();
+    expect(dialog.querySelectorAll('.price-grid .price-item')).toHaveLength(4);
+    expect(dialog.querySelector('.price-currency-select')).toBeTruthy();
+    expect(tabs[3].classList.contains('active')).toBe(true);
+    cleanup(host);
+  });
+
+  it('底部状态提示与操作按钮分区对齐，新增模型时测试按钮禁用', async () => {
+    const { host, dialog } = await openEditor();
+    const footer = dialog.querySelector('.model-dialog-footer') as HTMLElement;
+    expect(footer).toBeTruthy();
+    expect(footer.querySelector('.model-dialog-footer-info')?.textContent).toContain('保存后会立即应用到后续调用');
+    const buttons = [...footer.querySelectorAll('.model-dialog-footer-actions .el-button')] as HTMLButtonElement[];
+    expect(buttons.map((button) => button.textContent?.trim())).toEqual(['取消', '保存修改']);
+    cleanup(host);
+
+    const addHost = await mount();
+    (addHost.querySelector('.add-card') as HTMLElement).click();
+    await nextTick();
+    await nextTick();
+    const addDialog = (addHost.querySelector('.model-edit-dialog') || document.querySelector('.model-edit-dialog')) as HTMLElement;
+    expect(addDialog.textContent).toContain('添加模型');
+    const addCapTab = [...addDialog.querySelectorAll('.model-dialog-tab')][1] as HTMLElement;
+    addCapTab.click();
+    await nextTick();
+    const addTestButtons = [...addDialog.querySelectorAll('.cap-row .cap-test-btn')] as HTMLButtonElement[];
+    expect(addTestButtons.every((button) => button.disabled)).toBe(true);
+    cleanup(addHost);
+  });
+});

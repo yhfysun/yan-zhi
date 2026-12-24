@@ -59,7 +59,7 @@ export class SandboxExecTool implements BuiltInTool {
   };
 
   async execute(args: Record<string, unknown>, ctx?: ToolContext): Promise<McpCallResult> {
-    const shell = getPlatformAdapter().shell;
+    const shell = ctx?.workspaceShell || getPlatformAdapter().shell;
     if (!shell) return toolError('sandbox_exec 仅在本机后端可用（需要宿主 Docker）');
     const command = Array.isArray(args.command) ? args.command.map(String).filter(Boolean) : [];
     if (!command.length) return toolError('command 不能为空');

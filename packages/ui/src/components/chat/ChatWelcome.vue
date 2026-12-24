@@ -9,14 +9,14 @@
       <button
         type="button"
         class="cw-dir"
-        :class="{ 'is-empty': !hasWorkspaceDir }"
-        :title="hasWorkspaceDir ? workspaceDir : '未设置工作目录，点击选择一个'"
-        @click="showWorkspaceDir = true"
+        :class="{ 'is-empty': !hasWorkspaceDisplay }"
+        :title="hasWorkspaceDisplay ? workspaceDisplayDir : '未设置工作目录，点击选择一个'"
+        @click="openWorkspaceDirPicker"
       >
         <el-icon :size="13"><FolderOpened /></el-icon>
-        <span class="cw-dir-label">工作目录</span>
-        <code class="cw-dir-path">{{ hasWorkspaceDir ? workspaceDir : '未设置 · 点击选择' }}</code>
-        <span class="cw-dir-edit">更改</span>
+        <span class="cw-dir-label">{{ activeRemoteWorkspace ? '远程目录' : '工作目录' }}</span>
+        <code class="cw-dir-path">{{ hasWorkspaceDisplay ? workspaceDisplayDir : '未设置 · 点击选择' }}</code>
+        <span v-if="canOpenWorkspaceDir" class="cw-dir-edit">更改</span>
       </button>
     </div>
 
@@ -38,7 +38,10 @@ import SceneCarousel from './SceneCarousel.vue';
 import { useChat } from '../../composables/chat/useChat';
 import { useSceneConfigStore } from '../../stores/sceneConfig';
 
-const { sceneMode, setScene, clearScene, input, agentStore, workspaceDir, hasWorkspaceDir, showWorkspaceDir } = useChat();
+const {
+  sceneMode, setScene, clearScene, input, agentStore,
+  workspaceDisplayDir, hasWorkspaceDisplay, activeRemoteWorkspace, canOpenWorkspaceDir, openWorkspaceDirPicker,
+} = useChat();
 // 场景（模式）配置：运行时以后端 scene_config 表为准（含用户/应用自建模式）；
 // store 初始值 = scenes.ts 内置兜底，首屏立即可见
 const sceneConfigStore = useSceneConfigStore();

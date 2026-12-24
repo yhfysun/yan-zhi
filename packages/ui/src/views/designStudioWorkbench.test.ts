@@ -569,9 +569,30 @@ describe('智造设计独立模式', () => {
     expect(source).toContain('generateSimpleLineartImage(\'stylized-2d\')');
     expect(source).toContain('generateSimpleLineartImage(\'render-3d\')');
     expect(source).toContain('simplePlanEffect');
-    expect(source).toContain('请先生成平面效果图，完整房屋图会基于它继续生成');
+    expect(source).toContain('请先为当前楼层生成平面效果图，完整房屋图会基于它继续生成');
     expect(source).toContain('rasterizeLineArtSvg');
     expect(source).toContain('已按当前完整线稿自动生成 ${format.toUpperCase()}');
+  });
+
+  it('平面效果图不混用建筑外观预设，生成结果按项目、revision 与楼层绑定', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+    expect(source).toContain('buildHouseRenderPrompt');
+    expect(source).not.toContain("kind === 'render-3d' ? { stylePreset: 'modern-villa' as const } : {}");
+    expect(source).toContain('floorAreaM2: simplePlanNetArea.value');
+    expect(source).toContain('roomInventory: hasStructuredPlan ? simpleRoomInventory.value : []');
+    expect(source).toContain('projectId: binding.projectId');
+    expect(source).toContain('floorId: binding.floorId');
+    expect(source).toContain('img.projectId === project.id');
+    expect(source).toContain('img.floorId === currentFloorId.value');
+    expect(source).toContain('img.drawingKey === currentDrawingKey.value');
+    expect(source).toContain('drawingKey: binding.drawingKey');
+    expect(source).toContain('currentGeneratedImages');
+    expect(source).toContain('historicalGeneratedImages');
+    expect(source).toContain('restoreSimplePlanEffect');
+    expect(source).toContain('canUseAsPlanEffectBaseline');
+    expect(source).toContain('/design/gallery?projectId=');
+    expect(source).toContain("api.post<any>('/design/gallery'");
+    expect(source).toContain('api.delete(`/design/gallery/');
   });
 
   it('图生图参考线稿保留家具轮廓、尺寸、朝向与位置，并把清单传给模型', () => {
@@ -589,6 +610,27 @@ describe('智造设计独立模式', () => {
     expect(source).toContain('furnitureFact');
   });
 
+  it('平面效果图提示词写入具体方位，右侧面板展示输入参考图与方位约束', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+    const narrative = read('../components/design-studio/designStudioPlanNarrative.ts');
+
+    expect(source).toContain('buildPlanSpatialNarrative');
+    expect(source).toContain('const simpleSpatialNarrative = computed');
+    expect(source).toContain('输入图真实布局（图面上北下南、左西右东');
+    expect(source).toContain('输入参考图');
+    expect(source).toContain('ds-simple-input-row');
+    expect(source).toContain('已写入提示词的楼层与方位约束');
+    expect(source).toContain('simpleBuildingConstraintLabel');
+    expect(source).toContain('simplePlanFootprintArea');
+    expect(source).toContain('simpleLayoutPromptSummary');
+    expect(source).toContain('generationInputLabel');
+    expect(source).toContain('simpleLineArtInputDetail');
+    expect(source).toContain('isKnownTextOnlyGeneratedModel');
+    expect(source).toContain('!isKnownTextOnlyGeneratedModel(img.model)');
+    expect(narrative).toContain('图面上方为北、下方为南、左侧为西、右侧为东');
+    expect(narrative).toContain('不得增减、合并、改名或调换位置');
+  });
+
   it('线稿工程支持自有格式导出与原样导入', () => {
     const source = read('./DesignStudioWorkbench.vue');
     const format = read('../components/design-studio/designStudioLineArtFormat.ts');
@@ -601,5 +643,18 @@ describe('智造设计独立模式', () => {
     expect(source).toContain('restoreFurniture(document.furniture)');
     expect(format).toContain('yanzhi.design.lineart');
     expect(format).toContain('parseDesignLineArt');
+  });
+
+  it('Web 多用户模式下生成图预览与下载使用统一媒体鉴权地址', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+    const prompt = read('../components/design-studio/PromptJsonStudio.vue');
+    const expression = read('../components/design-studio/DesignStudioExpressionCenter.vue');
+    expect(source).toContain('withMediaAuthQuery');
+    expect(source).toContain(':src="authMediaUrl(img.src)"');
+    expect(source).toContain('anchor.href = authMediaUrl(img.src)');
+    expect(prompt).toContain('withMediaAuthQuery');
+    expect(prompt).toContain(':src="authMediaUrl(imageResult.image.url)"');
+    expect(prompt).toContain(':href="authMediaUrl(imageResult.image.url)"');
+    expect(expression).toContain(':src="authMediaUrl(resultImages[0])"');
   });
 });

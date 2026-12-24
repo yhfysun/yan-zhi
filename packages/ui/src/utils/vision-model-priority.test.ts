@@ -52,4 +52,19 @@ describe('vision-model-priority', () => {
       currentText,
     ).map((m) => m.id)).toEqual(['home-vlm', 'cloud-vision']);
   });
+
+  it('网页会话/订阅协议的模型名即使像 gemini/gpt-4o 也不进入视觉候选', () => {
+    const platforms = [
+      { id: 'tiancai', name: '天材 AI（内置）', protocol: 'web-session', apiUrl: 'https://vip.tiancaiai.cn' },
+      { id: 'api', name: '云端 API', protocol: 'openai', apiUrl: 'https://api.example.com/v1' },
+      { id: 'sub', name: '订阅账号', protocol: 'subscription', apiUrl: 'https://chat.example.com' },
+    ] as Platform[];
+    const models = [
+      model({ id: 'tc-gpt', platformId: 'tiancai', modelId: 'gpt-4o-mini', capabilities: ['reasoning'] }),
+      model({ id: 'tc-gemini', platformId: 'tiancai', modelId: 'gemini-3-8-flash-plus', capabilities: ['reasoning'] }),
+      model({ id: 'sub-gpt', platformId: 'sub', modelId: 'gpt-4o', capabilities: [] }),
+      model({ id: 'real-api', platformId: 'api', modelId: 'gpt-4o-mini', capabilities: ['vision'] }),
+    ];
+    expect(orderVisionCandidates(models, platforms).map((m) => m.id)).toEqual(['real-api']);
+  });
 });

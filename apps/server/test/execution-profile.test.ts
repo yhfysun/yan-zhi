@@ -57,12 +57,22 @@ describe('服务端执行域', () => {
     });
   });
 
-  it('网络版把通用会话权限钳在只读，但保留连接型运维工具', () => {
-    expect(normalizePermissionMode('all', 'hosted_network')).toBe('readonly');
+  it('网络版提供普通成员可用的受管 Web 工具面，同时保留宿主机危险能力隔离', () => {
+    expect(normalizePermissionMode('all', 'hosted_network')).toBe('all');
+    expect(normalizePermissionMode('default', 'hosted_network')).toBe('default');
+    // 图片 / 文件 / 数据分析是 Web 产品能力，readonly 下也可直接使用。
+    expect(checkToolPermission('readonly', 'image_analyze', 'hosted_network').allowed).toBe(true);
+    expect(checkToolPermission('readonly', 'api_tool_ocr', 'hosted_network').allowed).toBe(true);
+    expect(checkToolPermission('readonly', 'file_write', 'hosted_network').allowed).toBe(true);
+    expect(checkToolPermission('readonly', 'file_to_markdown', 'hosted_network').allowed).toBe(true);
+    // 共享 Python venv 已装 python-docx/openpyxl/python-pptx，Office 工具也属于 Web 受管能力面。
+    expect(checkToolPermission('readonly', 'office_read', 'hosted_network').allowed).toBe(true);
+    expect(checkToolPermission('readonly', 'python_exec', 'hosted_network').allowed).toBe(true);
+    expect(checkToolPermission('readonly', 'py_save_exec', 'hosted_network').allowed).toBe(true);
+    expect(checkToolPermission('readonly', 'data_save', 'hosted_network').allowed).toBe(true);
+    expect(checkToolPermission('readonly', 'api_image_generate', 'hosted_network').allowed).toBe(true);
+    // 任意宿主机命令仍不允许由普通 Web 会话直接解禁。
     expect(checkToolPermission('all', 'cmd_exec', 'hosted_network').allowed).toBe(false);
-    expect(checkToolPermission('readonly', 'file_write', 'hosted_network')).toMatchObject({
-      allowed: false,
-    });
     expect(checkToolPermission('all', 'plugin_ops-shell__ssh_exec', 'hosted_network').allowed).toBe(true);
     expect(hostedToolHardDenyReason('plugin_game-studio__game_project_build', 'hosted_network')).toContain('宿主机');
     expect(hostedToolHardDenyReason('plugin_java-suite__maven_exec', 'hosted_network')).toContain('宿主机');
@@ -81,7 +91,7 @@ describe('服务端执行域', () => {
       { name: 'plugin_ops-shell__ssh_exec' },
     ];
     expect(filterToolsByPermission('all', bridgeTools, 'hosted_network').map((t) => t.name))
-      .toEqual(['plugin_ops-shell__ssh_exec']);
+      .toEqual(['file_read', 'plugin_ops-shell__ssh_exec']);
     expect(filterToolsByPermission('all', bridgeTools, 'hosted_network', {
       deviceCapabilities: { filesystem: true, shell: true, git: true },
     }).map((t) => t.name)).toEqual(['file_read', 'cmd_exec', 'plugin_ops-shell__ssh_exec']);
@@ -93,7 +103,7 @@ describe('服务端执行域', () => {
     })).toMatchObject({ allowed: false, needsAuthorization: true });
     expect(checkToolPermission('readonly', 'office_create', 'hosted_network', {
       deviceCapabilities: { filesystem: true, shell: true },
-    })).toMatchObject({ allowed: false, needsAuthorization: true });
+    })).toMatchObject({ allowed: true });
     expect(checkToolPermission('readonly', 'office_read', 'hosted_network', {
       deviceCapabilities: { filesystem: true, shell: true },
     })).toMatchObject({ allowed: true });
@@ -121,7 +131,7 @@ describe('服务端执行域', () => {
     expect(checkToolPermission('readonly', 'api_peer_register', 'hosted_network')).toMatchObject({
       allowed: false,
     });
-    expect(hostedToolHardDenyReason('api_image_generate', 'hosted_network')).toContain('宿主机');
+    expect(hostedToolHardDenyReason('api_image_generate', 'hosted_network')).toBeNull();
     expect(hostedToolHardDenyReason('api_image_generate', 'hosted_network', {
       deviceCapabilities: { filesystem: true },
     })).toBeNull();

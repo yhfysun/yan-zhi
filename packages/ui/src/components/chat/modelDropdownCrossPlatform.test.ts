@@ -60,8 +60,10 @@ describe('② 「显示全部模型」的全量分组走同一份清单', () => 
   const fn = snippet(code, 'const chatModels = computed');
 
   it('★ chatModels 不再直吃 platformStore.models', () => {
-    expect(fn).toMatch(/poolModelsOf\(\s*modelPoolStore\s*,\s*platformStore\.models\s*\)/);
+    expect(fn).toMatch(/modelDisplayModels\.value\.filter\(/);
     expect(fn).not.toMatch(/=\s*platformStore\.models\.filter/);
+    const display = snippet(code, 'const modelDisplayModels = computed', 180);
+    expect(display).toMatch(/poolModelsOf\(\s*modelPoolStore\s*,\s*platformStore\.models\s*\)/);
   });
 
   it('★ modelGroups 按 chatModels 自身分组，不遍历 platformStore.platforms（共享平台不漏组）', () => {
@@ -104,5 +106,29 @@ describe('③ 真跑：共享缓存被单平台污染时两个平台都能反查
 
   it('独立清单未加载时才回退共享缓存（冷启动短暂态，展开后 ensureModels 补齐）', () => {
     expect(poolModelsOf({ allModels: [], modelsLoaded: false } as any, polluted)).toBe(polluted);
+  });
+});
+
+describe('⑤ 切换模型与消息模型标签都跟随跨平台全量清单', () => {
+  it('onModelChange 必须从 chatModels 查找，不能漏掉独立清单里的跨平台模型', () => {
+    const code = strip(read('composables/chat/useChat.ts'));
+    const fn = snippet(code, 'function onModelChange(modelId: string)', 800);
+    expect(fn).toMatch(/const model\s*=\s*chatModels\.value\.find\(/);
+    expect(fn).not.toMatch(/platformStore\.models\.find/);
+  });
+
+  it('消息卡片解析模型别名时使用跨平台展示清单', () => {
+    const code = strip(read('components/chat/ChatMessageList.vue'));
+    expect(code).toMatch(/resolveModelDisplayName\(modelDisplayModels\.value,\s*conv\?\.modelId\)/);
+    expect(code).toMatch(/resolveModelDisplayName\(modelDisplayModels\.value,\s*msg\?\.modelId\)/);
+  });
+
+  it('故障转移后同步落库和前端消息标签', () => {
+    const server = strip(readFileSync(resolve(UI_SRC, '../../../apps/server/src/llm-task-manager.ts'), 'utf8'));
+    const store = strip(read('stores/chat.ts'));
+    expect(server).toMatch(/updateMessageModel\(activeAssistantMsgId,\s*next\.model\.id\)/);
+    expect(server).toMatch(/updateMessageModel\(assistantMsgId,\s*nextId\)/);
+    expect(server).toMatch(/type:\s*'task:model_switched'[\s\S]{0,220}messageId:/);
+    expect(store).toMatch(/case 'task:model_switched':[\s\S]{0,700}modelId:\s*String\(event\.toModelId\)/);
   });
 });

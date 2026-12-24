@@ -758,26 +758,78 @@
                 <span>{{ simpleHouseBusy ? '生成中…' : simplePlanEffect ? '完整房屋图' : '先完成平面图' }}</span>
               </button>
             </div>
-            <div v-if="generatedImages.length" class="ds-simple-results">
+            <div class="ds-simple-input-list" aria-label="生图输入参考图">
+              <div class="ds-simple-input-row">
+                <div class="ds-simple-input-thumb">
+                  <img v-if="simpleLineArtPreview" :src="simpleLineArtPreview" alt="平面效果图输入参考图" />
+                  <ScanLine v-else :size="16" />
+                </div>
+                <div class="ds-simple-input-copy">
+                  <strong>平面效果图 ← 二维线稿</strong>
+                  <span>输入：{{ simpleLineArtInputLabel }}。{{ simpleLineArtInputDetail }}</span>
+                </div>
+              </div>
+              <div class="ds-simple-input-row">
+                <div class="ds-simple-input-thumb">
+                  <img
+                    v-if="simplePlanEffect"
+                    :src="authMediaUrl(simplePlanEffect.src)"
+                    alt="完整房屋图输入参考图"
+                  />
+                  <Box v-else :size="16" />
+                </div>
+                <div class="ds-simple-input-copy">
+                  <strong>完整房屋图 ← 平面效果图基准</strong>
+                  <span v-if="simplePlanEffect">输入：{{ simplePlanEffectInputLabel }}</span>
+                  <span v-if="simplePlanEffect" class="ds-simple-input-meta">
+                    约束：{{ simpleBuildingConstraintLabel }}
+                  </span>
+                  <span v-else>尚未生成平面效果图</span>
+                </div>
+              </div>
+            </div>
+            <details v-if="simpleSpatialNarrative.text" class="ds-simple-layout-note">
+              <summary>已写入提示词的楼层与方位约束</summary>
+              <p>{{ simpleLayoutPromptSummary }}</p>
+            </details>
+            <div v-if="visibleGeneratedImages.length" class="ds-simple-results">
               <div
-                v-for="img in generatedImages.slice(0, 6)"
+                v-for="img in visibleGeneratedImages.slice(0, 6)"
                 :key="img.id"
                 class="ds-simple-result-card"
               >
                 <button
                   type="button"
                   class="ds-simple-result-open"
-                  :class="{ 'is-history': img.sourceRevision !== project.revision }"
-                  :title="`查看${img.label}`"
+                  :class="{ 'is-history': !isCurrentGeneration(img) }"
+                  :title="generationImageTitle(img)"
                   @click="galleryViewer = img"
                 >
-                  <img :src="img.src" :alt="img.label" loading="lazy" />
+                  <img :src="authMediaUrl(img.src)" :alt="img.label" loading="lazy" />
                   <span>
-                    <em v-if="img.sourceRevision !== project.revision">历史</em>
+                    <em v-if="!isCurrentGeneration(img)">历史 {{ img.floorLabel || '' }}</em>
                     {{ img.label }}
+                    <small v-if="img.model" class="ds-simple-result-model">模型 {{ img.model }}</small>
+                    <small
+                      v-if="isKnownTextOnlyGeneratedModel(img.model)"
+                      class="ds-simple-result-input is-warning"
+                    >纯文生图 · 不可作基准</small>
+                    <small v-else class="ds-simple-result-input">参考 {{ generationInputShort(img) }}</small>
                   </span>
                 </button>
                 <button
+                  v-if="canUseAsPlanEffectBaseline(img)"
+                  type="button"
+                  class="ds-simple-result-select"
+                  :class="{ 'is-active': simplePlanEffect?.src === img.src }"
+                  :title="simplePlanEffect?.src === img.src ? '当前完整房屋图基准' : '设为完整房屋图基准'"
+                  @click.stop="setPlanEffectBaseline(img)"
+                >
+                  <Check :size="11" />
+                  <span>{{ simplePlanEffect?.src === img.src ? '基准' : '设为基准' }}</span>
+                </button>
+                <button
+                  v-if="img.canDelete !== false"
                   type="button"
                   class="ds-simple-result-delete"
                   :title="`删除${img.label}`"
@@ -787,6 +839,11 @@
                   <Trash2 :size="12" />
                 </button>
               </div>
+            </div>
+            <div v-if="historicalGeneratedImages.length" class="ds-simple-history-row">
+              <button type="button" class="ds-simple-history-toggle" @click="historyExpanded = !historyExpanded">
+                {{ historyExpanded ? '收起历史结果' : `查看历史结果（${historicalGeneratedImages.length}）` }}
+              </button>
             </div>
           </section>
           <div class="ds-simple-utility-actions">
@@ -1216,7 +1273,11 @@
       <div v-if="galleryViewer" class="ds-gen-viewer" role="dialog" aria-modal="true" @click="galleryViewer = null">
         <div class="ds-gen-viewer-body" @click.stop>
           <header class="ds-gen-viewer-head">
-            <strong>{{ galleryViewer.sourceRevision === project.revision ? '当前' : '历史' }} · {{ galleryViewer.label }}</strong>
+            <div class="ds-gen-viewer-title">
+              <strong>{{ galleryViewer.sourceRevision === project.revision ? '当前' : '历史' }} · {{ galleryViewer.label }}</strong>
+              <span class="ds-gen-model">输入参考图：{{ generationInputLabel(galleryViewer) }}</span>
+              <span v-if="galleryViewer.model" class="ds-gen-model">模型：{{ galleryViewer.model }}</span>
+            </div>
             <div>
               <button type="button" class="ds-gen-btn" @click="copyGenImage(galleryViewer)">
                 <Copy :size="14" />
@@ -1226,7 +1287,22 @@
                 <Download :size="14" />
                 保存
               </button>
-              <button type="button" class="ds-gen-btn is-danger" @click="deleteGenImage(galleryViewer)">
+              <button
+                v-if="canUseAsPlanEffectBaseline(galleryViewer)"
+                type="button"
+                class="ds-gen-btn"
+                :class="{ 'is-active': simplePlanEffect?.src === galleryViewer.src }"
+                @click="setPlanEffectBaseline(galleryViewer)"
+              >
+                <Check :size="14" />
+                {{ simplePlanEffect?.src === galleryViewer.src ? '当前基准' : '设为基准' }}
+              </button>
+              <button
+                v-if="galleryViewer.canDelete !== false"
+                type="button"
+                class="ds-gen-btn is-danger"
+                @click="deleteGenImage(galleryViewer)"
+              >
                 <Trash2 :size="14" />
                 删除
               </button>
@@ -1235,7 +1311,7 @@
               </button>
             </div>
           </header>
-          <img :src="galleryViewer.src" :alt="galleryViewer.label" />
+          <img :src="authMediaUrl(galleryViewer.src)" :alt="galleryViewer.label" />
         </div>
       </div>
     </Teleport>
@@ -1686,7 +1762,7 @@ import {
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { leadOf, type LeadMode } from '../stores/mode';
 import { useAuthStore } from '../stores/auth';
-import { API_BASE, buildRequestHeaders } from '../api/client';
+import { API_BASE, api, buildRequestHeaders, withMediaAuthQuery } from '../api/client';
 import { validateJiangxiRuralPlan, type DesignExpressionKind } from '@yan-zhi/shared';
 import {
   DESIGN_PROPOSALS,
@@ -1799,6 +1875,8 @@ import {
   getLocalTemplateEditable,
 } from '../components/design-studio/designStudioFloorplanApi';
 import { renderDesignImage } from '../components/design-studio/designAiRenderApi';
+import { buildPlanSpatialNarrative } from '../components/design-studio/designStudioPlanNarrative';
+import { buildHouseRenderPrompt } from '../components/design-studio/designStudioHouseRenderPrompt';
 import DesignStudioQuality from '../components/design-studio/DesignStudioQuality.vue';
 import DesignStudioAssets from '../components/design-studio/DesignStudioAssets.vue';
 import DesignStudioExpressionCenter from '../components/design-studio/DesignStudioExpressionCenter.vue';
@@ -2942,7 +3020,13 @@ const galleryLineArt = ref<{
 const galleryBusy = ref(false);
 const simpleEffectBusy = ref(false);
 const simpleHouseBusy = ref(false);
-const simplePlanEffect = ref<{ src: string; label: string } | null>(null);
+const simplePlanEffect = ref<{
+  src: string;
+  label: string;
+  floorId?: string;
+  drawingKey?: string;
+  model?: string;
+} | null>(null);
 const fengShuiOpen = ref(false);
 const simplePlanSize = computed(() => {
   const size = planOutlineSize(state.floor);
@@ -2986,6 +3070,33 @@ const simpleFurnitureInventory = computed(() => (
     return `${item.name}（${footprint.w}×${footprint.h}，高 ${item.height} mm，中心 ${Math.round(centerX)},${Math.round(centerY)}，平面旋转 ${item.rotation ?? 0}°）`;
   })
 ));
+const simpleSpatialNarrative = computed(() => (
+  galleryLineArt.value
+    ? { roomText: '', text: '', roomLines: [], entranceLine: '', furnitureLines: [] }
+    : buildPlanSpatialNarrative({
+        rooms: planRoomPolygons(state.floor),
+        walls: planWalls(state.floor),
+        openings: planOpenings(state.floor),
+        furniture: furnitureItems(state.floor),
+      })
+));
+const simplePlanFootprintArea = computed(() => {
+  const { widthMm, depthMm } = simplePlanSize.value;
+  return Math.round(((widthMm * depthMm) / 1e6) * 10) / 10;
+});
+const simplePlanNetArea = computed(() => {
+  const total = planRoomPolygons(state.floor).reduce((sum, room) => sum + roomArea(room), 0);
+  return Math.round(total * 10) / 10;
+});
+const simpleBuildingConstraintLabel = computed(() => {
+  const floors = simplePlanSize.value.floors;
+  return `${floors === 1 ? '单层' : `${floors} 层`} · 占地约 ${simplePlanFootprintArea.value}㎡ · ${simplePlanSize.value.rooms} 个空间`;
+});
+const simpleLayoutPromptSummary = computed(() => {
+  const floors = simplePlanSize.value.floors;
+  const floorText = floors === 1 ? '1 层（单层住宅）' : `${floors} 层`;
+  return `当前方案：${floorText}；建筑占地约 ${simplePlanFootprintArea.value}㎡；室内空间 ${simplePlanSize.value.rooms} 个${simplePlanNetArea.value > 0 ? `（净面积合计约 ${simplePlanNetArea.value}㎡）` : ''}。${simpleSpatialNarrative.value.text}`;
+});
 // 简单模式左栏「选户型」常驻，只有用户自己点关闭才收起。
 const pickerOpen = ref<boolean>(true);
 const visiblePlanTools = computed(() => (
@@ -3013,8 +3124,9 @@ watch(professionalAllowed, (allowed) => {
   }
 });
 
-watch(() => project.revision, () => {
-  simplePlanEffect.value = null;
+watch(() => [project.id, project.revision, state.floor] as const, () => {
+  historyExpanded.value = false;
+  restoreSimplePlanEffect();
 });
 
 /** 专业模式：叠加模型树 / 画墙 / 高级面板。 */
@@ -3115,12 +3227,17 @@ async function onQuickUseTemplate(record: DesignTemplateFloorplan): Promise<void
   }
 }
 
-async function currentSimpleLineArtDataUrl(): Promise<string> {
+async function currentSimpleLineArtDataUrl(
+  options: { longSide?: number; minLongSide?: number } = {},
+): Promise<string> {
   if (galleryLineArt.value) {
     if (galleryLineArt.value.imageDataUrl) return galleryLineArt.value.imageDataUrl;
-    return rasterizeLineArtSvg(galleryLineArt.value.svg, { longSide: 2400 });
+    return rasterizeLineArtSvg(galleryLineArt.value.svg, {
+      longSide: options.longSide ?? 2400,
+      minLongSide: options.minLongSide ?? 1200,
+    });
   }
-  return planPngDataUrl();
+  return planPngDataUrl(options);
 }
 
 /** 当前编辑器里真正显示出来的完整线稿 SVG（含色块、家具、标注与标题栏）。 */
@@ -3152,44 +3269,57 @@ async function generateSimpleLineartImage(kind: 'stylized-2d' | 'render-3d'): Pr
   const busy = kind === 'render-3d' ? simpleHouseBusy : simpleEffectBusy;
   if (busy.value) return;
   const label = kind === 'render-3d' ? '完整房屋图' : '平面效果图';
-  if (kind === 'render-3d' && !simplePlanEffect.value) {
-    showNotice('请先生成平面效果图，完整房屋图会基于它继续生成');
+  if (kind === 'render-3d' && (!simplePlanEffect.value || simplePlanEffect.value.floorId !== currentFloorId.value || simplePlanEffect.value.drawingKey !== currentDrawingKey.value)) {
+    showNotice('请先为当前楼层生成平面效果图，完整房屋图会基于它继续生成');
     return;
   }
+  const binding = currentGenBinding();
+  const planEffectBaseline = kind === 'render-3d' ? simplePlanEffect.value : null;
   busy.value = true;
   try {
     const dataUrl = kind === 'render-3d'
-      ? await imageUrlToDataUrl(simplePlanEffect.value!.src)
+      ? await imageUrlToDataUrl(planEffectBaseline!.src)
       : await currentSimpleLineArtDataUrl();
-    const roomFact = simpleRoomInventory.value.length
+    const hasStructuredPlan = !galleryLineArt.value;
+    const roomFact = hasStructuredPlan && simpleRoomInventory.value.length
       ? `当前平面真实空间清单（必须逐间保留，不得减少、合并或改名）：${simpleRoomInventory.value.join('、')}；共 ${simpleRoomInventory.value.length} 个空间。`
       : '';
-    const furnitureFact = simpleFurnitureInventory.value.length
+    const furnitureFact = hasStructuredPlan && simpleFurnitureInventory.value.length
       ? `当前平面已有 ${simpleFurnitureInventory.value.length} 件家具与设备，线稿中可见的轮廓、形状、占地大小、朝向和位置必须逐件保留，不得删掉、合并或换成其他布局：${simpleFurnitureInventory.value.join('；')}。`
       : '';
+    const narrative = hasStructuredPlan ? simpleSpatialNarrative.value : null;
+    const layoutFact = narrative?.text
+      ? `输入图真实布局（图面上北下南、左西右东；文字仅用于校验，若与输入图冲突，以输入图为准）：${narrative.text}`
+      : '';
+    const planInputLabel = `平面效果图${planEffectBaseline?.model ? ` · ${planEffectBaseline.model}` : ''}`;
+    const lineartInputFact = `本次输入参考图：${simpleLineArtInputLabel.value}，${simpleLineArtInputDetail.value}。`;
     const prompt = kind === 'render-3d'
-      ? [
-          '参考这张已经生成的住宅俯视平面效果图，将同一套住宅升维成整栋自建房外观效果图。',
-          `硬约束：住宅为 ${simplePlanSize.value.floors} 层，占地约 ${simplePlanSize.value.widthMm}×${simplePlanSize.value.depthMm} mm；`,
-          '延续平面中的房间数量、空间分配、入口位置、整体尺度和现代原木暖白材质风格，不重新设计成无关建筑。',
-          roomFact,
-          '镜头约束：建筑正立面略带透视，相机水平，所有竖向线条保持垂直，使用 24mm 移轴镜头，低畸变，建筑居中，不歪斜，不使用夸张广角。',
-          '风格与表现：参考“把住宅照片变成可视化风格的商业摄影图像”的表现方式，照片级超写实顶级表现，明亮的 MIR 建筑可视化风格；真实阳光，绚丽而戏剧性的光影，强调材料的视觉冲击力和可塑性，建筑表面真实反射并带克制局部高光。',
-          '场景细节：补齐周边环境和庭院，完善玻璃窗框与玻璃栏杆立柱，真实植物，允许少量自然人群；中性偏冷色调，竞赛级建筑可视化，大师级构图与色彩，8K 分辨率质感、光线追踪质感和精确物理反射。',
-          '避免机械复制相同阳台、相同窗格和悬浮玻璃盒子；各楼层窗墙关系与阳台位置应按真实住宅功能有克制变化。',
-          '画面仍须是完整建筑体块、屋顶、外立面门窗、入口台阶与克制庭院绿化，不改变前一步平面图确定的住宅本体。',
-        ].join('')
+      ? buildHouseRenderPrompt({
+          floors: simplePlanSize.value.floors,
+          widthMm: simplePlanSize.value.widthMm,
+          depthMm: simplePlanSize.value.depthMm,
+          floorLabel: binding.floorLabel,
+          floorAreaM2: simplePlanNetArea.value,
+          roomInventory: hasStructuredPlan ? simpleRoomInventory.value : [],
+          spatialNarrative: narrative,
+          inputLabel: planInputLabel,
+        })
       : [
           '将输入的二维住宅线稿转成写实俯视室内平面效果图，作为下一步完整房屋图的唯一基准。',
+          lineartInputFact,
+          '最高优先级约束：必须直接在输入参考图上做材质与光影表达，输入图里的每一道墙、每一个房间、每一扇门窗的形状与位置都必须原样保留，禁止根据文字重新想象户型或重新排版。',
+          `楼层绑定：当前只生成 ${binding.floorLabel}，不得把其他楼层、整栋外观或三维剖视混入结果。`,
+          '输出类型：正上方垂直俯视的二维平面效果图，不是三维透视；不得出现屋顶、建筑外立面、天空、鸟瞰斜视或完整房屋模型。',
           '硬约束：保持原图的房间数量、相对位置、外轮廓、隔墙、门和窗的位置与比例，禁止重新排版，禁止改变建筑边界。',
+          layoutFact,
           roomFact,
           furnitureFact,
+          '方位自检：按上北下南、左西右东逐一核对房间与家具方位；如果文字方位与输入图不一致，以输入图为准。',
           '镜头约束：90° 正交俯视，不出现立面、天空或透视倾斜，整层平面完整入画；家具只能放在对应房间内，不得遮住墙体和门窗。',
           '表现：现代原木与暖白材质、真实地面与软装、柔和自然光影，信息清楚，写实但不过度装饰。',
         ].join('');
     const result = await renderDesignImage({
       imageDataUrl: dataUrl,
-      stylePreset: 'modern-villa',
       expressionKind: kind,
       prompt,
       projectId: project.id,
@@ -3197,10 +3327,24 @@ async function generateSimpleLineartImage(kind: 'stylized-2d' | 'render-3d'): Pr
     });
     if (result.ok && result.data.images[0]) {
       const url = result.data.images[0].url;
-      addGenImage(label, url);
+      addGenImage(label, url, result.data.model, binding);
       if (kind === 'stylized-2d') {
-        simplePlanEffect.value = { src: url, label };
-        showNotice('平面效果图已完成，现在可以生成完整房屋图');
+        const stillCurrent = binding.projectId === project.id
+          && binding.revision === project.revision
+          && binding.floorId === currentFloorId.value
+          && binding.drawingKey === currentDrawingKey.value;
+        if (stillCurrent) {
+          simplePlanEffect.value = {
+            src: url,
+            label,
+            floorId: binding.floorId,
+            drawingKey: binding.drawingKey,
+            ...(result.data.model ? { model: result.data.model } : {}),
+          };
+          showNotice('平面效果图已完成，现在可以生成完整房屋图');
+        } else {
+          showNotice(`平面效果图已完成，已归入 ${binding.floorLabel}`);
+        }
       } else {
         showNotice('已基于平面效果图生成完整房屋图，可在右侧查看或保存');
       }
@@ -3216,7 +3360,20 @@ async function generateSimpleLineartImage(kind: 'stylized-2d' | 'render-3d'): Pr
 
 // ---------- 浏览态：右侧一键生成 + 持久结果图库 ----------
 const GALLERY_KEY = 'yz.design-studio.gallery.v1';
-type GenImage = { id: string; label: string; src: string; ts: number; sourceRevision?: number };
+type GenImage = {
+  id: string;
+  label: string;
+  src: string;
+  model?: string;
+  ts: number;
+  sourceRevision?: number;
+  projectId?: string;
+  projectTitle?: string;
+  floorId?: string;
+  floorLabel?: string;
+  drawingKey?: string;
+  canDelete?: boolean;
+};
 function loadGallery(): GenImage[] {
   try {
     const saved = JSON.parse(localStorage.getItem(GALLERY_KEY) || '[]');
@@ -3228,6 +3385,140 @@ function loadGallery(): GenImage[] {
 const generatedImages = ref<GenImage[]>(loadGallery());
 const genBusy = ref(false);
 const galleryViewer = ref<GenImage | null>(null);
+const historyExpanded = ref(false);
+const currentFloorId = computed(() => String(state.floor));
+const currentFloorLabel = computed(() => floorLabel(state.floor));
+const simpleLineArtPreview = ref('');
+let simpleLineArtPreviewTicket = 0;
+let simpleLineArtPreviewTimer: ReturnType<typeof setTimeout> | null = null;
+const simpleLineArtInputLabel = computed(() => {
+  const gallery = galleryLineArt.value;
+  if (gallery) return `本地模板「${gallery.label}」${gallery.imageDataUrl ? '原图' : '线稿'}`;
+  return `${currentFloorLabel.value} · 当前二维线稿`;
+});
+const simpleLineArtInputDetail = computed(() => {
+  const gallery = galleryLineArt.value;
+  if (gallery?.imageDataUrl) return '本地模板原图直接作为参考图送入模型';
+  if (gallery) return '本地模板线稿渲染为 PNG 后送入模型';
+  return '把当前完整可见线稿渲染为 PNG（长边 2400px），不是 3D 视口截图';
+});
+const simplePlanEffectInputLabel = computed(() => (
+  simplePlanEffect.value
+    ? `${currentFloorLabel.value} 平面效果图${simplePlanEffect.value.model ? ` · ${simplePlanEffect.value.model}` : ''}`
+    : '尚未生成平面效果图'
+));
+const currentDrawingKey = computed(() => {
+  const floor = currentFloorId.value;
+  const plan = snapshotPlan();
+  const floorPlan = plan.floors?.[floor] ?? { walls: [], openings: [] };
+  const payload = JSON.stringify({
+    preset: activePresetName(),
+    floor,
+    walls: floorPlan.walls,
+    openings: floorPlan.openings,
+    roomNames: plan.roomNames,
+    roomPolygons: plan.roomPolygons?.[floor] ?? {},
+    customRooms: plan.customRooms?.[floor] ?? [],
+    outlineAdjusted: plan.outlineAdjusted?.[floor] ?? false,
+    furniture: furnitureItems(floor),
+  });
+  let hash = 2166136261;
+  for (let i = 0; i < payload.length; i++) {
+    hash ^= payload.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${floor}:${payload.length}:${(hash >>> 0).toString(16)}`;
+});
+
+async function refreshSimpleLineArtPreview(): Promise<void> {
+  const ticket = ++simpleLineArtPreviewTicket;
+  try {
+    const src = await currentSimpleLineArtDataUrl({ longSide: 640, minLongSide: 320 });
+    if (ticket === simpleLineArtPreviewTicket) simpleLineArtPreview.value = src;
+  } catch {
+    if (ticket === simpleLineArtPreviewTicket) simpleLineArtPreview.value = '';
+  }
+}
+function scheduleSimpleLineArtPreview(): void {
+  if (simpleLineArtPreviewTimer) clearTimeout(simpleLineArtPreviewTimer);
+  simpleLineArtPreviewTimer = setTimeout(() => { void refreshSimpleLineArtPreview(); }, 220);
+}
+watch([currentDrawingKey, galleryLineArt], () => scheduleSimpleLineArtPreview(), { immediate: true });
+
+function isPlanEffectImage(img: Pick<GenImage, 'label'> | null | undefined): boolean {
+  return img?.label === '平面效果图';
+}
+
+function isKnownTextOnlyGeneratedModel(model?: string): boolean {
+  const id = String(model || '').trim().toLowerCase();
+  if (!id) return false;
+  if (/^z-image(?:$|[-_.])/.test(id)) return true;
+  if (/^qwen-image(?:$|[-_.])/.test(id) && !/(?:edit|img2img|i2i|reference)/.test(id)) return true;
+  return /^dall-e-3(?:$|[-_.])/.test(id);
+}
+
+function generationImageTitle(img: Pick<GenImage, 'label' | 'model'>): string {
+  const base = `查看${img.label}${img.model ? ` · 生成模型：${img.model}` : ''}`;
+  return isKnownTextOnlyGeneratedModel(img.model)
+    ? `${base} · 该模型不支持参考图，不能作为完整房屋图基准`
+    : base;
+}
+
+function isCurrentGeneration(img: GenImage): boolean {
+  if (img.projectId !== project.id || img.sourceRevision !== project.revision || img.floorId !== currentFloorId.value) return false;
+  return img.drawingKey === currentDrawingKey.value;
+}
+
+const currentGeneratedImages = computed(() => generatedImages.value.filter(isCurrentGeneration));
+const historicalGeneratedImages = computed(() => generatedImages.value.filter((img) => !isCurrentGeneration(img)));
+const visibleGeneratedImages = computed(() => historyExpanded.value ? generatedImages.value : currentGeneratedImages.value);
+
+function restoreSimplePlanEffect(): void {
+  const latest = generatedImages.value.find((img) => (
+    isPlanEffectImage(img)
+      && img.projectId === project.id
+      && img.sourceRevision === project.revision
+      && img.floorId === currentFloorId.value
+      && img.drawingKey === currentDrawingKey.value
+      && !isKnownTextOnlyGeneratedModel(img.model)
+  ));
+  simplePlanEffect.value = latest
+    ? {
+        src: latest.src,
+        label: latest.label,
+        floorId: latest.floorId,
+        drawingKey: latest.drawingKey,
+        ...(latest.model ? { model: latest.model } : {}),
+      }
+    : null;
+}
+
+restoreSimplePlanEffect();
+watch(currentDrawingKey, () => { historyExpanded.value = false; restoreSimplePlanEffect(); });
+
+function canUseAsPlanEffectBaseline(img: GenImage | null | undefined): boolean {
+  return !!img
+    && isPlanEffectImage(img)
+    && img.projectId === project.id
+    && img.floorId === currentFloorId.value
+    && img.drawingKey === currentDrawingKey.value
+    && !isKnownTextOnlyGeneratedModel(img.model);
+}
+
+function setPlanEffectBaseline(img: GenImage): void {
+  if (!canUseAsPlanEffectBaseline(img)) return;
+  simplePlanEffect.value = {
+    src: img.src,
+    label: img.label,
+    floorId: img.floorId,
+    drawingKey: img.drawingKey,
+    ...(img.model ? { model: img.model } : {}),
+  };
+  galleryViewer.value = null;
+  showNotice(img.sourceRevision === project.revision
+    ? `已选择 ${currentFloorLabel.value} 平面效果图作为完整房屋图基准`
+    : `已选择 ${img.floorLabel || currentFloorLabel.value} 历史平面效果图作为完整房屋图基准`);
+}
 
 function persistGallery(): void {
   try {
@@ -3237,28 +3528,140 @@ function persistGallery(): void {
   }
 }
 
-function addGenImage(label: string, src: string): void {
-  generatedImages.value.unshift({
+function mapServerGalleryRow(row: any): GenImage {
+  return {
+    id: String(row.id || ''),
+    label: String(row.label || ''),
+    src: String(row.src || ''),
+    ...(row.model ? { model: String(row.model) } : {}),
+    ts: Number(row.ts) || 0,
+    sourceRevision: Number(row.sourceRevision) || 0,
+    projectId: String(row.projectId || ''),
+    projectTitle: String(row.projectTitle || ''),
+    floorId: String(row.floorId || ''),
+    floorLabel: String(row.floorLabel || ''),
+    drawingKey: String(row.drawingKey || ''),
+    canDelete: row.canDelete !== false,
+  };
+}
+
+async function loadGalleryFromServer(): Promise<void> {
+  const projectId = project.id;
+  try {
+    const res = await api.get<any[]>(`/design/gallery?projectId=${encodeURIComponent(projectId)}`);
+    if (!('data' in res) || !Array.isArray(res.data) || project.id !== projectId) return;
+    const merged: Record<string, GenImage> = {};
+    for (const img of generatedImages.value) merged[img.id] = img;
+    for (const row of res.data) {
+      const image = mapServerGalleryRow(row);
+      if (image.id && image.src) merged[image.id] = image;
+    }
+    generatedImages.value = Object.values(merged).sort((a, b) => b.ts - a.ts).slice(0, 80);
+    persistGallery();
+    restoreSimplePlanEffect();
+  } catch {
+    /* 服务端不可达时保留 localStorage 缓存 */
+  }
+}
+
+async function saveGalleryImage(img: GenImage): Promise<void> {
+  try {
+    const res = await api.post<any>('/design/gallery', {
+      id: img.id,
+      projectId: img.projectId,
+      projectTitle: img.projectTitle,
+      revision: img.sourceRevision,
+      floorId: img.floorId,
+      floorLabel: img.floorLabel,
+      drawingKey: img.drawingKey,
+      label: img.label,
+      url: img.src,
+      model: img.model,
+    });
+    if ('data' in res && res.data) {
+      img.canDelete = res.data.canDelete !== false;
+      persistGallery();
+    }
+  } catch {
+    /* 离线时保留本地缓存，下次加载会与服务端合并 */
+  }
+}
+
+async function deleteGalleryImage(img: GenImage): Promise<void> {
+  if (img.canDelete === false) return;
+  try {
+    await api.delete(`/design/gallery/${encodeURIComponent(img.id)}`);
+  } catch {
+    /* 本地已移除；服务端失败时下次加载会重新合并 */
+  }
+}
+
+onMounted(() => {
+  void loadGalleryFromServer();
+  scheduleSimpleLineArtPreview();
+});
+watch(() => project.id, () => { void loadGalleryFromServer(); });
+
+type GenBinding = { projectId: string; projectTitle: string; revision: number; floorId: string; floorLabel: string; drawingKey: string };
+function currentGenBinding(): GenBinding {
+  return {
+    projectId: project.id,
+    projectTitle: project.title,
+    revision: project.revision,
+    floorId: currentFloorId.value,
+    floorLabel: currentFloorLabel.value,
+    drawingKey: currentDrawingKey.value,
+  };
+}
+
+function addGenImage(label: string, src: string, model?: string, binding: GenBinding = currentGenBinding()): void {
+  const image: GenImage = {
     id: `g-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     label,
     src,
+    ...(model ? { model } : {}),
     ts: Date.now(),
-    sourceRevision: project.revision,
-  });
+    sourceRevision: binding.revision,
+    projectId: binding.projectId,
+    projectTitle: binding.projectTitle,
+    floorId: binding.floorId,
+    floorLabel: binding.floorLabel,
+    drawingKey: binding.drawingKey,
+    canDelete: true,
+  };
+  generatedImages.value.unshift(image);
   generatedImages.value = generatedImages.value.slice(0, 12);
   persistGallery();
+  void saveGalleryImage(image);
+}
+
+/** 生成图走 /api/generated 媒体路由：multi 登录模式下 <img>/下载必须带 query token。 */
+function authMediaUrl(src: string): string {
+  const value = String(src || '');
+  return value.startsWith('/api/') ? withMediaAuthQuery(value) : value;
+}
+
+function generationInputLabel(img: Pick<GenImage, 'label' | 'floorLabel'>): string {
+  const floor = img.floorLabel || '当前楼层';
+  return img.label.includes('完整') ? `${floor} 平面效果图基准` : `${floor} 二维线稿`;
+}
+
+function generationInputShort(img: Pick<GenImage, 'label'>): string {
+  return img.label.includes('完整') ? '平面效果图基准' : '二维线稿';
 }
 
 function deleteGenImage(img: GenImage): void {
   generatedImages.value = generatedImages.value.filter((item) => item.id !== img.id);
   if (galleryViewer.value?.id === img.id) galleryViewer.value = null;
+  restoreSimplePlanEffect();
   persistGallery();
+  void deleteGalleryImage(img);
   showNotice(`已删除${img.label}`);
 }
 
 function downloadGenImage(img: GenImage): void {
   const anchor = document.createElement('a');
-  anchor.href = img.src;
+  anchor.href = authMediaUrl(img.src);
   anchor.download = `design-${img.label}-${img.id}.png`;
   anchor.click();
 }
@@ -3268,7 +3671,7 @@ async function copyGenImage(img: GenImage): Promise<void> {
     if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
       throw new Error('当前环境不支持复制图片');
     }
-    const response = await fetch(img.src);
+    const response = await fetch(authMediaUrl(img.src));
     if (!response.ok) throw new Error(`图片读取失败（${response.status}）`);
     const source = await response.blob();
     let png = source;
@@ -3303,30 +3706,50 @@ async function copyGenImage(img: GenImage): Promise<void> {
 
 /** 生成完整房子图（本地高清：外观 + 室内），逐张进图库，不依赖登录/Token。 */
 /** 把当前 2D 线稿导出成 PNG dataURL（不切 3D），作为生图大模型的输入。 */
-async function planPngDataUrl(): Promise<string> {
-  return rasterizeLineArtSvg(currentRenderedPlanSvg(), { longSide: 2400 });
+async function planPngDataUrl(
+  options: { longSide?: number; minLongSide?: number } = {},
+): Promise<string> {
+  return rasterizeLineArtSvg(currentRenderedPlanSvg(), {
+    longSide: options.longSide ?? 2400,
+    minLongSide: options.minLongSide ?? 1200,
+  });
 }
 
 /** 用线稿请求生图大模型出图（render-3d=完整房子图 / stylized-2d=平面实景），不进入 3D。 */
 async function aiGenerateFromLineArt(kind: 'render-3d' | 'stylized-2d', label: string): Promise<void> {
   genBusy.value = true;
+  const binding = currentGenBinding();
   try {
     const dataUrl = await planPngDataUrl();
+    const narrative = simpleSpatialNarrative.value;
+    const layoutFact = narrative.text
+      ? `输入线稿真实布局（图面上北下南、左西右东；文字仅用于校验，若与输入图冲突，以输入图为准）：${narrative.text}`
+      : '';
     const requirement = kind === 'render-3d'
-      ? '生成整栋自建房的真实外观效果图：完整体块、屋顶、外立面门窗与材质、院落与周边环境，白天自然光，写实建筑摄影质感，透视准确、比例真实。'
+      ? buildHouseRenderPrompt({
+          floors: simplePlanSize.value.floors,
+          widthMm: simplePlanSize.value.widthMm,
+          depthMm: simplePlanSize.value.depthMm,
+          floorLabel: binding.floorLabel,
+          floorAreaM2: simplePlanNetArea.value,
+          roomInventory: simpleRoomInventory.value,
+          spatialNarrative: narrative,
+          inputLabel: '二维线稿',
+        })
       : `把这张平面线稿渲染成带家具、地面与墙面材质、自然光影的写实俯视室内效果图，严格保持房间布局、隔断与门窗位置尺寸不变。${
+          layoutFact
+        }${
           simpleFurnitureInventory.value.length
             ? `逐件保留线稿中的家具种类、形状、占地尺寸、朝向和位置：${simpleFurnitureInventory.value.join('；')}。`
             : ''
         }`;
     const result = await renderDesignImage({
       imageDataUrl: dataUrl,
-      stylePreset: 'modern-villa',
       expressionKind: kind,
       prompt: requirement,
     });
     if (result.ok && result.data.images[0]) {
-      addGenImage(label, result.data.images[0].url);
+      addGenImage(label, result.data.images[0].url, result.data.model, binding);
       showNotice(`已用线稿请求生图模型出「${label}」，右侧可查看 / 放大 / 保存`);
     } else {
       showNotice(result.ok ? 'AI 未返回图片，请重试' : result.message);
@@ -5029,6 +5452,21 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   align-items: center;
   gap: 8px;
 }
+.ds-gen-viewer-title {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.ds-gen-model {
+  max-width: 220px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 12%);
+  color: #dbe7f5;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 .ds-gen-viewer-head .ds-gen-btn,
 .ds-gen-viewer-head .ds-icon-button {
@@ -5604,6 +6042,94 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   opacity: .62;
 }
 
+.ds-simple-input-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ds-simple-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg-secondary);
+}
+
+.ds-simple-input-thumb {
+  width: 58px;
+  height: 44px;
+  flex: 0 0 58px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  color: var(--color-text-tertiary);
+  background: #fff;
+}
+
+.ds-simple-input-thumb img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
+
+.ds-simple-input-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ds-simple-input-copy strong {
+  color: var(--color-text);
+  font-size: 10.5px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.ds-simple-input-copy span {
+  color: var(--color-text-tertiary);
+  font-size: 9.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.ds-simple-input-copy .ds-simple-input-meta {
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.ds-simple-layout-note {
+  padding: 6px 8px;
+  border: 1px dashed var(--color-border);
+  border-radius: 8px;
+  color: var(--color-text-secondary);
+  background: var(--color-bg-secondary);
+  font-size: 10px;
+}
+
+.ds-simple-layout-note summary {
+  color: var(--color-text);
+  font-size: 10.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.ds-simple-layout-note p {
+  margin: 6px 0 0;
+  max-height: 150px;
+  overflow: auto;
+  white-space: pre-wrap;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
 .ds-simple-upload {
   width: 100%;
   min-height: 38px;
@@ -5693,6 +6219,52 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   outline: none;
 }
 
+.ds-simple-result-select {
+  position: absolute;
+  z-index: 2;
+  top: 4px;
+  left: 4px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px;
+  border: 1px solid rgba(255, 255, 255, .36);
+  border-radius: 6px;
+  color: #fff;
+  background: rgba(17, 24, 39, .72);
+  font-size: 9.5px;
+  cursor: pointer;
+}
+.ds-simple-result-select.is-active {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+}
+.ds-simple-result-select:hover,
+.ds-simple-result-select:focus-visible {
+  border-color: var(--color-primary);
+  outline: none;
+}
+
+.ds-simple-history-row {
+  display: flex;
+  justify-content: center;
+  margin-top: 8px;
+}
+.ds-simple-history-toggle {
+  border: 1px dashed var(--color-border);
+  border-radius: 999px;
+  padding: 3px 10px;
+  color: var(--color-text-secondary);
+  background: transparent;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.ds-simple-history-toggle:hover {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
 .ds-simple-results .ds-simple-result-open img {
   width: 100%;
   aspect-ratio: 4 / 3;
@@ -5719,6 +6291,21 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   font-size: 9px;
   font-style: normal;
 }
+.ds-simple-results .ds-simple-result-model,
+.ds-simple-results .ds-simple-result-input {
+  display: block;
+  margin-top: 2px;
+  padding: 0;
+  color: var(--color-text-secondary);
+  font-size: 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ds-simple-results .ds-simple-result-input.is-warning {
+  color: #b45309;
+  font-weight: 600;
+}
 
 .ds-simple-results .ds-simple-result-open.is-history {
   opacity: .72;
@@ -5726,6 +6313,11 @@ window.addEventListener('keydown', onWorkspaceKeydown);
 
 .ds-gen-btn.is-danger {
   color: #b91c1c;
+}
+.ds-gen-viewer-head .ds-gen-btn.is-active {
+  color: #fff;
+  border-color: var(--color-primary);
+  background: var(--color-primary);
 }
 
 /* 显式列位：左侧面板（选户型/模型树）缺席时，中间主舞台与右栏不会被自动排布挤错位 */

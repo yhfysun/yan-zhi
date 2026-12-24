@@ -1,18 +1,32 @@
 /**
- * 电商带货视频流水线 HTTP API（2026-12-19）。
+ * 电商带货视频流水线 HTTP API（2026-12-23 P0）。
  *
- * 挂载点：/api/plugin/video-commerce-pipeline/*（由插件 registerBackendRoute 注册）。
- * 供带货工作台前端编排：脚本生成 → 脚本闸门 → 免费/AI 出片 → 配套文案。
- * agent 路径走 clip_project 等工具直接落地，本路由主要服务确定性流水线 UI。
+ * 挂载点：/api/plugin/video-commerce-pipeline/*
+ * 主流程：脚本生成 → 用户确认（前端闸门）→ 创建项目（后台真实生产）→ 轮询进度 → 预览/单镜重做/候选切换。
  */
 import { Router } from 'express';
 import { authMiddleware } from '../auth.js';
 import {
-  generateScript, composeFree, composeAi, generateCopywriting,
-  DEFAULT_PIPELINE_CONFIG, type ProductInput, type PipelineConfig, type GeneratedScript,
+  DEFAULT_PIPELINE_CONFIG,
+  generateCopywriting,
+  generateScript,
+  type GeneratedScript,
+  type PipelineConfig,
+  type ProductInput,
 } from '../services/video-commerce-pipeline.js';
 import {
-  addSegmentVariant, selectSegmentVariant, listVariants, getSelectedVariant,
+  cancelCommerceProduction,
+  getCommerceProject,
+  resumeCommerceProduction,
+  retryCommerceShot,
+  selectCommerceShotVariant,
+  startCommerceProduction,
+} from '../services/video-commerce-director.js';
+import {
+  addSegmentVariant,
+  selectSegmentVariant,
+  listVariants,
+  getSelectedVariant,
 } from '../services/commerce-segment-variants.js';
 import { createLogger } from '../services/logger.js';
 
@@ -20,67 +34,157 @@ const logger = createLogger('route-video-commerce');
 const router = Router();
 router.use(authMiddleware);
 
-function uid(req: any): string { return req.user?.userId || 'guest'; }
+function uid(req: any): string {
+  return req.user?.userId || 'guest';
+}
 
-// ── 脚本生成（C1）──
+function errText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+function mergeConfig(bodyConfig: unknown): PipelineConfig {
+  return { ...DEFAULT_PIPELINE_CONFIG, ...((bodyConfig && typeof bodyConfig === 'object') ? bodyConfig as Partial<PipelineConfig> : {}) };
+}
+
+// ── 脚本生成 ──
 router.post('/script', async (req, res) => {
   try {
     const product = (req.body?.product || {}) as ProductInput;
     if (!product.name) return res.status(400).json({ error: '商品名称必填' });
-    const config: PipelineConfig = { ...DEFAULT_PIPELINE_CONFIG, ...(req.body?.config || {}) };
+    const config = mergeConfig(req.body?.config);
     const script = await generateScript(uid(req), product, config);
     res.json({ data: script });
   } catch (e: unknown) {
     logger.error('[script]', e);
-    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+    res.status(500).json({ error: errText(e) });
   }
 });
 
-// ── ★脚本闸门：确认后才出片（C3）──
+// ── 脚本闸门（兼容旧客户端；新流程在创建项目时即视为已确认）──
 router.post('/confirm-script', (req, res) => {
-  // 纯状态确认：前端把确认后的 script + config 回传，服务端签发一个 composeToken 允许进入出片。
-  // ★ 简化原型：无状态校验由前端保证；生产可加签名 token。此处校验脚本结构完整性。
   const script = req.body?.script as GeneratedScript;
   if (!script || !Array.isArray(script.segments) || !script.segments.length) {
     return res.status(400).json({ error: '脚本无效，无法进入出片闸门' });
   }
-  const decision = String(req.body?.decision || 'approve'); // approve | regenerate | director_edit | cancel
+  const decision = String(req.body?.decision || 'approve');
   res.json({ data: { approved: decision === 'approve', decision } });
 });
 
-// ── 免费快剪出片（C2 免费档）──
+// ── 创建视频项目：立即返回 projectId，后台真实生产 ──
+router.post('/projects', async (req, res) => {
+  try {
+    const product = (req.body?.product || {}) as ProductInput;
+    const script = req.body?.script as GeneratedScript;
+    if (!product?.name) return res.status(400).json({ error: '商品名称必填' });
+    if (!script?.segments?.length) return res.status(400).json({ error: '缺少已确认的脚本' });
+    const config = mergeConfig(req.body?.config);
+    const project = await startCommerceProduction(uid(req), { product, script, config });
+    res.status(201).json({ data: project });
+  } catch (e: unknown) {
+    logger.error('[projects/create]', e);
+    res.status(500).json({ error: errText(e) });
+  }
+});
+
+// ── 查询项目/进度/成片/镜头候选 ──
+router.get('/projects/:id', async (req, res) => {
+  try {
+    const project = await getCommerceProject(uid(req), String(req.params.id));
+    if (!project) return res.status(404).json({ error: '视频项目不存在' });
+    res.json({ data: project });
+  } catch (e: unknown) {
+    logger.error('[projects/get]', e);
+    res.status(500).json({ error: errText(e) });
+  }
+});
+
+// ── 取消生产（当前步骤结束后停止；已完成镜头保留）──
+router.post('/projects/:id/cancel', async (req, res) => {
+  try {
+    const project = await cancelCommerceProduction(uid(req), String(req.params.id));
+    res.json({ data: project });
+  } catch (e: unknown) {
+    logger.error('[projects/cancel]', e);
+    res.status(500).json({ error: errText(e) });
+  }
+});
+
+// ── 继续/重试：保留已完成镜头，只补未完成或失败镜头 ──
+router.post('/projects/:id/resume', async (req, res) => {
+  try {
+    const project = await resumeCommerceProduction(uid(req), String(req.params.id));
+    res.json({ data: project });
+  } catch (e: unknown) {
+    logger.error('[projects/resume]', e);
+    res.status(500).json({ error: errText(e) });
+  }
+});
+router.post('/projects/:id/retry', async (req, res) => {
+  try {
+    const project = await resumeCommerceProduction(uid(req), String(req.params.id));
+    res.json({ data: project });
+  } catch (e: unknown) {
+    logger.error('[projects/retry]', e);
+    res.status(500).json({ error: errText(e) });
+  }
+});
+
+// ── 单镜重做：旧候选保留，新候选追加并重新合成成片 ──
+router.post('/projects/:id/shots/:shotId/retry', async (req, res) => {
+  try {
+    const project = await retryCommerceShot(uid(req), String(req.params.id), String(req.params.shotId));
+    res.json({ data: project });
+  } catch (e: unknown) {
+    logger.error('[projects/shot/retry]', e);
+    res.status(400).json({ error: errText(e) });
+  }
+});
+
+// ── 切换某镜选中的候选并重新合成 ──
+router.post('/projects/:id/shots/:shotId/select', async (req, res) => {
+  try {
+    const variantId = String(req.body?.variantId || '').trim();
+    if (!variantId) return res.status(400).json({ error: 'variantId 必填' });
+    const project = await selectCommerceShotVariant(
+      uid(req), String(req.params.id), String(req.params.shotId), variantId,
+    );
+    res.json({ data: project });
+  } catch (e: unknown) {
+    logger.error('[projects/shot/select]', e);
+    res.status(400).json({ error: errText(e) });
+  }
+});
+
+// ── 兼容旧入口：免费快剪 / AI 成片现在都走同一后台生产项目 ──
 router.post('/compose-free', async (req, res) => {
   try {
     const script = req.body?.script as GeneratedScript;
     const product = (req.body?.product || {}) as ProductInput;
     if (!script?.segments?.length) return res.status(400).json({ error: '缺少已确认脚本' });
-    const config: PipelineConfig = { ...DEFAULT_PIPELINE_CONFIG, ...(req.body?.config || {}), composeTier: 'free' };
-    const conversationId = req.body?.conversationId ? String(req.body.conversationId) : undefined;
-    const result = await composeFree(uid(req), script, product, config, conversationId);
-    res.json({ data: result });
+    const config = mergeConfig({ ...(req.body?.config || {}), composeTier: 'free' });
+    const project = await startCommerceProduction(uid(req), { product, script, config });
+    res.json({ data: { ...project, jobId: project.id } });
   } catch (e: unknown) {
     logger.error('[compose-free]', e);
-    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+    res.status(500).json({ error: errText(e) });
   }
 });
 
-// ── AI 成片：返回画面 prompt 骨架（C2 AI 档 + C5 商品锁定）──
 router.post('/compose-ai', async (req, res) => {
   try {
     const script = req.body?.script as GeneratedScript;
-    const product = (req.body?.product || {}) as any;
+    const product = (req.body?.product || {}) as ProductInput;
     if (!script?.segments?.length) return res.status(400).json({ error: '缺少已确认脚本' });
-    const config: PipelineConfig = { ...DEFAULT_PIPELINE_CONFIG, ...(req.body?.config || {}), composeTier: 'ai' };
-    const conversationId = req.body?.conversationId ? String(req.body.conversationId) : undefined;
-    const result = await composeAi(uid(req), script, product, config, conversationId);
-    res.json({ data: result });
+    const config = mergeConfig({ ...(req.body?.config || {}), composeTier: 'ai' });
+    const project = await startCommerceProduction(uid(req), { product, script, config });
+    res.json({ data: { ...project, jobId: project.id } });
   } catch (e: unknown) {
     logger.error('[compose-ai]', e);
-    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+    res.status(500).json({ error: errText(e) });
   }
 });
 
-// ── 配套文案（C10）──
+// ── 配套文案 ──
 router.post('/copywriting', async (req, res) => {
   try {
     const script = req.body?.script as GeneratedScript;
@@ -90,50 +194,48 @@ router.post('/copywriting', async (req, res) => {
     res.json({ data: copy });
   } catch (e: unknown) {
     logger.error('[copywriting]', e);
-    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+    res.status(500).json({ error: errText(e) });
   }
 });
 
-// ── 批量出片（C7）：服务端记录任务，逐个执行，关页不中断 ──
+// ── 批量出片：付费批量必须逐项确认脚本与报价，P0 仅保留免费档批量排队 ──
 router.post('/batch', async (req, res) => {
   try {
     const items = Array.isArray(req.body?.items) ? req.body.items : [];
     if (!items.length) return res.status(400).json({ error: '批量项为空' });
-    const config: PipelineConfig = { ...DEFAULT_PIPELINE_CONFIG, ...(req.body?.config || {}) };
-    const jobId = `vcb-${Date.now()}`;
-    // 后台异步执行，立即返回 jobId（原型：内存态 + 逐个 free-compose）
-    (async () => {
-      for (const item of items) {
-        try {
-          const script = await generateScript(uid(req), item.product || {}, config);
-          if (config.composeTier === 'free') {
-            await composeFree(uid(req), script, item.product || {}, config, item.conversationId);
-          }
-          item.status = 'done';
-        } catch (e) {
-          item.status = 'error';
-          item.error = e instanceof Error ? e.message : String(e);
-        }
-      }
-      logger.info(`[batch] ${jobId} 完成 ${items.length} 个商品`);
-    })();
-    res.json({ data: { jobId, total: items.length } });
+    if (items.length > 20) return res.status(400).json({ error: '单次批量最多 20 个商品' });
+    const config = mergeConfig(req.body?.config);
+    if (config.composeTier === 'ai') {
+      return res.status(400).json({ error: 'AI 档批量会按镜产生模型费用，必须逐个确认脚本与预算；请先逐项创建项目' });
+    }
+    const projects: Array<{ productName: string; projectId: string }> = [];
+    for (const item of items) {
+      const product = (item?.product || {}) as ProductInput;
+      if (!product?.name) throw new Error('批量项缺少商品名称');
+      const script = await generateScript(uid(req), product, { ...config, composeTier: 'free' });
+      const project = await startCommerceProduction(uid(req), {
+        product, script, config: { ...config, composeTier: 'free' },
+      });
+      projects.push({ productName: product.name, projectId: project.id });
+    }
+    res.json({ data: { total: projects.length, projects, note: '每个商品已创建独立项目，可通过项目接口查看进度与成片' } });
   } catch (e: unknown) {
-    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+    logger.error('[batch]', e);
+    res.status(500).json({ error: errText(e) });
   }
 });
 
-// ── 镜头级重做（C6）：列出候选 ──
+// ── 旧版镜头候选接口（兼容旧客户端；新项目候选已内嵌在 project.shots[].variants）──
 router.get('/variants', async (req, res) => {
   try {
     const conversationId = req.query.conversationId ? String(req.query.conversationId) : undefined;
     res.json({ data: await listVariants(conversationId) });
   } catch (e: unknown) {
-    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+    logger.error('[variants/list]', e);
+    res.status(500).json({ error: errText(e) });
   }
 });
 
-// ── 镜头级重做（C6）：追加候选（重做单个镜头，旧候选保留）──
 router.post('/variants', async (req, res) => {
   try {
     const conversationId = req.body?.conversationId ? String(req.body.conversationId) : undefined;
@@ -147,11 +249,11 @@ router.post('/variants', async (req, res) => {
     });
     res.json({ data: { variantId: id } });
   } catch (e: unknown) {
-    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+    logger.error('[variants/add]', e);
+    res.status(500).json({ error: errText(e) });
   }
 });
 
-// ── 镜头级重做（C6）：切换选中候选 ──
 router.post('/variants/select', async (req, res) => {
   try {
     const conversationId = req.body?.conversationId ? String(req.body.conversationId) : undefined;
@@ -161,7 +263,8 @@ router.post('/variants/select', async (req, res) => {
     if (!ok) return res.status(404).json({ error: '候选不存在' });
     res.json({ data: { ok: true, selected: await getSelectedVariant(conversationId, segId) } });
   } catch (e: unknown) {
-    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+    logger.error('[variants/select]', e);
+    res.status(500).json({ error: errText(e) });
   }
 });
 

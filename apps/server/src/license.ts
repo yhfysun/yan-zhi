@@ -40,7 +40,7 @@ export const EDITION_MODES: Record<Edition, readonly string[]> = {
   // ★ 2026-11-12 learning 改为 learning-mode 插件，归 Pro；basic 不再包含学习模式。
   // ★ 2026-12-02 director（AI 导演）成为独立模式，归 Pro；此前它只是 clip 内的浮层。
   basic: ['office', 'wf', 'dev', 'rpa'],
-  pro: ['office', 'live', 'wf', 'dev', 'embedded', 'rpa', 'clip', 'director', 'design-studio', 'cnc-studio', 'electronics-studio', 'novel', 'ops', 'sec', 'shop', 'learning', 'visual-learning', 'career', 'game-studio'],
+  pro: ['office', 'live', 'wf', 'dev', 'embedded', 'rpa', 'clip', 'director', 'design-studio', 'cnc-studio', 'electronics-studio', 'novel', 'ops', 'sec', 'shop', 'learning', 'visual-learning', 'career', 'game-studio', 'qa'],
 };
 
 export const EDITIONS: readonly Edition[] = ['lite', 'basic', 'pro'];

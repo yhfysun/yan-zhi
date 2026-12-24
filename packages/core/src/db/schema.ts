@@ -466,6 +466,7 @@ CREATE TABLE IF NOT EXISTS conversation_file (
   path TEXT NOT NULL,
   category TEXT NOT NULL DEFAULT 'intermediate',
   mime_type TEXT,
+  generator_model TEXT,
   size INTEGER NOT NULL DEFAULT 0,
   source TEXT NOT NULL DEFAULT 'agent',
   message_id TEXT,
@@ -578,6 +579,14 @@ CREATE INDEX IF NOT EXISTS idx_message_conv ON message(conversation_id, created_
 -- ★ tool_call 表已删除（P4，2026-10-04）：建表后全仓库零写入零读取（死表）；
 --   工具调用审计实际由 message.tool_calls_json + path_access_audit + file_change 承载。
 --   老库里的遗留表不迁移不清理（无引用，无害）。
+
+-- 会话级工具呈现状态：已激活命名空间与短时工作事实。
+CREATE TABLE IF NOT EXISTS conversation_tool_state (
+  conversation_id TEXT PRIMARY KEY REFERENCES conversation(id) ON DELETE CASCADE,
+  active_namespaces_json TEXT NOT NULL DEFAULT '[]',
+  facts_json TEXT NOT NULL DEFAULT '[]',
+  updated_at INTEGER NOT NULL
+);
 
 -- MCP 服务
 CREATE TABLE IF NOT EXISTS mcp_server (
@@ -1106,6 +1115,8 @@ export async function initSchema(execFn: (sql: string) => Promise<void>): Promis
   for (const col of ['archived_at', 'deleted_at', 'last_activity_at']) {
     try { await execFn(`ALTER TABLE conversation ADD COLUMN ${col} INTEGER;`); } catch { /* 列已存在 */ }
   }
+  // 迁移：conversation_file 记录媒体产物实际使用的生成模型，供交付卡片/预览展示来源。
+  try { await execFn(`ALTER TABLE conversation_file ADD COLUMN generator_model TEXT;`); } catch { /* 列已存在 */ }
   // last_activity_at 独立于 updated_at：自动归档（7/14/30 天不活跃）的判据必须是它，
   // 因为将来若有人给 PATCH 补刷 updated_at，用 updated_at 会让"改个名也算活跃"、计时被静默重置。
   try { await execFn(`UPDATE conversation SET last_activity_at = COALESCE(last_activity_at, updated_at) WHERE last_activity_at IS NULL;`); } catch { /* 旧库无列时跳过 */ }
@@ -1133,6 +1144,7 @@ export async function initSchema(execFn: (sql: string) => Promise<void>): Promis
   //   conversation.modes_json：在 mode 之外额外可见的模式数组，NULL → 仅 [mode]。
   try { await execFn(`ALTER TABLE space ADD COLUMN modes_json TEXT;`); } catch { /* 列已存在 */ }
   try { await execFn(`ALTER TABLE space ADD COLUMN dirs_json TEXT;`); } catch { /* 列已存在 */ }
+  try { await execFn(`ALTER TABLE space ADD COLUMN remote_json TEXT;`); } catch { /* 列已存在 */ }
   try { await execFn(`ALTER TABLE conversation ADD COLUMN modes_json TEXT;`); } catch { /* 列已存在 */ }
   // 存量目录归属回填（幂等：只动 modes_json IS NULL 的行）——取该目录下会话 mode 去重并集，
   //   无会话 → ["office"]。用 JSON1 的 json_group_array（better-sqlite3 默认编译进）；

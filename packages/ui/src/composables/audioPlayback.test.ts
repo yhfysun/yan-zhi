@@ -208,6 +208,7 @@ describe('⑥ 真实调用：TTS 三层兜底的实际返回形状都要能被�
     expect(m!.kind).toBe('audio');
     expect(m!.name).toBe('audio-1789737246205.wav');
     expect(m!.path).toBeTruthy();
+    expect(m!.model).toBe('vits-zh-aishell3');
     // 旧的 bug 表现：整条链解析不出任何东西
     expect(mediaOfTool(raw, 'image'), '音频被误判成图片').toBeNull();
     expect(mediaOfTool(raw, 'video'), '音频被误判成视频').toBeNull();

@@ -61,7 +61,10 @@ import { usePlatform } from '../usePlatform';
 import { useRouter } from 'vue-router';
 import { api } from '../../api/client';
 import { waitForBackend } from '../../api/backend-ready';
-import type { Agent, Message, Conversation, Platform, Model, BrowserAnnotation } from '@yan-zhi/shared/types';
+import type {
+  Agent, Message, Conversation, Platform, Model, BrowserAnnotation,
+  RemoteWorkspaceDraft, RemoteWorkspacePlatform,
+} from '@yan-zhi/shared/types';
 import type { WebConnectorSelection } from '@yan-zhi/shared/web-session';
 import { CHAT_MODEL_TYPES } from '@yan-zhi/shared/types';
 import { estimateTokens } from '@yan-zhi/shared/utils';
@@ -89,6 +92,19 @@ import {
 import { buildMessageRounds, type AgentStep, type SubAgentRound, type MessageRound } from './message-rounds';
 import { formatContinueTaskPrefill } from './continue-task';
 import { listWorkspaceFiles } from './workspace-files';
+import {
+  storesChatAttachmentsOnServer,
+  uploadChatAttachmentToServer,
+} from './chat-attachment-upload';
+
+export interface RemoteConnectionOption {
+  id: string;
+  name: string;
+  host?: string;
+  username?: string;
+  port?: number;
+  type?: string;
+}
 export type { AgentStep, SubAgentRound, MessageRound };
 export { buildMessageRounds };
 
@@ -1058,6 +1074,21 @@ function createChat() {  const router = useRouter();
   const hasWorkspaceDir = computed(() => (activeMode.value === 'shop'
     ? !!shopProjectDir.value
     : !!settingsStore.settings.workspaceDir));
+  /** 当前任务/草稿所属目录的远程绑定；只影响展示与选择入口，不把服务器路径写回本地 workspaceDir。 */
+  const activeRemoteWorkspace = computed(() => {
+    const cid = store.currentConvId;
+    const conv = cid ? store.conversations.find((item) => item.id === cid) : undefined;
+    const spaceId = cid ? conv?.spaceId : spaceStore.currentSpaceId;
+    return spaceId ? spaceStore.spaces.find((space) => space.id === spaceId)?.remoteWorkspace : undefined;
+  });
+  const workspaceDisplayDir = computed(() => activeRemoteWorkspace.value
+    ? `${activeRemoteWorkspace.value.platform} · ${activeRemoteWorkspace.value.rootPath}`
+    : workspaceDir.value);
+  const hasWorkspaceDisplay = computed(() => !!activeRemoteWorkspace.value || hasWorkspaceDir.value);
+  const canOpenWorkspaceDir = computed(() => !activeRemoteWorkspace.value);
+  function openWorkspaceDirPicker() {
+    if (!activeRemoteWorkspace.value) showWorkspaceDir.value = true;
+  }
 
   async function loadWorkspaceDir() {
     if (!settingsStore.loaded) await settingsStore.load();
@@ -1093,6 +1124,11 @@ function createChat() {  const router = useRouter();
    */
   async function syncWorkspaceDirToSpace(spaceId: string | null | undefined): Promise<void> {
     const sp = spaceId ? spaceStore.spaces.find((s) => s.id === spaceId) : undefined;
+    // 远程目录不是本机 cwd：保留用户原有的本地工作目录设置，由服务端按任务所属目录路由远端。
+    if (sp?.remoteWorkspace) {
+      await pushWorkspaceDir('');
+      return;
+    }
     const dir = sp?.dirPath || '';
     if (activeMode.value !== 'shop') {
       try {
@@ -1965,8 +2001,9 @@ function createChat() {  const router = useRouter();
    *  平台模型动辄几百个时，用户靠 platform.llmEnabled 一键屏蔽整个平台、靠 model.visible 屏蔽单个模型。
    *  ★ 数据源必须是 poolModelsOf(poolStore, ...) 的跨全平台清单：platformStore.models 会被
    *    loadModels(pid) 整体替换成单平台（设置页/平台详情页触发）→ 下拉只剩一个平台且不报错。 */
+  const modelDisplayModels = computed(() => poolModelsOf(modelPoolStore, platformStore.models));
   const chatModels = computed(() =>
-    poolModelsOf(modelPoolStore, platformStore.models).filter((m) =>
+    modelDisplayModels.value.filter((m) =>
       m.enabled &&
       m.visible !== false &&
       CHAT_MODEL_TYPES.includes(m.type) &&
@@ -2038,7 +2075,7 @@ function createChat() {  const router = useRouter();
   );
   /** 标称上下文窗口（模型配置值）—— 只用来说明"模型 API 上限"，不用来算用量 */
   const declaredContextWindow = computed(() => {
-    const m = platformStore.models.find((x) => x.id === selectedModelId.value);
+    const m = chatModels.value.find((x) => x.id === selectedModelId.value);
     return m?.contextWindow || DEFAULT_CONTEXT_WINDOW;
   });
   /**
@@ -2107,9 +2144,28 @@ function createChat() {  const router = useRouter();
 
   // ========== 空间（文件夹）管理 ==========
   const showSpaceEdit = ref(false);
+  const remoteConnections = ref<RemoteConnectionOption[]>([]);
+  async function loadRemoteConnections() {
+    try {
+      const r = await api.get<any[]>('/plugin/ops-shell/connections');
+      const rows = Array.isArray((r as any)?.data) ? (r as any).data : [];
+      remoteConnections.value = rows.filter((c: any) => !c?.type || c.type === 'ssh' || c.type === 'docker');
+    } catch {
+      remoteConnections.value = [];
+    }
+  }
   // taskType：目录绑定的任务类型（「目录即任务」）。空串 = 通用。
   // parentId：非空 = 本空间是父任务目录下的「子目录」（创建模式可由父目录右键预置）。
-  const spaceEditForm = ref<{ id: string; name: string; dirPath: string; description: string; taskType: string; parentId: string; modes: string[]; dirs: string[] }>({ id: '', name: '', dirPath: '', description: '', taskType: '', parentId: '', modes: [], dirs: [] });
+  const spaceEditForm = ref<{
+    id: string; name: string; dirPath: string; description: string; taskType: string; parentId: string; modes: string[]; dirs: string[];
+    workspaceSource: 'local' | 'remote';
+    remoteConnectionId: string;
+    remoteRootPath: string;
+    remotePlatform: 'auto' | RemoteWorkspacePlatform;
+  }>({
+    id: '', name: '', dirPath: '', description: '', taskType: '', parentId: '', modes: [], dirs: [],
+    workspaceSource: 'local', remoteConnectionId: '', remoteRootPath: '', remotePlatform: 'auto',
+  });
   const spaceMenuTarget = ref<{ x: number; y: number; space: any } | null>(null);
 
   /**
@@ -2165,6 +2221,8 @@ function createChat() {  const router = useRouter();
   }
 
   function openSpaceEdit(space: any) {
+    void loadRemoteConnections();
+    const remote = space.remoteWorkspace;
     spaceEditForm.value = {
       id: space.id,
       name: space.name,
@@ -2175,6 +2233,10 @@ function createChat() {  const router = useRouter();
       // 可见模式：空 → 视作 office（与读取侧兜底一致），编辑时回填成可勾选的初值
       modes: Array.isArray(space.modes) && space.modes.length ? [...space.modes] : ['office'],
       dirs: Array.isArray(space.dirs) ? [...space.dirs] : [],
+      workspaceSource: remote ? 'remote' : 'local',
+      remoteConnectionId: remote?.connectionId || '',
+      remoteRootPath: remote?.rootPath || '',
+      remotePlatform: remote?.platform || 'auto',
     };
     showSpaceEdit.value = true;
   }
@@ -2182,17 +2244,33 @@ function createChat() {  const router = useRouter();
   /** 新建空间：复用空间编辑对话框，id 为空表示创建模式；
    *  传 parentId = 在父任务目录下建「子目录」（父目录右键菜单入口） */
   function openSpaceCreate(parentId?: string) {
+    void loadRemoteConnections();
     // 默认归属当前模式（用户拍板：目录按模式隔离，新建即在当前模式可见）
-    spaceEditForm.value = { id: '', name: '', dirPath: '', description: '', taskType: '', parentId: parentId || '', modes: [activeMode.value], dirs: [] };
+    spaceEditForm.value = {
+      id: '', name: '', dirPath: '', description: '', taskType: '', parentId: parentId || '', modes: [activeMode.value], dirs: [],
+      workspaceSource: 'local', remoteConnectionId: '', remoteRootPath: '', remotePlatform: 'auto',
+    };
     showSpaceEdit.value = true;
   }
 
   async function saveSpaceEdit() {
     if (!spaceEditForm.value.name.trim()) { ElMessage.warning('名称不能为空'); return; }
     const form = spaceEditForm.value;
+    let remoteWorkspace: RemoteWorkspaceDraft | null = null;
+    if (form.workspaceSource === 'remote') {
+      if (!form.remoteConnectionId) { ElMessage.warning('请选择 SSH 连接'); return; }
+      if (!form.remoteRootPath.trim()) { ElMessage.warning('请填写服务器上的项目目录'); return; }
+      remoteWorkspace = {
+        connectionId: form.remoteConnectionId,
+        rootPath: form.remoteRootPath.trim(),
+        protocol: 'ssh',
+        platform: form.remotePlatform,
+      };
+    }
     const payload = {
       name: form.name.trim(),
-      dirPath: form.dirPath.trim() || undefined,
+      dirPath: remoteWorkspace ? undefined : (form.dirPath.trim() || undefined),
+      remoteWorkspace,
       description: form.description.trim() || undefined,
       // 多模式归属 / 多目录（2026-12-13）：主目录走 dirPath，附加目录走 dirs。
       modes: form.modes.length ? form.modes : undefined,
@@ -2244,7 +2322,7 @@ function createChat() {  const router = useRouter();
     //   没有的新建，绝不重复。服务端 PATCH 里也会自动触发，这里显式调是为了拿结果汇报。
     const savedId = form.id || spaceStore.currentSpaceId;
     const saved = spaceStore.spaces.find((s) => s.id === savedId);
-    if (saved && !saved.parentId && saved.taskType && isParentTaskType(saved.taskType)) {
+    if (saved && !saved.remoteWorkspace && !saved.parentId && saved.taskType && isParentTaskType(saved.taskType)) {
       try {
         const r = await spaceStore.syncSubdirs(saved.id);
         const n = r.adopted.length + r.created.length;
@@ -2418,7 +2496,13 @@ function createChat() {  const router = useRouter();
 
   function previewInPopup(f: any) {
     // ★ 会话登记文件带上 conversationId：FilePreview 走会话产物通道（跨根探测+登记兜底）需要它
-    store.openTab({ kind: 'file', name: f.name, path: f.path, conversationId: f.conversationId });
+    store.openTab({
+      kind: 'file',
+      name: f.name,
+      path: f.path,
+      conversationId: f.conversationId,
+      generatorModel: f.generatorModel,
+    });
   }
 
   async function showConvFileMenu(e: MouseEvent, f: any) {
@@ -2740,7 +2824,7 @@ async function healStalePlatform() {
   }
 
   function onModelChange(modelId: string) {
-    const model = platformStore.models.find((m) => m.id === modelId);
+    const model = chatModels.value.find((m) => m.id === modelId);
     if (model && agentStore.selectedAgent) {
       agentStore.updateAgent(agentStore.selectedId, { modelId: model.modelId, platformId: model.platformId });
       selectedModelId.value = model.id;
@@ -2858,7 +2942,7 @@ async function healStalePlatform() {
   async function onConfigSaved(payload: { platformId: string; modelId?: string }) {
     if (payload.modelId) {
       selectedModelId.value = payload.modelId;
-      const model = platformStore.models.find((m) => m.id === payload.modelId);
+      const model = chatModels.value.find((m) => m.id === payload.modelId);
       if (model && agentStore.selectedAgent) {
         agentStore.updateAgent(agentStore.selectedId, { modelId: model.modelId, platformId: model.platformId });
         // ★ 同 onModelChange：写回当前会话，防刷新后恢复链路用旧 conv.modelId 盖掉
@@ -3393,13 +3477,13 @@ async function healStalePlatform() {
   /** 从拖入或文件选择器加入文件。共享上传/超限/转 dataURL 逻辑。
    *  drag-drop 时 DataTransfer.files 是 FileList，与 input.files 同形；这里宽到数组。 */
   function addFiles(files: FileList | ArrayLike<File>) {
-    const maxSize = 10 * 1024 * 1024;
+    const maxSize = 50 * 1024 * 1024;
     let added = 0, skipped = 0;
     const arr = Array.from(files as ArrayLike<File>);
     for (let i = 0; i < arr.length; i++) {
       const f = arr[i];
       if (!f || !f.name) { skipped++; continue; }
-      if (f.size > maxSize) { ElMessage.warning(`文件「${f.name}」超过 10MB 限制`); skipped++; continue; }
+      if (f.size > maxSize) { ElMessage.warning(`文件「${f.name}」超过 50MB 限制`); skipped++; continue; }
       const reader = new FileReader();
       reader.onload = () => {
         uploadedFiles.value.push({
@@ -3632,7 +3716,9 @@ async function healStalePlatform() {
     const hasWebConnectorMain = agentStore.selectedId === 'a_builtin_web_connector_agent'
       && !!webConnectorSelection.value
       && platformStore.platforms.some((item) => item.id === webConnectorSelection.value?.connectorId);
-    const hasModel = (!!selectedModelId.value && !!platformStore.models.find((m) => m.id === selectedModelId.value))
+    // 模型下拉读的是候选池维护的全量清单；platformStore.models 可能被平台详情页替换成
+    // 单平台清单。发送校验必须与下拉同源，否则「明明显示已选模型」仍会被判成未选择。
+    const hasModel = (!!selectedModelId.value && !!chatModels.value.find((m) => m.id === selectedModelId.value))
       || hasWebConnectorMain;
     if (!hasPlatform || !hasModel) {
       const userContent = [input.value.trim(), annotationBlock].filter(Boolean).join('\n\n');
@@ -3703,11 +3789,11 @@ async function healStalePlatform() {
       : null;
     let model: Model | undefined = webMainSelection
       ? modelFromWebConnector(webMainSelection)
-      : platformStore.models.find((m) => m.id === selectedModelId.value);
+      : chatModels.value.find((m) => m.id === selectedModelId.value);
     let platform: Platform | undefined = platformStore.platforms.find((p) => p.id === model?.platformId);
     if (!platform || !model) {
       // 自愈回退：选第一个可用的对话模型，避免 stale 平台导致整条消息发不出去也不显示
-      const alt = platformStore.models.find((m) => m.enabled && CHAT_MODEL_TYPES.includes(m.type));
+      const alt = chatModels.value.find((m) => m.enabled && CHAT_MODEL_TYPES.includes(m.type));
       if (alt) {
         const altPlatform = platformStore.platforms.find((p) => p.id === alt.platformId);
         if (altPlatform) {
@@ -3836,26 +3922,39 @@ async function healStalePlatform() {
           const { getPlatformAdapter } = await import('@yan-zhi/core');
           const adapter = getPlatformAdapter();
           const upsConvId = convId || 'default';
-          const filesDir = await resolveArtifactDirFor('upload');
-          try { await adapter.fs.mkdir(filesDir); } catch {}
+          const serverUpload = storesChatAttachmentsOnServer(adapter.platform);
+          const filesDir = serverUpload ? '' : await resolveArtifactDirFor('upload');
+          if (!serverUpload) {
+            try { await adapter.fs.mkdir(filesDir); } catch {}
+          }
           const fileParts: string[] = [];
           for (const f of files) {
-            const fileId = 'f_' + (crypto as any).randomUUID?.().slice(0, 12) || 'f_' + Date.now().toString(36);
-            const newName = fileId + '_' + f.name;
-            const newPath = filesDir + '/' + newName;
             try {
-              // dataUrl → 剥出 base64 按原始字节落盘（此前直接把 dataUrl 当文本写入，二进制文件全损坏）
-              const m = f.dataUrl.match(/^data:[^;,]*;base64,([\s\S]+)$/);
-              if (m) {
-                await adapter.fs.writeFileBase64(newPath, m[1]);
+              let savedName = f.name;
+              let savedPath = '';
+              if (serverUpload) {
+                const saved = await uploadChatAttachmentToServer(upsConvId, f);
+                savedName = saved.name || f.name;
+                savedPath = saved.path;
               } else {
-                await adapter.fs.writeFile(newPath, f.dataUrl);
+                const fileId = 'f_' + ((crypto as any).randomUUID?.().slice(0, 12) || Date.now().toString(36));
+                const newName = fileId + '_' + f.name;
+                const newPath = filesDir + '/' + newName;
+                // dataUrl → 剥出 base64 按原始字节落盘（此前直接把 dataUrl 当文本写入，二进制文件全损坏）
+                const m = f.dataUrl.match(/^data:[^;,]*;base64,([\s\S]+)$/);
+                if (m) {
+                  await adapter.fs.writeFileBase64(newPath, m[1]);
+                } else {
+                  await adapter.fs.writeFile(newPath, f.dataUrl);
+                }
+                await useFileStore().registerFile({
+                  conversationId: convId, name: f.name, path: newPath,
+                  category: 'upload', mimeType: f.type, size: f.size, source: 'user',
+                });
+                savedName = f.name;
+                savedPath = newPath;
               }
-              await useFileStore().registerFile({
-                conversationId: convId, name: f.name, path: newPath,
-                category: 'upload', mimeType: f.type, size: f.size, source: 'user',
-              });
-              fileParts.push(`\n[文件: ${f.name} (${formatSize(f.size)}, ${f.type}) 路径: ${newPath}]`);
+              fileParts.push(`\n[文件: ${savedName} (${formatSize(f.size)}, ${f.type}) 路径: ${savedPath}]`);
             } catch (e: any) {
               fileParts.push(`\n[文件: ${f.name} (${formatSize(f.size)}, ${f.type}) 保存失败: ${e?.message || e}]`);
             }
@@ -4115,7 +4214,7 @@ ${q.text}
       if (platform && (CHAT_MODEL_TYPES.includes(model.type) || model.type === 'image')) return { platform, model };
     }
     const conv = store.conversations.find((c) => c.id === convId);
-    let model = platformStore.models.find((m) => m.id === selectedModelId.value);
+    let model = chatModels.value.find((m) => m.id === selectedModelId.value);
     if (conv?.modelId) {
       const resolved = conv.platformId
         ? platformStore.resolveModel(conv.modelId, conv.platformId)
@@ -4125,7 +4224,7 @@ ${q.text}
     let platform = platformStore.platforms.find((p) => p.id === model?.platformId);
     if (platform && model && CHAT_MODEL_TYPES.includes(model.type)) return { platform, model };
     // 自愈回退：选第一个可用的对话模型
-    const alt = platformStore.models.find((m) => m.enabled && CHAT_MODEL_TYPES.includes(m.type));
+    const alt = chatModels.value.find((m) => m.enabled && CHAT_MODEL_TYPES.includes(m.type));
     const altPlatform = alt ? platformStore.platforms.find((p) => p.id === alt.platformId) : undefined;
     if (alt && altPlatform) return { platform: altPlatform, model: alt };
     return null;
@@ -4246,7 +4345,7 @@ ${q.text}
     // 锁定目标会话：regenerate 流程跨越 await，期间用户若切会话，任务会落到错误会话。
     const convId = store.currentConvId;
     if (!convId || store.streaming) return;
-    const model = platformStore.models.find((m) => m.id === selectedModelId.value);
+    const model = chatModels.value.find((m) => m.id === selectedModelId.value);
     const platform = platformStore.platforms.find((p) => p.id === model?.platformId);
     if (!platform || !model) { ElMessage.error('平台或模型不存在'); return; }
     try {
@@ -4407,39 +4506,55 @@ ${q.text}
     try {
       const { getPlatformAdapter } = await import('@yan-zhi/core');
       const adapter = getPlatformAdapter();
-      const filesDir = await resolveArtifactDirFor('upload');
-      const dirExists = await adapter.fs.exists(filesDir);
-      if (!dirExists) await adapter.fs.mkdir(filesDir);
+      const serverUpload = storesChatAttachmentsOnServer(adapter.platform);
+      const filesDir = serverUpload ? '' : await resolveArtifactDirFor('upload');
+      if (!serverUpload) {
+        const dirExists = await adapter.fs.exists(filesDir);
+        if (!dirExists) await adapter.fs.mkdir(filesDir);
+      }
       for (let i = 0; i < files.length; i++) {
         const f = files[i];
-        const fileId = 'f_' + crypto.randomUUID().slice(0, 12);
-        const newName = fileId + '_' + f.name;
-        const newPath = filesDir + '/' + newName;
         const content = await new Promise<string>((resolve) => {
           const reader = new FileReader();
           reader.onload = () => resolve(reader.result as string);
           reader.readAsDataURL(f);
         });
-        // dataUrl → 剥出 base64 按原始字节落盘（此前直接写 dataUrl 文本，二进制文件全损坏）
-        const m = content.match(/^data:[^;,]*;base64,([\s\S]+)$/);
-        if (m) {
-          await adapter.fs.writeFileBase64(newPath, m[1]);
+        if (serverUpload) {
+          if (!store.currentConvId) throw new Error('请先创建对话，再上传附件');
+          await uploadChatAttachmentToServer(store.currentConvId, {
+            name: f.name,
+            size: f.size,
+            type: f.type,
+            dataUrl: content,
+          });
         } else {
-          await adapter.fs.writeFile(newPath, content);
+          const fileId = 'f_' + crypto.randomUUID().slice(0, 12);
+          const newName = fileId + '_' + f.name;
+          const newPath = filesDir + '/' + newName;
+          // dataUrl → 剥出 base64 按原始字节落盘（此前直接写 dataUrl 文本，二进制文件全损坏）
+          const m = content.match(/^data:[^;,]*;base64,([\s\S]+)$/);
+          if (m) {
+            await adapter.fs.writeFileBase64(newPath, m[1]);
+          } else {
+            await adapter.fs.writeFile(newPath, content);
+          }
+          if (store.currentConvId) {
+            try {
+              await fileStore.registerFile({
+                conversationId: store.currentConvId,
+                name: f.name,
+                path: newPath,
+                category: 'upload',
+                mimeType: f.type,
+                size: f.size,
+                source: 'user',
+              });
+            } catch (err) { console.warn('[Chat] 注册上传文件失败:', err); }
+          }
         }
-        if (store.currentConvId) {
-          try {
-            await fileStore.registerFile({
-              conversationId: store.currentConvId,
-              name: f.name,
-              path: newPath,
-              category: 'upload',
-              mimeType: f.type,
-              size: f.size,
-              source: 'user',
-            });
-          } catch (err) { console.warn('[Chat] 注册上传文件失败:', err); }
-        }
+      }
+      if (serverUpload && store.currentConvId) {
+        await fileStore.loadConversationFiles(store.currentConvId);
       }
       await loadWorkspaceFiles();
       ElMessage.success('已上传 ' + files.length + ' 个文件');
@@ -5389,7 +5504,8 @@ ${q.text}
     pinnedRootConversations, unpinnedRootConversations, pinnedCollapsed, togglePinnedCollapse,
     mountToolSelection, toolAliasMap, mountSearch, collapsedServers, toggleServerCollapse, filteredTools, initMountSelection, isToolMounted, toggleMountTool, isAllToolsMounted, toggleAllTools, setToolAlias,
     showAgentEdit, editingAgent, debugMode,
-    showWorkspaceDir, workspaceDir, hasWorkspaceDir, loadWorkspaceDir, onWorkspaceDirSelected, clearWorkspaceDir,
+    showWorkspaceDir, workspaceDir, hasWorkspaceDir, workspaceDisplayDir, hasWorkspaceDisplay, canOpenWorkspaceDir, openWorkspaceDirPicker,
+    activeRemoteWorkspace, loadWorkspaceDir, onWorkspaceDirSelected, clearWorkspaceDir,
     tryParseSnapshot, formatSnapshot, snapshotDialog, snapshotActiveTab, snapshotLoading, currentSnapshots, openSnapshotDialog,
     isDraftMode, renamingId, renamingTitle, renameInputRef, ctxMenu,
     // 任务级任务类型（「父任务」层）：多任务目录选线 + 给已有会话换线
@@ -5398,12 +5514,12 @@ ${q.text}
     md, renderMarkdown, renderAssistantMarkdown, handleContentClick, handleContentDblClick, handleContentContextMenu,
     openPath, openPathInSystem,
     currentConv, filteredConversations, messageRounds, visibleRounds, ensureRoundVisible, isToolErrorContent,
-    chatModels, modelGroups, mountableServers, tokenCount, contextLimit, tokenPercent, loadedConvHasMore, canSend,
+    modelDisplayModels, chatModels, modelGroups, mountableServers, tokenCount, contextLimit, tokenPercent, loadedConvHasMore, canSend,
     // 标称窗口（模型 API 上限）：UI 需要同时展示"实际可用 / 标称"两个数，
     // 否则用户看到"才用 30%"会以为很空 —— 而 30% 可能已越过有效边界。
     declaredContextWindow,
     openEditAgent, openCreateAgent, onAgentSaved, onAgentDeleted,
-    showSpaceEdit, spaceEditForm, spaceMenuTarget, selectSpace, selectSpaceAndSyncDir, createSpaceQuick, createSpaceFromDir, showSpaceDirPicker, openSpaceEdit, openSpaceCreate, saveSpaceEdit, deleteSpaceConfirm, openSpaceMenu, closeSpaceMenu, moveConvToSpace, syncSpaceSubdirsAction,
+    remoteConnections, showSpaceEdit, spaceEditForm, spaceMenuTarget, selectSpace, selectSpaceAndSyncDir, createSpaceQuick, createSpaceFromDir, showSpaceDirPicker, openSpaceEdit, openSpaceCreate, saveSpaceEdit, deleteSpaceConfirm, openSpaceMenu, closeSpaceMenu, moveConvToSpace, syncSpaceSubdirsAction,
     taskTypes, pickedTaskType, applyTaskTypeAgent, syncMountsToAgent,
     treeMenu, openTreeMenu, treeMenuNewTask, treeMenuNewSpace, closeTreeMenu,
     enterBatchSelect, exitBatchMode, toggleBatchMode, toggleSelectAllInSpace, toggleSelectAllInRoot,

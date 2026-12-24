@@ -43,7 +43,7 @@
               <el-icon :size="16" class="file-item-icon"><Files /></el-icon>
               <div class="file-item-info">
                 <span class="file-item-name">{{ f.name }}</span>
-                <span class="file-item-meta">{{ formatSize(f.size) }} · {{ f.source === 'user' ? '上传' : '产出' }}</span>
+                <span class="file-item-meta">{{ formatSize(f.size) }} · {{ f.source === 'user' ? '上传' : '产出' }}<template v-if="f.generatorModel"> · 模型 {{ f.generatorModel }}</template></span>
               </div>
             </div>
             <div v-if="(fileStore.filesByCategory[cat.key] || []).length === 0" class="conv-file-empty">暂无{{ cat.label }}</div>

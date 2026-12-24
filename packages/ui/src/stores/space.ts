@@ -5,17 +5,19 @@
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
 import { getPlatformAdapter } from '@yan-zhi/core';
-import { uid, type Space } from '@yan-zhi/shared';
+import { uid, type RemoteWorkspaceConfig, type RemoteWorkspaceDraft, type Space } from '@yan-zhi/shared';
 import { api } from '../api/client';
 import { useAuthStore } from './auth';
 
 const LS_KEY = 'yz_current_space_id';
+type RemoteWorkspacePayload = RemoteWorkspaceConfig | RemoteWorkspaceDraft;
 
 function rowToSpace(r: any): Space {
   return {
     id: r.id,
     name: r.name,
     dirPath: r.dir_path ?? r.dirPath,
+    remoteWorkspace: normalizeRemoteWorkspace(r.remoteWorkspace ?? r.remote_json),
     description: r.description,
     taskType: r.task_type ?? r.taskType ?? undefined,
     taskConfigJson: r.task_config_json ?? r.taskConfigJson ?? undefined,
@@ -26,6 +28,27 @@ function rowToSpace(r: any): Space {
     sortOrder: r.sort_order ?? r.sortOrder ?? 0,
     createdAt: r.created_at ?? r.createdAt,
     updatedAt: r.updated_at ?? r.updatedAt,
+  };
+}
+
+function normalizeRemoteWorkspace(value: unknown): RemoteWorkspaceConfig | undefined {
+  let raw = value;
+  if (typeof raw === 'string' && raw.trim()) {
+    try { raw = JSON.parse(raw); } catch { return undefined; }
+  }
+  if (!raw || typeof raw !== 'object') return undefined;
+  const item = raw as Record<string, unknown>;
+  if (
+    typeof item.connectionId !== 'string'
+    || typeof item.rootPath !== 'string'
+    || item.protocol !== 'ssh'
+    || (item.platform !== 'linux' && item.platform !== 'windows' && item.platform !== 'macos')
+  ) return undefined;
+  return {
+    connectionId: item.connectionId,
+    rootPath: item.rootPath,
+    protocol: 'ssh',
+    platform: item.platform,
   };
 }
 
@@ -91,11 +114,14 @@ export const useSpaceStore = defineStore('space', () => {
     }
   }
 
-  async function createSpace(data: { name: string; dirPath?: string; description?: string; parentId?: string; modes?: string[]; dirs?: string[] }): Promise<string> {
+  async function createSpace(data: { name: string; dirPath?: string; remoteWorkspace?: RemoteWorkspacePayload | null; description?: string; parentId?: string; modes?: string[]; dirs?: string[] }): Promise<string> {
+    if (!isServerMode() && data.remoteWorkspace) {
+      throw new Error('远程任务目录需要连接本机服务端的 SSH 连接管理');
+    }
     if (isServerMode()) {
       const r = await api.post<any>('/spaces', {
         name: data.name, dirPath: data.dirPath, description: data.description, parentId: data.parentId,
-        modes: data.modes, dirs: data.dirs,
+        modes: data.modes, dirs: data.dirs, remoteWorkspace: data.remoteWorkspace || undefined,
       });
       if ('data' in r) {
         const space = rowToSpace(r.data);
@@ -107,11 +133,12 @@ export const useSpaceStore = defineStore('space', () => {
     const adapter = getPlatformAdapter();
     const id = uid('sp_');
     const now = Date.now();
+    const remote = data.remoteWorkspace || null;
     await adapter.db.exec(
-      'INSERT INTO space (id, name, dir_path, description, parent_id, sort_order, modes_json, dirs_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [id, data.name, data.dirPath || null, data.description || null, data.parentId || null, 0,
+      'INSERT INTO space (id, name, dir_path, remote_json, description, parent_id, sort_order, modes_json, dirs_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [id, data.name, remote ? null : (data.dirPath || null), remote ? JSON.stringify(remote) : null, data.description || null, data.parentId || null, 0,
         JSON.stringify(data.modes && data.modes.length ? data.modes : ['office']),
-        data.dirs && data.dirs.length ? JSON.stringify(data.dirs) : null,
+        !remote && data.dirs && data.dirs.length ? JSON.stringify(data.dirs) : null,
         now, now],
     );
     await loadSpaces();
@@ -134,11 +161,15 @@ export const useSpaceStore = defineStore('space', () => {
     return createSpace({ name, dirPath, modes: [targetMode] });
   }
 
-  async function updateSpace(id: string, patch: { name?: string; dirPath?: string; description?: string; sortOrder?: number; taskType?: string | null; taskConfigJson?: string | null; parentId?: string | null; modes?: string[]; dirs?: string[] }) {
+  async function updateSpace(id: string, patch: { name?: string; dirPath?: string; remoteWorkspace?: RemoteWorkspacePayload | null; description?: string; sortOrder?: number; taskType?: string | null; taskConfigJson?: string | null; parentId?: string | null; modes?: string[]; dirs?: string[] }) {
+    if (!isServerMode() && patch.remoteWorkspace) {
+      throw new Error('远程任务目录需要连接本机服务端的 SSH 连接管理');
+    }
     if (isServerMode()) {
       const body: any = {};
       if (patch.name !== undefined) body.name = patch.name;
       if (patch.dirPath !== undefined) body.dirPath = patch.dirPath;
+      if (patch.remoteWorkspace !== undefined) body.remoteWorkspace = patch.remoteWorkspace;
       if (patch.description !== undefined) body.description = patch.description;
       if (patch.sortOrder !== undefined) body.sortOrder = patch.sortOrder;
       if (patch.taskType !== undefined) body.taskType = patch.taskType;
@@ -153,7 +184,15 @@ export const useSpaceStore = defineStore('space', () => {
       const sets: string[] = [];
       const params: unknown[] = [];
       if (patch.name !== undefined) { sets.push('name = ?'); params.push(patch.name); }
-      if (patch.dirPath !== undefined) { sets.push('dir_path = ?'); params.push(patch.dirPath || null); }
+      if (patch.dirPath !== undefined && !patch.remoteWorkspace) { sets.push('dir_path = ?'); params.push(patch.dirPath || null); }
+      if (patch.remoteWorkspace !== undefined) {
+        sets.push('remote_json = ?');
+        params.push(patch.remoteWorkspace ? JSON.stringify(patch.remoteWorkspace) : null);
+        if (patch.remoteWorkspace) {
+          sets.push('dir_path = ?'); params.push(null);
+          sets.push('dirs_json = ?'); params.push(null);
+        }
+      }
       if (patch.description !== undefined) { sets.push('description = ?'); params.push(patch.description || null); }
       if (patch.sortOrder !== undefined) { sets.push('sort_order = ?'); params.push(patch.sortOrder); }
       if (patch.parentId !== undefined) { sets.push('parent_id = ?'); params.push(patch.parentId || null); }

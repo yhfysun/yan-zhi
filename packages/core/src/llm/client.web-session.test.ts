@@ -59,4 +59,17 @@ describe('LlmClient web-session', () => {
     expect(chunks.map((chunk) => chunk.delta?.content || '').join('')).toBe('网页回答');
     expect(chunks.at(-1)?.finishReason).toBe('stop');
   });
+
+  it('网页会话模型不支持图片输入时必须明确报错，不能误走 OpenAI 代理', async () => {
+    setPlatformAdapter(adapter());
+    const platform = {
+      id: 'p',
+      name: '网页',
+      protocol: 'web-session',
+      apiUrl: 'https://example.com',
+    } as Platform;
+    const model = { modelId: 'gpt-4o-mini' } as Model;
+    await expect(new LlmClient(platform, model).visionAnalyze('AAAA', 'image/png', '看图'))
+      .rejects.toThrow(/不支持图片输入/);
+  });
 });

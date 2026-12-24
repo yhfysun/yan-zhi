@@ -15,7 +15,7 @@ export class ConfigureModelPlatformTool implements BuiltInTool {
     type: 'object',
     properties: {
       name: { type: 'string', description: 'Optional platform name prefilled in the dialog.' },
-      protocol: { type: 'string', enum: ['openai', 'anthropic', 'custom'], description: 'Optional platform protocol prefilled in the dialog.' },
+      protocol: { type: 'string', enum: ['openai', 'openai-responses', 'anthropic', 'gemini', 'custom'], description: 'Optional platform protocol prefilled in the dialog.' },
       apiUrl: { type: 'string', description: 'Optional API URL prefilled in the dialog.' },
       apiKey: { type: 'string', description: 'Optional API key prefilled in the dialog.' },
       modelId: { type: 'string', description: 'Optional model ID prefilled in the dialog.' },

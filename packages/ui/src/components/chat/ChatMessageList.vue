@@ -67,6 +67,7 @@
             :links="userLinks(vr.round.user)"
             :annotations="userAnnotations(vr.round.user)"
             :annotation-shot="userAnnotationShot(vr.round.user)"
+            :conversation-id="store.currentConvId || ''"
           />
           <div class="msg-actions" :class="{ 'is-open': actionsShown(vr.round.user.id) }">
             <el-tooltip content="复制" placement="top"><el-button text size="small" circle @click="copyMsg(vr.round.user)"><el-icon><CopyDocument /></el-icon></el-button></el-tooltip>
@@ -982,7 +983,7 @@ const {
   roundMetaOf, roundDetailsLoaded, requestRoundDetails, requestSubAgentDetails, distillAssistantMsg, regenerateMsg,
   isToolItemOpen, collapsedSubAgentResults, toggleSubAgentResult, collapsedMainResults, toggleMainResult,
   copySubAgentResultMd, downloadSubAgentResultMd, copyAssistantMd, downloadAssistantMd,
-  selectedModelId, webConnectorSelection, input, openPlatformConfig, agentStore, skillStore, mountedSkillIds, onAgentSwitch,
+  selectedModelId, webConnectorSelection, input, openPlatformConfig, agentStore, skillStore, mountedSkillIds, onAgentSwitch, modelDisplayModels,
   openPath,
   userRoundIndices, activeNavRound, scrollToRound,
   historyLoading,
@@ -1172,7 +1173,7 @@ const costNotice = computed(() => costStore.activeNotice(store.currentConvId));
 /** 当前会话使用的模型：卡片头展示用；没选模型时为空，不占位 */
 const currentConvModel = computed(() => {
   const conv = (store.conversations as Array<{ id: string; modelId?: string }>).find((c) => c.id === store.currentConvId);
-  return resolveModelDisplayName(platformStore.models, conv?.modelId);
+  return resolveModelDisplayName(modelDisplayModels.value, conv?.modelId);
 });
 
 /**
@@ -1181,7 +1182,7 @@ const currentConvModel = computed(() => {
  *   历史消息仍显示当时真正用的那个；旧数据没有该字段时才回退到「会话当前模型」。
  */
 function messageModelName(msg?: { modelId?: string } | null): string {
-  const perMsg = resolveModelDisplayName(platformStore.models, msg?.modelId);
+  const perMsg = resolveModelDisplayName(modelDisplayModels.value, msg?.modelId);
   return perMsg || currentConvModel.value;
 }
 

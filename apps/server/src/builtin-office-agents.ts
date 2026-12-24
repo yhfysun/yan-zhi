@@ -33,7 +33,7 @@ export const TRANSLATE_AGENT_BUILTIN_TOOLS = [
   'file_read', 'file_to_markdown', 'file_write', 'file_list',
   // 办公三件套：交付 Word/Excel/PPT（与工作台同一套生成器）
   'office_create', 'office_read', 'office_write', 'office_search',
-  // 图片/扫描件里的文字：OCR 取文字，image_analyze 看版式与图文内容
+  // 图片/扫描件：image_analyze 视觉优先；OCR 只在明确需要逐字提取且当前端支持时使用
   'api_tool_ocr', 'image_analyze',
   // 批量处理 / 术语表统计 / 编码与格式转换 / 生成对照表
   'python_exec',
@@ -59,7 +59,7 @@ export const TRANSLATE_AGENT_SYSTEM_PROMPT = `你是「翻译助手」（transla
    - 交付形态：只要译文、要中英对照、要术语表、要不要保留原格式（表格/编号/标题层级）。
 2. **读资料**：
    - .docx / .xlsx / .pptx / .pdf 文件必须先 file_to_markdown 转成 md 再 file_read 读，不要直接读二进制办公文件。
-   - 图片、扫描件、拍照件里的文字：先 api_tool_ocr 取文字（按语种传 lang，如 eng / jpn / kor / rus / fra / deu / spa；中英混排用 chi_sim+eng），再用 image_analyze 看版式、表格结构与图文关系。
+   - 图片、扫描件、拍照件：先用 image_analyze（默认视觉模型）看版式、表格结构、图文关系与可见文字；只有用户明确要求逐字 OCR，或视觉模型不可用时，才用 api_tool_ocr。Web 与桌面都提供受管 OCR，失败时按真实错误说明，不要无意义重试。
    - 需要翻译网页原文时委派 pageAgent 打开页面并返回正文；你不直接调用 browser_*。
 3. **建术语表**：动笔前先把反复出现的专有名词、机构名、人名、产品名、行业术语列成对照表（源词 → 译词 → 依据），全篇锁定同一译法。用户有既有译法或行业惯例时以用户的为准。
 4. **分块翻译**：长文档按章节/自然段分块处理，保持跨块上下文与指代一致；不要在一次输出里压缩或跳过内容。

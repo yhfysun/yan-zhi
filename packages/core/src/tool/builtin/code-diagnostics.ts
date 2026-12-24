@@ -201,7 +201,8 @@ async function runTsc(
     return { problems: [], durationMs: 0, note: '项目 node_modules 中未找到 typescript，跳过 tsc 类型检查' };
   }
   const effectiveTimeout = vueTscJs ? Math.max(timeoutMs, 180_000) : timeoutMs;
-  const cached = tscCache.get(root);
+  const cacheable = !(typeof shell.isRemote === 'function' && shell.isRemote());
+  const cached = cacheable ? tscCache.get(root) : undefined;
   const now = Date.now();
   if (!force && cached && cached.expiresAt > now) {
     return { problems: cached.problems, durationMs: cached.durationMs };
@@ -231,7 +232,7 @@ async function runTsc(
     });
   }
   const durationMs = Date.now() - started;
-  tscCache.set(root, { expiresAt: now + TSC_CACHE_TTL_MS, problems, durationMs, projectRoot: root });
+  if (cacheable) tscCache.set(root, { expiresAt: now + TSC_CACHE_TTL_MS, problems, durationMs, projectRoot: root });
   return { problems, durationMs };
 }
 
@@ -306,6 +307,9 @@ export interface RunDiagnosticsOptions {
   checks?: Array<'tsc' | 'eslint' | 'syntax'>;
   /** 问题条数封顶，默认 50 */
   maxProblems?: number;
+  /** 指定工作区文件/命令适配器（远程任务目录注入远端实现，不能回退本机）。 */
+  fs?: FsAdapter;
+  shell?: ShellAdapter;
 }
 
 /**
@@ -317,8 +321,8 @@ export async function runCodeDiagnostics(opts: RunDiagnosticsOptions): Promise<D
   const empty: DiagnosticsRun = { ran: [], projectRoot: null, problems: [], notes: [], durationMs: 0, text: '' };
   let adapter;
   try { adapter = getPlatformAdapter(); } catch { adapter = null; }
-  const shell = adapter?.shell || await fallbackNodeShell();
-  const fsAdapter = adapter?.fs;
+  const shell = opts.shell || adapter?.shell || await fallbackNodeShell();
+  const fsAdapter = opts.fs || adapter?.fs;
   if (!shell || !fsAdapter) {
     empty.notes.push('当前环境不支持子进程（浏览器端），诊断不可用');
     empty.text = empty.notes[0];
@@ -455,6 +459,8 @@ export class CodeDiagnosticsTool implements BuiltInTool {
       workspaceDir: ctx?.workspaceDir,
       targetPath: rawPath || null,
       force: Boolean(args.force),
+      fs: ctx?.workspaceFs,
+      shell: ctx?.workspaceShell,
     });
     if (r.ran.length === 0) {
       return toolError(`无法执行诊断：${r.notes.join('；') || '没有可用的检查项'}`);

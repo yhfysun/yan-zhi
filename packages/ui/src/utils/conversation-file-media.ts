@@ -43,7 +43,13 @@ export function plainSrc(f: ConversationFile): string {
 /** 交付文件 → 统一媒体对象：hover 浮层 / 灯箱 / 右键菜单共用同一份描述 */
 export function mediaOf(f: ConversationFile): MediaTarget {
   const kind = isVideo(f) ? 'video' : isImage(f) ? 'image' : 'file';
-  return { src: plainSrc(f), path: f.path, name: f.name, kind };
+  return {
+    src: plainSrc(f),
+    path: f.path,
+    name: f.name,
+    kind,
+    ...(f.generatorModel ? { model: f.generatorModel } : {}),
+  };
 }
 
 /**

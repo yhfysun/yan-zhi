@@ -5,5 +5,5 @@
   "domain": "vigorduovex.xyz",
   "remoteDir": "/opt/yan-zhi-server",
   "sshKey": "~/.ssh/yanzhi_deploy_ed25519",
-  "keepReleases": 5
+  "keepReleases": 2
 }

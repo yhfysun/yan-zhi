@@ -122,6 +122,32 @@ describe('/api/design/prompt-image', () => {
     expect(body.error).toContain('API Token');
   });
 
+  it('底层生图抛异常时返回结构化 502，不留下悬挂请求让前端永久转圈', async () => {
+    const option = {
+      id: 'p1::img',
+      platformId: 'p1',
+      modelId: 'img',
+      label: 'Image',
+      provider: 'P',
+      protocol: 'openai',
+      source: 'platform' as const,
+      supportsTextToImage: true,
+      supportsReferenceImage: true,
+      available: true,
+    };
+    listOptionsMock.mockReturnValue({ models: [option], needsToken: false, reason: '' });
+    generateMock.mockRejectedValueOnce(new Error('落盘目录不可写'));
+    const res = await fetch(`${baseUrl}/api/design/prompt-image/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: '画一张图', optionId: option.id }),
+    });
+    const body = await res.json();
+    expect(res.status).toBe(502);
+    expect(body.code).toBe('IMAGE_GENERATION_FAILED');
+    expect(body.error).toContain('落盘目录不可写');
+  });
+
   it('默认模型限频时自动降级到下一个可用兼容模型', async () => {
     const banana = {
       id: 'p1::nano-banana',

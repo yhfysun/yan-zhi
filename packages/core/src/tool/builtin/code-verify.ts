@@ -73,8 +73,8 @@ export function detectPackageManager(files: Set<string>): PackageManager {
   return 'npm';
 }
 
-async function workspaceFiles(root: string): Promise<Set<string>> {
-  const fs = getPlatformAdapter().fs;
+async function workspaceFiles(root: string, fsAdapter?: ReturnType<typeof getPlatformAdapter>['fs']): Promise<Set<string>> {
+  const fs = fsAdapter || getPlatformAdapter().fs;
   const candidates = ['package.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
   const present = await Promise.all(candidates.map(async (name) => (
     await fs.exists(resolveToolPath(name, root)).catch(() => false) ? name : ''
@@ -113,9 +113,9 @@ export class CodeVerifyTool implements BuiltInTool {
   };
 
   async execute(args: Record<string, unknown>, ctx?: ToolContext): Promise<McpCallResult> {
-    const shell = getPlatformAdapter().shell;
+    const shell = ctx?.workspaceShell || getPlatformAdapter().shell;
     if (!shell) return toolError('code_verify 仅在桌面/本机后端可用');
-    const fs = getPlatformAdapter().fs;
+    const fs = ctx?.workspaceFs || getPlatformAdapter().fs;
     const root = args.cwd ? resolveToolPath(String(args.cwd), ctx?.workspaceDir) : (ctx?.workspaceDir || '');
     if (!root) return toolError('code_verify 需要工作目录');
     const packageJsonPath = resolveToolPath('package.json', root);
@@ -127,7 +127,7 @@ export class CodeVerifyTool implements BuiltInTool {
     } catch (error: any) {
       return toolError(`package.json 解析失败：${error?.message || error}`);
     }
-    const packageManager = detectPackageManager(await workspaceFiles(root));
+    const packageManager = detectPackageManager(await workspaceFiles(root, fs));
     const mode = args.mode === 'full' ? 'full' : 'quick';
     const plan = buildCodeVerifyPlan({
       packageManager,

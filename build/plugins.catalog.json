@@ -373,6 +373,26 @@
       "defaultEnabled": true,
       "frontendBundle": true
     },
+    "qa-mode": {
+      "kind": "mode",
+      "modeKey": "qa",
+      "label": "测试模式",
+      "desc": "HTTP · WebSocket · TCP · UDP · 断言与证据",
+      "icon": "Aim",
+      "route": "/qa",
+      "backendEntry": "apps/server/src/plugins/qa-mode.ts",
+      "manifestExport": "qaModeManifest",
+      "sourceDirs": [
+        "apps/server/src/qa"
+      ],
+      "frontendViews": [
+        "views/plugin/QaWorkbench.vue",
+        "components/qa/**"
+      ],
+      "defaultEnabled": true,
+      "frontendBundle": true,
+      "notes": "自有接口/协议测试工作台与 AI 工具共用一个确定性执行器；仅在桌面本机执行网络探测。"
+    },
     "java-suite": {
       "kind": "feature",
       "label": "Java 开发套件",
@@ -500,6 +520,7 @@
       "career-mode",
       "ops-shell",
       "cicd-pipeline",
+      "qa-mode",
       "java-suite",
       "sec-lab",
       "shop-ops"

@@ -284,6 +284,7 @@ CREATE INDEX IF NOT EXISTS idx_space_user ON space(user_id);
     path TEXT NOT NULL,
     category TEXT NOT NULL DEFAULT 'intermediate',
     mime_type TEXT,
+    generator_model TEXT,
     size INTEGER DEFAULT 0,
     source TEXT DEFAULT 'agent',
     message_id TEXT,

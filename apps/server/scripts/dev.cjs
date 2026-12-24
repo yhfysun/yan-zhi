@@ -54,7 +54,7 @@ const tsxCli = path.join(serverDir, 'node_modules', 'tsx', 'dist', 'cli.mjs');
  *
  * ★★★ 2026-12-22：dev 默认使用 `%APPDATA%/yan-zhi-dev/server-data` 独立库，
  *   端口 3002、Electron userData 独立，可与安装版同时运行；
- *   设置 YANZHI_DEV_SHARE_DB=1 时才共享正式库（此时仍受后端实例锁单写保护）。
+ *   设置 YANZHI_DEV_SHARE_DB=1 时才共享正式库，支持单库多节点并行。
  */
 const DEV_API_PORT = inst.resolveDevApiPort(process.env);
 function resolveDevDataDir() {

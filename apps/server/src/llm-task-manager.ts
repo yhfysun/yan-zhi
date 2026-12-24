@@ -3,7 +3,7 @@
 // 内置工具（file/cmd/browser 等）后端直接执行，刷新不中断。
 // UI 交互工具（ask_user/confirm_user 等）和 MCP/自定义工具委托前端，刷新时暂停等待重连。
 // 注：web_search 已移除，联网查询统一委派 pageAgent（真实浏览器搜索引擎）。
-import type { Platform, Model, Message, DeltaToolCall, TokenUsageDetail, ModelPricing, ExecutionEvidence } from '@yan-zhi/shared';
+import type { Platform, Model, Message, DeltaToolCall, TokenUsageDetail, ModelPricing, ExecutionEvidence, RemoteWorkspaceConfig } from '@yan-zhi/shared';
 import {
   BROWSER_DELEGATION_PROMPT,
   formatTaskTypeContext,
@@ -144,6 +144,12 @@ import {
   loadTaskPlanFromFile, savePlanJson, type TaskPlan, type TaskPlanStore,
 } from './services/task-plan-file.js';
 import { summarizeResourceDirsSync } from './services/space-resources.js';
+import { resolveConversationRemoteWorkspace } from './services/remote-workspace.js';
+import {
+  executeRemoteWorkspaceTool,
+  isRemoteWorkspaceBlockedTool,
+  isRemoteWorkspaceToolSupported,
+} from './services/remote-workspace-tools.js';
 // 提示词快照：构建（只存 id 引用）与按需回填的唯一定义处 —— 修单会话 O(n²) 的快照膨胀
 import { toSnapshotMessages, buildSnapshotSystemFields, internSnapshotBlob, pruneOldSnapshots, SNAPSHOT_KEEP_PER_CONV } from './services/context-snapshot.js';
 // 上下文组装的**唯一出口**（主循环与子智能体循环共用）—— 压缩落库 + 子智能体隔离 + 预算分配
@@ -209,6 +215,20 @@ import {
 } from './services/path-guard.js';
 import { modelSupportsTools } from './services/model-caps.js';
 import { dynamicToolRoute } from './services/tool-router.js';
+import {
+  applyToolPresentation,
+  namespaceOfTool,
+  TOOL_PRESENTATION_META,
+  TOOL_PRESENTATION_CONTROL_TOOLS,
+  toolPresentationModeFromEnv,
+  type ToolPresentationMeta,
+} from './services/tool-presentation.js';
+import {
+  getActiveToolNamespaceNames,
+  getActiveToolNamespaceSignature,
+  getConversationWorkingContext,
+  touchConversationToolNamespace,
+} from './services/conversation-tool-state.js';
 // 模型标识解析：统一走 services/model-resolve（主键优先 + 存量裸名回退），
 // 不在此另写查询 —— 同一件事两处实现必然漂移。
 import { findModelRow, rowToModel } from './services/model-resolve.js';
@@ -617,6 +637,8 @@ interface LlmTask {
    * 让主智能体可以“先搜索再委派”，不修改模式的长期团队配置。
    */
   discoveredAgents?: Set<string>;
+  /** 当前工具面因命名空间分页而被隐藏的命名空间；执行层据此拦住“凭名字直调未激活工具”。 */
+  pagedToolNamespaces?: Set<string>;
   seq: number;
   step: number;
   origin?: string;
@@ -771,6 +793,10 @@ interface LlmTask {
    *     带 B 空间目录跑」—— 前端下发的是全局设置，切会话不同步，是串目录根因。
    */
   workspaceDir?: string;
+  /** 任务目录绑定服务器时的 SSH 工作区快照；有值时项目工具不得回退本地工作区。 */
+  remoteWorkspace?: RemoteWorkspaceConfig;
+  /** 远程绑定存在但配置损坏/执行域不允许；显式阻断项目工具，避免误回本机。 */
+  remoteWorkspaceError?: string;
   /**
    * 任务累计 token（输入+输出合计，usage 优先，缺失按内容长度粗估）。
    * ★ 只做**可观测**（2026-10-18）：原 P1-9 预算闸（token/墙钟触达自动停）已按用户决策退役
@@ -1344,6 +1370,11 @@ function updateMessageContent(
   );
 }
 
+/** 故障转移后把助手消息的“实际执行模型”同步为最终生成该消息的模型。 */
+export function updateMessageModel(msgId: string, modelId: string) {
+  db.prepare('UPDATE message SET model_id = ? WHERE id = ?').run(modelId, msgId);
+}
+
 function mergeProviderState(
   target: Record<string, unknown> | undefined,
   incoming: Record<string, unknown> | undefined,
@@ -1574,6 +1605,15 @@ async function runToolCallAndPersist(opts: {
     } else {
       result = await executeOnce();
     }
+  }
+
+  // 激活命名空间内的成功调用刷新 LRU；失败结果不续命。状态落库后，主循环下一轮会重装工具面。
+  const toolResultLooksFailed = executionFailed
+    || /^(?:工具执行失败|API 工具执行失败|MCP 工具执行失败|浏览器工具执行失败)/.test(result);
+  if (!toolResultLooksFailed) {
+    try {
+      touchConversationToolNamespace(convId, toolName);
+    } catch { /* 观察性状态不阻断工具结果 */ }
   }
 
   if (toolName.startsWith('browser_')) {
@@ -1991,6 +2031,20 @@ export function createTask(params: {
     }
     permissionMode = normalizePermissionMode(row?.permission_mode, executionProfile);
   } catch { /* 列未迁移等异常时按只读收窄 */ }
+  let remoteWorkspace: RemoteWorkspaceConfig | undefined;
+  let remoteWorkspaceError: string | undefined;
+  try {
+    const resolvedRemote = resolveConversationRemoteWorkspace(params.userId, params.conversationId);
+    if (resolvedRemote) {
+      if (executionProfile !== 'local_desktop') {
+        remoteWorkspaceError = '托管 Web 执行域不允许使用远程 SSH 任务目录';
+      } else {
+        remoteWorkspace = resolvedRemote;
+      }
+    }
+  } catch (e: any) {
+    remoteWorkspaceError = `远程任务目录配置无效：${e?.message || e}`;
+  }
   const task: LlmTask = {
     id: taskId,
     conversationId: params.conversationId,
@@ -2029,6 +2083,8 @@ export function createTask(params: {
     //   ★ 2026-10-21 店铺模式不再回退全局（resolveEffectiveWorkspaceDir）：
     //     否则切到店铺运营时，助手会用办公项目的目录翻文件、聊到别的项目进度。
     workspaceDir: resolveEffectiveWorkspaceDir(params.conversationId, params.workspaceDir, executionProfile),
+    remoteWorkspace,
+    remoteWorkspaceError,
     // ★ 越界守卫档位：非法/未下发 → ask（fail-safe，与 normalizePermissionMode 同取向）
     pathGuard: (params.pathGuard === 'strict' || params.pathGuard === 'off') ? params.pathGuard : 'ask',
     toolEnv: params.toolEnv,
@@ -4667,11 +4723,13 @@ async function runReActLoop(task: LlmTask, params: {
         client = new LlmClient(nextPlatform, next.model);
         task.platformId = next.platformId;
         task.modelId = next.model.id;
+        if (activeAssistantMsgId) updateMessageModel(activeAssistantMsgId, next.model.id);
         emit(task, {
           type: 'task:model_switched',
           fromModelId: previousModelId,
           toModelId: next.model.id,
           reason: 'failover',
+          messageId: activeAssistantMsgId || undefined,
         });
         return next.model.id;
       }
@@ -4711,7 +4769,7 @@ async function runReActLoop(task: LlmTask, params: {
       modePrompt.push('- 仅回答模式：本次任务禁止调用任何工具（包括搜索、文件、代码执行与子智能体），直接依据已有知识与上下文用文字回答；若信息不足，明确说明缺什么，而不是尝试调用工具。');
     }
     // 会话级只读权限：模式指令告知模型按只读方式规划（工具列表已在下方同步裁剪，双保险）
-    const permPrompt = permissionModePrompt(task.permissionMode || 'readonly');
+    const permPrompt = permissionModePrompt(task.permissionMode || 'readonly', task.executionProfile);
     if (permPrompt) modePrompt.push(permPrompt);
     let systemPromptBuilt = params.systemPrompt !== undefined
       ? params.systemPrompt
@@ -4725,6 +4783,21 @@ async function runReActLoop(task: LlmTask, params: {
           // 避免"用 plan_tasks 编排"与只读权限**互相矛盾**（同一事实两处判定必须同源）。
           canDelegate: (task.permissionMode || 'readonly') !== 'readonly',
         });
+    if (task.remoteWorkspace) {
+      systemPromptBuilt += [
+        '',
+        '',
+        '## 远程任务目录',
+        `当前任务目录在服务器上（${task.remoteWorkspace.platform} · SSH）：${task.remoteWorkspace.rootPath}`,
+        '项目代码留在服务器，不要假设它在本机。',
+        'file_list / file_read / file_write / file_edit / file_grep / code_search / code_outline / code_refs / code_graph / code_verify / code_diagnostics / git_worktree / sandbox_exec / cmd_exec / python_exec 会自动在远端执行；相对路径均相对于该远程根目录。',
+        '远程 file_write 未传 path 时写入远程根目录（不是本机会话产物目录）；改已有代码优先用 file_edit 的 patch 模式。',
+        'cmd_exec / python_exec 的 background=true 会在服务器后台运行并登记统一任务，可用 job_status / job_control 查询或取消。',
+        'sandbox_exec 只有在服务器确实安装可用 Docker 时可用，不可用时会返回真实原因。js_exec 是无文件/系统权限的纯计算沙箱，设备工具只操作你本机连接的设备；插件工具暂不接入远程任务。',
+      ].join('\n');
+    } else if (task.remoteWorkspaceError) {
+      systemPromptBuilt += `\n\n## 远程任务目录不可用\n${task.remoteWorkspaceError}\n项目文件与命令工具已阻断，不得回退到本机目录。`;
+    }
     // 记忆注入拆成两段：稳定偏好/决策进 system 前缀；本轮相关事实作为后续 system 上下文。
     // 这样用户每一轮改问题时，不会重写 system prompt 的稳定前缀，保住上游前缀缓存。
     const stableMemoryIds: string[] = [];
@@ -4933,7 +5006,20 @@ async function runReActLoop(task: LlmTask, params: {
       task.executionProfile,
       hostedToolPolicyForUser(task.userId),
     );
-    const tools = supportsTools ? toolsBuilt : [];
+    if (task.remoteWorkspace) {
+      const meta = (toolsBuilt as any)[TOOL_PRESENTATION_META];
+      toolsBuilt = (toolsBuilt as any[]).filter((tool) =>
+        !isRemoteWorkspaceBlockedTool(String(tool?.function?.name || tool?.name || '')));
+      if (meta) (toolsBuilt as any)[TOOL_PRESENTATION_META] = meta;
+    }
+    task.pagedToolNamespaces = new Set(
+      ((toolsBuilt as any)[TOOL_PRESENTATION_META] as ToolPresentationMeta | undefined)?.hiddenNamespaces || [],
+    );
+    let tools = supportsTools ? toolsBuilt : [];
+    // 工具命名空间可在任务中途激活/收回；签名变化时下一轮重新装配工具面。
+    let toolPresentationSignature = params.tools === undefined
+      ? getActiveToolNamespaceSignature(convId)
+      : '';
     // 记录会话级 MCP 挂载 serverId：无人值守（前端不在线）时后端直连 MCP 兜底
     task.mountedMcpServerIds = getMergedMcpServerIds(params.agentId ?? null, userId, convId);
 
@@ -5064,6 +5150,34 @@ async function runReActLoop(task: LlmTask, params: {
         emit(task, { type: 'step', step: emittedStep, batch });
         await checkpointPressureBoundary(task, { phase: 'step_start', scope: 'main', scopeStep: step });
 
+        const nextToolPresentationSignature = getActiveToolNamespaceSignature(convId);
+        if (params.tools === undefined && nextToolPresentationSignature !== toolPresentationSignature) {
+          let refreshedTools = buildToolsForBackend(params.agentId ?? null, userId, {
+            conversationId: convId,
+            includeUiTools: !!params.includeUiTools,
+            userContent: params.userContent,
+          });
+          if (modeFlags.answerOnly) refreshedTools = [];
+          refreshedTools = filterToolsByPermission(
+            task.permissionMode || 'readonly',
+            refreshedTools,
+            task.executionProfile,
+            hostedToolPolicyForUser(task.userId),
+          );
+          if (task.remoteWorkspace) {
+            const meta = (refreshedTools as any)[TOOL_PRESENTATION_META];
+            refreshedTools = (refreshedTools as any[]).filter((tool) =>
+              !isRemoteWorkspaceBlockedTool(String(tool?.function?.name || tool?.name || '')));
+            if (meta) (refreshedTools as any)[TOOL_PRESENTATION_META] = meta;
+          }
+          toolsBuilt = refreshedTools;
+          task.pagedToolNamespaces = new Set(
+            ((toolsBuilt as any)[TOOL_PRESENTATION_META] as ToolPresentationMeta | undefined)?.hiddenNamespaces || [],
+          );
+          tools = supportsTools ? toolsBuilt : [];
+          toolPresentationSignature = nextToolPresentationSignature;
+        }
+
         // ── 上下文组装：走**唯一出口** buildContextView（2026-10-02）──────────────
         //  此前这里是「loadMessages 全量 + 判超限 + compress」，与子智能体循环各写一遍。
         //  现在收敛为一处，且带来两个实质变化：
@@ -5147,6 +5261,16 @@ async function runReActLoop(task: LlmTask, params: {
             role: 'system',
             content: dynamicMemoryContext,
             createdAt: 0,
+          });
+        }
+        const conversationWorkingContext = getConversationWorkingContext(convId);
+        if (conversationWorkingContext) {
+          llmMessages.push({
+            id: `working-context-${step}`,
+            conversationId: '',
+            role: 'system',
+            content: conversationWorkingContext,
+            createdAt: Date.now(),
           });
         }
         const runtimeUpdates = drainRuntimeContextUpdates({
@@ -5410,7 +5534,14 @@ async function runReActLoop(task: LlmTask, params: {
                 task.platformId = primaryPlatform.id;
                 task.modelId = primaryModel.id;
                 if (fromModelId !== primaryModel.id) {
-                  emit(task, { type: 'task:model_switched', fromModelId, toModelId: primaryModel.id, reason: 'network_recovered' });
+                  if (activeAssistantMsgId) updateMessageModel(activeAssistantMsgId, primaryModel.id);
+                  emit(task, {
+                    type: 'task:model_switched',
+                    fromModelId,
+                    toModelId: primaryModel.id,
+                    reason: 'network_recovered',
+                    messageId: activeAssistantMsgId || undefined,
+                  });
                 }
                 fullContent = ''; fullReasoning = ''; providerState = undefined; toolCallAcc.length = 0; usageTokens = 0;
                 streamFinish = undefined; streamFlag.terminated = true;
@@ -6504,13 +6635,13 @@ function markTaskVerified(task: LlmTask): void {
 
 /** 完成前应注入验证提醒则返回提醒文本，否则 null（并自增提醒计数） */
 function takeVerifyNudge(task: LlmTask): string | null {
-  if (!task.workspaceDir) return null;
+  if (!task.workspaceDir && !task.remoteWorkspace) return null;
   const s = verifyStateOf(task);
   if (!s.touched || s.verified || s.nudges >= VERIFY_NUDGE_MAX) return null;
   s.nudges++;
   return [
     '【完成前验证】本次任务修改过代码文件，但还没跑过任何构建/测试/类型检查。',
-    '请先验证再收尾：调用 code_diagnostics 工具（推荐），或用 cmd_exec 跑一次项目的构建/测试命令。',
+    '请先验证再收尾：调用 code_diagnostics 或 code_verify 工具（推荐），或用 cmd_exec 跑一次项目的构建/测试命令。',
     '发现问题就修复后复查；确认无问题（或本次改动无需验证）后，直接给出最终回复即可。',
   ].join('\n');
 }
@@ -6524,7 +6655,7 @@ async function maybeAutoDiagnose(
   try {
     if (process.env.YZ_AUTO_DIAGNOSE === '0') return null;
     const diagWorkspace = deviceContext?.workspaceDir || task.workspaceDir;
-    if (!diagWorkspace) return null; // 没有工作目录（纯聊天会话）不跑
+    if (!diagWorkspace && !task.remoteWorkspace) return null; // 没有工作目录（纯聊天会话）不跑
     if (!filePath || toolText.startsWith('Error') || toolText.startsWith('工具执行失败')) return null;
     const ext = (filePath.split('.').pop() || '').toLowerCase();
     if (!AUTO_DIAGNOSE_EXTS.has(ext)) return null;
@@ -6533,6 +6664,18 @@ async function maybeAutoDiagnose(
     const last = autoDiagnoseLastAt.get(convKey) || 0;
     if (now - last < AUTO_DIAGNOSE_INTERVAL_MS) return null;
     autoDiagnoseLastAt.set(convKey, now);
+    if (task.remoteWorkspace) {
+      const result = await executeRemoteWorkspaceTool(
+        task.userId,
+        task.remoteWorkspace,
+        'code_diagnostics',
+        { path: filePath },
+        { signal: task.abortController.signal },
+      );
+      const diagText = result.content?.map((part: any) => part.text || '').join('') || '';
+      if ((result as any).isError || diagText.includes('✅ 未发现问题')) return null;
+      return `[远程自动诊断] 刚修改的服务器文件可能存在问题（检查: tsc/syntax）：\n${diagText}\n请修复后重新验证。`;
+    }
     // 刚改过文件，项目级 tsc 缓存必失效
     invalidateDiagnosticsCache();
     const run = () => runCodeDiagnostics({
@@ -6685,6 +6828,15 @@ async function executeTool(
   planScopeId?: string,
 ): Promise<string> {
   toolName = canonicalToolName(toolName);
+  const hiddenToolNamespace = namespaceOfTool(toolName);
+  if (
+    hiddenToolNamespace
+    && task.pagedToolNamespaces?.has(hiddenToolNamespace)
+    && !getActiveToolNamespaceNames(task.conversationId).includes(hiddenToolNamespace)
+  ) {
+    return `工具 \`${toolName}\` 属于尚未激活的命名空间 \`${hiddenToolNamespace}\`。`
+      + `请先调用 tool_activate({ namespace: "${hiddenToolNamespace}" })，下一轮再调用该工具。`;
+  }
   // 会话级权限闸（readonly）：写类/不可控工具**不再硬拒**（2026-10-18 授权制语义升级）——
   // 命中即走 `_tool_authorize` 授权卡请求用户批准，批准后本任务内该工具放行；
   // 拒绝/无人值守/前端不可达才拒绝执行。放在函数最顶端 —— 被拒时提前 return，
@@ -6991,7 +7143,7 @@ async function executeTool(
     logger.warn(`[danger-guard] 危险命令已单独授权 conv=${task.conversationId} tool=${toolName} 危险=${dangerHit.why}`);
   }
 
-  if (task.pathGuard !== 'off' && !bridgeContext) {
+  if (task.pathGuard !== 'off' && !bridgeContext && !task.remoteWorkspace && !task.remoteWorkspaceError) {
     const pathVerdict = checkPathAccess({
       toolName,
       args,
@@ -7957,6 +8109,66 @@ async function executeTool(
 
   // 内置工具 → 后端直接执行
   if (registry.has(toolName)) {
+    if (task.remoteWorkspaceError) {
+      return `远程任务目录不可用：${task.remoteWorkspaceError}。本次未执行，且不会回退到本机。`;
+    }
+    if (task.remoteWorkspace && isRemoteWorkspaceToolSupported(toolName)) {
+      const remoteResult = await executeRemoteWorkspaceTool(
+        task.userId,
+        task.remoteWorkspace,
+        toolName,
+        args,
+        {
+          env: task.toolEnv,
+          signal: task.abortController.signal,
+          userId: task.userId,
+          conversationId: task.conversationId,
+          taskId: task.id,
+          toolCallId,
+          wakePolicy: (args as any)?.wakePolicy === 'notify' || (args as any)?.wakePolicy === 'silent'
+            ? (args as any).wakePolicy
+            : 'resume',
+        },
+      );
+      let remoteText = typeof remoteResult === 'string'
+        ? remoteResult
+        : (remoteResult.content?.map((c: any) => c.text || '').join('') || JSON.stringify(remoteResult));
+      const remoteFailed = (remoteResult as any)?.isError === true
+        || /^(Error|工具执行失败)/.test(remoteText.trim());
+      let remoteDiagnosePath = '';
+      let remoteDiag: string | null = null;
+      if (!remoteFailed) {
+        const remoteMeta = (remoteResult as any)?._meta as { path?: string; changes?: Array<{ path?: string }> } | undefined;
+        if (toolName === 'file_write' || toolName === 'file_edit') {
+          const touched = [remoteMeta?.path, ...(remoteMeta?.changes || []).map((c) => c.path)]
+            .filter((p): p is string => typeof p === 'string' && !!p);
+          remoteDiagnosePath = touched.find((p) => AUTO_DIAGNOSE_EXTS.has((p.split('.').pop() || '').toLowerCase())) || '';
+          if (remoteDiagnosePath) {
+            markCodeTouched(task);
+          }
+        }
+        if (toolName === 'cmd_exec') {
+          const cmdText = [args?.command, ...(Array.isArray(args?.args) ? args.args : [])].filter(Boolean).join(' ');
+          if (VERIFY_CMD_RE.test(cmdText) && /Exit code:\s*0\b/.test(remoteText)) markTaskVerified(task);
+        }
+        if ((toolName === 'code_diagnostics' && remoteText.includes('✅ 未发现问题'))
+          || (toolName === 'code_verify' && remoteText.includes('code_verify 通过'))) {
+          markTaskVerified(task);
+        }
+      }
+      if (remoteDiagnosePath) {
+        remoteDiag = await maybeAutoDiagnose(task, remoteDiagnosePath, remoteText, null);
+        if (remoteDiag) remoteText = `${remoteText}\n\n${remoteDiag}`;
+      }
+      const nudge = noteToolOutcome(task, toolName, !remoteFailed);
+      if (nudge) remoteText = nudge.startsWith(FORCE_STOP_MARKER) ? `${nudge}\n\n${remoteText}` : `${remoteText}\n\n${nudge}`;
+      return remoteText;
+    }
+    if (task.remoteWorkspace && isRemoteWorkspaceBlockedTool(toolName)) {
+      const msg = `工具 ${toolName} 在当前远程任务中不可用（依赖本机或受管插件执行），已拒绝且不会回退本机。请改用已接入远端的 file_* / code_* / code_verify / git_worktree / cmd_exec / python_exec。`;
+      const nudge = noteToolOutcome(task, toolName, false);
+      return nudge ? `${nudge}\n\n${msg}` : msg;
+    }
     // ★★★ 代码层面把产物目录算好直接传给工具（2026-09-23，用户口径：
     //     「路径不应该方法里面自己判断？还用大模型传？」「代码层面直接传入啊」）。
     //
@@ -8962,23 +9174,37 @@ function parentAllowedSubAgentIds(task: LlmTask): string[] {
 //   这里按需补三段，内容与 buildSystemPromptForBackend 的对应段同源同格式（loadProjectRules 同一函数）。
 //   刻意**不**整体复用 buildSystemPromptForBackend —— 那会连应用指引/工具描述/产物目录/浏览器收拾等
 //   主循环专属段一起带进子级，撑大上下文还发矛盾指令。
-function buildSubAgentSharedSections(resolvedId: string, conversationId: string): string {
-  const dir = resolveConversationWorkspaceDir(conversationId) || serverState.workspaceDir;
-  if (!dir || !dir.trim()) return '';
+function buildSubAgentSharedSections(
+  resolvedId: string,
+  conversationId: string,
+  remoteWorkspace?: RemoteWorkspaceConfig,
+): string {
   const parts: string[] = [];
-  parts.push(`## 工作目录\n当前工作目录：${dir}`);
-  try {
-    const rules = loadProjectRules(dir, conversationExecutionProfile(conversationId));
-    if (rules.length) {
-      parts.push([
-        '## 项目规则（自动读取自工作目录，优先级高于默认行为；source 是相对路径，目录越深范围越窄，与上层冲突时以更深的为准）',
-        '> 以下是本项目**用户自己写下的规则**。与默认做法冲突时以本节为准；',
-        '> 若某条规则与任务要求冲突，在交付报告里说明你偏离了哪条规则。',
-        '',
-        ...rules.map((r) => `### ${r.source}\n${r.content}`),
-      ].join('\n'));
-    }
-  } catch { /* 规则读取失败不影响委派（缺文件是常态） */ }
+  let dir = '';
+  if (remoteWorkspace) {
+    parts.push([
+      '## 远程任务目录',
+      `当前任务目录在服务器上（${remoteWorkspace.platform} · SSH）：${remoteWorkspace.rootPath}`,
+      '项目代码和命令执行都在远端，不要使用本机路径或本机执行工具；相对路径由远程 file_* / cmd_exec / python_exec 自动解析到该根目录。',
+      '远程任务中的核心文件、代码分析、验证、git_worktree、外部 codex/Docker 执行器与后台 cmd/python 作业都会自动走远端；插件工具暂不接入远程任务。',
+    ].join('\n'));
+  } else {
+    dir = resolveConversationWorkspaceDir(conversationId) || serverState.workspaceDir;
+    if (!dir || !dir.trim()) return '';
+    parts.push(`## 工作目录\n当前工作目录：${dir}`);
+    try {
+      const rules = loadProjectRules(dir, conversationExecutionProfile(conversationId));
+      if (rules.length) {
+        parts.push([
+          '## 项目规则（自动读取自工作目录，优先级高于默认行为；source 是相对路径，目录越深范围越窄，与上层冲突时以更深的为准）',
+          '> 以下是本项目**用户自己写下的规则**。与默认做法冲突时以本节为准；',
+          '> 若某条规则与任务要求冲突，在交付报告里说明你偏离了哪条规则。',
+          '',
+          ...rules.map((r) => `### ${r.source}\n${r.content}`),
+        ].join('\n'));
+      }
+    } catch { /* 规则读取失败不影响委派（缺文件是常态） */ }
+  }
   // 工程记忆约定：只给挂了记忆工具的实现者子智能体（backend/frontend/java，工具清单 2026-10-18 起
   //   已含 api_space_memory_read/append）。架构师的工程记忆段走 buildSystemPromptForBackend
   //   （主循环那条路才走完整组装）。
@@ -8997,7 +9223,7 @@ function buildSubAgentSharedSections(resolvedId: string, conversationId: string)
     ].join('\n'));
   }
   // 仓库地图（repo map）：探索者 + 实现者同样常驻（架构师走 buildSystemPromptForBackend 那条路）。
-  if (DEV_REPO_MAP_AGENT_IDS.has(resolvedId)) {
+  if (!remoteWorkspace && DEV_REPO_MAP_AGENT_IDS.has(resolvedId)) {
     const m = repoMapPromptSection(dir);
     if (m) parts.push(m);
   }
@@ -9318,7 +9544,12 @@ async function runSubAgentImpl(
     ? await loadBrowserFieldContext(task.conversationId)
     : '';
   const browserEntryRule = resolvedId === PAGE_AGENT_ID ? '' : BROWSER_DELEGATION_PROMPT;
-  const systemPrompt = [systemPromptBase, browserEntryRule, buildSubAgentSharedSections(resolvedId, task.conversationId), browserField]
+  const systemPrompt = [
+    systemPromptBase,
+    browserEntryRule,
+    buildSubAgentSharedSections(resolvedId, task.conversationId, task.remoteWorkspace),
+    browserField,
+  ]
     .filter(Boolean).join('\n\n');
   const currentSubAgentSystemPrompt = (): string => {
     const checkpoint = buildSubAgentPlanCheckpoint(task, parentToolCallId, resolvedId);
@@ -9326,6 +9557,13 @@ async function runSubAgentImpl(
   };
   const modelCaps = model.capabilities as string[] | undefined;
   const supportsTools = modelSupportsTools(modelCaps);
+  if (task.remoteWorkspace) {
+    for (let i = subTools.length - 1; i >= 0; i--) {
+      if (isRemoteWorkspaceBlockedTool(String(subTools[i]?.function?.name || subTools[i]?.name || ''))) {
+        subTools.splice(i, 1);
+      }
+    }
+  }
   let tools = supportsTools ? subTools : [];
 
   emit(task, { type: 'sub_agent:start', agentId: resolvedId, agentName: subAgentName, parentToolCallId, depth: depth + 1 });
@@ -9422,6 +9660,16 @@ async function runSubAgentImpl(
 
       const llmMessages: Message[] = [];
       llmMessages.push({ id: 'sys', conversationId: '', role: 'system', content: effectiveSystemPrompt, createdAt: 0 });
+      const subWorkingContext = getConversationWorkingContext(task.conversationId);
+      if (subWorkingContext) {
+        llmMessages.push({
+          id: `working-context-sub-${resolvedId}-${step}`,
+          conversationId: '',
+          role: 'system',
+          content: subWorkingContext,
+          createdAt: Date.now(),
+        });
+      }
       llmMessages.push(...messagesToSend.map(m => ({
         id: m.id, conversationId: '', role: m.role,
         content: m.content, toolCalls: m.toolCalls,
@@ -9555,8 +9803,17 @@ async function runSubAgentImpl(
         } else if (isPoolFailoverable(e) || isNetworkFailure(e)) {
           // ★ 候选池故障转移：父模型真失败 → 换池中下一个候选重跑本轮
           recordModelFailure(db, task.userId, platform.id, model.id, e?.message || e);
+          const previousModelId = model.id;
           const nextId = switchSubModel();
           if (nextId) {
+            updateMessageModel(assistantMsgId, nextId);
+            emit(task, {
+              type: 'task:model_switched',
+              fromModelId: previousModelId,
+              toModelId: nextId,
+              reason: 'failover',
+              messageId: assistantMsgId,
+            });
             logger.warn(
               `[sub-agent] 模型调用失败，切换到候选池下一模型重试：${subFailoverChain[subFailoverCursor - 1]?.model.id} → ${nextId}` +
               `（第 ${subFailoverCursor + 1}/${subFailoverChain.length} 个候选）sub=${resolvedId} conv=${task.conversationId} err=${e?.message || e}`,
@@ -9570,11 +9827,22 @@ async function runSubAgentImpl(
           if (isNetworkFailure(e)) {
             logger.warn(`[sub-agent] 网络重试耗尽，进入网络暂停 sub=${resolvedId} conv=${task.conversationId}`);
             await pauseAndWaitForNetworkRecovery(task, String(platform.apiUrl || ''));
+            const fromModelId = model.id;
             subFailoverCursor = 0;
             platform = primarySubPlatform;
             model = primarySubModel;
             client = primarySubClient;
             tools = modelSupportsTools((model.capabilities as string[] | undefined)) ? subTools : [];
+            if (fromModelId !== primarySubModel.id) {
+              updateMessageModel(assistantMsgId, primarySubModel.id);
+              emit(task, {
+                type: 'task:model_switched',
+                fromModelId,
+                toModelId: primarySubModel.id,
+                reason: 'network_recovered',
+                messageId: assistantMsgId,
+              });
+            }
             fullContent = ''; fullReasoning = ''; providerState = undefined; toolCallAcc.length = 0; usageTokens = 0;
             continue;
           }
@@ -11884,6 +12152,8 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
     ...new Set([
       ...(mountedApiTools.length ? mountedApiTools : alwaysApiTools),
       ...PAGE_ASSET_ALWAYS_API_TOOLS,
+      // 工具分页与短时工作事实属于运行时控制面：不随挂载替换，也不允许被分页隐藏。
+      ...TOOL_PRESENTATION_CONTROL_TOOLS,
     ]),
   ];
   for (const tName of apiToolNames) {
@@ -11951,6 +12221,23 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
     tools.push({ type: 'function', function: { name: 'get_sub_task_detail', description: def.description, parameters: def.inputSchema } });
   }
 
+  // 5.9) 工具命名空间分页：先按会话已激活命名空间收掉重工具族，再做相关性裁剪。
+  const presentedTools = applyToolPresentation(tools, {
+    mode: toolPresentationModeFromEnv(),
+    activatedNamespaces: opts?.conversationId
+      ? getActiveToolNamespaceNames(opts.conversationId)
+      : [],
+    // pageAgent 本来就只以 browser_* 为主工作面，不能把它的主工具全扣在激活门后。
+    enabled: !!opts?.conversationId && agentId !== PAGE_AGENT_ID,
+  });
+  if (presentedTools.pageApplied) {
+    logger.info(
+      `[tool-presentation] conv=${opts?.conversationId} tools=${tools.length}->${presentedTools.tools.length}`
+      + ` hidden=${presentedTools.hiddenNamespaces.join(',') || '-'}`
+      + ` schemaTokens=${presentedTools.estimatedTokensBefore}->${presentedTools.estimatedTokensAfter}`,
+    );
+  }
+
   // 6) ★ P2-1 动态工具路由（2026-10-07）：工具面超阈值时按任务相关性裁剪。
   //    规则与三道防线见 services/tool-router.ts；被裁工具只在本任务的工具面不可见，
   //    registry 执行面不受影响。裁剪结果打日志供「工具太多反而变笨」类问题排查。
@@ -11960,15 +12247,22 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
   //    仍由 executeTool 的用户钩子段逐调用判定（denyOnlyToolNames 注释详述取舍）。
   const deniedByHook = denyOnlyToolNames(userId);
   const routedPool = deniedByHook.size
-    ? tools.filter((t: any) => {
+    ? presentedTools.tools.filter((t: any) => {
         const n = t?.function?.name || t?.name;
         return !(typeof n === 'string' && deniedByHook.has(n));
       })
-    : tools;
+    : presentedTools.tools;
   const routed = dynamicToolRoute(routedPool, opts?.userContent);
   if (routed.dropped.length) {
-    logger.info(`[tool-router] 工具面 ${tools.length} > 阈值，按任务相关性裁剪 ${routed.dropped.length} 个: ${routed.dropped.join('、')}`);
+    logger.info(`[tool-router] 工具面 ${routedPool.length} > 阈值，按任务相关性裁剪 ${routed.dropped.length} 个: ${routed.dropped.join('、')}`);
   }
+  Object.defineProperty(routed.tools, TOOL_PRESENTATION_META, {
+    value: {
+      pageApplied: presentedTools.pageApplied,
+      hiddenNamespaces: presentedTools.hiddenNamespaces,
+    } satisfies ToolPresentationMeta,
+    enumerable: false,
+  });
   return routed.tools;
 }
 

@@ -81,6 +81,8 @@ export class PySaveExecTool implements BuiltInTool {
       timeout,
       cwd: workspaceDir,
       signal: ctx?.signal,
+      executionProfile: ctx?.executionProfile,
+      sandboxWorkspace: workspaceDir,
     });
     const stdout = run.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n');
 

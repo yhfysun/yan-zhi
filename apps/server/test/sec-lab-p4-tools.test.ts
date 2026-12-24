@@ -28,7 +28,11 @@ describe('知识库', () => {
   it('战例与速查支持关键词，且不传关键词时列全部', () => {
     expect(runWarstory('').summary).toContain('php-deserialization');
     expect(runWarstory('jwt').summary).toContain('alg=none');
+    expect(runWarstory('jwt-forgery-chain').summary).toContain('payload');
+    expect(runWarstory('sqli-boolean-diff').summary).toContain('布尔差分');
     expect(runCheatsheet('nmap').summary).toContain('-sS');
+    expect(runCheatsheet('test-mode-pentest').summary).toContain('一键渗透验证');
+    expect(runSkill('load', 'active-web-validation').summary).toContain('一次性授权');
   });
 });
 

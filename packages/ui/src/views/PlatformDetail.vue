@@ -161,79 +161,159 @@
       <el-empty v-else-if="filteredModels.length === 0" description="没有匹配的模型，换个关键字或类型试试" :image-size="60" />
     </div>
 
-    <!-- 手动添加对话框：统一 FormDialog（取消/保存底栏由组件默认渲染） -->
+    <!-- 手动添加 / 编辑模型：分类 Tab，常用字段放首页；内容自适应高度，不再强制 80vh 滚动 -->
     <FormDialog
       v-model="showAdd"
       :title="editingModelId ? '编辑模型' : '添加模型'"
-      width="520px"
-      :confirm-text="editingModelId ? '保存修改' : '添加'"
-      dialog-class="model-edit-dialog"
-      @submit="addOrEditModel"
+      width="720px"
+      dialog-class="compact-dialog model-edit-dialog"
       @closed="resetModelForm"
     >
-      <el-form class="model-edit-form" label-width="100px">
-        <el-form-item label="模型 ID"><el-input v-model="form.modelId" placeholder="如：gpt-4o-mini" /></el-form-item>
-        <el-form-item label="别名"><el-input v-model="form.alias" placeholder="（可选）" /></el-form-item>
-        <el-form-item label="类型">
-          <div v-if="isMobileShell" class="model-type-grid" role="group" aria-label="模型类型">
-            <button
-              v-for="option in modelTypeChoices"
-              :key="option.value"
-              type="button"
-              class="model-type-choice"
-              :class="{ active: form.type === option.value }"
-              :aria-pressed="form.type === option.value"
-              @click="form.type = option.value"
-            >
-              {{ option.label }}
-            </button>
+      <div class="model-dialog">
+        <header class="model-dialog-identity">
+          <div class="model-dialog-avatar" :class="form.type">
+            {{ (form.alias || form.modelId || 'M').slice(0, 2).toUpperCase() }}
           </div>
-          <el-select v-else v-model="form.type">
-            <el-option label="LLM" value="llm" />
-            <el-option v-if="supportsEmbeddings" label="Embedding" value="embedding" />
-            <el-option label="Rerank" value="rerank" />
-            <el-option label="图片生成" value="image" />
-            <el-option label="视频生成" value="video" />
-            <el-option label="音频生成" value="audio" />
-            <el-option label="语音合成(TTS)" value="tts" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="描述">
-          <el-input v-model="form.description" type="textarea" :rows="2" placeholder="模型描述：用途、专长、适用场景等（供智能体选型时参考）" />
-        </el-form-item>
-        <el-form-item label="能力">
-          <el-checkbox-group v-model="form.capabilities" class="cap-group">
-            <span v-for="c in CAP_DEFS" :key="c.value" class="cap-item">
-              <el-checkbox :value="c.value">{{ c.label }}</el-checkbox>
-              <el-button
-                size="small" text type="primary"
-                :loading="capTesting === c.kind"
-                @click="testCapabilityInForm(c)"
-              >测试</el-button>
-            </span>
-          </el-checkbox-group>
-          <div class="form-tip cap-tip">
-            点「测试」实测该能力，通过后自动勾上（推理＝多步问答，能正常问答即默认具备）
+          <div class="model-dialog-identity-copy">
+            <strong>{{ form.alias || form.modelId || (editingModelId ? '未命名模型' : '新模型') }}</strong>
+            <span>{{ form.modelId || '填写平台真实模型 ID' }} · {{ currentTypeLabel }}</span>
           </div>
-        </el-form-item>
-        <el-form-item label="上下文窗口">
-          <div class="ctx-editor">
-            <div class="ctx-input-row">
-              <el-input-number v-model="form.contextWindowK" :min="1" :step="16" :precision="0" />
-              <span class="form-tip">K tokens</span>
-              <el-button
-                v-for="p in ctxPresets"
-                :key="p.k"
-                size="small"
-                class="ctx-preset-btn"
-                :type="form.contextWindowK === p.k ? 'primary' : ''"
-                @click="form.contextWindowK = p.k"
-              >{{ p.label }}</el-button>
+          <el-tag v-if="editingModelId" size="small" effect="plain">编辑中</el-tag>
+          <el-tag v-else size="small" type="success" effect="plain">新增</el-tag>
+        </header>
+
+        <div class="model-dialog-tabs" role="tablist" aria-label="模型配置分类">
+          <button
+            v-for="tab in modelTabs"
+            :key="tab.key"
+            type="button"
+            role="tab"
+            class="model-dialog-tab"
+            :class="{ active: modelTab === tab.key }"
+            :aria-selected="modelTab === tab.key"
+            :title="tab.hint"
+            @click="modelTab = tab.key"
+          >
+            <component :is="tab.icon" :size="14" />
+            <span>{{ tab.label }}</span>
+            <em v-if="tab.key === 'capabilities'">{{ form.capabilities.length }}</em>
+            <i v-else-if="tab.key === 'pricing' && hasPricing" class="model-tab-dot" aria-label="已配置价格" />
+          </button>
+        </div>
+
+        <section v-show="modelTab === 'basic'" class="model-tab-pane" role="tabpanel" aria-label="常用信息">
+          <el-form class="model-edit-form model-basic-form" label-position="top">
+            <div class="model-form-grid">
+              <el-form-item label="模型 ID" class="span-2">
+                <el-input v-model="form.modelId" class="model-id-input" placeholder="如：gpt-4o-mini" />
+                <div class="form-hint">必须与平台 API 的模型名一致，保存后作为调用参数。</div>
+              </el-form-item>
+              <el-form-item label="显示别名" class="span-2">
+                <el-input v-model="form.alias" placeholder="展示在模型列表与对话里的名字，留空则显示模型 ID" />
+              </el-form-item>
+              <el-form-item label="模型类型">
+                <div v-if="isMobileShell" class="model-type-grid" role="group" aria-label="模型类型">
+                  <button
+                    v-for="option in modelTypeChoices"
+                    :key="option.value"
+                    type="button"
+                    class="model-type-choice"
+                    :class="{ active: form.type === option.value }"
+                    :aria-pressed="form.type === option.value"
+                    @click="form.type = option.value"
+                  >
+                    {{ option.label }}
+                  </button>
+                </div>
+                <el-select v-else v-model="form.type">
+                  <el-option v-for="option in modelTypeChoices" :key="option.value" :label="option.label" :value="option.value" />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="上下文窗口">
+                <div class="ctx-field">
+                  <el-input-number v-model="form.contextWindowK" :min="1" :step="16" :precision="0" controls-position="right" />
+                  <span class="ctx-unit">K tokens</span>
+                  <el-button
+                    v-for="p in ctxPresets"
+                    :key="p.k"
+                    size="small"
+                    class="ctx-preset-btn"
+                    :type="form.contextWindowK === p.k ? 'primary' : ''"
+                    @click="form.contextWindowK = p.k"
+                  >{{ p.label }}</el-button>
+                </div>
+                <div class="form-hint">留空 = 未声明；1M 档按 1048576 tokens 保存。</div>
+              </el-form-item>
+              <el-form-item label="描述" class="span-2">
+                <el-input v-model="form.description" type="textarea" :rows="2" placeholder="模型描述：用途、专长、适用场景等（供智能体选型时参考）" />
+              </el-form-item>
+            </div>
+          </el-form>
+        </section>
+
+        <section v-show="modelTab === 'capabilities'" class="model-tab-pane" role="tabpanel" aria-label="能力测试">
+          <div class="model-section-head">
+            <div>
+              <strong>能力清单与实测</strong>
+              <span>勾选声明能力，或点「测试」按真实调用结果自动勾上；未保存的新模型需先保存再测试。</span>
             </div>
           </div>
-        </el-form-item>
-        <el-form-item label="调度优先级">
-          <div class="priority-row">
+          <el-checkbox-group v-model="form.capabilities" class="cap-grid">
+            <div
+              v-for="c in CAP_DEFS"
+              :key="c.value"
+              class="cap-row"
+              :class="{ selected: form.capabilities.includes(c.value) }"
+            >
+              <div class="cap-row-main">
+                <el-checkbox :value="c.value">{{ c.label }}</el-checkbox>
+                <span class="cap-desc">{{ c.desc }}</span>
+              </div>
+              <el-button
+                size="small"
+                text
+                type="primary"
+                class="cap-test-btn"
+                :loading="capTesting === c.kind"
+                :disabled="!editingModelId"
+                :title="editingModelId ? `实测${c.label}` : '保存模型后可测试'"
+                @click="testCapabilityInForm(c)"
+              >
+                <FlaskConical v-if="capTesting !== c.kind" :size="13" />
+                测试
+              </el-button>
+            </div>
+          </el-checkbox-group>
+          <div class="model-dialog-note">
+            <Info :size="14" />
+            <span>推理（问答）能正常多步回答即默认具备；图片 / 视频生成对所有模型开放测试，以实测为准。</span>
+          </div>
+        </section>
+
+        <section v-show="modelTab === 'priority'" class="model-tab-pane" role="tabpanel" aria-label="调度优先级">
+          <div class="model-section-head">
+            <div>
+              <strong>调度优先级</strong>
+              <span>同平台内候选模型按优先级排序；越高越优先被调度，默认「普通」。</span>
+            </div>
+          </div>
+          <div class="priority-options" role="group" aria-label="调度优先级预设">
+            <button
+              v-for="p in priorityPresets"
+              :key="p.value"
+              type="button"
+              class="priority-option"
+              :class="{ active: form.priority === p.value }"
+              :aria-pressed="form.priority === p.value"
+              :title="`优先级 ${p.value}`"
+              @click="form.priority = p.value"
+            >
+              <strong>{{ p.label }}</strong>
+              <small>{{ p.value > 0 ? `+${p.value}` : p.value }}</small>
+            </button>
+          </div>
+          <div class="priority-custom">
+            <span>自定义数值</span>
             <el-input-number
               v-model="form.priority"
               :min="-1000"
@@ -242,35 +322,60 @@
               :precision="0"
               aria-label="模型调度优先级"
             />
-            <el-button
-              v-for="p in priorityPresets"
-              :key="p.value"
-              size="small"
-              class="priority-preset-btn"
-              :type="form.priority === p.value ? 'primary' : ''"
-              :title="`优先级 ${p.value}`"
-              @click="form.priority = p.value"
-            >{{ p.label }}</el-button>
+            <small>当前：{{ priorityLabel(form.priority) }}，数值越大越优先</small>
           </div>
-        </el-form-item>
-        <el-form-item label="价格（可选）">
+        </section>
+
+        <section v-show="modelTab === 'pricing'" class="model-tab-pane" role="tabpanel" aria-label="价格计费">
+          <div class="model-section-head">
+            <div>
+              <strong>价格与计费（可选）</strong>
+              <span>按厂商价目表填写每百万 tokens 单价；全部为 0 表示未配置，不展示为免费。</span>
+            </div>
+            <el-select v-model="form.pricingCurrency" size="small" class="price-currency-select" aria-label="计费币种">
+              <el-option label="CNY · 元" value="CNY" />
+              <el-option label="USD · 美元" value="USD" />
+            </el-select>
+          </div>
           <div class="price-grid">
-            <div class="price-item"><span class="price-label">输入</span>
-              <el-input-number v-model="form.pricingInput" :min="0" :step="1" :precision="2" size="small" controls-position="right" style="width:120px" /></div>
-            <div class="price-item"><span class="price-label">缓存命中</span>
-              <el-input-number v-model="form.pricingCacheRead" :min="0" :step="0.5" :precision="2" size="small" controls-position="right" style="width:120px" /></div>
-            <div class="price-item"><span class="price-label">缓存写入</span>
-              <el-input-number v-model="form.pricingCacheWrite" :min="0" :step="0.5" :precision="2" size="small" controls-position="right" style="width:120px" /></div>
-            <div class="price-item"><span class="price-label">输出</span>
-              <el-input-number v-model="form.pricingOutput" :min="0" :step="1" :precision="2" size="small" controls-position="right" style="width:120px" /></div>
-            <div class="price-item"><span class="price-label">币种</span>
-              <el-select v-model="form.pricingCurrency" size="small" style="width:90px">
-                <el-option label="CNY" value="CNY" /><el-option label="USD" value="USD" />
-              </el-select></div>
-            <div class="form-tip price-unit-tip">元（或 $）/ 百万 tokens（厂商价目表口径）。留空则用内置参考价（如有）——未配价的调用在费用统计里记为「未计价」，金额会偏低</div>
+            <div class="price-item">
+              <span class="price-label">输入</span>
+              <el-input-number v-model="form.pricingInput" :min="0" :step="1" :precision="2" controls-position="right" />
+            </div>
+            <div class="price-item">
+              <span class="price-label">输出</span>
+              <el-input-number v-model="form.pricingOutput" :min="0" :step="1" :precision="2" controls-position="right" />
+            </div>
+            <div class="price-item">
+              <span class="price-label">缓存命中</span>
+              <el-input-number v-model="form.pricingCacheRead" :min="0" :step="0.5" :precision="2" controls-position="right" />
+            </div>
+            <div class="price-item">
+              <span class="price-label">缓存写入</span>
+              <el-input-number v-model="form.pricingCacheWrite" :min="0" :step="0.5" :precision="2" controls-position="right" />
+            </div>
           </div>
-        </el-form-item>
-      </el-form>
+          <div class="model-dialog-note">
+            <Info :size="14" />
+            <span>留空或全为 0 时使用内置参考价（如有）；未配价的调用在费用统计里记为「未计价」，金额会偏低。</span>
+          </div>
+        </section>
+      </div>
+
+      <template #footer="{ close }">
+        <div class="model-dialog-footer">
+          <div class="model-dialog-footer-info">
+            <Info :size="14" />
+            <span>{{ editingModelId ? '保存后会立即应用到后续调用。' : '保存后可在模型卡片上继续测试能力、设为默认或共享。' }}</span>
+          </div>
+          <div class="model-dialog-footer-actions">
+            <el-button :disabled="modelSaving" @click="close">取消</el-button>
+            <el-button type="primary" :loading="modelSaving" @click="addOrEditModel">
+              {{ editingModelId ? '保存修改' : '添加模型' }}
+            </el-button>
+          </div>
+        </div>
+      </template>
     </FormDialog>
 
     <FormDialog
@@ -336,6 +441,14 @@
 import { ref, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Plus, ArrowLeft, Expand, ArrowDown, MoreFilled } from '@element-plus/icons-vue';
+import {
+  SlidersHorizontal,
+  Sparkles,
+  Gauge,
+  CircleDollarSign,
+  Info,
+  FlaskConical,
+} from 'lucide-vue-next';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { usePlatformStore } from '../stores';
 import { useAuthStore } from '../stores/auth';
@@ -436,6 +549,15 @@ const modelTypeChoices = computed(() => [
 ]);
 const showAdd = ref(false);
 const editingModelId = ref('');
+const modelSaving = ref(false);
+const modelTabs = [
+  { key: 'basic', label: '常用', hint: '模型 ID、别名、类型、上下文窗口', icon: SlidersHorizontal },
+  { key: 'capabilities', label: '能力', hint: '能力声明与实测', icon: Sparkles },
+  { key: 'priority', label: '调度', hint: '调度优先级', icon: Gauge },
+  { key: 'pricing', label: '价格', hint: '价格与计费', icon: CircleDollarSign },
+] as const;
+type ModelTabKey = typeof modelTabs[number]['key'];
+const modelTab = ref<ModelTabKey>('basic');
 const fetching = ref(false);
 const testing = ref('');
 const testResultDialog = ref(false);
@@ -466,11 +588,11 @@ const priorityPresets = [
 ];
 /** 能力项与对应测试：推理用「基础问答」测（能问答即具备多步推理）；图片/视频生成对所有模型放开 */
 const CAP_DEFS = [
-  { value: 'function_call', label: '函数调用', kind: 'function_call' },
-  { value: 'vision', label: '视觉', kind: 'vision' },
-  { value: 'reasoning', label: '推理（问答）', kind: 'chat' },
-  { value: 'image', label: '图片生成', kind: 'image' },
-  { value: 'video', label: '视频生成', kind: 'video' },
+  { value: 'function_call', label: '函数调用', kind: 'function_call', desc: '工具 / MCP 调用' },
+  { value: 'vision', label: '视觉', kind: 'vision', desc: '识图、看截图' },
+  { value: 'reasoning', label: '推理（问答）', kind: 'chat', desc: '多步回答与规划' },
+  { value: 'image', label: '图片生成', kind: 'image', desc: '生图模型' },
+  { value: 'video', label: '视频生成', kind: 'video', desc: '生视频模型' },
 ];
 // 能力不按模型类型收窄：平台目录里的 type 常与实际能力不符（如媒体模型被标成 llm），
 // 一律放开勾选与测试，以实测结果为准（通过自动勾上，不通过不勾）
@@ -500,6 +622,16 @@ const form = ref({
   pricingInput: 0, pricingCacheRead: 0, pricingCacheWrite: 0, pricingOutput: 0,
   pricingCurrency: 'CNY' as 'CNY' | 'USD',
 });
+const currentTypeLabel = computed(() => (
+  modelTypeChoices.value.find((item) => item.value === form.value.type)?.label || form.value.type
+));
+const hasPricing = computed(() => {
+  const f = form.value;
+  return f.pricingInput > 0 || f.pricingOutput > 0 || f.pricingCacheRead > 0 || f.pricingCacheWrite > 0;
+});
+function priorityLabel(value: number): string {
+  return priorityPresets.find((item) => item.value === value)?.label || '自定义';
+}
 
 onMounted(async () => {
   await store.loadPlatforms();
@@ -572,6 +704,8 @@ function onCardClick(m: any) {
 function editModel(m: any) {
   if (m.isBuiltin) { ElMessage.warning('内置模型不可编辑'); return; }
   editingModelId.value = m.id;
+  modelTab.value = 'basic';
+  capTesting.value = '';
   // 读侧归一化走 shared 的 normalizePricing（唯一实现）：unit 缺失的旧数据（元/千）自动 ×1000
   const np = normalizePricing(m.pricing);
   form.value = {
@@ -609,10 +743,19 @@ function pricingToSave() {
 }
 
 async function addOrEditModel() {
-    if (!form.value.modelId) { ElMessage.warning('模型 ID 必填'); return; }
+  const modelId = form.value.modelId.trim();
+  const alias = form.value.alias.trim();
+  if (!modelId) {
+    modelTab.value = 'basic';
+    ElMessage.warning('模型 ID 必填');
+    return;
+  }
+  if (modelSaving.value) return;
+  modelSaving.value = true;
+  try {
     if (editingModelId.value) {
       await store.updateModel(editingModelId.value, {
-        modelId: form.value.modelId, alias: form.value.alias,
+        modelId, alias,
         type: form.value.type as any,
         // ★ D7：留空 → null（"未声明"），让后端按保守窗口估算；不再兜成 1M
         contextWindow: form.value.contextWindowK ? form.value.contextWindowK * 1024 : null,
@@ -624,8 +767,8 @@ async function addOrEditModel() {
       ElMessage.success('已更新');
     } else {
       await store.addModel({
-        platformId: platformId.value, modelId: form.value.modelId,
-        alias: form.value.alias, type: form.value.type as any,
+        platformId: platformId.value, modelId,
+        alias, type: form.value.type as any,
         // ★ D7：同上（留空 → null）
         contextWindow: form.value.contextWindowK ? form.value.contextWindowK * 1024 : null,
         priority: form.value.priority,
@@ -639,10 +782,18 @@ async function addOrEditModel() {
     }
     showAdd.value = false;
     resetModelForm();
+  } catch (error: any) {
+    ElMessage.error(error?.message || '保存失败');
+  } finally {
+    modelSaving.value = false;
   }
+}
 
 function resetModelForm() {
   editingModelId.value = '';
+  modelTab.value = 'basic';
+  capTesting.value = '';
+  modelSaving.value = false;
   form.value = { modelId: '', alias: '', type: 'llm', contextWindowK: 1024, priority: 0, capabilities: ['reasoning'], description: '', pricingInput: 0, pricingCacheRead: 0, pricingCacheWrite: 0, pricingOutput: 0, pricingCurrency: 'CNY' };
 }
 
@@ -933,18 +1084,152 @@ async function testCapabilityInForm(c: { value: string; label: string; kind: str
   color: var(--color-primary);
   font-weight: 600;
 }
+
+/* ===== 模型编辑弹窗：分类 Tab + 自适应高度（不再强制 80vh 滚动） ===== */
+.model-dialog { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.model-dialog-identity {
+  display: flex; align-items: center; gap: 12px; min-width: 0;
+  padding: 8px 12px; border: 1px solid var(--color-border); border-radius: 10px;
+  background: var(--color-bg-secondary);
+}
+.model-dialog-avatar {
+  width: 36px; height: 36px; flex: 0 0 36px; border-radius: 9px;
+  display: grid; place-items: center;
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+  color: var(--color-primary); font-size: 12px; font-weight: 700;
+}
+.model-dialog-avatar.embedding { background: rgba(245, 158, 11, 0.12); color: #d97706; }
+.model-dialog-avatar.rerank { background: rgba(139, 92, 246, 0.12); color: #7c3aed; }
+.model-dialog-avatar.image { background: rgba(236, 72, 153, 0.12); color: #db2777; }
+.model-dialog-avatar.video { background: rgba(14, 165, 233, 0.12); color: #0284c7; }
+.model-dialog-avatar.audio { background: rgba(20, 184, 166, 0.12); color: #0d9488; }
+.model-dialog-avatar.tts { background: rgba(34, 197, 94, 0.12); color: #16a34a; }
+.model-dialog-identity-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.model-dialog-identity-copy strong {
+  font-size: 14px; font-weight: 650; color: var(--color-text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.model-dialog-identity-copy span {
+  font-size: 11.5px; color: var(--color-text-secondary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.model-dialog-tabs {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px;
+  padding: 4px; border: 1px solid var(--color-border); border-radius: 10px;
+  background: var(--color-bg-secondary);
+}
+.model-dialog-tab {
+  position: relative; display: flex; align-items: center; justify-content: center; gap: 6px;
+  min-width: 0; height: 36px; padding: 0 8px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--color-text-secondary);
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+.model-dialog-tab :deep(svg) { flex-shrink: 0; }
+.model-dialog-tab:hover { color: var(--color-text); }
+.model-dialog-tab:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-primary) 45%, transparent); outline-offset: 1px;
+}
+.model-dialog-tab.active {
+  background: var(--color-surface); color: var(--color-primary);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 10%);
+}
+.model-dialog-tab em {
+  min-width: 18px; padding: 0 5px; border-radius: 999px;
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+  color: var(--color-primary); font-style: normal; font-size: 10.5px; line-height: 17px; text-align: center;
+}
+.model-tab-dot { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: var(--color-primary); }
+.model-tab-pane { min-height: 300px; min-width: 0; }
+.model-form-grid { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr); gap: 0 16px; }
+.model-form-grid .span-2 { grid-column: 1 / -1; }
+.model-basic-form :deep(.el-form-item) { margin-bottom: 12px; }
+.model-basic-form :deep(.el-form-item__label) {
+  width: 100%; height: auto; margin-bottom: 5px; padding: 0; justify-content: flex-start;
+  font-size: 12px; font-weight: 600; line-height: 1.45; color: var(--color-text-secondary);
+}
+.model-basic-form :deep(.el-form-item__content) {
+  display: block; width: 100%; margin-left: 0 !important; line-height: 1.35;
+}
+.form-hint { margin-top: 5px; font-size: 11.5px; line-height: 1.5; color: var(--color-text-secondary); }
+.model-id-input :deep(.el-input__inner) { font-family: "JetBrains Mono", ui-monospace, monospace; }
+.ctx-field { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; }
+.ctx-field :deep(.el-input-number) { width: 132px; flex: 0 0 132px; }
+.ctx-unit { flex-shrink: 0; font-size: 12px; color: var(--color-text-secondary); white-space: nowrap; }
+.ctx-field .ctx-preset-btn { margin-left: auto; }
+.model-section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.model-section-head > div { min-width: 0; }
+.model-section-head strong { display: block; font-size: 14px; font-weight: 650; color: var(--color-text); }
+.model-section-head span { display: block; margin-top: 3px; font-size: 12px; line-height: 1.55; color: var(--color-text-secondary); }
+.cap-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; }
+.cap-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0;
+  padding: 9px 10px 9px 12px; border: 1px solid var(--color-border); border-radius: 8px;
+  background: var(--color-surface);
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+.cap-row.selected {
+  border-color: color-mix(in srgb, var(--color-primary) 45%, var(--color-border));
+  background: color-mix(in srgb, var(--color-primary) 5%, var(--color-surface));
+}
+.cap-row-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cap-row-main :deep(.el-checkbox) { height: auto; margin-right: 0; }
+.cap-row-main :deep(.el-checkbox__label) { padding-left: 8px; font-size: 13px; font-weight: 600; color: var(--color-text); }
+.cap-desc { padding-left: 22px; font-size: 11px; line-height: 1.35; color: var(--color-text-secondary); }
+.cap-test-btn { flex-shrink: 0; margin-left: 0 !important; }
+.cap-test-btn :deep(svg) { margin-right: 2px; }
+.model-dialog-note {
+  display: flex; align-items: flex-start; gap: 7px; margin-top: 12px; padding: 9px 12px;
+  border-radius: 8px; background: var(--color-bg-secondary);
+  color: var(--color-text-secondary); font-size: 12px; line-height: 1.55;
+}
+.model-dialog-note :deep(svg) { flex-shrink: 0; margin-top: 2px; color: var(--color-primary); }
+.priority-options { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; width: 100%; }
+.priority-option {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 6px;
+  border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface);
+  font: inherit; color: var(--color-text-secondary); cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+.priority-option strong { font-size: 13px; font-weight: 650; color: var(--color-text); }
+.priority-option small { font-size: 10.5px; color: var(--color-text-secondary); }
+.priority-option:hover { border-color: color-mix(in srgb, var(--color-primary) 40%, var(--color-border)); }
+.priority-option.active {
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 9%, var(--color-surface));
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+}
+.priority-option.active strong { color: var(--color-primary); }
+.priority-option:focus-visible { outline: 2px solid color-mix(in srgb, var(--color-primary) 45%, transparent); outline-offset: 1px; }
+.priority-custom {
+  display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 10px 12px;
+  border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-bg-secondary);
+}
+.priority-custom > span { flex-shrink: 0; font-size: 12px; font-weight: 600; color: var(--color-text-secondary); white-space: nowrap; }
+.priority-custom :deep(.el-input-number) { width: 132px; flex: 0 0 132px; }
+.priority-custom small { min-width: 0; font-size: 11.5px; line-height: 1.45; color: var(--color-text-secondary); }
+.price-currency-select { width: 132px; flex-shrink: 0; }
+.price-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px; width: 100%; }
+.price-item { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.price-label { width: 64px; flex-shrink: 0; font-size: 12.5px; font-weight: 600; color: var(--color-text-secondary); }
+.price-item :deep(.el-input-number) { flex: 1; min-width: 0; width: auto; }
+.model-dialog-footer {
+  flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+}
+.model-dialog-footer-info {
+  min-width: 0; display: flex; align-items: flex-start; gap: 6px;
+  color: var(--color-text-secondary); font-size: 12px; line-height: 1.5;
+}
+.model-dialog-footer-info :deep(svg) { flex-shrink: 0; margin-top: 2px; color: var(--color-primary); }
+.model-dialog-footer-actions { flex-shrink: 0; display: flex; align-items: center; gap: 8px; }
+.model-dialog-footer-actions .el-button { min-width: 84px; margin-left: 0; }
+
 .ctx-editor { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 .ctx-input-row { display: flex; align-items: center; }
 .ctx-preset-btn { margin-left: 8px; }
-.priority-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; width: 100%; }
-.priority-preset-btn { margin-left: 0 !important; }
 .test-result { padding: 12px; }
 .test-detail { margin-top: -8px; padding: 0 24px 12px; font-size: 13px; color: var(--color-text-secondary); line-height: 1.8; }
 
-/* 能力测试：每个能力后跟一个「测试」按钮 */
-.cap-group { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: center; }
-.cap-item { display: inline-flex; align-items: center; gap: 2px; }
-.cap-tip { margin-left: 0; margin-top: 6px; line-height: 1.6; }
 .cap-result-list { display: flex; flex-direction: column; gap: 10px; padding: 4px 24px 8px; }
 .cap-result-row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .cap-result-msg { color: var(--color-text-secondary); flex: 1; min-width: 0; }
@@ -1041,12 +1326,27 @@ async function testCapabilityInForm(c: { value: string; label: string; kind: str
   }
 }
 
-/* 价格四栏（2026-10-17 方案 §3.3）：2 列网格，窄屏 1 列（ADAPTATION-NOTES 已知坑） */
-.price-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; width: 100%; }
-.price-item { display: flex; align-items: center; gap: 8px; }
-.price-label { font-size: 12px; color: var(--el-text-color-regular, #cfd3dc); flex-shrink: 0; width: 56px; }
-.price-unit-tip { grid-column: 1 / -1; }
-@media (max-width: 700px) {
-  .price-grid { grid-template-columns: 1fr; }
+/* 模型编辑弹窗窄屏：分类 Tab 保持一行，表单与底栏纵向排布 */
+@media (max-width: 767px) {
+  .model-dialog { gap: 12px; }
+  .model-dialog-identity { padding: 10px; }
+  .model-dialog-identity-copy span { white-space: normal; overflow-wrap: anywhere; }
+  .model-dialog-tab { height: 34px; padding: 0 4px; gap: 4px; font-size: 12px; }
+  .model-tab-pane { min-height: 0; }
+  .model-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .model-form-grid .span-2 { grid-column: auto; }
+  .model-section-head { flex-wrap: wrap; }
+  .cap-grid { grid-template-columns: minmax(0, 1fr); }
+  .priority-options { gap: 4px; }
+  .priority-option { padding: 8px 2px; }
+  .priority-custom { flex-wrap: wrap; }
+  .priority-custom small { flex-basis: 100%; }
+  .price-grid { grid-template-columns: minmax(0, 1fr); }
+  .model-dialog-footer { flex-direction: column; align-items: stretch; gap: 10px; }
+  .model-dialog-footer-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); }
+  .model-dialog-footer-actions .el-button { width: 100%; min-height: 40px; }
+}
+@media (max-width: 420px) {
+  .model-dialog-tab :deep(svg) { display: none; }
 }
 </style>

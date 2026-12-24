@@ -188,11 +188,14 @@ function pythonDepsReady(pythonExe) {
 function copyScripts() {
   rmSync(TOOLS_DIR, { recursive: true, force: true });
   mkdirSync(TOOLS_DIR, { recursive: true });
-  // 拷入 doyz/ security/ pdf_preview/ excel_preview/ 等随包脚本目录
+  // 拷入 doyz/ security/ pdf_preview/ excel_preview/ 等随包脚本目录，
+  // 以及根目录的单文件脚本（如 ocr_rapid.py）。
   for (const entry of readdirSync(SRC_SCRIPTS)) {
     const from = path.join(SRC_SCRIPTS, entry);
     if (statSync(from).isDirectory()) {
       cpSync(from, path.join(TOOLS_DIR, entry), { recursive: true });
+    } else {
+      cpSync(from, path.join(TOOLS_DIR, entry), { force: true });
     }
   }
 }

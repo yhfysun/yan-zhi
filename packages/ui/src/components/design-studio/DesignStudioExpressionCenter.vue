@@ -60,8 +60,14 @@ import {
   upsertDesignExpressionJob,
 } from './designStudioExpressionStore';
 import { renderDesignImage } from './designAiRenderApi';
+import { withMediaAuthQuery } from '../../api/client';
 import EditableLineArt from './EditableLineArt.vue';
 import PromptJsonStudio from './PromptJsonStudio.vue';
+
+function authMediaUrl(src: string): string {
+  const value = String(src || '');
+  return value.startsWith('/api/') ? withMediaAuthQuery(value) : value;
+}
 
 const props = withDefaults(defineProps<{
   projectId: string;
@@ -895,7 +901,7 @@ onMounted(() => {
             <small v-else>{{ isPromptPack ? promptLengthLabel : '尚未生成' }}</small>
           </header>
           <div v-if="!isLineArt && !isPromptPack && resultImages.length" class="expr-image-preview">
-            <img :src="resultImages[0]" :alt="selectedKindMeta.label" />
+            <img :src="authMediaUrl(resultImages[0])" :alt="selectedKindMeta.label" />
           </div>
           <div v-else-if="!isLineArt && isPromptPack" class="expr-prompt-result">
             <FileJson v-if="promptLanguage === 'json'" :size="28" />

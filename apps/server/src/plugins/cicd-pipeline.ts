@@ -24,6 +24,9 @@ import type {
   StepStatus,
   RunStatus,
   BuildType,
+  CicdPreflightCheck,
+  CicdPreflightResult,
+  CicdReleaseSnapshot,
 } from '@yan-zhi/shared';
 // ★ 宿主能力走宿主桥（mode-pluginization P3）。ops-shell 的连接池助手保持直 import ——
 //   随包内复制一份（cicd 的发布流水线用自己的连接实例，与 ops-shell 运行页的池独立，
@@ -47,8 +50,16 @@ import {
   type StoredConnection,
 } from './ops-shell.js';
 import type { SFTPWrapper } from 'ssh2';
-import { releaseApprovalSubject, shellQuote } from './cicd-release-policy.js';
+import { releaseApprovalSubject, rollbackApprovalSubject, shellQuote } from './cicd-release-policy.js';
 import { detectProject } from './cicd-project-detect.js';
+import {
+  detectedBuildToolCommand,
+  extractActualVersion,
+  fingerprintArtifacts,
+  snapshotPipeline,
+  snapshotTarget,
+  summarizeGitStatus,
+} from './cicd-release-metadata.js';
 
 export { detectProject } from './cicd-project-detect.js';
 
@@ -334,6 +345,165 @@ async function releaseApprovalContext(
   return { conn, subject: releaseApprovalSubject(pipeline, target, conn) };
 }
 
+async function rollbackApprovalContext(
+  pipeline: CicdPipeline,
+  target: DeployTarget,
+): Promise<{ conn: StoredConnection; subject: string }> {
+  const conn = (await loadConnections()).find((item) => item.id === target.connectionId);
+  if (!conn) throw new Error('部署目标连接不存在');
+  if (!target.rollbackCommand?.trim()) throw new Error('该部署目标未配置回滚命令');
+  return { conn, subject: rollbackApprovalSubject(pipeline, target, conn) };
+}
+
+interface BuildToolProbe {
+  tool: string | null;
+  available: boolean;
+  version: string;
+  detail: string;
+}
+
+async function probeBuildTool(pipeline: CicdPipeline): Promise<BuildToolProbe> {
+  const tool = detectedBuildToolCommand(pipeline.buildType);
+  if (!tool) {
+    return {
+      tool: null,
+      available: true,
+      version: '',
+      detail: `构建类型 ${pipeline.buildType} 使用项目自定义命令，跳过工具链探测`,
+    };
+  }
+  const result = await runCmd(tool, ['--version'], {
+    cwd: existsSync(pipeline.projectDir) ? pipeline.projectDir : undefined,
+    timeoutMs: 5000,
+    maxBuffer: 64 * 1024,
+    shell: true,
+  });
+  const output = `${result.stdout || ''}\n${result.stderr || ''}`
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(Boolean) || '';
+  const available = result.ok && result.code === 0;
+  return {
+    tool,
+    available,
+    version: available ? (output || '已找到') : '',
+    detail: available
+      ? `${tool} 可用${output ? `：${output}` : ''}`
+      : `${tool} 不可用${result.error ? `：${result.error}` : result.stderr ? `：${result.stderr.trim()}` : ''}`,
+  };
+}
+
+async function preflightForRelease(
+  pipeline: CicdPipeline,
+  target: DeployTarget,
+  probe?: BuildToolProbe,
+): Promise<CicdPreflightResult> {
+  const checks: CicdPreflightCheck[] = [];
+  const dirOk = existsSync(pipeline.projectDir) && statSync(pipeline.projectDir).isDirectory();
+  checks.push({
+    id: 'project-dir',
+    label: '项目目录',
+    status: dirOk ? 'pass' : 'fail',
+    detail: dirOk ? pipeline.projectDir : `目录不存在或不是文件夹：${pipeline.projectDir}`,
+  });
+
+  const toolProbe = probe || await probeBuildTool(pipeline);
+  checks.push({
+    id: 'build-tool',
+    label: '构建工具',
+    status: toolProbe.available ? 'pass' : 'fail',
+    detail: toolProbe.detail,
+  });
+
+  let connection: StoredConnection | undefined;
+  try {
+    connection = (await loadConnections()).find((item) => item.id === target.connectionId);
+  } catch {
+    connection = undefined;
+  }
+  checks.push({
+    id: 'target-connection',
+    label: '部署目标',
+    status: connection ? 'pass' : 'fail',
+    detail: connection
+      ? `${connection.name} (${connection.host}) → ${target.remotePath}`
+      : `部署连接不存在：${target.connectionId}`,
+  });
+
+  if (target.autoRollback) {
+    const ok = !!target.rollbackCommand?.trim();
+    checks.push({
+      id: 'rollback',
+      label: '自动回滚',
+      status: ok ? 'pass' : 'fail',
+      detail: ok ? '已配置回滚命令' : '已开启自动回滚，但未配置回滚命令',
+    });
+  }
+
+  if (target.versionCheckCommand?.trim()) {
+    checks.push({
+      id: 'version-check',
+      label: '版本核验',
+      status: 'pass',
+      detail: target.expectedVersion?.trim()
+        ? `部署后执行版本探测并与 ${target.expectedVersion.trim()} 比较`
+        : '部署后执行版本探测；未填期望版本时与本次 Git 提交比较',
+    });
+  } else if (target.expectedVersion?.trim()) {
+    checks.push({
+      id: 'version-check',
+      label: '版本核验',
+      status: 'fail',
+      detail: '配置了期望版本，但未配置实际版本探测命令',
+    });
+  }
+
+  if (connection && isProductionTag(connection.tag) && !target.healthCheckCommand?.trim()) {
+    checks.push({
+      id: 'production-health',
+      label: '生产健康检查',
+      status: 'warn',
+      detail: '生产目标尚未配置健康检查命令；审批入口会继续拒绝发起发布',
+    });
+  }
+
+  return {
+    ok: checks.every((check) => check.status !== 'fail'),
+    checkedAt: Date.now(),
+    checks,
+  };
+}
+
+async function captureGitState(projectDir: string): Promise<CicdReleaseSnapshot['git']> {
+  if (!existsSync(projectDir)) return {};
+  const opts = { cwd: projectDir, timeoutMs: 5000, maxBuffer: 256 * 1024, shell: false };
+  const [branchResult, commitResult, statusResult] = await Promise.all([
+    runCmd('git', ['rev-parse', '--abbrev-ref', 'HEAD'], opts),
+    runCmd('git', ['rev-parse', 'HEAD'], opts),
+    runCmd('git', ['status', '--porcelain'], opts),
+  ]);
+  const branch = branchResult.ok ? branchResult.stdout.trim() : '';
+  const commit = commitResult.ok ? commitResult.stdout.trim() : '';
+  const statusSummary = statusResult.ok ? summarizeGitStatus(statusResult.stdout) : { dirty: false };
+  return {
+    ...(branch ? { branch } : {}),
+    ...(commit ? { commit } : {}),
+    dirty: statusSummary.dirty,
+    ...(statusSummary.statusSummary ? { statusSummary: statusSummary.statusSummary } : {}),
+  };
+}
+
+function collectPipelineArtifacts(pipeline: CicdPipeline): string[] {
+  const out: string[] = [];
+  for (const step of pipeline.steps) {
+    if (!step.enabled || step.type !== 'build') continue;
+    const config = step.config as BuildStepConfig;
+    if (!config.artifact) continue;
+    out.push(...expandArtifact(config.artifact, config.workDir || pipeline.projectDir));
+  }
+  return Array.from(new Set(out));
+}
+
 // ============================================================
 // 本地命令执行
 // ============================================================
@@ -412,11 +582,56 @@ export class PipelineExecutor {
     };
     this.activeRuns.set(runId, false);
 
+    const gitState = await captureGitState(pipeline.projectDir);
+    const toolProbe = await probeBuildTool(pipeline);
     const vars: Record<string, string> = {
       projectName: pipeline.name,
       version: Date.now().toString(),
       ...target.env,
+      gitCommit: gitState.commit || '',
+      gitShort: (gitState.commit || '').slice(0, 12),
+      gitBranch: gitState.branch || '',
     };
+    const expectedTemplate = target.expectedVersion?.trim()
+      || (target.versionCheckCommand?.trim() ? '${gitCommit}' : '');
+    const expectedVersion = expectedTemplate ? interpolate(expectedTemplate, vars).trim() : '';
+    const snapshot: CicdReleaseSnapshot = {
+      schemaVersion: 1,
+      capturedAt: Date.now(),
+      pipeline: snapshotPipeline(pipeline),
+      target: snapshotTarget(target, expectedVersion || undefined),
+      git: gitState,
+      toolVersions: toolProbe.tool && toolProbe.version ? { [toolProbe.tool]: toolProbe.version } : {},
+      envKeys: Object.keys(target.env || {}).sort(),
+      artifacts: [],
+      ...(expectedVersion ? { expectedVersion } : {}),
+    };
+    run.snapshot = snapshot;
+    if (expectedVersion) run.expectedVersion = expectedVersion;
+
+    const preflight = await preflightForRelease(pipeline, target, toolProbe);
+    if (!preflight.ok) {
+      const failed = preflight.checks.filter((item) => item.status === 'fail');
+      const detail = failed.map((item) => `${item.label}：${item.detail}`).join('；');
+      run.status = 'failed';
+      run.stepResults.push({
+        stepId: 'preflight',
+        stepName: '发布前预检',
+        status: 'failed',
+        startedAt: run.startedAt,
+        finishedAt: Date.now(),
+        duration: Date.now() - run.startedAt,
+        error: detail,
+      });
+      run.logs.push({
+        stepId: 'preflight',
+        stepName: '发布前预检',
+        log: detail,
+        status: 'failed',
+        duration: Date.now() - run.startedAt,
+      });
+      onProgress({ runId, type: 'step-log', stepId: 'preflight', log: detail, timestamp: Date.now() });
+    }
 
     const appendRemoteStep = async (
       stepId: string,
@@ -469,7 +684,7 @@ export class PipelineExecutor {
     };
 
     // preBuild 钩子
-    if (pipeline.preBuild) {
+    if (run.status === 'running' && pipeline.preBuild) {
       onProgress({ runId, type: 'step-log', log: `[preBuild] ${pipeline.preBuild}`, timestamp: Date.now() });
       const pre = await runLocal(pipeline.preBuild, pipeline.projectDir, undefined, 60000, () => {});
       if (pre.code !== 0) {
@@ -552,6 +767,11 @@ export class PipelineExecutor {
       }
     }
 
+    const artifactPaths = collectPipelineArtifacts(pipeline);
+    if (artifactPaths.length) {
+      snapshot.artifacts = await fingerprintArtifacts(artifactPaths);
+    }
+
     if (run.status === 'running') {
       // postDeploy 钩子
       if (pipeline.postDeploy) {
@@ -595,14 +815,92 @@ export class PipelineExecutor {
       const failedStep = run.stepResults.find((result) => result.status === 'failed');
       if (failedStep) {
         run.status = 'failed';
-      } else if (target.healthCheckCommand) {
-        const health = await appendRemoteStep(
-          'health-check',
-          '健康检查',
-          target.healthCheckCommand,
-          { timeout: 30000 },
-        );
-        if (health.status !== 'success') {
+      } else {
+        let gateFailed = false;
+        if (target.healthCheckCommand) {
+          const health = await appendRemoteStep(
+            'health-check',
+            '健康检查',
+            target.healthCheckCommand,
+            { timeout: 30000 },
+          );
+          if (health.status !== 'success') gateFailed = true;
+        }
+
+        if (!gateFailed && target.versionCheckCommand) {
+          const expected = run.expectedVersion || '';
+          if (!expected) {
+            const now = Date.now();
+            const message = '无法解析期望版本：请填写 expectedVersion，或确保项目具备可读取的 Git 提交';
+            run.versionVerified = false;
+            onProgress({ runId, type: 'step-start', stepId: 'version-verify', stepName: '版本一致性', timestamp: now });
+            run.stepResults.push({
+              stepId: 'version-verify',
+              stepName: '版本一致性',
+              status: 'failed',
+              startedAt: now,
+              finishedAt: now,
+              duration: 0,
+              error: message,
+            });
+            run.logs.push({
+              stepId: 'version-verify',
+              stepName: '版本一致性',
+              log: message,
+              status: 'failed',
+              duration: 0,
+            });
+            onProgress({ runId, type: 'step-finish', stepId: 'version-verify', stepName: '版本一致性', status: 'failed', duration: 0, timestamp: now });
+            gateFailed = true;
+          } else {
+            const probe = await appendRemoteStep(
+              'version-check',
+              '实际版本探测',
+              target.versionCheckCommand,
+              { timeout: 30000 },
+            );
+            const actual = extractActualVersion(probe.output || '');
+            const verified = probe.status === 'success' && !!actual && actual === expected;
+            run.actualVersion = actual;
+            run.versionVerified = verified;
+            const now = Date.now();
+            const message = verified
+              ? `版本一致：期望 ${expected}，实际 ${actual}`
+              : probe.status !== 'success'
+                ? `版本探测命令失败：${probe.error || probe.output || '无输出'}`
+                : `版本不一致：期望 ${expected}，实际 ${actual || '未识别'}`;
+            onProgress({ runId, type: 'step-start', stepId: 'version-verify', stepName: '版本一致性', timestamp: now });
+            run.stepResults.push({
+              stepId: 'version-verify',
+              stepName: '版本一致性',
+              status: verified ? 'success' : 'failed',
+              startedAt: now,
+              finishedAt: now,
+              duration: 0,
+              output: verified ? message : undefined,
+              error: verified ? undefined : message,
+            });
+            run.logs.push({
+              stepId: 'version-verify',
+              stepName: '版本一致性',
+              log: message,
+              status: verified ? 'success' : 'failed',
+              duration: 0,
+            });
+            onProgress({
+              runId,
+              type: 'step-finish',
+              stepId: 'version-verify',
+              stepName: '版本一致性',
+              status: verified ? 'success' : 'failed',
+              duration: 0,
+              timestamp: now,
+            });
+            if (!verified) gateFailed = true;
+          }
+        }
+
+        if (gateFailed) {
           run.status = 'failed';
           if (target.autoRollback && target.rollbackCommand) {
             const rollback = await appendRemoteStep(
@@ -637,6 +935,99 @@ export class PipelineExecutor {
     runs.push(run);
     await saveRuns(runs);
 
+    return run;
+  }
+
+  /** 手工回滚：只执行目标配置的回滚命令，不重跑构建/上传步骤。 */
+  async executeRollback(
+    pipeline: CicdPipeline,
+    target: DeployTarget,
+    triggeredBy: string,
+    onProgress: (event: ProgressEvent) => void,
+    options: { approvalId?: string } = {},
+  ): Promise<CicdRun> {
+    const runId = makeId('run');
+    const startedAt = Date.now();
+    const gitState = await captureGitState(pipeline.projectDir);
+    const snapshot: CicdReleaseSnapshot = {
+      schemaVersion: 1,
+      capturedAt: startedAt,
+      pipeline: snapshotPipeline(pipeline),
+      target: snapshotTarget(target),
+      git: gitState,
+      toolVersions: {},
+      envKeys: Object.keys(target.env || {}).sort(),
+      artifacts: [],
+    };
+    const run: CicdRun = {
+      id: runId,
+      action: 'rollback',
+      pipelineId: pipeline.id,
+      pipelineName: pipeline.name,
+      targetId: target.id,
+      targetName: target.name,
+      approvalId: options.approvalId,
+      snapshot,
+      status: 'running',
+      startedAt,
+      stepResults: [],
+      triggeredBy,
+      logs: [],
+    };
+    this.activeRuns.set(runId, false);
+    const vars: Record<string, string> = {
+      projectName: pipeline.name,
+      version: String(startedAt),
+      ...target.env,
+      gitCommit: gitState.commit || '',
+      gitShort: (gitState.commit || '').slice(0, 12),
+      gitBranch: gitState.branch || '',
+    };
+    const logChunks: string[] = [];
+    const onLog = (line: string) => {
+      logChunks.push(line);
+      onProgress({ runId, type: 'step-log', stepId: 'rollback', log: line, timestamp: Date.now() });
+    };
+    onProgress({ runId, type: 'step-start', stepId: 'rollback', stepName: '手工回滚', timestamp: startedAt });
+    let status: StepStatus = 'success';
+    let output = '';
+    let error = '';
+    try {
+      const result = await this.execRemote(
+        { connectionId: target.connectionId, command: target.rollbackCommand || '', timeout: 120000 },
+        target,
+        vars,
+        onLog,
+      );
+      output = result.output;
+      status = result.status;
+    } catch (e) {
+      error = (e as Error).message;
+      status = 'failed';
+      onLog(`[错误] ${error}`);
+    }
+    const finishedAt = Date.now();
+    const duration = finishedAt - startedAt;
+    run.stepResults.push({
+      stepId: 'rollback',
+      stepName: '手工回滚',
+      status,
+      startedAt,
+      finishedAt,
+      duration,
+      output,
+      error,
+    });
+    run.logs.push({ stepId: 'rollback', stepName: '手工回滚', log: logChunks.join('\n'), status, duration });
+    onProgress({ runId, type: 'step-finish', stepId: 'rollback', stepName: '手工回滚', status, duration, timestamp: finishedAt });
+    run.status = status === 'success' ? 'success' : 'failed';
+    run.rolledBack = status === 'success';
+    run.finishedAt = finishedAt;
+    this.activeRuns.delete(runId);
+    onProgress({ runId, type: 'run-finish', status: run.status, timestamp: finishedAt });
+    const runs = await loadRuns();
+    runs.push(run);
+    await saveRuns(runs);
     return run;
   }
 
@@ -1250,11 +1641,33 @@ export const cicdModule: PluginModule = {
         (res as { json: (d: unknown) => void }).json({ ok: true });
       });
 
+      // 发布前预检：无副作用，供界面在真正执行前查看阻断项。
+      r.get('/pipelines/:id/preflight', async (req, res) => {
+        const params = (req as { params: { id: string }; query?: { targetId?: string } }).params;
+        const query = (req as { query?: { targetId?: string } }).query || {};
+        const list = await loadPipelines();
+        const pipeline = list.find((item) => item.id === params.id);
+        const out = res as { status: (n: number) => { json: (d: unknown) => void }; json: (d: unknown) => void };
+        if (!pipeline) {
+          out.status(404).json({ error: '流水线不存在' });
+          return;
+        }
+        const target = query.targetId
+          ? pipeline.targets.find((item) => item.id === query.targetId)
+          : pipeline.targets[0];
+        if (!target) {
+          out.status(404).json({ error: '部署目标不存在' });
+          return;
+        }
+        const result = await preflightForRelease(pipeline, target);
+        out.json({ data: result });
+      });
+
       // 生产发布先领取一条与完整计划绑定的待审批记录。UI 在用户确认后显式批准，
       // 然后调用 /run；模型工具没有这个“直接批准”入口。
       r.post('/pipelines/:id/approval', async (req, res) => {
         const id = (req as { params: { id: string } }).params.id;
-        const body = (req as { body: { targetId?: string } }).body || {};
+        const body = (req as { body: { targetId?: string; action?: 'release' | 'rollback' } }).body || {};
         const list = await loadPipelines();
         const pipeline = list.find((p) => p.id === id);
         if (!pipeline) {
@@ -1269,6 +1682,16 @@ export const cicdModule: PluginModule = {
           return;
         }
         try {
+          if (body.action === 'rollback') {
+            const { conn, subject } = await rollbackApprovalContext(pipeline, target);
+            if (!isProductionTag(conn.tag)) {
+              (res as { json: (d: unknown) => void }).json({ data: { required: false } });
+              return;
+            }
+            const approval = await requestManualApproval(conn, subject, '生产回滚');
+            (res as { json: (d: unknown) => void }).json({ data: { required: true, approval } });
+            return;
+          }
           const { conn, subject } = await releaseApprovalContext(pipeline, target);
           if (!isProductionTag(conn.tag)) {
             (res as { json: (d: unknown) => void }).json({ data: { required: false } });
@@ -1346,6 +1769,60 @@ export const cicdModule: PluginModule = {
         });
         resSSE.write(`data: ${JSON.stringify({ type: 'complete', run })}\n\n`);
         resSSE.end();
+      });
+
+      // 手工回滚：生产连接必须持有与本次回滚计划一致的人工审批。
+      r.post('/pipelines/:id/rollback', async (req, res) => {
+        const id = (req as { params: { id: string } }).params.id;
+        const body = (req as { body: { targetId?: string } }).body || {};
+        const out = res as { status: (n: number) => { json: (d: unknown) => void }; json: (d: unknown) => void };
+        const pipeline = (await loadPipelines()).find((item) => item.id === id);
+        if (!pipeline) {
+          out.status(404).json({ error: '流水线不存在' });
+          return;
+        }
+        const target = body.targetId
+          ? pipeline.targets.find((item) => item.id === body.targetId)
+          : pipeline.targets[0];
+        if (!target) {
+          out.status(400).json({ error: '未配置部署目标' });
+          return;
+        }
+        let conn: StoredConnection;
+        let approvalId: string | undefined;
+        try {
+          const context = await rollbackApprovalContext(pipeline, target);
+          conn = context.conn;
+          if (isProductionTag(conn.tag)) {
+            const gate = await consumeManualApproval(conn, context.subject, '生产回滚');
+            if (gate.blocked) {
+              out.status(428).json({ error: gate.blocked, approvalId: gate.approvalId });
+              return;
+            }
+            approvalId = gate.approvalId;
+          }
+        } catch (error) {
+          out.status(400).json({ error: (error as Error).message });
+          return;
+        }
+        await auditOpsEvent('cicd.rollback.start', {
+          connection: conn.name,
+          detail: `${pipeline.name} → ${target.name}${approvalId ? `（审批 ${approvalId}）` : ''}`,
+          ok: true,
+        });
+        const run = await new PipelineExecutor().executeRollback(
+          pipeline,
+          target,
+          'user',
+          () => {},
+          { approvalId },
+        );
+        await auditOpsEvent('cicd.rollback.finish', {
+          connection: conn.name,
+          detail: `${pipeline.name} → ${target.name}: ${run.status}`,
+          ok: run.status === 'success',
+        });
+        out.json({ data: run });
       });
 
       // 执行历史

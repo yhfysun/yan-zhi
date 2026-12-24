@@ -62,9 +62,39 @@ export function releaseApprovalSubject(
     `发布目录：${target.remotePath || '（未设置）'}`,
     `重启脚本：${target.restartScript || '（未设置）'}`,
     `健康检查：${target.healthCheckCommand || '（未配置）'}`,
+    `版本核验：${target.versionCheckCommand ? `${target.versionCheckCommand} -> ${target.expectedVersion || '${gitCommit}'}` : '（未配置）'}`,
     `回滚命令：${target.rollbackCommand || '（未配置）'}${target.autoRollback ? '（自动）' : ''}`,
     '步骤：',
     ...(stepLines.length ? stepLines : ['- 无']),
+    `审批指纹：${fingerprint}`,
+  ].join('\n');
+}
+
+/** 手工回滚同样绑定完整流水线与目标，不允许模型用 confirmed 绕过生产审批。 */
+export function rollbackApprovalSubject(
+  pipeline: CicdPipeline,
+  target: DeployTarget,
+  conn: StoredConnection,
+): string {
+  const fingerprint = createHash('sha256').update(JSON.stringify({
+    action: 'rollback',
+    pipelineId: pipeline.id,
+    pipelineName: pipeline.name,
+    target,
+    connection: {
+      id: conn.id,
+      name: conn.name,
+      host: conn.host,
+      port: conn.port,
+      username: conn.username,
+      tag: conn.tag,
+    },
+  })).digest('hex').slice(0, 16);
+  return [
+    `[发布回滚] ${pipeline.name} → ${target.name}`,
+    `服务器：${conn.name}（${conn.host}）${conn.tag ? ` · ${conn.tag}` : ''}`,
+    `发布目录：${target.remotePath || '（未设置）'}`,
+    `回滚命令：${target.rollbackCommand || '（未配置）'}`,
     `审批指纹：${fingerprint}`,
   ].join('\n');
 }

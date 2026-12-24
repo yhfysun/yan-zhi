@@ -13,8 +13,12 @@ describe('电脑资源状态管理员权限', () => {
     expect(routes).toContain('res.status(403)');
     expect(routes).toContain("adminSystemRouter.get('/pressure/history'");
     expect(routes).toContain('listPressureHistory(range)');
+    expect(routes).toContain("adminSystemRouter.get('/pressure/processes'");
+    expect(routes).toContain('listNearestProcessSnapshot(at, windowMs)');
     expect(index).toContain("app.use('/api/system-admin', authMiddleware, adminSystemRouter)");
     expect(index).not.toContain('/api/user-system');
     expect(index).toContain('recordPressureSample({');
+    expect(index).toContain('maybeRecordProcessAttribution({');
+    expect(index).toContain('registerSystemMonitorTools()');
   });
 });

@@ -8,9 +8,9 @@
     @update:model-value="(v: boolean) => emit('update:modelValue', v)"
     @closed="reset"
   >
-    <el-form label-width="110px" @submit.prevent>
+    <el-form label-width="110px" autocomplete="off" @submit.prevent>
       <el-form-item label="平台名称" required>
-        <el-input v-model="form.name" maxlength="64" show-word-limit placeholder="如：公司中转站 / 私有 DeepSeek" />
+        <el-input v-model="form.name" name="yz-platform-name" autocomplete="off" maxlength="64" show-word-limit placeholder="如：公司中转站 / 私有 DeepSeek" />
       </el-form-item>
       <el-form-item label="API 格式" required>
         <el-select v-model="form.apiFormat" style="width: 100%">
@@ -18,11 +18,11 @@
         </el-select>
       </el-form-item>
       <el-form-item label="API 地址" required>
-        <el-input v-model="form.apiUrl" :placeholder="defaultUrlFor(form.apiFormat)" />
-        <div class="cm-tip">基础地址即可，系统自动拼接端点路径（OpenAI 格式默认填官方地址）</div>
+        <el-input v-model="form.apiUrl" name="yz-platform-api-url" autocomplete="off" inputmode="url" :placeholder="defaultUrlFor(form.apiFormat)" />
+        <div class="cm-tip">基础地址即可，系统自动拼接端点路径（OpenAI 格式默认填官方地址）。局域网/本机推理服务可直接填内网 http 地址，如手机 MobiInfer、llama.cpp / LM Studio / vLLM / Ollama 暴露的 OpenAI 兼容端点：<code>http://192.168.x.x:端口/v1</code></div>
       </el-form-item>
       <el-form-item label="API 密钥" required>
-        <el-input v-model="form.apiKey" type="password" show-password placeholder="sk-..." />
+        <el-input v-model="form.apiKey" type="password" show-password name="yz-platform-api-key" autocomplete="new-password" placeholder="sk-..." />
       </el-form-item>
       <el-form-item label="连通性测试">
         <el-button size="small" :loading="testing" :disabled="!form.apiUrl.trim()" @click="testConnect">
@@ -65,10 +65,12 @@ const API_FORMATS = [
   { value: 'openai', label: 'OpenAI Chat Completions 格式' },
   { value: 'openai-responses', label: 'OpenAI Responses API 格式' },
   { value: 'anthropic', label: 'Anthropic Messages 格式' },
+  { value: 'gemini', label: 'Google Gemini 原生协议' },
 ] as const;
 
 function defaultUrlFor(fmt: string): string {
   if (fmt === 'anthropic') return 'https://api.anthropic.com';
+  if (fmt === 'gemini') return 'https://generativelanguage.googleapis.com';
   return 'https://api.openai.com';
 }
 

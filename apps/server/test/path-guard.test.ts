@@ -200,6 +200,34 @@ describe('collectPathArgs —— 按声明表抽，只抽显式给出', () => {
     expect(collectPathArgs('api_tool_ocr', { image: 'AAAA' }, WS)).toHaveLength(0);
   });
 
+  it('Web 办公与数据工具路径全部过边界表，含数组和嵌套对象', () => {
+    expect(collectPathArgs('office_read', { path: join(OUTSIDE, 'a.docx') }, WS)).toHaveLength(1);
+    expect(collectPathArgs('office_write', { path: join(OUTSIDE, 'a.xlsx') }, WS)[0]?.action).toBe('write');
+    expect(collectPathArgs('file_transcode', {
+      paths: [join(WS, 'a.txt'), join(OUTSIDE, 'b.txt')],
+      to: 'utf-8',
+    }, WS)).toHaveLength(2);
+    expect(collectPathArgs('build_chart_dsl', { data_path: join(OUTSIDE, 'data.json') }, WS)).toHaveLength(1);
+    const charts = collectPathArgs('build_dashboard_dsl', {
+      charts: [
+        { chart_file: join(WS, 'a.ychart.json') },
+        { chart_file: join(OUTSIDE, 'b.ychart.json') },
+      ],
+    }, WS);
+    expect(charts).toHaveLength(2);
+    expect(collectPathArgs('api_image_generate', {
+      images: ['https://example.com/a.png', 'data:image/png;base64,AAAA', join(OUTSIDE, 'secret.png')],
+    }, WS)).toHaveLength(1);
+    const verdict = checkPathAccess({
+      toolName: 'office_read',
+      args: { path: join(OUTSIDE, 'a.docx') },
+      workspaceDir: WS,
+      allowedRoots: [WS],
+      executionProfile: 'hosted_network',
+    });
+    expect(verdict).toMatchObject({ kind: 'need-auth', hostedHardDeny: true });
+  });
+
   it('media_edit 读越界文件 → need-auth', () => {
     const v = checkPathAccess({
       toolName: 'media_edit',

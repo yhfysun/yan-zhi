@@ -8,6 +8,7 @@
     >
       <div class="media-viewer-bar">
         <span class="media-viewer-name" :title="media.viewer.name">{{ media.viewer.name || '预览' }}</span>
+        <span v-if="media.viewer.model" class="media-viewer-model" :title="`生成模型：${media.viewer.model}`">模型：{{ media.viewer.model }}</span>
         <span v-if="media.viewer.kind === 'image'" class="media-viewer-zoom">{{ Math.round(media.viewerZoom * 100) }}%</span>
         <!-- ★★ 操作排：图标按钮（用户 2026-09-26 反馈「右上角的按钮有问题而且很丑，改成图标按钮」）。
              历史问题：这里是 6 个**文字**按钮（− / 1:1 / + / 另存为 / 复制 / 关闭）横排 + 不换行，
@@ -121,6 +122,19 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
   color: rgba(255, 255, 255, 0.6);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
+}
+.media-viewer-model {
+  max-width: min(34vw, 240px);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 1;
+  min-width: 0;
 }
 .media-viewer-actions {
   margin-left: auto;

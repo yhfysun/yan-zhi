@@ -20,6 +20,7 @@ import { callDesktopCapability } from './plugins/desktop-capability.js';
 import { isHostedNetworkProfile } from './execution-profile.js';
 import { currentRequestExecutionProfile } from './services/request-provenance.js';
 import { fetchOutbound } from './services/outbound-url.js';
+import { buildHostedPythonSandboxInvocation } from './services/hosted-python-sandbox.js';
 
 // 服务端 database adapter：委托真实的 better-sqlite3 实例（./db.ts 的 db）。
 // 注意：此处绝不能是空实现 —— @yan-zhi/core 的 PluginManager 依赖 adapter.db 建表与读写
@@ -312,7 +313,15 @@ function killTree(child: import('node:child_process').ChildProcess): void {
 function execCommand(
   command: string,
   args: string[],
-  options?: { cwd?: string; timeout?: number; env?: Record<string, string>; signal?: AbortSignal },
+  options?: {
+    cwd?: string;
+    timeout?: number;
+    env?: Record<string, string>;
+    signal?: AbortSignal;
+    sandbox?: 'hosted-web';
+    sandboxWorkspace?: string;
+    trustedBundledScript?: boolean;
+  },
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   return new Promise((resolve) => {
     const device = remoteShellContext();
@@ -379,13 +388,40 @@ function execCommand(
       })();
       return;
     }
-    if (isHostedNetworkProfile() || currentRequestExecutionProfile() === 'hosted_network') {
-      resolve({
-        stdout: '',
-        stderr: '网络版禁止在 Web 后端宿主机执行命令；请连接具备 shell 能力的本机壳。',
-        exitCode: 126,
-      });
-      return;
+    const hostedSurface = isHostedNetworkProfile() || currentRequestExecutionProfile() === 'hosted_network';
+    if (hostedSurface) {
+      const baseName = path.basename(command, path.extname(command)).toLowerCase();
+      const pythonVersionProbe = /^python(?:\d+(?:\.\d+)?)?$/i.test(baseName)
+        && args.length === 1
+        && args[0] === '--version';
+      if (options?.sandbox === 'hosted-web') {
+        const sandboxed = buildHostedPythonSandboxInvocation({
+          command,
+          args,
+          workspaceDir: String(options.sandboxWorkspace || ''),
+          env: options.env,
+          platform: process.platform,
+        });
+        if (!sandboxed.ok) {
+          resolve({ stdout: '', stderr: sandboxed.error, exitCode: 126 });
+          return;
+        }
+        command = sandboxed.command;
+        args = sandboxed.args;
+        options = {
+          cwd: sandboxed.cwd,
+          timeout: options.timeout,
+          env: sandboxed.env,
+          signal: options.signal,
+        };
+      } else if (!options?.trustedBundledScript && !pythonVersionProbe) {
+        resolve({
+          stdout: '',
+          stderr: '网络版禁止在 Web 后端宿主机执行普通命令；请使用 Web 沙箱工具或连接具备 shell 能力的本机壳。',
+          exitCode: 126,
+        });
+        return;
+      }
     }
     const useShell = process.platform === 'win32';
     // 命令本身是带空格的路径（如安装目录下的 python.exe）也要加引号；但含 shell 元字符的

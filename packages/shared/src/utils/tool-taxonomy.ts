@@ -407,6 +407,10 @@ export const TOOL_CATEGORY: Record<string, ToolCategory> = {
   // ═══ 系统 ═══
   doyz: 'system',
   security: 'system',
+  system_monitor_overview: 'system',
+  system_monitor_processes_at: 'system',
+  security_diff_audit: 'system',
+  code_video_preview: 'content-gen',
   http_request: 'network',
 
   // ═══ 网络 ═══
@@ -479,6 +483,10 @@ export const TOOL_CATEGORY: Record<string, ToolCategory> = {
   tool_list: 'discovery',
   tool_search: 'discovery',
   tool_detail: 'discovery',
+  tool_activate: 'discovery',
+  // 会话级工作事实：服务当前任务推进，不进入长期记忆。
+  fact_register: 'task',
+  fact_resolve: 'task',
 
   // ═══ 内置管理工具（management.ts，名字不带 api_ 前缀但由 executeApiTool 执行）═══
   list_platforms: 'platform',

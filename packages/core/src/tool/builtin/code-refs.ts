@@ -59,7 +59,7 @@ export class CodeRefsTool implements BuiltInTool {
   };
 
   async execute(args: Record<string, unknown>, ctx?: ToolContext): Promise<McpCallResult> {
-    const { fs } = getPlatformAdapter();
+    const fs = ctx?.workspaceFs || getPlatformAdapter().fs;
     const symbol = String(args.symbol || '').trim();
     if (!symbol || !/^[\w$]+$/.test(symbol)) {
       return toolError('Error: symbol 必须是合法标识符（字母/数字/_/$）');

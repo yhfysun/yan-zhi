@@ -53,7 +53,7 @@ const CACHE_DIR = path.join(ROOT, '.workbuddy', 'dev-cache');
  * ★★★ 2026-12-22 现行口径：dev 默认使用 `yan-zhi-dev` 独立 userData 和独立 data.db，
  *   后端端口 3002（正式版 3001），因此可与安装版同时运行。
  *   显式设置 YANZHI_DEV_SHARE_DB=1 时才读写正式 `%APPDATA%/yan-zhi/server-data/data.db`；
- *   共享模式仍只允许一个后端持有者，避免两个进程同时启动清理破坏真实任务。
+ *   单库多节点由 SQLite 自身串行写入 + 节点心跳判断，不再使用进程级独占锁。
  */
 const DEV_USERDATA_NAME = inst.DEV_USERDATA_NAME;
 const DEV_SHARES_DB = String(process.env.YANZHI_DEV_SHARE_DB || '') === '1';
@@ -77,7 +77,8 @@ const DEV_DATA_DIR = resolveDevDataDir();
 /**
  * 为什么需要：`dev.mjs` 启动会 freePort + killLingeringElectron 抢端口、杀桌面进程。
  *   多个智能体会话同时起**同一份库**的 dev 栈 → 互相杀 → 窗口反复重启（“又退出了”），
- *   且多后端并发读写同一 SQLite 抢单写者锁 → 冷启动卡到渲染层 ui-ready 超时。
+ *   所以本锁只约束“同一份 DATA_DIR 的 dev 启动编排器”，不是后端数据库锁；
+ *   后端单库多节点由节点心跳 + SQLite WAL/busy_timeout 协调。
  * 键取 DATA_DIR 的哈希：同一份库 = 同一把锁（互斥）；不同 DATA_DIR = 不同锁（允许并存）。
  * 存活判定用 pid；持有者已退出则视为陈旧锁，自动覆盖。--force / YZ_DEV_FORCE=1 可抢占。
  */
@@ -141,22 +142,6 @@ function releaseInstanceLock() {
     /* 已删 / 读不到 → 无需处理 */
   }
   lockHeldPath = null;
-}
-
-/**
- * 所有后端共用同一个数据目录。端口错开后仍不能让两个后端同时打开库：
- * 后端启动清理会把对方正在跑的任务误判为中断，后台 worker 也会双跑。
- * 这里在拉起 Electron 前先读同库实例锁；不管是正式版还是手工 dev:server，都给明确提示。
- */
-function liveServerDataLock() {
-  const lockPath = path.join(DEV_DATA_DIR, 'server-instance.lock');
-  try {
-    const holder = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
-    if (!holder || !pidAlive(holder.pid)) return null;
-    return holder;
-  } catch {
-    return null;
-  }
 }
 
 const APPS = {
@@ -818,18 +803,6 @@ async function main() {
   // ★ 跨智能体单实例锁：在 syncStaleBuiltinPlugins / guardProductionPort / freePort / killLingeringElectron
   //   这些破坏性动作之前先占锁，避免两套 dev 互抢端口、互杀桌面进程（见 docs/开发启动规范.md §2）。
   acquireInstanceLock();
-  if (appName === 'desktop' || appName === 'server') {
-    const backendLock = liveServerDataLock();
-    if (backendLock) {
-      warn(
-        `已有后端正在使用同一份正式库（pid=${backendLock.pid}, port=${backendLock.port || '?'}, ` +
-          `${backendLock.instance || 'unknown'}）。\n` +
-          `  数据库: ${DEV_DATA_DIR}\n` +
-          `  → 同一 data.db 只允许一个后端写入，请先退出该后端（通常是正式版）再启动 dev（开发版端口固定 ${DEV_API_PORT}）。`,
-      );
-      process.exit(1);
-    }
-  }
 
   if (appName === 'server') {
     await syncStaleBuiltinPlugins();
@@ -993,7 +966,7 @@ async function main() {
   electronEnv.YZ_AUTH_MODE = process.env.YZ_AUTH_MODE || 'multi';
   log('  env 净化: 已剥离 ELECTRON_* 变量，NODE_OPTIONS 置空');
   log(`  实例: YANZHI_DEV_INSTANCE=1, YANZHI_API_PORT=${DEV_API_PORT}（正式版 ${inst.DEFAULT_API_PORT} / dev ${DEV_API_PORT}）`);
-  log(`  数据目录: DATA_DIR=${DEV_DATA_DIR}（${DEV_SHARES_DB ? '共享正式 data.db，需退出安装版后端' : '开发版独立 data.db，可与安装版同时运行'}；userData=${DEV_USERDATA_NAME} 独立）`);
+  log(`  数据目录: DATA_DIR=${DEV_DATA_DIR}（${DEV_SHARES_DB ? '共享正式 data.db，支持多节点并行' : '开发版独立 data.db，可与安装版同时运行'}；userData=${DEV_USERDATA_NAME} 独立）`);
 
   // 清理残留 Electron 主进程（旧窗口不占端口，freePort 杀不到；不清理会叠窗口导致看到旧界面）
   // ★ 只清 dev 自己拉起的（命令行含仓库根 / apps/desktop / --dev）；

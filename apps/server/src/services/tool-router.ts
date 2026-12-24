@@ -12,6 +12,8 @@
  *   ② 只有**超出阈值**才裁，且最多裁到阈值（绝不满裁）；
  *   ③ 打分依据 = 工具名 + 描述 与任务文本的关键词重合度；**拿不到任务文本就不裁**
  *      （无信号时不做主观决策，宁可多给）。
+ * ★ 2026-12-23：新增 tool_activate / fact_register / fact_resolve 三个必常驻控制工具，
+ *   阈值只随这三个运行时控制面从 52 调到 55；业务工具仍必须先过命名空间分页。
  *
  * 纯函数、零 DB 依赖：可独立真跑测试（与 subagent-spec.ts 同一取向）。
  */
@@ -24,7 +26,7 @@
  *   测试抓出这个 bug；2026-10-17 两度随核心集扩张 30→36→42，本轮 42→46）。
  *   超出部分仍按相关性裁；核心集再膨胀时应考虑收敛清单而不是继续抬阈值。
  */
-export const TOOL_ROUTE_THRESHOLD = 52;
+export const TOOL_ROUTE_THRESHOLD = 55;
 
 /**
  * 常驻核心集：无论打分高低都不裁。
@@ -44,6 +46,8 @@ export const TOOL_ROUTE_CORE = new Set<string>([
   'design_asset_sites',
   // 交互（在线任务）
   'ask_user', 'confirm_user',
+  // 工具按需呈现与短时工作事实：裁掉会让已分页工具无法恢复，也会让长任务事实层失效。
+  'tool_activate', 'fact_register', 'fact_resolve',
   // 文件与执行底座
   'file_read', 'file_list', 'file_write', 'file_edit', 'api_artifact_save',
   'cmd_exec', 'python_exec',

@@ -52,8 +52,10 @@ describe('移动端工作目录选择', () => {
 describe('移动端打开文件', () => {
   it('图片预览优先走 HTTP 文件流，并保留原生读取兜底', () => {
     expect(PREVIEW).toMatch(/async function resolveMediaUrl/);
-    expect(PREVIEW).toMatch(/adapter\.platform === 'mobile'/);
-    expect(PREVIEW).toMatch(/const httpUrl = adapter\.platform === 'mobile' \? await resolveMediaUrl\(\) : null;[\s\S]{0,240}imageSrc\.value = httpUrl/);
+    expect(PREVIEW).toMatch(/adapter\.platform !== 'desktop'/);
+    expect(PREVIEW).toMatch(/const httpUrl = adapter\.platform !== 'desktop' \? await resolveMediaUrl\(\) : null;[\s\S]{0,240}imageSrc\.value = httpUrl/);
+    expect(PREVIEW).toContain('generatorModel');
+    expect(PREVIEW).toContain('模型：{{ file.generatorModel }}');
     expect(PREVIEW).toMatch(/async function onImageLoadError/);
     expect(PREVIEW).toMatch(/readFileWithFallback\(adapter\)/);
   });

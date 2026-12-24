@@ -23,4 +23,16 @@ describe('平台连通性测试 · 协议透传接线', () => {
     expect(read('components/PlatformConfigCard.vue')).toMatch(/protocol:\s*form\.protocol/);
     expect(read('components/chat/ChatDialogs.vue')).toMatch(/protocol:\s*f\.protocol/);
   });
+
+  it('平台配置入口都提供 Google Gemini 原生协议', () => {
+    for (const file of [
+      'views/Models.vue',
+      'components/CustomModelDialog.vue',
+      'components/AddPresetDialog.vue',
+      'components/PlatformConfigCard.vue',
+      'components/chat/ChatDialogs.vue',
+    ]) {
+      expect(read(file), file).toMatch(/value="gemini"|value:\s*'gemini'/);
+    }
+  });
 });

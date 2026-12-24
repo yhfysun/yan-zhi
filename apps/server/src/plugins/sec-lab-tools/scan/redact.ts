@@ -26,7 +26,7 @@ export function maskSecrets(text: string): string {
   return out;
 }
 
-const SENSITIVE_KEY = /^(auth|adminauth|authorization|cookie|set-cookie|token|access[_-]?token|password|passwd|pwd|secret|api[_-]?key|apikey|session|credential|credentials)$/i;
+const SENSITIVE_KEY = /^(auth|adminauth|authorization|cookie|set-cookie|token|jwt|access[_-]?token|password|passwd|pwd|secret|api[_-]?key|apikey|session|credential|credentials)$/i;
 
 /**
  * 工具参数的按键脱敏（审计 argsSummary 用）。

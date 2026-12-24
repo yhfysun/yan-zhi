@@ -33,23 +33,25 @@
     class="platform-config-dialog"
     @close="onPlatformConfigClose"
   >
-    <el-form label-width="96px" class="platform-config-form">
+    <el-form label-width="96px" class="platform-config-form" autocomplete="off">
       <el-form-item label="平台名称">
-        <el-input v-model="platformConfigForm.name" placeholder="如：OpenAI / DeepSeek" />
+        <el-input v-model="platformConfigForm.name" name="yz-platform-name" autocomplete="off" placeholder="如：OpenAI / DeepSeek" />
       </el-form-item>
       <el-form-item label="协议">
         <!-- 目录厂商平台（preset）：协议/API URL 是厂商文档常量，编辑态只读 -->
         <el-select v-model="platformConfigForm.protocol" :disabled="presetLocked">
           <el-option label="OpenAI" value="openai" />
+          <el-option label="OpenAI Responses" value="openai-responses" />
           <el-option label="Anthropic" value="anthropic" />
+          <el-option label="Google Gemini" value="gemini" />
           <el-option label="自定义" value="custom" />
         </el-select>
       </el-form-item>
       <el-form-item label="API URL">
-        <el-input v-model="platformConfigForm.apiUrl" :disabled="presetLocked" placeholder="https://api.openai.com" />
+        <el-input v-model="platformConfigForm.apiUrl" name="yz-platform-api-url" autocomplete="off" inputmode="url" :disabled="presetLocked" placeholder="https://api.openai.com" />
       </el-form-item>
       <el-form-item label="API Key">
-        <el-input v-model="platformConfigForm.apiKey" type="password" show-password :placeholder="platformConfigEditId ? '留空则不修改' : 'sk-...'" />
+        <el-input v-model="platformConfigForm.apiKey" type="password" show-password name="yz-platform-api-key" autocomplete="new-password" :placeholder="platformConfigEditId ? '留空则不修改' : 'sk-...'" />
       </el-form-item>
     </el-form>
 

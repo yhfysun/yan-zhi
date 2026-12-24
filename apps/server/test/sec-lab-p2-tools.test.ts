@@ -11,9 +11,18 @@ import { updateFindingStatus, FINDING_STATUSES, verifySqli, verifySsrf, verifyXs
 import { oastStatus } from '../src/plugins/sec-lab-tools/oast.js';
 
 describe('POC 模板库', () => {
-  it('7 个内置模板都能从 YAML 解析出来，id 唯一且每个都有匹配器', () => {
-    expect(BUILTIN_TEMPLATES.length).toBe(7);
-    expect(new Set(BUILTIN_TEMPLATES.map((t) => t.id)).size).toBe(7);
+  it('14 个内置模板都能从 YAML 解析出来，id 唯一且覆盖常见暴露面', () => {
+    expect(BUILTIN_TEMPLATES.length).toBe(14);
+    expect(new Set(BUILTIN_TEMPLATES.map((t) => t.id)).size).toBe(14);
+    expect(BUILTIN_TEMPLATES.map((t) => t.id)).toEqual(expect.arrayContaining([
+      'git-config-exposure',
+      'env-file-exposure',
+      'database-dump-exposure',
+      'backup-archive-exposure',
+      'svn-metadata-exposure',
+      'api-spec-exposure',
+      'application-config-exposure',
+    ]));
     for (const t of BUILTIN_TEMPLATES) {
       expect(t.requests.length, `${t.id} 没有请求`).toBeGreaterThan(0);
       for (const r of t.requests) expect(r.matchers.length, `${t.id} 没有匹配器`).toBeGreaterThan(0);

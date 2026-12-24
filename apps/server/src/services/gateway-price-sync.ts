@@ -66,6 +66,7 @@ export interface GatewayPriceSyncPreview {
 
 const PRESET_TO_PROVIDER: Record<string, string> = {
   deepseek: 'deepseek',
+  'google-gemini': 'google',
   'aliyun-bailian': 'alibaba-cn',
   'volces-ark': 'volcengine',
   'byteplus-ark': 'byteplus',
@@ -179,6 +180,7 @@ export function providerKeyForPlatform(row: {
   if (preset && PRESET_TO_PROVIDER[preset]) return PRESET_TO_PROVIDER[preset];
   const url = String(row.api_url || '').toLowerCase();
   if (url.includes('api.deepseek.com')) return 'deepseek';
+  if (url.includes('generativelanguage.googleapis.com')) return 'google';
   if (url.includes('dashscope.aliyuncs.com')) return 'alibaba-cn';
   if (url.includes('volces.com')) return 'volcengine';
   if (url.includes('byteplus')) return 'byteplus';

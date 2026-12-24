@@ -26,6 +26,29 @@ export interface Skill {
   installs?: number;
 }
 
+export interface SkillAuditCheck {
+  id: string;
+  label: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+}
+
+export interface SkillAuditResult {
+  status: 'pass' | 'warn' | 'fail';
+  summary: string;
+  bodyChars: number;
+  bodyBudget: number;
+  fileCount: number;
+  totalFileChars: number;
+  checks: SkillAuditCheck[];
+}
+
+export interface SkillRecommendation {
+  skill: Skill;
+  score: number;
+  reasons: string[];
+}
+
 interface ResourceLink {
   title: string; url: string; description: string; icon: string;
 }
@@ -205,6 +228,30 @@ export const useSkillStore = defineStore('skill', () => {
     await loadSkills();
   }
 
+  async function auditSkill(skill: Skill): Promise<SkillAuditResult> {
+    const r = await api.post<SkillAuditResult>('/skills/audit', {
+      name: skill.name,
+      description: (skill.frontmatter as any)?.description || skill.description || '',
+      triggers: skill.frontmatter?.triggers || [],
+      body: skill.bodyMd,
+      files: skill.files || [],
+    });
+    if ('data' in r) return r.data;
+    throw new Error(r.error || 'Skill 体检失败');
+  }
+
+  async function recommendSkills(goal: string): Promise<SkillRecommendation[]> {
+    const r = await api.post<{ matches?: Array<{ id: string; score: number; reasons: string[] }> }>(
+      '/skills/recommend',
+      { goal },
+    );
+    if (!('data' in r)) throw new Error(r.error || 'Skill 推荐失败');
+    return (r.data.matches || []).flatMap((match) => {
+      const skill = skills.value.find((item) => item.id === match.id);
+      return skill ? [{ skill, score: match.score, reasons: match.reasons || [] }] : [];
+    });
+  }
+
   async function importFromMd(md: string): Promise<string> {
     const parsed = parseSkillMd(md);
     return createCustom(parsed.frontmatter.name, parsed.frontmatter.description || '', parsed.body, parsed.frontmatter.triggers || []);
@@ -223,7 +270,7 @@ export const useSkillStore = defineStore('skill', () => {
   return {
     skills, marketSkills, loading, category, search, filteredMarket, formatInstalls,
     loadSkills, invalidateSkills, install, createCustom, updateSkill, toggleEnabled, togglePublic, uninstall,
-    importFromMd, exportToMd,
+    auditSkill, recommendSkills, importFromMd, exportToMd,
   };
 });
 

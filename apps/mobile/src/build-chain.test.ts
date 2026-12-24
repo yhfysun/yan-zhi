@@ -137,7 +137,7 @@ describe('Android 打包链接线', () => {
     expect(cleaner).not.toMatch(/\bunlinkSync\s*\(/);
   });
 
-  it('★ 移动端白名单与发行配置同源：只开放六个移动模式，桌面专属能力被排除', () => {
+  it('★ 移动端白名单与发行配置同源：只开放七个移动模式，桌面专属能力被排除', () => {
     const modeSource = readFileSync(resolve(REPO_ROOT, 'packages/ui/src/stores/mode.ts'), 'utf8');
     const slim = read('scripts/build-android-slim.cjs');
     const catalog = JSON.parse(readFileSync(resolve(REPO_ROOT, 'build/mobile.catalog.json'), 'utf8'));
@@ -146,7 +146,7 @@ describe('Android 打包链接线', () => {
     expect(modeSource).toContain("import mobileProfile from '../../../../build/mobile.catalog.json'");
     expect(modeSource).toContain('const MOBILE_ALLOWED_MODES: readonly string[] = mobileProfile.profiles.default.modes');
     expect(slim).toContain('loadMobileProfile');
-    expect(profile.modes).toEqual(['office', 'design-studio', 'novel', 'learning', 'visual-learning', 'career']);
+    expect(profile.modes).toEqual(['office', 'qa', 'design-studio', 'novel', 'learning', 'visual-learning', 'career']);
     for (const excluded of ['shop-ops', 'ops-shell', 'sec-lab', 'computer-use', 'android-mirror', 'git-explorer', 'cicd-pipeline', 'java-suite']) {
       expect(profile.plugins).not.toContain(excluded);
     }
@@ -231,13 +231,14 @@ describe('Android 打包链接线', () => {
     expect(fetchIndex).toBeLessThan(applyIndex);
   });
 
-  it('★ 移动发行配置是唯一真相源：六模式、保留 TTS/皮肤/远控控制端，排除桌面能力', () => {
+  it('★ 移动发行配置是唯一真相源：七模式、保留 TTS/皮肤/远控控制端，排除桌面能力', () => {
     const catalog = JSON.parse(readFileSync(resolve(REPO_ROOT, 'build/mobile.catalog.json'), 'utf8'));
     const profile = { ...(catalog.defaults || {}), abis: catalog.abis, ...catalog.profiles.default };
 
-    expect(profile.modes).toEqual(['office', 'design-studio', 'novel', 'learning', 'visual-learning', 'career']);
+    expect(profile.modes).toEqual(['office', 'qa', 'design-studio', 'novel', 'learning', 'visual-learning', 'career']);
     expect(profile.plugins).toEqual(expect.arrayContaining([
       'office-core',
+      'qa-mode',
       'design-studio',
       'novel-studio',
       'learning-mode',
@@ -358,7 +359,7 @@ describe('Android 打包链接线', () => {
     expect(workflow).toContain('node apps/mobile/scripts/build-mobile-web.cjs');
     expect(workflow).toContain('yan-zhi-${VERSION}-arm64-v8a.apk');
     expect(workflow).toContain('yan-zhi-${VERSION}-armeabi-v7a.apk');
-    expect(workflow).toContain('Android-Release-APK-6Mode-Split-ABI');
+    expect(workflow).toContain('Android-Release-APK-7Mode-Split-ABI');
     expect(workflow).toContain('node scripts/package-android.cjs --yes');
     expect(workflow).toContain('正式发行目录出现了调试包 app-debug.apk');
     expect(workflow).toContain('正式发行目录出现了 x86/x86_64 调试包');

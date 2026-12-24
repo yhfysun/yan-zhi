@@ -54,6 +54,8 @@ const REL_PATH = {
   videos: 'videos',
   rerank: 'rerank',
   audioSpeech: 'audio/speech',
+  audioTranscriptions: 'audio/transcriptions',
+  audioTranslations: 'audio/translations',
 } as const;
 
 export type UpstreamKind = keyof typeof REL_PATH;

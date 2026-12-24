@@ -75,6 +75,8 @@ import { runSast } from './sec-lab-tools/sast.js';
 import { maskSecrets, maskSensitiveArgs } from './sec-lab-tools/scan/redact.js';
 // —— P1：扫描编排（2026-10-30）——
 import { runScan, acceptBaseline, activeBaseline, upsertBaseline, type ScanStore, type ScanBaseline } from './sec-lab-tools/scan/orchestrator.js';
+import { scanJobDetail, scanJobSummaries } from './sec-lab-tools/scan/insights.js';
+import { PROFILES } from './sec-lab-tools/scan/profiles.js';
 import { createSourceScanner } from './sec-lab-tools/scan/source/engine.js';
 import { createUrlScanner } from './sec-lab-tools/scan/url/engine.js';
 import { createPackageScanner } from './sec-lab-tools/scan/package/engine.js';
@@ -233,7 +235,7 @@ export const secLabManifest: PluginManifest = {
       // ★ 四个入口按输入类型拆开：源码/制品是本地只读（passive），URL 必须已授权（active），
       //   自有资产由服务端判定（不接受 self 声明）。风险标签与 guard 的 TOOL_RISK 保持同口径。
       { name: 'scan-source', aliases: ['srcscan'], desc: '源码扫描作业：规则包 + 依赖快照 + Electron 配置，支持基线抑制', usage: '/scan-source <目录> [--profile=quick|standard|deep]', group: 'SCAN', mode: 'sec', danger: 'P', kind: 'tool', pluginId: SEC_LAB_ID, tool: 'scan_source', params: ['target'] },
-      { name: 'scan-url', aliases: ['urlscan'], desc: 'URL 扫描作业：画像 + 安全头 + TLS + 基线 + 模板 POC；api 剖面枚举接口并出鉴权矩阵（只读）', usage: '/scan-url <url> [--profile=quick|standard|deep|api] [--input=har|openapi.json] [--auth=] [--adminAuth=]', group: 'SCAN', mode: 'sec', danger: 'A', kind: 'tool', pluginId: SEC_LAB_ID, tool: 'scan_url', params: ['target'] },
+      { name: 'scan-url', aliases: ['urlscan'], desc: 'URL 扫描作业：画像 + 安全头 + TLS + 基线 + 14 类常见暴露模板；api 剖面做接口枚举与鉴权矩阵；deep/api 显式开启主动验证后覆盖 SQLi / XSS / JWT / CORS / 开放重定向', usage: '/scan-url <url> [--profile=quick|standard|deep|api] [--input=har|openapi.json] [--auth=] [--adminAuth=] [--activeChecks] [--activeConfirmed]', group: 'SCAN', mode: 'sec', danger: 'A', kind: 'tool', pluginId: SEC_LAB_ID, tool: 'scan_url', params: ['target'] },
       { name: 'scan-package', aliases: ['apkscan'], desc: '安装包扫描：APK/AAB 清单 · DEX 字符串 · 签名；asar / ZIP', usage: '/scan-package <文件> [--profile=quick|standard|deep]', group: 'SCAN', mode: 'sec', danger: 'P', kind: 'tool', pluginId: SEC_LAB_ID, tool: 'scan_package', params: ['target'] },
       { name: 'scan-self', aliases: ['yzcheck'], desc: '言智自有资产体检（仓库 / 构建产物 / 本机服务）', usage: '/scan-self [--profile=quick|standard|deep] [--target=路径]', group: 'SCAN', mode: 'sec', danger: 'A', kind: 'tool', pluginId: SEC_LAB_ID, tool: 'scan_self' },
       { name: 'scan-status', aliases: ['sjobs'], desc: '扫描作业列表 / 单个作业进度', usage: '/scan-status [jobId]', group: 'SCAN', mode: 'sec', danger: 'P', kind: 'tool', pluginId: SEC_LAB_ID, tool: 'scan_status', params: ['jobId'] },
@@ -317,6 +319,7 @@ const K_APPROVALS = 'approvals';
 // P1 扫描作业与基线（2026-10-30）
 const K_SCAN_JOBS = 'scan_jobs';
 const K_SCAN_BASELINES = 'scan_baselines';
+const K_ACTIVE_GRANTS = 'active_scan_grants';
 // 线上情报与提交闭环（2026-12-19）：测绘引擎 key / 情报源 key / HackerOne token / CNVD 导入
 const K_INTEL = 'intel';
 const AUDIT_MAX = 500;
@@ -355,6 +358,15 @@ interface AuditEntry {
 
 interface StoredFinding extends Finding {
   id: string; at: number; target: string; tool: string;
+}
+
+interface ActiveScanGrant {
+  id: string;
+  target: string;
+  authorizedBy: string;
+  evidence: string;
+  createdAt: number;
+  expiresAt: number;
 }
 
 async function loadList<T>(key: string): Promise<T[]> {
@@ -749,12 +761,43 @@ async function withGuard<T extends { target?: string }>(
   args: Record<string, unknown>,
   run: (cfg: SecConfig) => Promise<ToolOutput>,
 ): Promise<McpCallResult> {
-  const cfg = await loadConfig();
-  const scopes = await loadScopes();
+  let cfg = await loadConfig();
+  let scopes = await loadScopes();
   // ★ 人工身份**只认 Symbol 标记**（见 sec-lab-guard.isTrustedHumanCall）：
   //   工具参数是模型可写的 JSON，字符串字段（曾经的 __sec_runner）可以被伪造；
   //   Symbol 键只能由服务端 `/run` / 控制台审批路由在进程内写入。
   const requester: 'agent' | 'human' = isTrustedHumanCall(args) ? 'human' : 'agent';
+  let grantNote = '';
+  if (tool === 'active_web_checks' && typeof args.activeGrantId === 'string' && args.activeGrantId) {
+    if (requester !== 'human') {
+      await pushAudit({ at: Date.now(), tool, target: String(args.target || ''), ok: false, message: '一次性主动授权只能由测试模式人工入口使用' });
+      return errResult('一次性主动授权只能由测试模式人工入口使用');
+    }
+    const grants = await loadList<ActiveScanGrant>(K_ACTIVE_GRANTS);
+    const grant = grants.find((item) => item.id === args.activeGrantId);
+    const target = normalizeTarget(String(args.target || ''));
+    if (!grant || grant.expiresAt < Date.now() || grant.target !== target) {
+      if (store && grant) await store.set(K_ACTIVE_GRANTS, grants.filter((item) => item.id !== grant.id));
+      await pushAudit({ at: Date.now(), tool, target, ok: false, message: '一次性主动授权不存在、已使用、已过期或目标不匹配' });
+      return errResult('一次性主动授权不存在、已使用、已过期或目标不匹配；请重新点击一键验证');
+    }
+    // 先消费再执行：同一授权不能重放，也不修改长期交战配置或授权台账。
+    if (store) await store.set(K_ACTIVE_GRANTS, grants.filter((item) => item.id !== grant.id));
+    cfg = { ...cfg, engagementMode: true };
+    scopes = [...scopes, {
+      id: `grant:${grant.id}`,
+      type: isIPv4(grant.target) ? 'ip' : 'domain',
+      value: grant.target,
+      authorizedBy: grant.authorizedBy,
+      evidence: grant.evidence,
+      expiresAt: grant.expiresAt,
+      maxRisk: 'intrusive',
+      environment: 'lab',
+      ownershipVerified: true,
+      note: '测试模式一次性主动验证授权',
+    }];
+    grantNote = '测试模式一次性授权（仅本次生效）';
+  }
   const g = guard({
     tool,
     target: args.target ? String(args.target) : (args.value ? String(args.value) : undefined),
@@ -802,7 +845,7 @@ async function withGuard<T extends { target?: string }>(
     await pushFindings(out.target, tool, out.findings);
     await pushAudit({
       at: Date.now(), tool, target: out.target, risk: out.risk, ok: true,
-      message: approvalNote ? `${out.summary}\n（${approvalNote}）` : out.summary,
+      message: [out.summary, approvalNote, grantNote].filter(Boolean).join('\n'),
       argsSummary: JSON.stringify(maskSensitiveArgs(args)).slice(0, 300),
     });
     return okResult(out);
@@ -2017,6 +2060,8 @@ async function executeScanJob(
       auth: args.auth ? String(args.auth) : undefined,
       adminAuth: args.adminAuth ? String(args.adminAuth) : undefined,
       input: args.input ? String(args.input) : undefined,
+      jwt: args.jwt ? String(args.jwt) : undefined,
+      activeChecks: args.activeChecks === true,
     },
   });
   if (job.status === 'failed') throw new Error(job.error || `${tool} 扫描失败`);
@@ -2039,20 +2084,36 @@ function scanSourceTool(): BuiltInTool {
 }
 
 function scanUrlTool(): BuiltInTool {
-  return plainTool(
-    'scan_url',
-    'URL / Web 应用扫描（active）：按剖面编排既有探测能力——目标画像、安全响应头、TLS、配置基线，standard 起追加爬虫与目录探测，最后跑模板化 POC。api 剖面改为接口枚举（OpenAPI / HAR / 代理抓包）→ 匿名/普通/管理员鉴权矩阵 → IDOR 疑似判定，**只发 GET/HEAD，写操作只枚举不探测**。不会自动执行注入验证或爆破（那些需要交战模式与逐条审批）。目标必须先登记授权范围。',
-    {
+  return {
+    name: 'scan_url',
+    description: 'URL / Web 应用扫描：quick/standard/deep 自动做画像、安全头、TLS、基线、爬虫、目录与常见暴露模板 POC；api 剖面枚举 OpenAPI/HAR/代理接口并做鉴权矩阵与 IDOR 疑似判定。显式设置 activeChecks=true、activeConfirmed=true 且 profile=deep/api 时，在交战模式与 intrusive 授权下追加 SQLi、反射型 XSS、JWT 伪造、CORS 与开放重定向主动验证；写接口仍只枚举不探测。',
+    inputSchema: {
+      type: 'object',
+      properties: {
       target: SCAN_TARGET_PROP,
       profile: SCAN_PROFILE_PROP,
       timeoutMs: { type: 'number', description: '单步超时毫秒数，默认受作业上限约束' },
       input: { type: 'string', description: 'api 剖面：OpenAPI / HAR 文件路径（不填则读代理抓包 + 探测目标上的 OpenAPI 文档）' },
       auth: { type: 'string', description: 'api 剖面：普通用户凭证（Bearer xxx / a=b; c=d 形式的 Cookie / Name: value）；只用于发请求，不落盘不回显' },
       adminAuth: { type: 'string', description: 'api 剖面：管理员凭证（格式同 auth）' },
+        jwt: { type: 'string', description: 'JWT 伪造验证使用的令牌；也可从 auth 的 Bearer 凭证中识别，不落盘不回显' },
+        activeChecks: { type: 'boolean', description: '是否执行侵入级主动验证；仅 deep / api 剖面允许' },
+        activeConfirmed: { type: 'boolean', description: '主动验证会发送攻击性载荷，必须显式确认已获授权' },
+      },
+      required: ['target'],
     },
-    ['target'],
-    (args) => executeScanJob('scan_url', 'url', String(args.target), args),
-  );
+    async execute(args) {
+      const active = args.activeChecks === true;
+      const profile = String(args.profile || 'quick').toLowerCase();
+      if (active && profile !== 'deep' && profile !== 'api') {
+        return errResult('主动漏洞验证仅支持 URL deep 或 api 剖面');
+      }
+      const guardArgs = active ? { ...args, confirmed: args.activeConfirmed === true } : args;
+      return withGuard(active ? 'active_web_checks' : 'scan_url', guardArgs, async () => (
+        executeScanJob('scan_url', 'url', String(args.target), args)
+      ));
+    },
+  };
 }
 
 function scanPackageTool(): BuiltInTool {
@@ -2596,6 +2657,123 @@ function registerRoutes(ctx: PluginContext) {
       const text = out.content?.[0]?.text || '';
       if (out.isError) return fail(res, 400, text);
       json(res, { ok: true, message: text });
+    });
+
+    // 测试模式的安全与渗透面板直接消费这些结构化接口；扫描、护栏和审计仍只有 sec-lab 一份。
+    r.post('/scan/prepare-active', async (req: unknown, res: unknown) => {
+      const body = bodyOf(req);
+      if (body.confirmed !== true) {
+        return fail(res, 400, '主动漏洞验证需要先确认目标为自有或已获书面授权');
+      }
+      let parsed: URL;
+      try {
+        parsed = new URL(String(body.target || '').trim());
+      } catch {
+        return fail(res, 400, '一键验证目标必须是 http:// 或 https:// URL');
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return fail(res, 400, '一键验证目标必须是 http:// 或 https:// URL');
+      }
+      const target = normalizeTarget(parsed.toString());
+      if (!target) return fail(res, 400, '无法识别目标主机');
+      const now = Date.now();
+      const expiresAt = now + 10 * 60 * 1000;
+      const grant: ActiveScanGrant = {
+        id: `asg_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
+        target,
+        authorizedBy: String(body.authorizedBy || '测试模式当前用户').trim().slice(0, 80) || '测试模式当前用户',
+        evidence: String(body.evidence || '测试模式一键确认：自有或已获书面授权').trim().slice(0, 240),
+        createdAt: now,
+        expiresAt,
+      };
+      const grants = (await loadList<ActiveScanGrant>(K_ACTIVE_GRANTS))
+        .filter((item) => item && item.expiresAt > now && typeof item.id === 'string');
+      grants.push(grant);
+      if (store) await store.set(K_ACTIVE_GRANTS, grants.slice(-50));
+      await pushAudit({
+        at: now,
+        tool: 'active_scan_grant',
+        target,
+        ok: true,
+        message: `测试模式申请一次性主动验证授权（10 分钟有效，仅可执行一次）`,
+      });
+      json(res, {
+        ok: true,
+        data: {
+          grantId: grant.id,
+          target,
+          expiresAt,
+          maxRisk: 'intrusive',
+          environment: 'lab',
+        },
+      });
+    });
+
+    r.get('/scan/profiles', async (_req: unknown, res: unknown) => {
+      const profiles = (Object.entries(PROFILES) as Array<[ScanKind, typeof PROFILES[ScanKind]]>)
+        .flatMap(([kind, items]) => items.map((item) => ({ kind, ...item })));
+      json(res, { data: profiles });
+    });
+
+    r.get('/scan/jobs', async (_req: unknown, res: unknown) => {
+      json(res, { data: scanJobSummaries(await loadScanJobs()) });
+    });
+
+    r.get('/scan/jobs/:id', async (req: unknown, res: unknown) => {
+      const id = String((req as { params?: { id?: string } }).params?.id || '');
+      const jobs = await loadScanJobs();
+      const job = jobs.find((item) => item.id === id);
+      if (!job) return fail(res, 404, `未找到扫描作业 ${id}`);
+      json(res, { data: scanJobDetail(job, jobs) });
+    });
+
+    r.post('/scan/jobs/:id/baseline', async (req: unknown, res: unknown) => {
+      try {
+        const id = String((req as { params?: { id?: string } }).params?.id || '');
+        const jobs = await loadScanJobs();
+        const job = jobs.find((item) => item.id === id);
+        if (!job) return fail(res, 404, `未找到扫描作业 ${id}`);
+        if (job.status !== 'done') return fail(res, 409, '只有已完成的扫描作业才能设为基线');
+        const baseline = await acceptBaseline(scanStore, job);
+        await pushAudit({
+          at: Date.now(), tool: 'scan_baseline', target: job.target, ok: true,
+          message: `为作业 ${job.id} 建立基线 ${baseline.id}（${baseline.fingerprints.length} 条指纹）`,
+        });
+        json(res, {
+          ok: true,
+          data: { baselineId: baseline.id, jobId: job.id, count: baseline.fingerprints.length },
+        });
+      } catch (error) {
+        fail(res, 500, `建立基线失败：${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
+
+    r.post('/scan/jobs/:id/retest', async (req: unknown, res: unknown) => {
+      const id = String((req as { params?: { id?: string } }).params?.id || '');
+      const jobs = await loadScanJobs();
+      const job = jobs.find((item) => item.id === id);
+      if (!job) return fail(res, 404, `未找到扫描作业 ${id}`);
+      if (job.status === 'running' || job.status === 'queued') {
+        return fail(res, 409, '该扫描仍在执行，完成后再复测');
+      }
+      const factoryName: Record<ScanKind, string> = {
+        source: 'scan_source',
+        url: 'scan_url',
+        package: 'scan_package',
+        self: 'scan_self',
+      };
+      const factory = SEC_TOOL_FACTORIES[factoryName[job.kind]];
+      if (!factory) return fail(res, 500, `缺少 ${job.kind} 扫描执行器`);
+      const args: Record<string, unknown> = {
+        target: job.target,
+        profile: job.profile,
+      };
+      markTrustedHumanCall(args);
+      const out = await factory().execute(args);
+      const text = out.content?.[0]?.text || '';
+      if (out.isError) return fail(res, 400, text);
+      const newJobId = jobIdOf(out);
+      json(res, { ok: true, text, ...(newJobId ? { jobId: newJobId } : {}) });
     });
 
     // 手动执行工具（控制台用）：与对话模式走同一套护栏

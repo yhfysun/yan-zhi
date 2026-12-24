@@ -9,6 +9,11 @@ import { db } from '../db.js';
 import { TOKEN_DEAD_PLATFORM_IDS_SQL } from './token-pool.js';
 import type { PlatformModelRow } from './llm-call.js';
 import { isTiancaiGptImageModel } from '@yan-zhi/shared';
+import {
+  declaresReferenceImageCapability,
+  isKnownTextOnlyImageModel,
+  isKeylessLocalMediaUrl,
+} from './media-endpoints.js';
 
 export const DESIGN_MODEL_CONFIG_KEY = 'design_studio_model_config';
 
@@ -145,8 +150,15 @@ function isXunfeiCompat(row: ModelRow): boolean {
 }
 
 function isUnsupportedReferenceImageModel(row: ModelRow): boolean {
-  return /agnes-ai\.com/i.test(String(row.api_url || ''))
-    && /^agnes-image-/i.test(String(row.model_id || ''));
+  if (declaresReferenceImageCapability(row.capabilities_json)) return false;
+  if (
+    /agnes-ai\.com/i.test(String(row.api_url || ''))
+    && /^agnes-image-/i.test(String(row.model_id || ''))
+  ) {
+    return true;
+  }
+  if (isKnownTextOnlyImageModel(row.model_id)) return true;
+  return isKeylessLocalMediaUrl(row.api_url);
 }
 
 function isTiancaiGptImageRow(row: ModelRow): boolean {

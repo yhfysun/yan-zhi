@@ -33,14 +33,15 @@ describe('modeAgent', () => {
     expect(fallbackAgentForMode('director')).toBe('a_builtin_media_producer');
     expect(fallbackAgentForMode('cnc-studio')).toBe('a_builtin_design_agent');
     expect(fallbackAgentForMode('electronics-studio')).toBe('a_builtin_code_agent');
+    expect(fallbackAgentForMode('qa')).toBe('a_builtin_qa_agent');
     expect(fallbackAgentForMode('report', 'runtime_agent')).toBe('runtime_agent');
   });
 
-  it('当前全部 19 个模式都有可用主智能体兜底', () => {
+  it('当前全部 20 个内置工作模式都有可用主智能体兜底', () => {
     for (const mode of [
       'office', 'live', 'dev', 'embedded', 'ops', 'sec', 'wf', 'rpa',
       'clip', 'director', 'design-studio', 'cnc-studio', 'electronics-studio', 'novel', 'shop', 'learning',
-      'visual-learning', 'career', 'game-studio',
+      'visual-learning', 'career', 'game-studio', 'qa',
     ]) {
       expect(fallbackAgentForMode(mode), `${mode} 缺少主智能体兜底`).toBeTruthy();
     }

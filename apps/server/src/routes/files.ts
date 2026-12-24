@@ -128,6 +128,7 @@ function rowToFile(r: any) {
     path: normalizeStoredPath(r.path, r.conversation_id, parseCategory(r.category)),
     category: r.category,
     mimeType: r.mime_type,
+    generatorModel: r.generator_model ?? r.generatorModel ?? undefined,
     size: r.size,
     source: r.source,
     messageId: r.message_id,
@@ -270,7 +271,7 @@ router.post('/:id/files', (req: Request, res: Response) => {
   if (!guardConvWrite(res, cid, userId)) return;
   const conv = db.prepare('SELECT id, space_id FROM conversation WHERE id = ? AND user_id = ?').get(cid, userId) as any;
   if (!conv) { res.status(404).json({ error: '会话不存在' }); return; }
-  const { name, path, category, mimeType, size, source, messageId } = req.body || {};
+  const { name, path, category, mimeType, generatorModel, size, source, messageId } = req.body || {};
   if (!name || !path) { res.status(400).json({ error: 'name 和 path 为必填项' }); return; }
   if (typeof path !== 'string' || !hostedFilePathAllowed(req, userId, path)) {
     res.status(403).json({ error: '网络版禁止登记后端宿主机路径', code: 'HOSTED_HOST_PATH_DENIED' });
@@ -278,9 +279,12 @@ router.post('/:id/files', (req: Request, res: Response) => {
   }
   const id = uuid();
   const now = Date.now();
+  const normalizedGeneratorModel = typeof generatorModel === 'string' && generatorModel.trim()
+    ? generatorModel.trim().slice(0, 120)
+    : null;
   db.prepare(
-    'INSERT INTO conversation_file (id, conversation_id, user_id, space_id, name, path, category, mime_type, size, source, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-  ).run(id, cid, userId, conv.space_id || null, name, path, parseCategory(category), mimeType || null, size || 0, source || 'agent', messageId || null, now);
+    'INSERT INTO conversation_file (id, conversation_id, user_id, space_id, name, path, category, mime_type, generator_model, size, source, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(id, cid, userId, conv.space_id || null, name, path, parseCategory(category), mimeType || null, normalizedGeneratorModel, size || 0, source || 'agent', messageId || null, now);
   const row = db.prepare('SELECT * FROM conversation_file WHERE id = ?').get(id);
   res.json({ data: rowToFile(row) });
 });

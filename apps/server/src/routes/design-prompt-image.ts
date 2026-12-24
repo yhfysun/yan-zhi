@@ -15,6 +15,22 @@ import { recordDesignImageRequest } from '../services/design-image-request-log.j
 const router = Router();
 router.use(authMiddleware);
 
+async function safeGeneratePromptImage(
+  input: Parameters<typeof generatePromptImage>[0],
+): Promise<PromptImageGenerateResult> {
+  try {
+    return await generatePromptImage(input);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      status: 502,
+      code: 'IMAGE_GENERATION_FAILED',
+      error: `生图失败：${String(message || '未知错误').slice(0, 500)}`,
+    };
+  }
+}
+
 router.get('/options', (req: Request, res: Response) => {
   const userId = req.user?.userId || '';
   if (!userId) {
@@ -107,7 +123,7 @@ router.post('/generate', async (req: Request, res: Response) => {
   while (queue.length) {
     const option = queue.shift()!;
     if (option.protocol === 'web-session' && blockedPlatforms.has(option.platformId)) continue;
-    result = await generatePromptImage({
+    result = await safeGeneratePromptImage({
       userId,
       prompt,
       optionId: option.id,
@@ -131,7 +147,7 @@ router.post('/generate', async (req: Request, res: Response) => {
       blockedPlatforms.add(option.platformId);
     }
   }
-  result = attempts[attempts.length - 1] || await generatePromptImage({
+  result = attempts[attempts.length - 1] || await safeGeneratePromptImage({
     userId,
     prompt,
     optionId: requestedOptionId || undefined,

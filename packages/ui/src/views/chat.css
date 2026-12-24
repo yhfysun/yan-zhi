@@ -200,6 +200,11 @@
 /* 徽标可点击（改任务模式）：给鼠标手型 + hover 高亮，让"它能点"这件事看得出来 */
 .tree-task-badge-click { cursor: pointer; transition: background 0.15s ease, color 0.15s ease; }
 .tree-task-badge-click:hover { background: var(--color-primary); color: #fff; }
+.tree-remote-badge {
+  flex-shrink: 0; padding: 1px 5px; border-radius: 4px; font-size: 9px; font-weight: 600; line-height: 1.5;
+  color: var(--color-primary); border: 1px solid color-mix(in srgb, var(--color-primary) 35%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 8%, transparent);
+}
 /* 「+」添加图标默认隐藏，hover 节点头时才显示——减少视觉噪音（任务/空间列表都适用） */
 .tree-node-head .tree-add-icon { opacity: 0; }
 .tree-node-head:hover .tree-add-icon { opacity: 1; }
@@ -1238,6 +1243,8 @@
 .pop-select-model { gap: 8px; }
 .pop-select-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pop-select-ctx { flex-shrink: 0; font-size: 11.5px; font-weight: 400; color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
+.pop-select-price { flex-shrink: 0; margin-left: auto; padding: 1px 6px; border-radius: 5px; background: color-mix(in srgb, var(--color-primary) 9%, transparent); color: var(--color-primary); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.pop-select-price + .pop-select-ctx { margin-left: 0; }
 .pop-select-item.active .pop-select-ctx { color: var(--color-primary); }
 
 /* 模型下拉：搜索框固定顶部、模型列表独立滚动（几百个模型也不整页滚） */

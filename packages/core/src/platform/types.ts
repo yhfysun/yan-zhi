@@ -132,7 +132,18 @@ export interface McpProcessAdapter {
 /** Shell 命令执行适配器（仅桌面端支持长时间运行的命令） */
 export interface ShellAdapter {
   /** signal：任务中止时由执行层按进程树杀掉子进程（否则「停止」只是上层不再等，python/ffmpeg 照跑） */
-  exec(command: string, args: string[], options?: { cwd?: string; timeout?: number; env?: Record<string, string>; signal?: AbortSignal }): Promise<{ stdout: string; stderr: string; exitCode: number }>;
+  exec(command: string, args: string[], options?: {
+    cwd?: string;
+    timeout?: number;
+    env?: Record<string, string>;
+    signal?: AbortSignal;
+    /** Web 托管端执行的用户 Python：必须进入仅挂载当前用户工作区的隔离沙箱。 */
+    sandbox?: 'hosted-web';
+    /** 沙箱唯一可写挂载根，由服务端从当前用户的托管工作区解析，不能采信模型输入。 */
+    sandboxWorkspace?: string;
+    /** 仅服务端内置可信脚本使用（OCR、Office 解析等），不是用户代码入口。 */
+    trustedBundledScript?: boolean;
+  }): Promise<{ stdout: string; stderr: string; exitCode: number }>;
   /** 当前 shell 是否代理到用户设备（远程壳执行）；Python 运行时据此跳过服务器本机随包解释器探测。 */
   isRemote?(): boolean;
   /** 远程壳执行时返回当前已授权工作区根，供临时脚本/缓存落点计算。 */

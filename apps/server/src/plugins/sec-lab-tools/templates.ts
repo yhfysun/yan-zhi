@@ -133,6 +133,185 @@ requests:
         status: [200]
       - type: word
         words: ["swagger", "Swagger"]`,
+  `id: svn-metadata-exposure
+name: SVN 元数据暴露
+severity: high
+tags: [exposure, svn, source]
+description: .svn 数据库可被直接读取，可能还原历史版本与源码。
+remediation: Web 服务器拒绝 /.svn/*；发布产物不要包含版本控制目录。
+requests:
+  - method: GET
+    path: /.svn/wc.db
+    matchersCondition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: regex
+        regex: ["(?m)SQLite format 3"]`,
+  `id: database-dump-exposure
+name: 数据库导出文件暴露
+severity: critical
+tags: [exposure, backup, database]
+description: SQL 备份文件可匿名下载，通常包含业务数据和密码哈希。
+remediation: 立即移除并轮换库内凭据；备份文件存对象存储并加访问控制。
+requests:
+  - method: GET
+    path: /db.sql
+    matchersCondition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: regex
+        regex: ["(?im)^(CREATE TABLE|INSERT INTO) "]
+  - method: GET
+    path: /dump.sql
+    matchersCondition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: regex
+        regex: ["(?im)^(CREATE TABLE|INSERT INTO) "]`,
+  `id: backup-archive-exposure
+name: 网站备份压缩包暴露
+severity: critical
+tags: [exposure, backup]
+description: 常见备份压缩包可被直接下载，可能泄露配置、密钥与全部源码。
+remediation: 删除公网可访问备份；备份下载必须鉴权并放在非 Web 根目录。
+requests:
+  - method: GET
+    path: /backup.zip
+    matchersCondition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: header
+        name: content-type
+        contains: zip
+  - method: GET
+    path: /www.zip
+    matchersCondition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: header
+        name: content-type
+        contains: zip
+  - method: GET
+    path: /backup.tar.gz
+    matchersCondition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: header
+        name: content-type
+        contains: gzip`,
+  `id: source-map-exposure
+name: 前端 Source Map 暴露
+severity: medium
+tags: [exposure, source, frontend]
+description: JavaScript source map 可还原前端源码、接口路径与注释。
+remediation: 生产环境关闭 sourcemap 上传，或限制调试文件的访问权限。
+requests:
+  - method: GET
+    path: /app.js.map
+    matchersCondition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["mappings", "sourcesContent"]
+        condition: and
+  - method: GET
+    path: /main.js.map
+    matchersCondition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["mappings", "sourcesContent"]
+        condition: and`,
+  `id: api-spec-exposure
+name: OpenAPI 接口文档公开
+severity: medium
+tags: [exposure, api]
+description: 生产 OpenAPI JSON 可匿名读取，会暴露完整接口、参数与内部字段。
+remediation: 生产关闭文档端点或加管理员鉴权。
+requests:
+  - method: GET
+    path: /v3/api-docs
+    matchersCondition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["openapi", "paths"]
+        condition: and
+  - method: GET
+    path: /openapi.json
+    matchersCondition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["openapi", "paths"]
+        condition: and
+  - method: GET
+    path: /swagger.json
+    matchersCondition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["swagger", "paths"]
+        condition: and`,
+  `id: application-config-exposure
+name: 应用配置文件暴露
+severity: critical
+tags: [exposure, config, secrets]
+description: 应用配置可被直接读取，常见数据库口令、客户端密钥与签名密钥。
+remediation: 禁止 Web 根目录存放配置；发现暴露后立即轮换全部凭据。
+requests:
+  - method: GET
+    path: /application.properties
+    matchersCondition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: regex
+        regex: ['(?im)(spring\\.datasource\\.password|client[_-]?secret|jwt[_-]?secret|db_password)']
+  - method: GET
+    path: /application.yml
+    matchersCondition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: regex
+        regex: ["(?im)(password:|client[_-]?secret|jwt[_-]?secret)"]
+  - method: GET
+    path: /web.config
+    matchersCondition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: regex
+        regex: ["(?im)(connectionString|password=|machineKey)"]
+`,
+  `id: apache-server-status
+name: Apache server-status 暴露
+severity: medium
+tags: [exposure, apache, misconfig]
+description: Apache 状态页公开请求地址、客户端 IP 与内部路径。
+remediation: 仅允许本机/监控网段访问 server-status。
+requests:
+  - method: GET
+    path: /server-status
+    matchersCondition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["Apache Server Status", "Server Version"]
+        condition: and`,
 ];
 
 function loadBuiltin(): PocTemplate[] {

@@ -19,8 +19,8 @@ export const PROFILES: Record<ScanKind, ScanProfile[]> = {
   url: [
     { key: 'quick', label: '快', desc: '被动画像 + 安全头 + TLS + 基线' },
     { key: 'standard', label: '全', desc: '加快捷爬虫、JS 接口、目录、模板 POC' },
-    { key: 'deep', label: '深', desc: '加反射验证；注入类需交战模式' },
-    { key: 'api', label: '接口', desc: '端点枚举与鉴权矩阵（只读优先）' },
+    { key: 'deep', label: '深', desc: '完整内容面与暴露模板；确认后可加 SQLi / XSS / JWT / CORS 主动验证' },
+    { key: 'api', label: '接口', desc: '端点枚举与鉴权矩阵；确认后可加 JWT 伪造、SQLi / XSS 主动验证' },
   ],
   package: [
     { key: 'quick', label: '快', desc: '清单属性 + 签名 + 明文流量' },

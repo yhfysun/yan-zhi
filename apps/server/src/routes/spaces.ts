@@ -7,15 +7,23 @@ import { executionProfileForRequest, isHostedNetworkProfile } from '../execution
 import { readSpaceMemory, writeSpaceMemory } from '../services/space-memory.js';
 import { setSpaceTaskType, listResourceDir, summarizeResourceDirs, resolveResourceFilePath } from '../services/space-resources.js';
 import { syncSpaceSubdirs, promoteChildSpaces, validateParent } from '../services/space-tree.js';
+import { parseStoredRemoteWorkspace, prepareRemoteWorkspace } from '../services/remote-workspace.js';
 
 const router = Router();
 router.use(authMiddleware);
 
 function rowToSpace(r: any) {
+  let remoteWorkspace;
+  try {
+    remoteWorkspace = parseStoredRemoteWorkspace(r.remote_json);
+  } catch {
+    remoteWorkspace = undefined;
+  }
   return {
     id: r.id,
     name: r.name,
     dirPath: r.dir_path,
+    remoteWorkspace,
     description: r.description,
     taskType: r.task_type ?? null,
     taskConfigJson: r.task_config_json ?? null,
@@ -80,9 +88,9 @@ router.get('/', (req: Request, res: Response) => {
 });
 
 // POST /api/spaces —— 创建空间
-router.post('/', (req: Request, res: Response) => {
+router.post('/', async (req: Request, res: Response) => {
   const userId = req.user!.userId;
-  const { name, dirPath, description, sortOrder, parentId, modes, dirs } = req.body || {};
+  const { name, dirPath, remoteWorkspace, description, sortOrder, parentId, modes, dirs } = req.body || {};
   if (!name) { res.status(400).json({ error: '名称为必填项' }); return; }
   // parent_id（2026-10-17 父任务目录）：给了就必须合法（存在 / 不是自己 / 只允许两级）
   if (parentId) {
@@ -93,6 +101,19 @@ router.post('/', (req: Request, res: Response) => {
   const now = Date.now();
   const executionProfile = executionProfileForRequest(isLoopbackRequest(req));
   const hosted = isHostedNetworkProfile(executionProfile);
+  if (hosted && remoteWorkspace) {
+    res.status(403).json({ error: '托管 Web 版本暂不允许绑定远程 SSH 任务目录；请在桌面本机运行时使用' });
+    return;
+  }
+  let savedRemoteWorkspace;
+  if (remoteWorkspace) {
+    try {
+      savedRemoteWorkspace = await prepareRemoteWorkspace(userId, remoteWorkspace);
+    } catch (e: unknown) {
+      res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+      return;
+    }
+  }
   let modesArr = normalizeModes(modes);
   if ((!modesArr || modesArr.length === 0) && parentId) {
     const parent = db.prepare('SELECT modes_json FROM space WHERE id = ? AND user_id = ?').get(String(parentId), userId) as any;
@@ -100,11 +121,13 @@ router.post('/', (req: Request, res: Response) => {
   }
   const dirsArr = hosted ? null : normalizeDirs(dirs);
   db.prepare(
-    'INSERT INTO space (id, user_id, name, dir_path, description, parent_id, sort_order, modes_json, dirs_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-  ).run(id, userId, name, hosted ? null : (dirPath || null), description || null, parentId || null, sortOrder ?? 0,
+    'INSERT INTO space (id, user_id, name, dir_path, remote_json, description, parent_id, sort_order, modes_json, dirs_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(id, userId, name, savedRemoteWorkspace || hosted ? null : (dirPath || null),
+    savedRemoteWorkspace ? JSON.stringify(savedRemoteWorkspace) : null,
+    description || null, parentId || null, sortOrder ?? 0,
     // 缺省归属当前由前端传；没传 → office（与存量迁移口径一致）
     JSON.stringify(modesArr && modesArr.length ? modesArr : ['office']),
-    dirsArr && dirsArr.length ? JSON.stringify(dirsArr) : null,
+    savedRemoteWorkspace ? null : (dirsArr && dirsArr.length ? JSON.stringify(dirsArr) : null),
     now, now);
   // ★ 建空间时**不建资源目录**：目录骨架只在设任务类型时建（见 setSpaceTaskType）。
   //   用户明确："没有任务类型默认目录不需要建立" —— 没绑类型的空间是零散任务容器。
@@ -119,11 +142,53 @@ router.patch('/:id', async (req: Request, res: Response) => {
   const existing = db.prepare('SELECT * FROM space WHERE id = ? AND user_id = ?').get(sid, userId) as any;
   if (!existing) { res.status(404).json({ error: '空间不存在' }); return; }
   const executionProfile = executionProfileForRequest(isLoopbackRequest(req));
+  let existingRemote: ReturnType<typeof parseStoredRemoteWorkspace> | undefined;
+  try { existingRemote = parseStoredRemoteWorkspace(existing.remote_json); } catch { existingRemote = undefined; }
+  let remoteForPatch: any;
+  if (req.body.remoteWorkspace !== undefined) {
+    if (req.body.remoteWorkspace === null || req.body.remoteWorkspace === '') {
+      remoteForPatch = null;
+    } else {
+      if (isHostedNetworkProfile(executionProfile)) {
+        res.status(403).json({ error: '托管 Web 版本暂不允许绑定远程 SSH 任务目录' });
+        return;
+      }
+      const incoming = req.body.remoteWorkspace;
+      const unchanged = existingRemote
+        && incoming
+        && incoming.connectionId === existingRemote.connectionId
+        && incoming.rootPath === existingRemote.rootPath
+        && (incoming.platform === existingRemote.platform || incoming.platform === 'auto');
+      if (unchanged) {
+        remoteForPatch = existingRemote;
+      } else {
+        try {
+          remoteForPatch = await prepareRemoteWorkspace(userId, incoming);
+        } catch (e: unknown) {
+          res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+          return;
+        }
+      }
+    }
+  }
+  const hasRemoteForPatch = !!remoteForPatch;
+  const remoteAfterPatch = remoteForPatch !== undefined ? !!remoteForPatch : !!existing.remote_json;
+  if (remoteAfterPatch && req.body.taskType && req.body.taskType !== existing.task_type) {
+    res.status(400).json({ error: '远程任务目录首期暂不支持绑定本地资源任务类型' });
+    return;
+  }
 
   const sets: string[] = [];
   const vals: any[] = [];
   if (req.body.name !== undefined) { sets.push('name = ?'); vals.push(req.body.name); }
-  if (req.body.dirPath !== undefined) {
+  if (remoteForPatch !== undefined) {
+    sets.push('remote_json = ?'); vals.push(remoteForPatch ? JSON.stringify(remoteForPatch) : null);
+    if (remoteForPatch) {
+      sets.push('dir_path = ?'); vals.push(null);
+      sets.push('dirs_json = ?'); vals.push(null);
+    }
+  }
+  if (req.body.dirPath !== undefined && !hasRemoteForPatch) {
     sets.push('dir_path = ?');
     vals.push(isHostedNetworkProfile(executionProfile) ? null : (req.body.dirPath || null));
   }
@@ -156,7 +221,7 @@ router.patch('/:id', async (req: Request, res: Response) => {
     sets.push('modes_json = ?'); vals.push(JSON.stringify(m && m.length ? m : ['office']));
   }
   // dirs（多目录，2026-12-13）：传数组即整体覆盖；空 → NULL。
-  if (req.body.dirs !== undefined) {
+  if (req.body.dirs !== undefined && !hasRemoteForPatch) {
     const d = isHostedNetworkProfile(executionProfile) ? null : normalizeDirs(req.body.dirs);
     sets.push('dirs_json = ?'); vals.push(d && d.length ? JSON.stringify(d) : null);
   }
@@ -172,7 +237,8 @@ router.patch('/:id', async (req: Request, res: Response) => {
   //   失败不阻塞更新本身（收编是增强动作，报错会在显式同步端点里暴露）。
   const after = db.prepare('SELECT * FROM space WHERE id = ?').get(sid) as any;
   const isParentSpace = !!after?.task_type && after.parent_id == null && isParentTaskType(after.task_type);
-  if (!isHostedNetworkProfile(executionProfile) && isParentSpace && (req.body.taskType !== undefined || req.body.dirPath !== undefined)) {
+  if (!isHostedNetworkProfile(executionProfile) && !after?.remote_json && isParentSpace
+    && (req.body.taskType !== undefined || req.body.dirPath !== undefined)) {
     try { await syncSpaceSubdirs(userId, sid); } catch { /* 显式同步端点里会给出可读错误 */ }
   }
 

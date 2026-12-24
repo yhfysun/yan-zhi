@@ -1,6 +1,7 @@
 // 核心类型定义（对应数据库实体）
 export * from './marketplace.js';
 export * from './cicd.js';
+export * from './qa.js';
 
 // ★ 用量明细（三协议归一化后的结构，见 utils/token-usage.ts）。
 //   types 直接引 utils 的**具体文件**（不经过 utils/index），避免与 utils 侧的导出形成环。
@@ -13,15 +14,21 @@ import type { ExecutionEvidence } from '../execution.js';
  * - `openai`：OpenAI **Chat Completions** 格式（`/v1/chat/completions`）—— 绝大多数厂商
  * - `openai-responses`：OpenAI **Responses API** 格式（`/v1/responses`）
  * - `anthropic`：Anthropic **Messages** 格式（`/v1/messages`）
+ * - `gemini`：Google Gemini **generateContent** 原生协议
  * - `web-session`：网页会话模型（服务端持久浏览器登录、DOM 提交、DOM 流式读回）
  * - `subscription`：订阅账号模型（服务端 OAuth 登录，provider adapter 转换上游协议）
  * - `custom`：历史遗留值，**语义未定义**，运行时一律按 `openai` 处理；UI 不再提供该选项
  */
-export type Protocol = 'openai' | 'openai-responses' | 'anthropic' | 'web-session' | 'subscription' | 'custom';
+export type Protocol = 'openai' | 'openai-responses' | 'anthropic' | 'gemini' | 'web-session' | 'subscription' | 'custom';
 
 /** 是否为 Responses API 协议 */
 export function isResponsesProtocol(p: unknown): boolean {
   return p === 'openai-responses';
+}
+
+/** 是否为 Google Gemini 原生协议 */
+export function isGeminiProtocol(p: unknown): boolean {
+  return p === 'gemini';
 }
 
 /**
@@ -35,6 +42,7 @@ export function normalizeProtocol(p: unknown): Protocol {
   const v = String(p ?? '').trim();
   if (v === 'openai-responses') return 'openai-responses';
   if (v === 'anthropic') return 'anthropic';
+  if (v === 'gemini') return 'gemini';
   if (v === 'web-session') return 'web-session';
   if (v === 'subscription') return 'subscription';
   if (v === 'openai' || v === 'custom' || v === '') return 'openai';
@@ -199,7 +207,7 @@ export interface Conversation {
    * ★ 2026-10-16 移除 douyin（与 office 同形态的重复模式），新增 shop（店铺运营模式，
    *   插件 shop-ops 贡献独立控制台）。
    */
-  mode?: 'office' | 'dev' | 'ops' | 'sec' | 'wf' | 'rpa' | 'clip' | 'shop' | 'learning' | 'visual-learning';
+  mode?: 'office' | 'dev' | 'ops' | 'sec' | 'wf' | 'rpa' | 'clip' | 'shop' | 'learning' | 'visual-learning' | 'qa';
   /** 额外可见模式（2026-12-13「任务也可跨模式」）：在 `mode`（主归属，创建时定、不变）之外，
    *  让任务同时出现在这些模式的列表里。空/未设置 → 仅 `mode`。 */
   modes?: string[];
@@ -257,12 +265,32 @@ export interface Conversation {
 /** 会话归属的生命周期状态：正常 / 已归档 / 已在回收站 */
 export type ConversationLifecycle = 'active' | 'archived' | 'trashed';
 
+export type RemoteWorkspacePlatform = 'linux' | 'windows' | 'macos';
+
+/** 新建/编辑远程目录时的表单值；保存时由服务端探测并落成具体平台。 */
+export interface RemoteWorkspaceDraft {
+  /** 复用 ops-shell 的已保存 SSH 连接。 */
+  connectionId: string;
+  /** 服务器上的项目根目录；Linux/macOS 为 POSIX 路径，Windows 为盘符或 UNC 路径。 */
+  rootPath: string;
+  /** 协议能力决定实际支持范围；首期通过 SSH 提供 SFTP + 命令执行。 */
+  protocol: 'ssh';
+  platform: RemoteWorkspacePlatform | 'auto';
+}
+
+/** 远程任务目录的 SSH 工作区绑定。 */
+export interface RemoteWorkspaceConfig extends Omit<RemoteWorkspaceDraft, 'platform'> {
+  platform: RemoteWorkspacePlatform;
+}
+
 /** 空间（文件夹）：组织会话与目录绑定 */
 export interface Space {
   id: string;
   name: string;
   /** 绑定的本地目录路径（桌面端可选） */
   dirPath?: string;
+  /** 非空表示该目录是服务器上的远程项目，任务文件与命令默认路由到该节点。 */
+  remoteWorkspace?: RemoteWorkspaceConfig;
   description?: string;
   /** 「目录即任务」：该目录绑定的任务类型 id（general/short_drama/... 见 shared/utils/task-types）。
    *  空/未设置 = 通用（不生成资源目录骨架、不注入 SOP）。 */
@@ -296,6 +324,8 @@ export interface ConversationFile {
   path: string;
   category: FileCategory;
   mimeType?: string;
+  /** 生成该媒体时实际使用的模型 ID（仅模型产物；普通上传/文本文件为空） */
+  generatorModel?: string;
   size: number;
   /** 来源：user（用户上传）/ agent（智能体产出） */
   source: 'user' | 'agent';

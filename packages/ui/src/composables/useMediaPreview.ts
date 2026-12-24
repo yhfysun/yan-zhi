@@ -32,6 +32,8 @@ export interface MediaTarget {
   kind: 'image' | 'video' | 'audio' | 'file';
   /** 可选说明（图片的画图描述等） */
   description?: string;
+  /** 可选的生成模型 ID（生图/生视频产物，用于灯箱与工具卡片展示来源） */
+  model?: string;
 }
 
 const state = reactive({
@@ -120,6 +122,7 @@ function parseToolMedia(resultText: string, kind: 'image' | 'video' | 'audio'): 
   const declared = s(j.type);
   const file = s(j.file);
   const description = s(j.description) || s(j.revisedPrompt);
+  const model = s(j.model);
 
   if (kind === 'audio') {
     // 配音产物契约：{ type:'audio', url, file, engine, voice, bytes }
@@ -137,6 +140,7 @@ function parseToolMedia(resultText: string, kind: 'image' | 'video' | 'audio'): 
       name: (file ? file.split(/[\\/]/).pop() : '') || '音频',
       path: file || undefined,
       description: description || [voice && `音色 ${voice}`, engine && `${engine} 引擎`].filter(Boolean).join(' · ') || undefined,
+      ...(model ? { model } : {}),
     };
   }
 
@@ -152,6 +156,7 @@ function parseToolMedia(resultText: string, kind: 'image' | 'video' | 'audio'): 
       name: (file ? file.split(/[\\/]/).pop() : '') || '视频',
       path: file || undefined,
       description: description || undefined,
+      ...(model ? { model } : {}),
     };
   }
 
@@ -165,6 +170,7 @@ function parseToolMedia(resultText: string, kind: 'image' | 'video' | 'audio'): 
     name: (file ? file.split(/[\\/]/).pop() : '') || '图片',
     path: file || undefined,
     description: description || undefined,
+    ...(model ? { model } : {}),
   };
 }
 
@@ -434,7 +440,7 @@ export async function saveMediaAs(t?: MediaTarget) {
 
   // 浏览器/移动端：a[download] 触发下载
   try {
-    if (target.path) {
+    if (target.path && isDesktop()) {
       const { getPlatformAdapter } = await import('@yan-zhi/core');
       const b64 = await getPlatformAdapter().fs.readFileBase64(target.path);
       const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -445,11 +451,14 @@ export async function saveMediaAs(t?: MediaTarget) {
       a.click();
       URL.revokeObjectURL(url);
     } else {
+      const blob = await fetchMediaBlob(target);
+      if (!blob) throw new Error('读取媒体失败');
+      const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = absoluteMediaSrc(target.src);
+      a.href = url;
       a.download = name;
-      a.target = '_blank';
       a.click();
+      URL.revokeObjectURL(url);
     }
     ElMessage.success('已开始下载');
   } catch (e: any) {

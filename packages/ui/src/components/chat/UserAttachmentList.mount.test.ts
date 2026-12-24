@@ -27,6 +27,7 @@ vi.mock('../../api/client', () => ({
   API_BASE: 'http://localhost:3002/api',
   getLicenseCode: () => null,
   mediaAuthQuery: () => '',
+  buildRequestHeaders: () => ({}),
 }));
 vi.mock('../../composables/chat/useChat', () => ({
   useChat: () => ({
@@ -54,13 +55,14 @@ async function settle(times = 6): Promise<void> {
 async function mountList(
   attachments: UserAttachment[],
   links: Array<{ url: string; name: string }> = [],
+  conversationId = '',
 ): Promise<{ app: App; host: HTMLElement }> {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const pinia = createPinia();
   setActivePinia(pinia);
   const app = createApp({
-    render: () => h(UserAttachmentList as never, { attachments, links }),
+    render: () => h(UserAttachmentList as never, { attachments, links, conversationId }),
   });
   app.use(pinia);
   app.use(ElementPlus);
@@ -105,6 +107,25 @@ describe('用户消息附件卡（真实挂载）', () => {
     expect(img).toBeTruthy();
     expect(img!.src).toContain('/api/workspace/file-stream?path=');
     expect(img!.src).toContain(encodeURIComponent('C:\\u\\tasks\\c1\\uploads\\f_ab_image.png'));
+    app.unmount();
+  });
+
+  it('传入会话 ID 时优先走会话文件流，连续失败后降级为文件胶囊而不是留破图', async () => {
+    const { app, host } = await mountList(MIXED, [], 'conv-1');
+    const img = host.querySelector('img.ual-thumb') as HTMLImageElement | null;
+    expect(img).toBeTruthy();
+    expect(img!.src).toContain('/api/conversations/conv-1/file-stream?name=image.png');
+    expect(img!.src).not.toContain('/api/workspace/file-stream');
+
+    img!.dispatchEvent(new Event('error'));
+    await settle();
+    const fallback = host.querySelector('img.ual-thumb') as HTMLImageElement | null;
+    expect(fallback?.src).toContain('/api/workspace/file-stream?path=');
+
+    fallback!.dispatchEvent(new Event('error'));
+    await settle();
+    expect(host.querySelector('img.ual-thumb')).toBeNull();
+    expect(host.textContent).toContain('image.png');
     app.unmount();
   });
 

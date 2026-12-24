@@ -28,6 +28,7 @@
             <el-option label="OpenAI" value="openai" />
             <el-option label="OpenAI Responses" value="openai-responses" />
             <el-option label="Anthropic" value="anthropic" />
+            <el-option label="Google Gemini" value="gemini" />
             <el-option label="网页会话" value="web-session" />
             <el-option label="订阅账号" value="subscription" />
             <el-option label="自定义" value="custom" />
@@ -147,8 +148,8 @@
       @submit="save"
       @closed="resetForm"
     >
-      <el-form label-width="90px">
-        <el-form-item label="名称"><el-input v-model="form.name" placeholder="如：OpenAI / DeepSeek" /></el-form-item>
+      <el-form label-width="90px" autocomplete="off">
+        <el-form-item label="名称"><el-input v-model="form.name" name="yz-platform-name" autocomplete="off" placeholder="如：OpenAI / DeepSeek" /></el-form-item>
         <el-form-item label="协议">
           <!-- 三格式（2026-10-17 方案 §2.1）：文案对齐厂商文档；custom 是历史遗留值，UI 不再提供 -->
           <!-- 目录厂商平台（preset）：协议/API URL 是厂商文档常量，编辑态只读 -->
@@ -156,10 +157,11 @@
             <el-option label="OpenAI Chat Completions 格式" value="openai" />
             <el-option label="OpenAI Responses API 格式" value="openai-responses" />
             <el-option label="Anthropic Messages 格式" value="anthropic" />
+            <el-option label="Google Gemini 原生协议" value="gemini" />
           </el-select>
         </el-form-item>
         <el-form-item label="API URL">
-          <el-input v-model="form.apiUrl" :disabled="editingPresetLocked" placeholder="https://api.openai.com（照厂商文档填完整基础地址，含版本段如 /v2、/api/v3）" />
+          <el-input v-model="form.apiUrl" name="yz-platform-api-url" autocomplete="off" inputmode="url" :disabled="editingPresetLocked" placeholder="https://api.openai.com（照厂商文档填完整基础地址，含版本段如 /v2、/api/v3）" />
           <div class="form-tip">{{ editingPresetLocked ? '目录厂商平台的协议 / API URL 来自厂商文档，不可修改（名称与 Token 可编辑）' : '填厂商文档给的完整基础地址即可：带版本段的（讯飞星辰 /v2、火山 /api/v3、智谱 /api/paas/v4）照文档带上，OpenAI/DeepSeek 这类无版本段就填到域名；/chat/completions 等端点尾巴由系统自动拼接，别填进来' }}</div>
         </el-form-item>
         <el-form-item label="API Key">
@@ -169,6 +171,8 @@
                 v-model="k.apiKey"
                 type="password"
                 show-password
+                name="yz-platform-api-key"
+                autocomplete="new-password"
                 placeholder="sk-..."
                 class="apikey-input"
               />
@@ -567,6 +571,7 @@ function protocolLabel(protocol: string) {
   if (protocol === 'subscription') return '订阅账号';
   if (protocol === 'openai-responses') return 'OpenAI Responses';
   if (protocol === 'anthropic') return 'Anthropic';
+  if (protocol === 'gemini') return 'Google Gemini';
   return 'OpenAI';
 }
 

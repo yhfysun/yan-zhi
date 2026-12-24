@@ -132,7 +132,48 @@ const HOSTED_HARD_DENY_EXACT = new Set([
   'udp_send',
   'lan_scan',
   'port_scan',
+  'system_monitor_overview',
+  'system_monitor_processes_at',
+  'security_diff_audit',
+  'code_video_preview',
 ]);
+
+/**
+ * Web 会员默认可用的服务端工具面。
+ *
+ * 这些工具只读写当前用户的 hosted-workspaces 受管目录，或调用受控的平台 API；
+ * 不触碰服务器仓库、数据库文件、其他租户目录，也不提供任意宿主机 shell。
+ * Python 用户代码在执行前还会进入 bwrap 无网络、只读系统目录沙箱。
+ */
+export const HOSTED_WEB_EXECUTABLE_TOOLS = new Set([
+  // 图片与 OCR
+  'image_analyze',
+  'api_tool_ocr',
+  'api_image_generate',
+  'api_codex_image_generate',
+  // 上传文件、办公文档与文本解析
+  'file_list',
+  'file_read',
+  'file_grep',
+  'file_write',
+  'file_edit',
+  'file_transcode',
+  'file_to_markdown',
+  'office_create',
+  'office_read',
+  'office_write',
+  'office_search',
+  // 表格/数据分析与交付物
+  'python_exec',
+  'py_save_exec',
+  'data_save',
+  'build_chart_dsl',
+  'build_dashboard_dsl',
+]);
+
+export function isHostedWebExecutableTool(toolName: string): boolean {
+  return HOSTED_WEB_EXECUTABLE_TOOLS.has(String(toolName || '').trim());
+}
 
 const HOSTED_HARD_DENY_PREFIXES = [
   'plugin_game-studio__',
@@ -182,6 +223,9 @@ export function hostedToolHardDenyReason(
   if (!isHostedNetworkProfile(profile)) return null;
   const name = String(toolName || '').trim();
   if (!name) return null;
+  // Web 工具面优先于“本机桥/宿主机能力”判断：未连接桌面壳时，
+  // 图片、文件和数据工具在服务器上的当前用户受管工作区执行。
+  if (isHostedWebExecutableTool(name)) return null;
   const bridgeRequirements = deviceBridgeRequirements(name);
   if (bridgeRequirements.length) {
     const available = bridgeRequirements.every((cap) => opts?.deviceCapabilities?.[cap] === true);
@@ -205,7 +249,7 @@ export function hostedToolHardDenyReason(
 
 export function hostedHardDeniedToolNames(): string[] {
   return [
-    ...HOSTED_HARD_DENY_EXACT,
+    ...[...HOSTED_HARD_DENY_EXACT].filter((name) => !HOSTED_WEB_EXECUTABLE_TOOLS.has(name)),
     ...HOSTED_HARD_DENY_PREFIXES.map((prefix) => `${prefix}*`),
     'plugin_<non-allowlisted>__*',
   ];

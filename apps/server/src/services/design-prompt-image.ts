@@ -27,6 +27,12 @@ import {
 import { joinAnyPath } from './path-any.js';
 import { parseStoredWebSessionConfig } from './web-session-config.js';
 import { getWebSessionQuotaUsage } from './web-session-chat.js';
+import {
+  declaresReferenceImageCapability,
+  isKnownTextOnlyImageModel,
+  isKeylessLocalMediaUrl,
+  LOCAL_MEDIA_GENERATION_TIMEOUT_MS,
+} from './media-endpoints.js';
 
 export interface PromptImageModelOption {
   id: string;
@@ -89,10 +95,12 @@ interface ImageModelRow {
   is_public: number;
   user_id_platform: string;
   headers_json: string | null;
+  capabilities_json: string | null;
 }
 
 function platformHasCredential(row: ImageModelRow): boolean {
   if (row.protocol === 'web-session') return true;
+  if (isKeylessLocalMediaUrl(row.api_url)) return true;
   if (getAvailableTokenCount(row.platform_id) > 0) return true;
   if (!hasTokenPool(row.platform_id) && String(row.api_key_enc || '').trim()) return true;
   if (/agnes-ai\.com/i.test(row.api_url) && String(process.env.AGNES_API_KEY || '').trim()) return true;
@@ -182,8 +190,8 @@ export function listPromptImageOptions(
       `SELECT
          m.id AS model_row_id, m.user_id, m.platform_id, m.model_id, m.alias,
          p.name AS platform_name, p.protocol, p.api_url, p.api_key_enc,
-           p.is_builtin, p.is_public, p.preset_key, p.user_id AS user_id_platform,
-           p.headers_json
+         p.is_builtin, p.is_public, p.preset_key, p.user_id AS user_id_platform,
+           p.headers_json, m.capabilities_json
        FROM model m
        JOIN platform p ON p.id = m.platform_id
        WHERE m.enabled = 1 AND m.visible = 1 AND m.type = 'image' AND p.llm_enabled = 1
@@ -221,11 +229,19 @@ export function listPromptImageOptions(
     const tiancaiGptImage = row.protocol === 'web-session'
       && row.preset_key === 'tiancai-web'
       && isTiancaiGptImageModel(row.model_id);
-    // Agnes 的 agnes-image-* 在 /v1/images/edits 会直接返回 400
-    // （要求改用 /v1/images/generations），不能把编辑能力误报给图生图流程。
+    // Agnes 的 agnes-image-* 在 /v1/images/edits 会直接返回 400（要求改用 generations）；
+    // 百炼 z-image / qwen-image 文本系列与无编辑能力的本机网关会静默忽略参考图，
+    // 结果只按文字重新编图。除非模型能力显式声明图生图/编辑，否则不能进入图生图候选。
+    const explicitReferenceCapability = declaresReferenceImageCapability(row.capabilities_json);
     const supportsReferenceImage = row.protocol === 'web-session'
       ? webSessionImageTasks.has('image-to-image') || tiancaiGptImage
-      : !isAgnesImageEndpoint(row);
+      : explicitReferenceCapability
+        ? true
+        : isAgnesImageEndpoint(row)
+          || isKnownTextOnlyImageModel(row.model_id)
+          || isKeylessLocalMediaUrl(row.api_url)
+          ? false
+          : true;
     const availability = webSessionAvailability(row);
     models.push({
       id,
@@ -390,6 +406,13 @@ export function friendlyGenerationError(raw: string, hasCodex: boolean): { statu
       error: `生图模型当前受限：${short}${text.length > 220 ? '…' : ''}`,
     };
   }
+  if (/本机生图模型响应超时/.test(text)) {
+    return {
+      status: 504,
+      code: 'IMAGE_GENERATION_TIMEOUT',
+      error: `本机生图模型超过 ${Math.round(LOCAL_MEDIA_GENERATION_TIMEOUT_MS / 60_000)} 分钟未完成，已中止；请检查家里电脑的模型服务、显存占用或稍后重试。`,
+    };
+  }
   if (/等待图片生成超时|网页会话.*超时|timeout|ETIMEDOUT/i.test(text)) {
     return {
       status: 504,
@@ -417,6 +440,22 @@ export function friendlyGenerationError(raw: string, hasCodex: boolean): { statu
       code: 'IMAGE_MODEL_NOT_CONFIGURED',
       error: `${text}。请在「模型平台」为生图模型填写可用 API Token${hasCodex ? '' : '，或登录 Codex 订阅账号'}。`,
     };
+  }
+  const localRuntimeMatch = /生图请求失败 HTTP 500:\s*(\{[\s\S]*\})/.exec(text);
+  if (localRuntimeMatch) {
+    let runtimeReason = localRuntimeMatch[1];
+    try {
+      const payload = JSON.parse(localRuntimeMatch[1]) as { error?: { message?: unknown }; message?: unknown };
+      const parsed = payload.error?.message ?? payload.message;
+      if (typeof parsed === 'string' && parsed.trim()) runtimeReason = parsed.trim();
+    } catch { /* keep compact raw detail */ }
+    if (/image generation error|KeyError|AttributeError/i.test(runtimeReason)) {
+      return {
+        status: 502,
+        code: 'IMAGE_LOCAL_MODEL_FAILED',
+        error: `本机生图模型运行失败：${runtimeReason.slice(0, 260)}。请检查本机模型权重与推理服务是否已正确加载。`,
+      };
+    }
   }
   const concise = text.replace(/^网页会话生图失败：/, '').replace(/^天材图片生成失败：/, '').slice(0, 320);
   return { status: 502, code: 'IMAGE_GENERATION_FAILED', error: concise || '生图失败' };
@@ -526,14 +565,26 @@ export async function generatePromptImage(input: {
     };
   }
 
-  const result = await generateImageForUser({
-    userId: actorUserId,
-    prompt,
-    platformId: option.platformId,
-    model: option.modelId,
-    size,
-    ...(referenceImage ? { images: [referenceImage] } : {}),
-  });
+  let result: Awaited<ReturnType<typeof generateImageForUser>>;
+  try {
+    result = await generateImageForUser({
+      userId: actorUserId,
+      prompt,
+      platformId: option.platformId,
+      model: option.modelId,
+      size,
+      ...(referenceImage ? { images: [referenceImage] } : {}),
+    });
+  } catch (error) {
+    // 路由是 async handler；若底层模型/落盘抛异常必须转成结构化失败，
+    // 否则 Express 4 不会自动接住 Promise rejection，前端会永久停在“生成中”。
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      ...friendlyGenerationError(message, options.models.some((item) => item.source === 'codex')),
+      option,
+    };
+  }
   if (!result.ok) {
     return {
       ok: false,

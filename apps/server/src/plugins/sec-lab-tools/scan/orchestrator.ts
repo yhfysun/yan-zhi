@@ -30,6 +30,22 @@ export interface ScanStore {
 export const JOB_KEEP = 50;
 export const BASELINE_KEEP = 30;
 
+let persistChain: Promise<void> = Promise.resolve();
+
+/** 串行落库，避免同一进程内并发扫描把作业列表互相覆盖。 */
+function persistJobSnapshot(scanStore: ScanStore, job: ScanJob): Promise<void> {
+  const snapshot = JSON.parse(JSON.stringify(job)) as ScanJob;
+  const task = persistChain.catch(() => undefined).then(async () => {
+    const jobs = await scanStore.loadJobs();
+    const index = jobs.findIndex((item) => item.id === snapshot.id);
+    if (index >= 0) jobs[index] = snapshot;
+    else jobs.push(snapshot);
+    await scanStore.saveJobs(jobs.slice(-JOB_KEEP));
+  });
+  persistChain = task.then(() => undefined, () => undefined);
+  return task;
+}
+
 export interface RunScanOptions {
   kind: ScanKind;
   target: string;
@@ -148,6 +164,8 @@ export async function runScan(o: RunScanOptions): Promise<ScanJob> {
     createdBy: o.createdBy || 'agent',
   };
 
+  if (o.store) await persistJobSnapshot(o.store, job);
+
   const startedAt = Date.now();
   const ctx: ScanContext = {
     jobId: job.id,
@@ -162,6 +180,7 @@ export async function runScan(o: RunScanOptions): Promise<ScanJob> {
       if (!s) return;
       s.status = 'running';
       s.startedAt = Date.now();
+      if (o.store) void persistJobSnapshot(o.store, job).catch(() => { /* 中段进度失败不打断扫描 */ });
     },
     endStage(name, note) {
       const s = job.stages.find((x) => x.name === name);
@@ -169,6 +188,7 @@ export async function runScan(o: RunScanOptions): Promise<ScanJob> {
       s.status = 'done';
       s.durationMs = s.startedAt ? Date.now() - s.startedAt : undefined;
       if (note) s.note = note;
+      if (o.store) void persistJobSnapshot(o.store, job).catch(() => { /* 中段进度失败不打断扫描 */ });
     },
     aborted() {
       return Date.now() - startedAt > limits.maxDurationMs;
@@ -205,10 +225,7 @@ export async function runScan(o: RunScanOptions): Promise<ScanJob> {
     if (running) running.status = 'failed';
   }
 
-  if (o.store) {
-    const jobs = await o.store.loadJobs();
-    await o.store.saveJobs([...jobs, job].slice(-JOB_KEEP));
-  }
+  if (o.store) await persistJobSnapshot(o.store, job);
   return job;
 }
 

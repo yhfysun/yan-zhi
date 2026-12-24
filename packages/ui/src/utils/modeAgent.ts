@@ -27,6 +27,7 @@ export const MODE_FALLBACK_AGENT_IDS: Readonly<Record<string, string>> = {
   'visual-learning': 'a_default_assistant',
   career: 'a_default_assistant',
   'game-studio': 'a_builtin_game_designer',
+  qa: 'a_builtin_qa_agent',
 };
 
 export interface ResolveModeAgentInput {

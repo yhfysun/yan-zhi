@@ -147,7 +147,7 @@ jobs:
       - name: 打包 Android APK
         run: node scripts/package-android.cjs --yes
 
-      - name: 校验六模式双 ABI 正式包
+      - name: 校验七模式双 ABI 正式包
         run: |
           set -euo pipefail
           VERSION="$(node -p "require('./apps/mobile/package.json').version")"
@@ -216,7 +216,7 @@ jobs:
       - name: 上传 APK
         uses: actions/upload-artifact@v7
         with:
-          name: Android-Release-APK-6Mode-Split-ABI
+          name: Android-Release-APK-7Mode-Split-ABI
           path: dist-release/android/*/*.apk
           if-no-files-found: error
 

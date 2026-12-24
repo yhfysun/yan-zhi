@@ -10,10 +10,11 @@ process.env.DATA_DIR = fsSync.mkdtempSync(path.join(os.tmpdir(), 'yz-msg-model-'
 let db: typeof import('../src/db.js').db;
 let MESSAGE_LIST_COLS: string;
 let insertMessage: typeof import('../src/llm-task-manager.js').insertMessage;
+let updateMessageModel: typeof import('../src/llm-task-manager.js').updateMessageModel;
 
 beforeAll(async () => {
   ({ db, MESSAGE_LIST_COLS } = await import('../src/db.js'));
-  ({ insertMessage } = await import('../src/llm-task-manager.js'));
+  ({ insertMessage, updateMessageModel } = await import('../src/llm-task-manager.js'));
 });
 
 describe('message.model_id 落库 + 列表投影可读回', () => {
@@ -37,5 +38,12 @@ describe('message.model_id 落库 + 列表投影可读回', () => {
     const mid = insertMessage('c_model', 'guest', 'assistant', '无模型', {});
     const row = db.prepare('SELECT model_id FROM message WHERE id = ?').get(mid) as { model_id: string | null };
     expect(row.model_id).toBeNull();
+  });
+
+  it('候选池故障转移后可把助手消息改成真实执行的备用模型', () => {
+    const mid = insertMessage('c_model', 'guest', 'assistant', '正文', { modelId: 'model_primary' });
+    updateMessageModel(mid, 'model_fallback');
+    const row = db.prepare('SELECT model_id FROM message WHERE id = ?').get(mid) as { model_id: string | null };
+    expect(row.model_id).toBe('model_fallback');
   });
 });

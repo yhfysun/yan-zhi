@@ -265,12 +265,12 @@ Select-String -Path apps\mobile\dist\assets\News-*.js -Pattern '#1098ad','虚拟
 
 ---
 
-## 九、六模式正式发行口径（唯一标准）
+## 九、七模式正式发行口径（唯一标准）
 
 `build/mobile.catalog.json` 当前固定：
 
-- 模式：`office / design-studio / novel / learning / visual-learning / career`。
-- 插件：`office-core / design-studio / novel-studio / learning-mode / visual-learning-mode / career-mode / remote-control / skins`。
+- 模式：`office / qa / design-studio / novel / learning / visual-learning / career`。
+- 插件：`office-core / qa-mode / design-studio / novel-studio / learning-mode / visual-learning-mode / career-mode / remote-control / skins`。
 - 明确不含：`git-explorer / cicd-pipeline / java-suite / dev-mode / wf-mode / rpa-mode / clip-mode / embedded-mode / director-mode / game-studio / ops-shell / sec-lab / shop-ops / computer-use / android-mirror`。
 - 保留：离线 TTS、皮肤库、远程控制“手机作为控制端”。
 - 不含：桌面桌宠素材、桌面桌宠路由、Git 路由/插件、第三方 `.yzp` 安装能力。
@@ -281,7 +281,7 @@ Select-String -Path apps\mobile\dist\assets\News-*.js -Pattern '#1098ad','虚拟
 `pnpm package:android` 期望关键日志：
 
 ```text
-选择模式: office, design-studio, novel, learning, visual-learning, career
+选择模式: office, qa, design-studio, novel, learning, visual-learning, career
 执行: node scripts/assemble-release.cjs（ABI=arm64-v8a）
 执行: node scripts/assemble-release.cjs（ABI=armeabi-v7a）
 后端裁剪校验通过
@@ -297,4 +297,4 @@ Git/CICD/Java/电脑操控/浏览器自动化组件、
 GitHub 的 `.github/workflows/build-mobile.yml` 复用同一入口，并额外断言：
 发行目录恰好两个 APK、命名包含两个目标 ABI、包名/版本正确、没有
 `application-debuggable`、没有 `app-debug.apk`/x86 包；
-上传产物名为 `Android-Release-APK-6Mode-Split-ABI`。
+上传产物名为 `Android-Release-APK-7Mode-Split-ABI`。

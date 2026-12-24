@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   MODEL_PROVIDER_PRESETS, findProviderPreset, resolveProtocolUrl, BEDROCK_P2_NOTE,
 } from './model-providers.js';
+import { isGeminiProtocol, normalizeProtocol } from './types/index.js';
 
 /**
  * 内置厂商目录的守门测试（2026-10-18）。
@@ -52,7 +53,7 @@ describe('目录结构', () => {
 
   it('协议取值在受支持格式内（preset 不提供历史 custom）', () => {
     for (const p of MODEL_PROVIDER_PRESETS) {
-      expect(['openai', 'openai-responses', 'anthropic', 'web-session'], p.name).toContain(p.protocol);
+      expect(['openai', 'openai-responses', 'anthropic', 'gemini', 'web-session'], p.name).toContain(p.protocol);
     }
   });
 
@@ -79,6 +80,13 @@ describe('目录结构', () => {
   it('Bedrock 明确标注 P2 不做（不做成"看起来支持"的假入口）', () => {
     expect(BEDROCK_P2_NOTE).toContain('SigV4');
     expect(MODEL_PROVIDER_PRESETS.some((p) => /bedrock/i.test(p.key))).toBe(false);
+  });
+
+  it('Google Gemini 使用原生协议并保留到协议归一化结果', () => {
+    const gemini = findProviderPreset('google-gemini')!;
+    expect(gemini.protocol).toBe('gemini');
+    expect(normalizeProtocol('gemini')).toBe('gemini');
+    expect(isGeminiProtocol('gemini')).toBe(true);
   });
 });
 

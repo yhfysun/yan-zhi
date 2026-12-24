@@ -1482,16 +1482,16 @@ function buildAndroid() {
   // ⓪.5 gradle wrapper 换源（官方源会跳到 GitHub，本机直连不通）
   ensureGradleWrapper(mobile);
 
-  // 发行默认走 build/mobile.catalog.json：六模式、手机能力精确插件集、逐 ABI 分包。
+  // 发行默认走 build/mobile.catalog.json：七模式、手机能力精确插件集、逐 ABI 分包。
   // 需要全模式全 ABI 调试时显式传 --android-full。
   if (!ANDROID_FULL) {
-    info('① 构建移动端六模式发行包（逐 ABI：arm64-v8a / armeabi-v7a）');
+    info('① 构建移动端七模式发行包（逐 ABI：arm64-v8a / armeabi-v7a）');
     run(
       process.execPath,
       [path.join(mobile, 'scripts', 'build-android-slim.cjs')],
       { cwd: mobile },
     );
-    ok('安卓六模式双 ABI 发行包构建完成');
+    ok('安卓七模式双 ABI 发行包构建完成');
     return;
   }
 
@@ -1878,7 +1878,7 @@ function cleanFreshRoot() {
     info(`将构建: ${[
       needCompile ? '桌面三档/选档' : null,
       targets.desktop.includes(SHELL_EDITION) ? '桌面轻量壳（无后端）' : null,
-      targets.android ? `安卓 APK（${ANDROID_FULL ? '完整调试' : '六模式双 ABI 发行'}）` : null,
+      targets.android ? `安卓 APK（${ANDROID_FULL ? '完整调试' : '七模式双 ABI 发行'}）` : null,
     ].filter(Boolean).join(' → ')}`);
     info(`代码模式: ${BUILD_MODES ? BUILD_MODES.join(', ') : '按档位预设（可用 --modes=office,dev 指定）'}`);
     info(`内置插件: ${PLUGIN_SELECTION ? `${PLUGIN_SELECTION.ids.join(', ')}（${PLUGIN_SELECTION.source}）` : '按档位预设（可用 --plugins=office-core,skins 指定）'}`);

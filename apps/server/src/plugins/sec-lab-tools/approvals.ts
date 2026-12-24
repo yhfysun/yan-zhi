@@ -49,7 +49,7 @@ export const MAX_APPROVALS = 100;
 /** 靶场/本机 shell 类工具：docker / adb 执行 */
 const SHELL_TOOLS = new Set(['range_deploy', 'range_stop', 'android_launch']);
 /** 侵入验证类工具 */
-const INTRUSIVE_TOOLS = new Set(['verify_sqli', 'verify_ssrf', 'brute']);
+const INTRUSIVE_TOOLS = new Set(['verify_sqli', 'verify_ssrf', 'verify_jwt', 'active_web_checks', 'brute']);
 /** 外部工具链里属于侵入级的工具（与 toolchain.ts 的 INTRUSIVE_TOOLS 同口径） */
 const INTRUSIVE_TOOLCHAIN = new Set(['sqlmap', 'hydra']);
 
@@ -125,6 +125,10 @@ export function describeAction(tool: string, args: Record<string, unknown>): str
       return `SQL 注入验证${target ? ` · ${target}` : ''}`;
     case 'verify_ssrf':
       return `SSRF 验证${target ? ` · ${target}` : ''}`;
+    case 'verify_jwt':
+      return `JWT 签名与弱密钥验证${target ? ` · ${target}` : ''}`;
+    case 'active_web_checks':
+      return `主动 Web 漏洞验证（SQLi / XSS / JWT / CORS / 开放重定向）${target ? ` · ${target}` : ''}`;
     case 'brute':
       return `默认口令自查${target ? ` · ${target}` : ''}`;
     default:

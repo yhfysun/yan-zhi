@@ -9,7 +9,7 @@ import { createLogger } from '../services/logger.js';
 import { normalizePermissionMode, checkToolPermission, filterToolsByPermission } from '../tool-permission.js';
 import { ensureHostedWorkspaceRoot, isHostedNetworkProfile } from '../execution-profile.js';
 import { requestExecutionProfile } from '../services/request-provenance.js';
-import { runOcr } from '../services/ocr.js';
+import { OcrBusyError, OcrInputTooLargeError, runOcr } from '../services/ocr.js';
 import { loadModelRow } from '../services/model-row.js';
 import { chatViaRow } from '../services/llm-call.js';
 import { userIsSuperAdmin } from '../rbac.js';
@@ -450,30 +450,35 @@ router.post('/install', async (req: Request, res: Response) => {
 // 优先 image base64，其次 path 读文件；lang 只对 tesseract 兜底生效（RapidOCR 用内置中英模型）
 // provider：本地 RapidOCR 优先，失败静默降级 tesseract（见 services/ocr.ts）
 router.post('/ocr', async (req: Request, res: Response) => {
-  if (isHostedNetworkProfile(requestExecutionProfile(req))) {
-    res.status(403).json({
-      error: '网络版禁止在 Web 后端宿主机执行 OCR/Python 进程；请在本地桌面版执行或使用隔离 worker。',
-      code: 'HOSTED_OCR_DISABLED',
-    });
-    return;
-  }
+  const hosted = isHostedNetworkProfile(requestExecutionProfile(req));
   try {
     const { image, path: imgPath, lang } = req.body || {};
     let buffer: Buffer | null = null;
     if (typeof image === 'string' && image.length > 0) {
       buffer = Buffer.from(image, 'base64');
-    } else if (typeof imgPath === 'string' && imgPath.length > 0) {
+    } else if (!hosted && typeof imgPath === 'string' && imgPath.length > 0) {
+      // hosted 网络版不接受客户端指定的服务器文件路径（防任意文件读取）；只收上传图片的 base64。
       const { readFile } = await import('node:fs/promises');
       buffer = await readFile(imgPath);
     }
     if (!buffer) {
-      res.status(400).json({ error: '需提供 image(base64) 或 path 参数' });
+      res.status(400).json({
+        error: hosted ? '网络版 OCR 需提供 image(base64) 参数（不接受服务器路径）' : '需提供 image(base64) 或 path 参数',
+      });
       return;
     }
     const r = await runOcr(buffer, { lang });
     res.json({ data: { text: r.text, confidence: r.confidence, provider: r.provider, rows: r.rows, qr: r.qr, lines: r.lines, imgW: r.imgW, imgH: r.imgH } });
   } catch (e: any) {
-    res.status(500).json({ error: e?.message || 'OCR 识别失败' });
+    if (e instanceof OcrInputTooLargeError) {
+      res.status(413).json({ error: e.message, code: e.code });
+      return;
+    }
+    if (e instanceof OcrBusyError) {
+      res.status(429).json({ error: e.message, code: e.code });
+      return;
+    }
+    res.status(500).json({ error: e?.message || 'OCR 识别失败', code: e?.code || undefined });
   }
 });
 

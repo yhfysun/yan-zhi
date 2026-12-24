@@ -262,6 +262,15 @@ function buildServerCodePackage() {
   fs.mkdirSync(stage, { recursive: true });
   try {
     fs.cpSync(distDir, path.join(stage, 'dist'), { recursive: true, force: true });
+    // 增量部署只传 dist；内置 Python 工具脚本（含 OCR 的 ocr_rapid.py）不在 tsc 产物里，必须一并带上。
+    const pythonScriptsSrc = path.join(ROOT, 'packages', 'core', 'src', 'tool', 'builtin', 'python-scripts');
+    if (fs.existsSync(pythonScriptsSrc)) {
+      fs.cpSync(
+        pythonScriptsSrc,
+        path.join(stage, 'dist', 'packages', 'core', 'src', 'tool', 'builtin', 'python-scripts'),
+        { recursive: true, force: true },
+      );
+    }
     fs.mkdirSync(path.join(stage, 'dist', 'apps', 'server', 'plugins', 'installed'), { recursive: true });
     if (fs.existsSync(assetsDir)) {
       fs.cpSync(assetsDir, path.join(stage, 'assets'), { recursive: true, force: true });

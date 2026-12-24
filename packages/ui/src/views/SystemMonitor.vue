@@ -73,12 +73,67 @@
           </div>
         </div>
         <div v-if="history.points.length" class="monitor-chart-wrap">
-          <DataChart :spec="chartSpec" :data="chartData" />
+          <DataChart :spec="chartSpec" :data="chartData" @point-click="onChartPointClick" />
         </div>
         <div v-else class="monitor-empty">
           <el-icon :size="28"><TrendCharts /></el-icon>
           <strong>还没有历史采样</strong>
           <span>后台资源哨兵继续运行几秒后，这里会自动出现曲线。</span>
+        </div>
+
+        <div class="monitor-actor-panel">
+          <div v-if="selectedMoment === null" class="monitor-actor-hint">
+            点击曲线上的任意点，或下方时间线事件，查看当时最忙的进程。
+          </div>
+          <div v-else-if="actorLoading" class="monitor-actor-hint">
+            正在查找 {{ formatDateTime(selectedMoment) }} 附近的进程快照…
+          </div>
+          <div v-else-if="actorError" class="monitor-actor-hint is-error">
+            {{ actorError }}
+          </div>
+          <template v-else-if="actorResult?.snapshot">
+            <div class="monitor-actor-head">
+              <div>
+                <strong>当时最忙的进程</strong>
+                <span>
+                  快照 {{ formatDateTime(actorResult.snapshot.sampledAt) }}
+                  · 距所选时刻 {{ formatDistance(actorResult.distanceMs) }}
+                  · 系统 CPU {{ actorResult.snapshot.systemCpuPct.toFixed(0) }}%
+                  · 内存 {{ (actorResult.snapshot.memoryUsedRatio * 100).toFixed(0) }}%
+                </span>
+              </div>
+              <span class="monitor-level-pill" :class="`is-${actorResult.snapshot.level}`">
+                {{ levelText(actorResult.snapshot.level) }}
+              </span>
+            </div>
+            <div v-if="actorResult.snapshot.processes.length" class="monitor-actor-table-wrap">
+              <table class="monitor-table monitor-actor-table">
+                <thead>
+                  <tr>
+                    <th>进程</th>
+                    <th>PID</th>
+                    <th>CPU</th>
+                    <th>内存</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="proc in actorResult.snapshot.processes" :key="`${proc.pid}-${proc.name}`">
+                    <td>
+                      <span class="monitor-process-name">{{ proc.name }}</span>
+                      <span v-if="proc.self" class="monitor-self-tag">言智主进程</span>
+                    </td>
+                    <td>{{ proc.pid }}</td>
+                    <td>{{ proc.cpuPct.toFixed(1) }}%</td>
+                    <td>{{ formatBytes(proc.memoryBytes) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div v-else class="monitor-actor-hint">这份快照只有系统读数，尚未采到进程列表。</div>
+          </template>
+          <div v-else class="monitor-actor-hint">
+            {{ formatDateTime(selectedMoment) }} 附近没有进程快照。后台正常时每分钟记录一次，资源偏紧时最多每 10 秒记录一次。
+          </div>
         </div>
       </section>
 
@@ -91,14 +146,21 @@
             </div>
           </div>
           <div v-if="history.events.length" class="monitor-events">
-            <div v-for="event in history.events.slice(0, 20)" :key="event.sampledAt" class="monitor-event">
+            <button
+              v-for="event in history.events.slice(0, 20)"
+              :key="event.sampledAt"
+              type="button"
+              class="monitor-event"
+              :class="{ selected: selectedMoment === event.sampledAt }"
+              @click="selectMoment(event.sampledAt)"
+            >
               <span class="monitor-event-dot" :class="`is-${event.level}`"></span>
               <div class="monitor-event-main">
                 <strong>{{ levelText(event.level) }}</strong>
                 <span>CPU {{ event.cpuPct.toFixed(0) }}% · 内存 {{ (event.memoryUsedRatio * 100).toFixed(0) }}%</span>
               </div>
               <time>{{ formatDateTime(event.sampledAt) }}</time>
-            </div>
+            </button>
           </div>
           <div v-else class="monitor-empty small">这个时间范围内没有档位变化。</div>
         </section>
@@ -217,6 +279,25 @@ type PressureHistory = {
   };
 };
 
+type ProcessActor = {
+  pid: number;
+  name: string;
+  cpuPct: number;
+  memoryBytes: number;
+  self: boolean;
+};
+
+type ProcessActorResult = {
+  snapshot: {
+    sampledAt: number;
+    level: Level;
+    systemCpuPct: number;
+    memoryUsedRatio: number;
+    processes: ProcessActor[];
+  };
+  distanceMs: number;
+};
+
 const router = useRouter();
 const ranges: Array<{ value: RangeValue; label: string }> = [
   { value: '15m', label: '15 分钟' },
@@ -230,8 +311,13 @@ const current = ref<PressureCurrent | null>(null);
 const history = ref<PressureHistory | null>(null);
 const loading = ref(false);
 const error = ref('');
+const selectedMoment = ref<number | null>(null);
+const actorResult = ref<ProcessActorResult | null>(null);
+const actorLoading = ref(false);
+const actorError = ref('');
 let refreshTimer: ReturnType<typeof setInterval> | null = null;
 let loadingNow = false;
+let actorRequestSeq = 0;
 
 const rangeLabel = computed(() => ranges.find((r) => r.value === range.value)?.label || range.value);
 const bucketLabel = computed(() => {
@@ -306,6 +392,47 @@ function formatAxisTime(ts: number): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function formatDistance(ms: number): string {
+  if (ms < 1000) return `${Math.max(0, Math.round(ms))} 毫秒`;
+  if (ms < 60_000) return `${Math.round(ms / 1000)} 秒`;
+  return `${(ms / 60_000).toFixed(1)} 分钟`;
+}
+
+function formatBytes(bytes: number): string {
+  const n = Math.max(0, Number(bytes) || 0);
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)} GB`;
+  if (n >= 1024 ** 2) return `${Math.round(n / 1024 ** 2)} MB`;
+  return `${Math.round(n / 1024)} KB`;
+}
+
+async function selectMoment(ts: number) {
+  selectedMoment.value = ts;
+  actorResult.value = null;
+  actorError.value = '';
+  actorLoading.value = true;
+  const seq = ++actorRequestSeq;
+  try {
+    const r = await api.get<ProcessActorResult | null>(
+      `/system-admin/pressure/processes?at=${encodeURIComponent(ts)}&windowMs=90000`,
+    );
+    if (seq !== actorRequestSeq) return;
+    if ('error' in r) {
+      actorError.value = r.error || '读取进程快照失败';
+      return;
+    }
+    actorResult.value = r.data;
+  } catch (e: any) {
+    if (seq === actorRequestSeq) actorError.value = `读取进程快照失败：${e?.message || e}`;
+  } finally {
+    if (seq === actorRequestSeq) actorLoading.value = false;
+  }
+}
+
+function onChartPointClick(dataIndex: number) {
+  const point = history.value?.points[dataIndex];
+  if (point) void selectMoment(point.sampledAt);
+}
+
 async function load() {
   if (loadingNow) return;
   loadingNow = true;
@@ -332,6 +459,10 @@ async function load() {
 function selectRange(next: RangeValue) {
   if (range.value === next) return;
   range.value = next;
+  selectedMoment.value = null;
+  actorResult.value = null;
+  actorError.value = '';
+  actorRequestSeq++;
   void load();
 }
 
@@ -410,12 +541,32 @@ onBeforeUnmount(() => {
 .monitor-panel-head p { margin: 0; font-size: 11.5px; color: var(--color-text-secondary); }
 .monitor-thresholds { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 11px; color: var(--color-text-secondary); text-align: right; }
 .monitor-chart-wrap { height: 330px; padding: 8px 10px 4px; }
+.monitor-actor-panel { border-top: 1px solid var(--color-border); padding: 12px 16px 14px; }
+.monitor-actor-hint { font-size: 12px; line-height: 1.55; color: var(--color-text-secondary); }
+.monitor-actor-hint.is-error { color: var(--el-color-danger); }
+.monitor-actor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.monitor-actor-head strong { display: block; margin-bottom: 3px; font-size: 13px; }
+.monitor-actor-head span:not(.monitor-level-pill) { font-size: 11.5px; line-height: 1.5; color: var(--color-text-secondary); }
+.monitor-actor-table-wrap { max-height: 260px; overflow: auto; border: 1px solid var(--color-border); border-radius: 7px; }
+.monitor-actor-table th:first-child, .monitor-actor-table td:first-child { min-width: 190px; }
+.monitor-process-name { font-weight: 600; }
+.monitor-self-tag {
+  display: inline-flex; align-items: center; height: 18px; margin-left: 7px; padding: 0 6px;
+  border-radius: 999px; font-size: 10px; color: var(--el-color-primary);
+  background: color-mix(in srgb, var(--el-color-primary) 10%, transparent);
+}
 .monitor-empty { height: 240px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; color: var(--color-text-secondary); font-size: 12px; }
 .monitor-empty strong { font-size: 13px; color: var(--color-text); }
 .monitor-empty.small { height: 150px; }
 .monitor-lower-grid { display: grid; grid-template-columns: minmax(280px, .85fr) minmax(360px, 1.15fr); gap: 14px; }
 .monitor-events { max-height: 330px; overflow: auto; padding: 6px 12px 10px; }
-.monitor-event { display: flex; align-items: center; gap: 10px; padding: 9px 4px; border-bottom: 1px solid var(--color-border); }
+.monitor-event {
+  width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 4px;
+  border: 0; border-bottom: 1px solid var(--color-border); background: transparent;
+  color: inherit; text-align: left; cursor: pointer;
+}
+.monitor-event:hover, .monitor-event.selected { background: color-mix(in srgb, var(--el-color-primary) 7%, transparent); }
+.monitor-event.selected { box-shadow: inset 2px 0 0 var(--el-color-primary); }
 .monitor-event:last-child { border-bottom: 0; }
 .monitor-event-dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; flex: 0 0 auto; }
 .monitor-event-dot.is-warn { background: #e6a23c; }

@@ -309,7 +309,10 @@ describe('④ 子进程输出采集必须按字节解码（2026-10-01 「工具�
     // 这条是**防回归的方向性断言**：上一轮修了 fs，却漏了 shell.exec，
     // 结果用户一个月后又在安装版看到乱码。两条链路的解码出口都必须存在。
     const fsSide = strip(readRepo('apps/server/src/node-adapter.ts'));
-    expect(fsSide, 'fs 侧识别器丢了').toMatch(/readFile\(filePath\)[\s\S]{0,120}decodeTextBytes/);
+    // 直接锁住 fsAdapter.readFile 本体，不再依赖它恰好紧跟 helper 的 120 字符布局。
+    expect(fsSide, 'fs 侧识别器丢了').toMatch(
+      /async readFile\(filePath: string\)[\s\S]{0,180}decodeTextBytes/,
+    );
     expect(fsSide, 'shell 侧识别器丢了').toMatch(/decodeChildOutput/);
   });
 });

@@ -232,7 +232,7 @@
           </div>
         </header>
         <div v-if="imageResult && resultView === 'image'" class="ps-image-result">
-          <img :src="imageResult.image.url" alt="提示词生成结果" />
+          <img :src="authMediaUrl(imageResult.image.url)" alt="提示词生成结果" />
           <div>
             <span>{{ imageResult.option.label }}</span>
             <small>{{ renderRatio }} · {{ generatedPromptLength }} 字符</small>
@@ -280,7 +280,7 @@
             <a
               v-if="imageResult"
               class="ps-image-download"
-              :href="imageResult.image.url"
+              :href="authMediaUrl(imageResult.image.url)"
               target="_blank"
               rel="noopener noreferrer"
             >
@@ -300,6 +300,7 @@ import {
 } from 'lucide-vue-next';
 import { ElMessageBox } from 'element-plus';
 import { createDesignExpressionJob } from '@yan-zhi/shared';
+import { withMediaAuthQuery } from '../../api/client';
 import promptStudioConfig from './promptStudioConfig.json';
 import { loadDesignExpressionJobs, upsertDesignExpressionJob } from './designStudioExpressionStore';
 import {
@@ -308,6 +309,11 @@ import {
   type DesignPromptImageOption,
   type DesignPromptImageResult,
 } from './designPromptImageApi';
+
+function authMediaUrl(src: string): string {
+  const value = String(src || '');
+  return value.startsWith('/api/') ? withMediaAuthQuery(value) : value;
+}
 
 type RawOption = string | { value?: unknown; label?: unknown };
 type FieldType = 'switch' | 'boolean' | 'text' | 'select' | 'multi-select' | 'button-select';

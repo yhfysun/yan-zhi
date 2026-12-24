@@ -130,6 +130,14 @@
             <div v-for="r in usageDetailRows" :key="r.label" class="st-pop-row"><span>{{ r.label }}</span><b>{{ r.value }}</b></div>
             <div v-if="dispCache !== null" class="st-pop-div"></div>
             <div v-for="r in cacheDetailRows" :key="r.label" class="st-pop-row"><span>{{ r.label }}</span><b>{{ r.value }}</b></div>
+            <template v-if="usageWindows.length">
+              <div class="st-pop-div"></div>
+              <div class="st-pop-title">本机滚动用量<span class="st-pop-sub">非账号官方额度</span></div>
+              <div v-for="item in usageWindows" :key="item.key" class="st-pop-row">
+                <span>{{ item.label }} · {{ item.calls }} 次</span>
+                <b>{{ fmtTokens(item.totalTokens) }} tok · ¥{{ item.costCny.toFixed(2) }}</b>
+              </div>
+            </template>
           </div>
         </el-popover>
 
@@ -198,6 +206,7 @@ import { useSettingsStore } from '../stores/settings';
 import { useChatStore } from '../stores/chat';
 import { usePlatformStore } from '../stores/platform';
 import { useAgentStore } from '../stores/agent';
+import { api } from '../api/client';
 import { activeMode, formOf, hasDualForms, modeDefOf, MODE_FORM_DESCRIPTIONS, MODE_FORM_LABELS, type AppMode } from '../stores/mode';
 import { useCodeStore } from '../stores/code';
 import { useGitStore, probeGitRepo, shouldSkipGitRead } from '../stores/git';
@@ -305,6 +314,7 @@ const route = useRoute();
 const router = useRouter();
 const now = ref(Date.now());
 let clockTimer: ReturnType<typeof setInterval> | null = null;
+let usageWindowsTimer: ReturnType<typeof setInterval> | null = null;
 
 function openDesignerEye() {
   window.dispatchEvent(new Event('yz:open-designer-eye'));
@@ -410,6 +420,20 @@ watch(busy, (b) => {
 
 // ── 运行统计段（2026-12-11）────────────────────────────────────────
 const runRec = computed(() => chatStore.runStatsByConv?.[chatStore.currentConvId]);
+type UsageWindowSummary = {
+  key: '5h' | '7d';
+  label: string;
+  calls: number;
+  totalTokens: number;
+  costCny: number;
+};
+const usageWindows = ref<UsageWindowSummary[]>([]);
+async function refreshUsageWindows(): Promise<void> {
+  try {
+    const r = await api.get<{ windows?: UsageWindowSummary[] }>('/cost-budget/usage-windows');
+    if ('data' in r) usageWindows.value = r.data.windows || [];
+  } catch { /* 状态栏统计旁路，失败不打断主流程 */ }
+}
 const usage = computed(() => runRec.value?.usage || null);
 const rounds = computed(() => messageRounds.value.length);
 const totalTokens = computed(() => (usage.value ? usage.value.promptTokens + usage.value.completionTokens : 0));
@@ -568,10 +592,14 @@ function fmtTokens(n: number): string {
 onMounted(() => {
   now.value = Date.now();
   clockTimer = setInterval(() => { now.value = Date.now(); }, 30_000);
+  void refreshUsageWindows();
+  usageWindowsTimer = setInterval(() => { void refreshUsageWindows(); }, 60_000);
 });
 onBeforeUnmount(() => {
   if (clockTimer) clearInterval(clockTimer);
   clockTimer = null;
+  if (usageWindowsTimer) clearInterval(usageWindowsTimer);
+  usageWindowsTimer = null;
   stopRunTimer();
 });
 </script>

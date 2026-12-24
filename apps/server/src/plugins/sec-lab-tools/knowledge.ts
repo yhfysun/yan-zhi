@@ -29,7 +29,24 @@ export const SEC_SKILLS: KbEntry[] = [
 认证面：登录表单 / JWT / 会话固定 / 默认口令 / 找回流程。
 注入面：SQLi / XSS / SSRF / 模板注入 / 命令注入 / 反序列化。
 业务面：越权（水平/垂直）/ 支付金额篡改 / 并发竞态。
-★ 每类先做**只读验证**；写操作与利用链必须单独授权。`,
+测试模式的一键渗透验证会自动覆盖：查询参数 SQLi、反射型 XSS、JWT alg=none / payload 篡改 / 弱 HMAC 密钥、CORS 任意 Origin 携带凭据、常见开放重定向。
+只读暴露模板另覆盖 .git / .env / SVN / SQL 备份 / 备份包 / Source Map / OpenAPI / 应用配置等 14 类。
+★ 每类先做**最小影响验证**；写操作、存储型/DOM XSS、JSON 体注入、SSRF、爆破与利用链必须单独授权。`,
+  },
+  {
+    name: 'active-web-validation', desc: '测试模式一键渗透验证：自动路径、证据与边界',
+    tags: ['qa', 'pentest', 'sqli', 'xss', 'jwt', 'cors'],
+    body: `入口：测试模式 → 安全与渗透 → 渗透验证 → 填 URL → 点击“一键渗透验证” → 只确认一次授权。
+联动：测试模式自动申请一次性授权（10 分钟、仅本次目标、只能使用一次），只为当前扫描临时具备 intrusive + lab 能力和交战能力；不改长期配置，不需跳转安全模式。
+自动项：
+1. SQL 注入：查询参数单引号错误特征 + 真假条件响应差分。
+2. 反射型 XSS：唯一标记是否被原样、未编码地写回响应。
+3. JWT：alg=none、payload 篡改复用原签名、常见弱 HMAC 密钥离线命中并在线复验；Cookie/Authorization 中的令牌会原位替换，避免误报。
+4. CORS：任意 Origin 被回显且 Allow-Credentials=true。
+5. 开放重定向：url/next/return 等参数被重定向到外部测试域名。
+6. 常见暴露：14 类只读 POC 模板先自动跑。
+判定：只认请求与响应证据。主动验证由确定性执行器判定，AI 只解释和安排修复；AI 自行调用主动扫描仍需逐条审批。
+边界：写接口不自动发写请求；SSRF、爆破、存储型/DOM XSS 与业务逻辑利用继续单独验证。`,
   },
   {
     name: 'vuln-verify', desc: '漏洞验证与误报控制', tags: ['verify', 'quality'],
@@ -123,6 +140,23 @@ export const WARSTORIES: KbEntry[] = [
 教训：JWT 的"签名"只有在服务端**强制校验算法**时才成立。`,
   },
   {
+    name: 'jwt-forgery-chain', desc: 'JWT 伪造验证：不只看 alg=none', tags: ['jwt', 'auth', 'verify'],
+    body: `完整验证分三层：
+1. 算法绕过：把 header 改为 alg=none，接口若仍返回 2xx，说明无签名令牌被接受。
+2. 签名未校验：保留原 header 与原签名，只改 payload 增加探测 claim；原令牌可访问、匿名被拒、篡改后仍可访问，即可确认服务端没验签。
+3. 弱密钥：对 HS256/384/512 用内置常见密钥字典离线比签名，命中后再用该密钥重新签名并在线验证；结果不展示密钥原文。
+误报控制：必须同时满足“原令牌 2xx + 匿名 401/403”，否则不能归因于 JWT 缺陷；JWT 放 Cookie 时替换原 Cookie 值，不额外叠 Authorization。
+修复：固定算法白名单、拒绝 alg=none、轮换弱密钥、校验 iss/aud/exp，并把旧令牌全部失效。`,
+  },
+  {
+    name: 'sqli-boolean-diff', desc: 'SQL 注入：错误回显与布尔差分怎么确认', tags: ['sqli', 'verify', 'web'],
+    body: `最小验证两步：
+1. 错误特征：给单个查询参数加单引号，只改一个字符；响应出现数据库语法错误特征时记为疑似，需再看状态码和页面基线。
+2. 布尔差分：对同一参数分别发送真条件与假条件，只比较响应语义/长度差异，并排除动态 token、时间戳、广告位造成的噪声。
+约束：只发 GET 查询参数探测，不写数据、不堆叠语句、不调用 sleep/时间盲注。
+修复：参数化查询/预编译，统一错误页，限制数据库账号权限；源码扫描命中 SQL 字符串拼接时，要确认参数是否用户可控。`,
+  },
+  {
     name: 'git-exposure', desc: '.git 目录暴露：一次拿到全部源码', tags: ['exposure', 'git'],
     body: `现象：/.git/config 可访问，随后可拉取 objects 还原源码与历史。
 验证：GET /.git/config 看是否含 [core]；再试 /.git/HEAD。
@@ -179,12 +213,20 @@ export const CHEATSHEETS: KbEntry[] = [
   },
   {
     name: 'jwt', desc: 'JWT 检查步骤', tags: ['jwt'],
-    body: `1. /jwt <token> 解析 header/payload。
+    body: `1. /jwt <token> 解析 header/payload；测试模式一键渗透会自动做 alg=none、payload 篡改与弱 HMAC 密钥验证。
 2. 看 alg：none → 严重；HS* → 弱密钥可离线验证。
 3. 看 exp：缺失或过长都是问题。
 4. 看敏感字段：是否把 role/isAdmin 放在 payload 里（可篡改面）。
 5. 看 kid/jku：是否可注入路径或外部 URL。
-★ 本工具不解密也不需要密钥。`,
+★ /jwt 只做离线解析；完整伪造验证需要目标 URL，并且只在授权的一次性主动验证中发送请求。`,
+  },
+  {
+    name: 'test-mode-pentest', desc: '测试模式一键渗透与主动验证速查', tags: ['qa', 'pentest', 'active'],
+    body: `操作：测试模式 → 安全与渗透 → 渗透验证 → 目标 URL → 可选 JWT → 一键渗透验证 → 确认授权。
+自动联动：申请一次性目标授权，临时具备 intrusive + lab + 交战能力；只对当前扫描生效，不修改长期安全设置。
+自动覆盖：SQLi（查询参数）、反射型 XSS、JWT alg=none/篡改/弱密钥、CORS 凭据暴露、开放重定向，以及 14 类常见暴露模板。
+结果：进入统一扫描作业，有阶段进度、严重度、证据、历史对比、基线抑制、复测和报告导出。
+限制：不自动探测写接口；SSRF、爆破、存储型/DOM XSS 仍需单独发起。AI 自主调用侵入动作仍进入逐条审批。`,
   },
   {
     name: 'sqlmap', desc: 'sqlmap 参数速查（B 轨，需授权）', tags: ['sqlmap', 'sqli'],

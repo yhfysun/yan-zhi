@@ -86,7 +86,7 @@ export class CodeOutlineTool implements BuiltInTool {
   };
 
   async execute(args: Record<string, unknown>, ctx?: ToolContext): Promise<McpCallResult> {
-    const { fs } = getPlatformAdapter();
+    const fs = ctx?.workspaceFs || getPlatformAdapter().fs;
     // ★★ 必填校验看**原始入参**（先校验再解析，理由见 file-read.ts 同处注释）
     const rawPath = typeof args.path === 'string' ? args.path.trim() : '';
     if (!rawPath) return toolError('Error: path is required');

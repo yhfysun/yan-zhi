@@ -15,7 +15,7 @@
         type="button"
         class="cis-cell"
         :class="{ on: selectedId === f.id }"
-        :title="f.name"
+        :title="f.generatorModel ? `${f.name} · 模型：${f.generatorModel}` : f.name"
         @click="pick(f)"
       >
         <img
@@ -26,6 +26,7 @@
           draggable="false"
           @error="onThumbError(f)"
         />
+        <span v-if="f.generatorModel" class="cis-model" :title="`生成模型：${f.generatorModel}`">{{ f.generatorModel }}</span>
         <span class="cis-idx">{{ i + 1 }}</span>
       </button>
       <button v-if="hiddenCount > 0" type="button" class="cis-more" @click="expandedAll = true">
@@ -132,6 +133,21 @@ watch(() => props.files.map((f) => f.id).join('|'), () => {
   position: absolute; right: 4px; bottom: 3px; min-width: 15px; padding: 0 4px;
   font-size: 10px; line-height: 15px; text-align: center; border-radius: 5px;
   background: rgba(0, 0, 0, .55); color: #fff; font-variant-numeric: tabular-nums;
+}
+.cis-model {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  max-width: calc(100% - 32px);
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, .62);
+  color: #fff;
+  font-size: 9px;
+  line-height: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .cis-cell.on .cis-idx { background: var(--cis-sel); color: #04231a; font-weight: 700; }
 .cis-cell.gone { display: none; }
