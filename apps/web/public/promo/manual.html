@@ -207,7 +207,7 @@
 
             <h3>3.4 网络版 Windows 客户端</h3>
             <ol class="manual-steps">
-              <li>下载并运行 <code>yan-zhi-network-Setup-0.1.2-x64-shell.exe</code>。</li>
+              <li>下载并运行 <code>yan-zhi-Setup-0.1.2-x64-shell.exe</code>。</li>
               <li>确认后端地址。默认连接官方服务器，也可改填企业地址。</li>
               <li>使用企业账号登录。客户端会主动连接远程后端，不需要开放本机入站端口。</li>
               <li>在客户端中授权至少一个工作区目录，后续本机文件、命令、Git、媒体和浏览器操作只在该范围执行。</li>
@@ -250,7 +250,7 @@
               <p><strong>完整版后端 = 后台 + Web + 接口，不含桌面壳。</strong> 适合部署在企业自有 Linux x64 服务器：内置 Node、Python 3 与文档/数据分析依赖，并自动安装 Playwright Chromium 与 ffmpeg/ffprobe，支持图片、视频、配音、音乐与代码渲染视频。</p>
             </div>
             <ol class="manual-steps">
-              <li>在 Linux x64 构建机（或 Linux Docker）执行 <code>node scripts/package-server-linux.cjs</code>，生成仅后台的 <code>yan-zhi-server-linux-x64-&lt;版本&gt;.tar.gz</code> 与校验文件。发布包包含 <code>dist/</code>、<code>web/</code>、<code>runtime/node/</code>、<code>runtime/python/</code>，不包含 Windows 桌面客户端。</li>
+              <li>直接下载现成安装包：<a href="/downloads/yan-zhi-server-linux-x64-0.1.2.tar.gz" download><code>yan-zhi-server-linux-x64-0.1.2.tar.gz</code></a>（约 752 MB），并下载同名 <a href="/downloads/yan-zhi-server-linux-x64-0.1.2.tar.gz.sha256"><code>.sha256</code></a> 校验文件，先用 <code>sha256sum -c yan-zhi-server-linux-x64-0.1.2.tar.gz.sha256</code> 核对再解压。如需自行构建，在 Linux x64 构建机（或 Linux Docker）执行 <code>node scripts/package-server-linux.cjs</code>。发布包包含 <code>dist/</code>、<code>web/</code>、<code>runtime/node/</code>、<code>runtime/python/</code>，不包含 Windows 桌面客户端。</li>
               <li>目标服务器解压并编辑环境：<code>tar -xzf yan-zhi-server-linux-x64-*.tar.gz &amp;&amp; cd yan-zhi-server-linux-x64-* &amp;&amp; cp .env.example .env</code>。默认端口 <code>3001</code>，数据目录 <code>./data</code>，执行域固定 <code>YZ_EXECUTION_PROFILE=hosted_network</code>。</li>
               <li>确认服务器依赖：系统使用 <code>bubblewrap</code>、<code>prlimit</code> 与 <code>ffmpeg</code>/<code>ffprobe</code>；<code>scripts/deploy-server.cjs</code> 首次部署会自动安装 Playwright Chromium 与 ffmpeg。纯手工部署可执行 <code>apt-get update &amp;&amp; apt-get install -y ffmpeg bubblewrap util-linux</code>。</li>
               <li>Python 依赖：完整包内置 <code>runtime/python/bin/python3</code>（Pillow、pandas、numpy、openpyxl、python-docx、python-pptx、PyMuPDF、edge-tts 等）。共享 venv 部署方式可执行 <code>bash scripts/install-server-python-deps.sh</code>，通过 <code>YZ_PYTHON</code> 指定解释器。</li>
