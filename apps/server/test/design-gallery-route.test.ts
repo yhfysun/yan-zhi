@@ -36,11 +36,11 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  db.prepare('DELETE FROM design_gallery_image WHERE project_id = ?').run(PROJECT_ID);
+  db.prepare('DELETE FROM design_gallery_image WHERE project_id IN (?, ?)').run(PROJECT_ID, `template:${PROJECT_ID}`);
 });
 
 afterAll(async () => {
-  db.prepare('DELETE FROM design_gallery_image WHERE project_id = ?').run(PROJECT_ID);
+  db.prepare('DELETE FROM design_gallery_image WHERE project_id IN (?, ?)').run(PROJECT_ID, `template:${PROJECT_ID}`);
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
@@ -80,6 +80,7 @@ describe('/api/design/gallery', () => {
       floorId: 'floor1',
       drawingKey: 'floor1:1234:abc',
       model: 'z-image-turbo',
+      assetSource: 'user',
       canDelete: false,
     });
 
@@ -104,5 +105,63 @@ describe('/api/design/gallery', () => {
     });
     expect(response.status).toBe(400);
     expect(response.body.code).toBe('GALLERY_URL_INVALID');
+  });
+
+  it('模板生成图只有管理员能登记，任何账号都不可删除；用户生成图仍可删除', async () => {
+    const forbidden = await call('POST', '', 'user-a', {
+      id: 'template-img-1',
+      assetSource: 'template',
+      projectId: `template:${PROJECT_ID}`,
+      floorId: 'floor1',
+      floorLabel: '1F',
+      drawingKey: 'template:floor1',
+      label: '模板平面效果图',
+      url: '/api/generated/images/template-1.png',
+      model: 'nano-banana',
+    });
+    expect(forbidden.status).toBe(403);
+    expect(forbidden.body.code).toBe('GALLERY_TEMPLATE_ASSET_FORBIDDEN');
+
+    const created = await call('POST', '', 'admin-user', {
+      id: 'template-img-1',
+      assetSource: 'template',
+      projectId: `template:${PROJECT_ID}`,
+      floorId: 'floor1',
+      floorLabel: '1F',
+      drawingKey: 'template:floor1',
+      label: '模板平面效果图',
+      url: '/api/generated/images/template-1.png',
+      model: 'nano-banana',
+    });
+    expect(created.status).toBe(200);
+    expect(created.body.data).toMatchObject({
+      id: 'template-img-1',
+      assetSource: 'template',
+      canDelete: false,
+    });
+
+    const adminList = await call('GET', `?projectId=template:${PROJECT_ID}`, 'admin-user');
+    expect(adminList.body.data[0]).toMatchObject({
+      id: 'template-img-1',
+      assetSource: 'template',
+      canDelete: false,
+    });
+
+    const deleteAdmin = await call('DELETE', '/template-img-1', 'admin-user');
+    expect(deleteAdmin.status).toBe(403);
+    expect(deleteAdmin.body.code).toBe('GALLERY_TEMPLATE_ASSET_PROTECTED');
+    expect(db.prepare('SELECT id FROM design_gallery_image WHERE id = ?').get('template-img-1')).toBeTruthy();
+
+    const userAsset = await call('POST', '', 'user-a', {
+      id: 'user-img-1',
+      projectId: PROJECT_ID,
+      floorId: 'floor1',
+      drawingKey: 'user-floor1',
+      label: '用户生成图',
+      url: '/api/generated/images/user-1.png',
+    });
+    expect(userAsset.body.data.canDelete).toBe(true);
+    const deleteOwner = await call('DELETE', '/user-img-1', 'user-a');
+    expect(deleteOwner.status).toBe(200);
   });
 });

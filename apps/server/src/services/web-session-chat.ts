@@ -14,6 +14,7 @@ import {
   buildWebSessionPrompt,
   isHostedVerifiedTiancaiConfig,
   parseStoredWebSessionConfig,
+  storedWebSessionCredentialIds,
 } from './web-session-config.js';
 import { getExecutionProfile, isHostedNetworkProfile } from '../execution-profile.js';
 import { currentRequestExecutionProfile } from './request-provenance.js';
@@ -29,11 +30,13 @@ interface WebSessionRuntime {
 }
 
 interface WebSessionCredential {
+  id: string;
   username: string;
   password: string;
 }
 
 const runtimes = new Map<string, WebSessionRuntime>();
+const accountCursor = new Map<string, number>();
 const PROFILE_IDLE_MS = 10 * 60_000;
 const hostedRuntimeMutex = new KeyedMutex();
 
@@ -72,29 +75,35 @@ function safeProfileId(id: string): string {
   return id.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100);
 }
 
-function profileDirFor(platformId: string): string {
-  return path.join(dataDir, 'web-session-profiles', safeProfileId(platformId));
+function runtimeKeyFor(platformId: string, accountId: string): string {
+  return `${platformId}:${accountId}`;
 }
 
-async function closeRuntime(platformId: string): Promise<void> {
-  const runtime = runtimes.get(platformId);
+function profileDirFor(platformId: string, accountId?: string): string {
+  const root = path.join(dataDir, 'web-session-profiles', safeProfileId(platformId));
+  return accountId ? path.join(root, safeProfileId(accountId)) : root;
+}
+
+async function closeRuntime(runtimeKey: string): Promise<void> {
+  const runtime = runtimes.get(runtimeKey);
   if (!runtime) return;
-  runtimes.delete(platformId);
+  runtimes.delete(runtimeKey);
   if (runtime.idleTimer) clearTimeout(runtime.idleTimer);
   await runtime.context.close().catch(() => {});
 }
 
-function scheduleIdleClose(platformId: string, runtime: WebSessionRuntime): void {
+function scheduleIdleClose(runtimeKey: string, runtime: WebSessionRuntime): void {
   if (runtime.idleTimer) clearTimeout(runtime.idleTimer);
   runtime.idleTimer = setTimeout(() => {
     if (Date.now() - runtime.lastUsedAt >= PROFILE_IDLE_MS) {
-      void closeRuntime(platformId);
+      void closeRuntime(runtimeKey);
     }
   }, PROFILE_IDLE_MS + 1_000);
   runtime.idleTimer.unref?.();
 }
 
-async function getRuntime(platformId: string): Promise<WebSessionRuntime> {
+async function getRuntime(platformId: string, accountId: string): Promise<WebSessionRuntime> {
+  const runtimeKey = runtimeKeyFor(platformId, accountId);
   if (isHostedNetworkProfile(currentRequestExecutionProfile() || getExecutionProfile())) {
     const platform = currentPlatform(platformId);
     const config = parseStoredWebSessionConfig(platform.headers_json);
@@ -102,12 +111,12 @@ async function getRuntime(platformId: string): Promise<WebSessionRuntime> {
       throw new Error('网络版禁止在 Web 后端启动 Chromium 网页会话；请改用在绑定本机壳执行的浏览器能力，或使用 API 模型。');
     }
   }
-  const existing = runtimes.get(platformId);
+  const existing = runtimes.get(runtimeKey);
   if (existing && !existing.page.isClosed()) return existing;
-  if (existing) await closeRuntime(platformId);
+  if (existing) await closeRuntime(runtimeKey);
 
   const { chromium } = await import('playwright');
-  const profileDir = profileDirFor(platformId);
+  const profileDir = profileDirFor(platformId, accountId);
   await fs.promises.mkdir(profileDir, { recursive: true });
   const executablePath = browserExecutable();
   const launchOptions: Parameters<typeof chromium.launchPersistentContext>[1] = {
@@ -161,20 +170,24 @@ async function getRuntime(platformId: string): Promise<WebSessionRuntime> {
     queue: Promise.resolve(),
     lastUsedAt: Date.now(),
   };
-  runtimes.set(platformId, runtime);
-  scheduleIdleClose(platformId, runtime);
+  runtimes.set(runtimeKey, runtime);
+  scheduleIdleClose(runtimeKey, runtime);
   return runtime;
 }
 
-async function acquireRuntime(platformId: string): Promise<{ runtime: WebSessionRuntime; release: () => Promise<void> }> {
+async function acquireRuntime(
+  platformId: string,
+  accountId: string,
+): Promise<{ runtime: WebSessionRuntime; release: () => Promise<void> }> {
+  const runtimeKey = runtimeKeyFor(platformId, accountId);
   const hosted = isHostedNetworkProfile(currentRequestExecutionProfile() || getExecutionProfile());
   let releaseHostedQueue: (() => void) | null = null;
   if (hosted) {
-    releaseHostedQueue = await hostedRuntimeMutex.acquire(platformId);
+    releaseHostedQueue = await hostedRuntimeMutex.acquire(runtimeKey);
   }
   let runtime: WebSessionRuntime;
   try {
-    runtime = await getRuntime(platformId);
+    runtime = await getRuntime(platformId, accountId);
   } catch (error) {
     releaseHostedQueue?.();
     throw error;
@@ -184,7 +197,7 @@ async function acquireRuntime(platformId: string): Promise<{ runtime: WebSession
   runtime.queue = new Promise<void>((resolve) => { release = resolve; });
   await previous;
   runtime.lastUsedAt = Date.now();
-  scheduleIdleClose(platformId, runtime);
+  scheduleIdleClose(runtimeKey, runtime);
   let released = false;
   return {
     runtime,
@@ -195,7 +208,7 @@ async function acquireRuntime(platformId: string): Promise<{ runtime: WebSession
       release();
       if (hosted) {
         try {
-          await closeRuntime(platformId);
+          await closeRuntime(runtimeKey);
         } finally {
           releaseHostedQueue?.();
         }
@@ -347,6 +360,14 @@ async function selectTiancaiModel(page: Page, config: WebSessionConfig, modelId:
   await item.focus();
   await page.keyboard.press('Enter');
   await page.waitForTimeout(800);
+  const selectedLabel = (await trigger.innerText().catch(() => ''))
+    .replace(/^GPT-/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  if (!selectedLabel.includes(wantedLabel)) {
+    throw new Error(`网页会话模型切换失败：期望 ${preset.label}，当前 ${selectedLabel || '未知'}；已取消发送以避免误用图片模型消耗额度`);
+  }
 }
 
 async function fillPrompt(
@@ -623,19 +644,30 @@ function currentPlatform(platformId: string): any {
   return row;
 }
 
-function loadCredential(platform: any): WebSessionCredential {
-  let headers: any = {};
-  try { headers = JSON.parse(platform.headers_json || '{}'); } catch {}
-  const credentialId = String(headers?.webSessionCredentialId || '').trim();
-  if (!credentialId) throw new Error('网页会话凭证未配置，请重新编辑平台并填写账号密码');
-  const row = db.prepare(
-    'SELECT username, password_enc FROM saved_password WHERE id = ? AND user_id = ?',
-  ).get(credentialId, platform.user_id) as any;
-  if (!row) throw new Error('网页会话凭证已删除，请重新编辑平台并填写账号密码');
-  return {
-    username: String(row.username || ''),
-    password: decrypt(String(row.password_enc || '')),
-  };
+function credentialIdsForPlatform(platform: any): string[] {
+  return storedWebSessionCredentialIds(platform?.headers_json);
+}
+
+function loadCredentials(platform: any): WebSessionCredential[] {
+  const ids = credentialIdsForPlatform(platform);
+  if (!ids.length) throw new Error('网页会话凭证未配置，请重新编辑平台并填写账号密码');
+  return ids.map((id) => {
+    const row = db.prepare(
+      'SELECT username, password_enc FROM saved_password WHERE id = ? AND user_id = ?',
+    ).get(id, platform.user_id) as any;
+    if (!row) throw new Error(`网页会话账号凭证已删除（${id}），请重新编辑平台账号池`);
+    return {
+      id,
+      username: String(row.username || ''),
+      password: decrypt(String(row.password_enc || '')),
+    };
+  });
+}
+
+function loadCredentialById(platform: any, credentialId: string): WebSessionCredential {
+  const credential = loadCredentials(platform).find((item) => item.id === credentialId);
+  if (!credential) throw new Error('网页会话账号不存在或已移出账号池');
+  return credential;
 }
 
 function shanghaiWindowKeys(now = new Date()): { day: string; hour: string } {
@@ -652,7 +684,140 @@ function shanghaiWindowKeys(now = new Date()): { day: string; hour: string } {
   return { day, hour: `${day}T${value('hour')}` };
 }
 
-function consumeWebSessionQuota(platformId: string, config: WebSessionConfig): void {
+function migrateLegacyQuota(platformId: string, accountIds: string[]): void {
+  const firstAccountId = accountIds[0];
+  if (!firstAccountId) return;
+  try {
+    db.prepare(`
+      INSERT OR IGNORE INTO web_session_account_quota_usage
+        (platform_id, account_id, window_key, window_kind, used_count, updated_at)
+      SELECT platform_id, ?, window_key, window_kind, used_count, updated_at
+      FROM web_session_quota_usage
+      WHERE platform_id = ?
+    `).run(firstAccountId, platformId);
+  } catch { /* 旧额度表不存在或迁移失败时按新表计数 */ }
+}
+
+function readAccountQuota(platformId: string, accountId: string, key: string): number {
+  const row = db.prepare(
+    `SELECT used_count FROM web_session_account_quota_usage
+     WHERE platform_id = ? AND account_id = ? AND window_key = ?`,
+  ).get(platformId, accountId, key) as { used_count?: number } | undefined;
+  return Number(row?.used_count || 0);
+}
+
+function readAccountCooldownUntil(platformId: string, accountId: string): number {
+  const row = db.prepare(
+    `SELECT cooldown_until FROM web_session_account_health
+     WHERE platform_id = ? AND account_id = ?`,
+  ).get(platformId, accountId) as { cooldown_until?: number } | undefined;
+  return Math.max(0, Number(row?.cooldown_until) || 0);
+}
+
+function cooldownMsFromError(error: unknown): number {
+  const text = error instanceof Error ? error.message : String(error || '');
+  if (!/频率限制|额度|积分不足|请等待|登录.*(?:失效|过期)|验证码/i.test(text)) return 0;
+  let duration = 0;
+  for (const match of text.matchAll(/(\d+)\s*(小时|分钟|秒)/g)) {
+    const value = Number(match[1]) || 0;
+    duration += match[2] === '小时' ? value * 3_600_000 : match[2] === '分钟' ? value * 60_000 : value * 1_000;
+  }
+  return duration > 0 ? duration : 10 * 60_000;
+}
+
+function markWebSessionAccountFailure(platformId: string, accountId: string, error: unknown): void {
+  const duration = cooldownMsFromError(error);
+  if (!duration) return;
+  const cooldownUntil = Date.now() + duration + 5_000;
+  const message = (error instanceof Error ? error.message : String(error || '')).slice(0, 500);
+  db.prepare(`
+    INSERT INTO web_session_account_health
+      (platform_id, account_id, cooldown_until, last_error, updated_at)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(platform_id, account_id) DO UPDATE SET
+      cooldown_until = excluded.cooldown_until,
+      last_error = excluded.last_error,
+      updated_at = excluded.updated_at
+  `).run(platformId, accountId, cooldownUntil, message, Date.now());
+}
+
+function clearWebSessionAccountCooldown(platformId: string, accountId: string): void {
+  db.prepare(
+    'DELETE FROM web_session_account_health WHERE platform_id = ? AND account_id = ?',
+  ).run(platformId, accountId);
+}
+
+export interface WebSessionAccountQuotaUsage {
+  accountId: string;
+  username?: string;
+  dailyUsed: number;
+  dailyLimit: number;
+  hourlyUsed: number;
+  hourlyLimit: number;
+  cooldownUntil?: number;
+}
+
+export interface WebSessionQuotaUsage {
+  dailyUsed: number;
+  dailyLimit: number;
+  hourlyUsed: number;
+  hourlyLimit: number;
+  available: boolean;
+  unavailableReason?: string;
+  accounts: WebSessionAccountQuotaUsage[];
+}
+
+export function selectWebSessionCredential(platform: any, config: WebSessionConfig): WebSessionCredential {
+  const credentials = loadCredentials(platform);
+  const ids = credentials.map((item) => item.id);
+  migrateLegacyQuota(platform.id, ids);
+  const keys = shanghaiWindowKeys();
+  const start = accountCursor.get(platform.id) || 0;
+  const now = Date.now();
+  const usable = credentials.map((item, index) => {
+    const cooldownUntil = readAccountCooldownUntil(platform.id, item.id);
+    return {
+      item,
+      index,
+      cooldownUntil,
+      dailyUsed: readAccountQuota(platform.id, item.id, keys.day),
+      hourlyUsed: readAccountQuota(platform.id, item.id, keys.hour),
+    };
+  });
+  const available = usable
+    .filter((item) => (
+      item.cooldownUntil <= now
+      && item.dailyUsed < config.quota.dailyLimit
+      && item.hourlyUsed < config.quota.hourlyLimit
+    ))
+    .sort((a, b) => ((a.index - start + credentials.length) % credentials.length)
+      - ((b.index - start + credentials.length) % credentials.length));
+  if (!available.length) {
+    const cooling = usable.filter((item) => item.cooldownUntil > now);
+    if (cooling.length === credentials.length) {
+      const earliest = Math.min(...cooling.map((item) => item.cooldownUntil));
+      const remainingMinutes = Math.max(1, Math.ceil((earliest - now) / 60_000));
+      throw new WebSessionQuotaError(
+        `网页会话账号池当前均在限频冷却，最早约 ${remainingMinutes} 分钟后恢复；请稍后重试或添加账号。`,
+      );
+    }
+    const dailyUsed = usable.reduce((sum, item) => sum + item.dailyUsed, 0);
+    const hourlyUsed = usable.reduce((sum, item) => sum + item.hourlyUsed, 0);
+    throw new WebSessionQuotaError(
+      `网页会话账号池额度已用尽（本小时 ${hourlyUsed}/${config.quota.hourlyLimit * credentials.length}，`
+      + `今日 ${dailyUsed}/${config.quota.dailyLimit * credentials.length}）。请等待下一个时间窗口或添加账号。`,
+    );
+  }
+  const selected = available[0];
+  accountCursor.set(platform.id, (selected.index + 1) % credentials.length);
+  return selected.item;
+}
+
+function consumeWebSessionQuota(
+  platformId: string,
+  accountId: string,
+  config: WebSessionConfig,
+): void {
   const keys = shanghaiWindowKeys();
   const checks = [
     { kind: 'day', key: keys.day, limit: config.quota.dailyLimit, label: '今日' },
@@ -661,8 +826,9 @@ function consumeWebSessionQuota(platformId: string, config: WebSessionConfig): v
   const tx = db.transaction(() => {
     for (const item of checks) {
       const row = db.prepare(
-        'SELECT used_count FROM web_session_quota_usage WHERE platform_id = ? AND window_key = ?',
-      ).get(platformId, item.key) as { used_count?: number } | undefined;
+        `SELECT used_count FROM web_session_account_quota_usage
+         WHERE platform_id = ? AND account_id = ? AND window_key = ?`,
+      ).get(platformId, accountId, item.key) as { used_count?: number } | undefined;
       const used = Number(row?.used_count || 0);
       if (used >= item.limit) {
         throw new WebSessionQuotaError(
@@ -673,35 +839,84 @@ function consumeWebSessionQuota(platformId: string, config: WebSessionConfig): v
     const now = Date.now();
     for (const item of checks) {
       db.prepare(`
-        INSERT INTO web_session_quota_usage (platform_id, window_key, window_kind, used_count, updated_at)
-        VALUES (?, ?, ?, 1, ?)
-        ON CONFLICT(platform_id, window_key) DO UPDATE SET
+        INSERT INTO web_session_account_quota_usage
+          (platform_id, account_id, window_key, window_kind, used_count, updated_at)
+        VALUES (?, ?, ?, ?, 1, ?)
+        ON CONFLICT(platform_id, account_id, window_key) DO UPDATE SET
           used_count = used_count + 1,
           updated_at = excluded.updated_at
-      `).run(platformId, item.key, item.kind, now);
+      `).run(platformId, accountId, item.key, item.kind, now);
     }
   });
   tx();
 }
 
-export function getWebSessionQuotaUsage(platformId: string, config: WebSessionConfig): {
-  dailyUsed: number;
-  dailyLimit: number;
-  hourlyUsed: number;
-  hourlyLimit: number;
-} {
+export function getWebSessionQuotaUsage(
+  platformId: string,
+  config: WebSessionConfig,
+): WebSessionQuotaUsage {
   const keys = shanghaiWindowKeys();
-  const read = (key: string): number => {
+  const platform = db.prepare('SELECT * FROM platform WHERE id = ?').get(platformId) as any;
+  const ids = platform ? credentialIdsForPlatform(platform) : [];
+  if (!ids.length) {
     const row = db.prepare(
       'SELECT used_count FROM web_session_quota_usage WHERE platform_id = ? AND window_key = ?',
-    ).get(platformId, key) as { used_count?: number } | undefined;
-    return Number(row?.used_count || 0);
-  };
+    );
+    const legacyRead = (key: string): number => {
+      const hit = row.get(platformId, key) as { used_count?: number } | undefined;
+      return Number(hit?.used_count || 0);
+    };
+    const dailyUsed = legacyRead(keys.day);
+    const hourlyUsed = legacyRead(keys.hour);
+    return {
+      dailyUsed,
+      dailyLimit: config.quota.dailyLimit,
+      hourlyUsed,
+      hourlyLimit: config.quota.hourlyLimit,
+      available: dailyUsed < config.quota.dailyLimit && hourlyUsed < config.quota.hourlyLimit,
+      accounts: [],
+    };
+  }
+  migrateLegacyQuota(platformId, ids);
+  const credentialRows = db.prepare(
+    `SELECT id, username FROM saved_password
+     WHERE user_id = ? AND id IN (${ids.map(() => '?').join(',')})`,
+  ).all(platform.user_id, ...ids) as Array<{ id: string; username: string }>;
+  const usernameById = new Map(credentialRows.map((item) => [item.id, item.username]));
+  const now = Date.now();
+  const accounts: WebSessionAccountQuotaUsage[] = ids.map((accountId) => {
+    const cooldownUntil = readAccountCooldownUntil(platformId, accountId);
+    return {
+      accountId,
+      ...(usernameById.get(accountId) ? { username: usernameById.get(accountId) } : {}),
+      dailyUsed: readAccountQuota(platformId, accountId, keys.day),
+      dailyLimit: config.quota.dailyLimit,
+      hourlyUsed: readAccountQuota(platformId, accountId, keys.hour),
+      hourlyLimit: config.quota.hourlyLimit,
+      ...(cooldownUntil > now ? { cooldownUntil } : {}),
+    };
+  });
+  const usableAccounts = accounts.filter((item) => (
+    (!item.cooldownUntil || item.cooldownUntil <= now)
+    && item.dailyUsed < item.dailyLimit
+    && item.hourlyUsed < item.hourlyLimit
+  ));
+  const coolingAccounts = accounts.filter((item) => item.cooldownUntil && item.cooldownUntil > now);
+  const allCooling = coolingAccounts.length === accounts.length && accounts.length > 0;
+  const earliestRecovery = allCooling
+    ? Math.min(...coolingAccounts.map((item) => item.cooldownUntil || now))
+    : 0;
+  const unavailableReason = allCooling
+    ? `天材 AI 账号池当前均在限频冷却，最早约 ${Math.max(1, Math.ceil((earliestRecovery - now) / 60_000))} 分钟后恢复。`
+    : undefined;
   return {
-    dailyUsed: read(keys.day),
-    dailyLimit: config.quota.dailyLimit,
-    hourlyUsed: read(keys.hour),
-    hourlyLimit: config.quota.hourlyLimit,
+    dailyUsed: accounts.reduce((sum, item) => sum + item.dailyUsed, 0),
+    dailyLimit: config.quota.dailyLimit * accounts.length,
+    hourlyUsed: accounts.reduce((sum, item) => sum + item.hourlyUsed, 0),
+    hourlyLimit: config.quota.hourlyLimit * accounts.length,
+    available: usableAccounts.length > 0,
+    ...(unavailableReason ? { unavailableReason } : {}),
+    accounts,
   };
 }
 
@@ -713,9 +928,9 @@ export async function* streamWebSessionChat(
   const platform = currentPlatform(platformId);
   const config = parseStoredWebSessionConfig(platform.headers_json);
   if (!config) throw new Error('网页会话配置缺失或无效，请重新编辑平台');
-  const credential = loadCredential(platform);
+  const credential = selectWebSessionCredential(platform, config);
   const prompt = buildWebSessionPrompt(messages);
-  const { runtime, release } = await acquireRuntime(platformId);
+  const { runtime, release } = await acquireRuntime(platformId, credential.id);
   try {
     const { page } = runtime;
     const newChatClicked = await preparePage(page, config, credential);
@@ -724,7 +939,7 @@ export async function* streamWebSessionChat(
     const beforeLastText = beforeCount ? await assistantText(page, config.selectors.assistant) : '';
     await fillPrompt(page, config.selectors.input, prompt);
     await dismissConsent(page, config, 1_500);
-    consumeWebSessionQuota(platformId, config);
+    consumeWebSessionQuota(platformId, credential.id, config);
     await submitPrompt(page, config);
 
     const deadline = Date.now() + 20_000;
@@ -754,7 +969,11 @@ export async function* streamWebSessionChat(
     if (!content.trim()) {
       throw new Error('网页会话已完成提交，但未读取到回答');
     }
+    clearWebSessionAccountCooldown(platformId, credential.id);
     yield { finishReason: 'stop', terminated: true };
+  } catch (error) {
+    markWebSessionAccountFailure(platformId, credential.id, error);
+    throw error;
   } finally {
     await release();
   }
@@ -770,8 +989,8 @@ export async function generateWebSessionImage(
   const config = parseStoredWebSessionConfig(platform.headers_json);
   if (!config) throw new Error('网页会话配置缺失或无效，请重新编辑平台');
   if (!prompt.trim()) throw new Error('图片提示词不能为空');
-  const credential = loadCredential(platform);
-  const { runtime, release } = await acquireRuntime(platformId);
+  const credential = selectWebSessionCredential(platform, config);
+  const { runtime, release } = await acquireRuntime(platformId, credential.id);
   try {
     const { page } = runtime;
     await preparePage(page, config, credential);
@@ -789,7 +1008,7 @@ export async function generateWebSessionImage(
     ]);
     await fillPrompt(page, config.selectors.input, generationPrompt);
     await dismissConsent(page, config, 1_500);
-    consumeWebSessionQuota(platformId, config);
+    consumeWebSessionQuota(platformId, credential.id, config);
     await submitPrompt(page, config);
 
     const deadline = Date.now() + (
@@ -820,6 +1039,7 @@ export async function generateWebSessionImage(
           continue;
         }
         if (!inspected.pngBase64) continue;
+        clearWebSessionAccountCooldown(platformId, credential.id);
         return { b64_json: inspected.pngBase64, model: modelId };
       }
       const assistantNow = await assistantText(page, config.selectors.assistant);
@@ -836,76 +1056,150 @@ export async function generateWebSessionImage(
     throw new Error(
       `网页会话等待图片生成超时${lastAssistantText ? `：${lastAssistantText.slice(-240)}` : ''}`,
     );
+  } catch (error) {
+    markWebSessionAccountFailure(platformId, credential.id, error);
+    throw error;
   } finally {
     await release();
   }
 }
 
-export async function testWebSessionLogin(platformId: string): Promise<{ ok: boolean; durationMs: number; msg: string }> {
+export interface WebSessionLoginAccountResult {
+  accountId: string;
+  username: string;
+  ok: boolean;
+  durationMs: number;
+  msg: string;
+}
+
+export async function testWebSessionLogin(
+  platformId: string,
+  credentialId?: string,
+): Promise<{
+  ok: boolean;
+  durationMs: number;
+  msg: string;
+  accounts: WebSessionLoginAccountResult[];
+}> {
   const startedAt = Date.now();
   try {
     const platform = currentPlatform(platformId);
     const config = parseStoredWebSessionConfig(platform.headers_json);
     if (!config) throw new Error('网页会话配置缺失或无效，请重新编辑平台');
-    const credential = loadCredential(platform);
-    const { runtime, release } = await acquireRuntime(platformId);
-    try {
-      await preparePage(runtime.page, config, credential);
-      const ready = await visible(runtime.page, config.selectors.input);
-      if (!ready) {
-        throw new Error('未进入聊天页：请检查登录按钮、登录后跳转地址和聊天输入框选择器');
+    const credentials = credentialId
+      ? [loadCredentialById(platform, credentialId)]
+      : loadCredentials(platform);
+    const accounts: WebSessionLoginAccountResult[] = [];
+    for (const credential of credentials) {
+      const accountStartedAt = Date.now();
+      try {
+        const { runtime, release } = await acquireRuntime(platformId, credential.id);
+        try {
+          await preparePage(runtime.page, config, credential);
+          const ready = await visible(runtime.page, config.selectors.input);
+          if (!ready) {
+            throw new Error('未进入聊天页：请检查登录按钮、登录后跳转地址和聊天输入框选择器');
+          }
+          accounts.push({
+            accountId: credential.id,
+            username: credential.username,
+            ok: true,
+            durationMs: Date.now() - accountStartedAt,
+            msg: '登录成功，网页聊天页已就绪',
+          });
+        } finally {
+          await release();
+        }
+      } catch (error) {
+        accounts.push({
+          accountId: credential.id,
+          username: credential.username,
+          ok: false,
+          durationMs: Date.now() - accountStartedAt,
+          msg: error instanceof Error ? error.message : String(error),
+        });
       }
-      return {
-        ok: true,
-        durationMs: Date.now() - startedAt,
-        msg: '登录成功，网页聊天页已就绪',
-      };
-    } finally {
-      await release();
     }
+    const failed = accounts.filter((item) => !item.ok);
+    return {
+      ok: failed.length === 0,
+      durationMs: Date.now() - startedAt,
+      msg: failed.length
+        ? `${failed.length}/${accounts.length} 个账号登录失败：${failed
+            .map((item) => `${item.username || item.accountId}（${item.msg}）`)
+            .join('；')
+            .slice(0, 500)}`
+        : `账号池登录成功（${accounts.length}/${accounts.length}）`,
+      accounts,
+    };
   } catch (error) {
     return {
       ok: false,
       durationMs: Date.now() - startedAt,
       msg: error instanceof Error ? error.message : String(error),
+      accounts: [],
     };
   }
 }
 
 export async function testWebSessionPlatform(platformId: string): Promise<{ ok: boolean; durationMs: number; content?: string; msg?: string }> {
   const startedAt = Date.now();
-  try {
-    let content = '';
-    const messages: Message[] = [{
-      id: 'web-session-test',
-      conversationId: '',
-      role: 'user',
-      content: '请只回复：连接成功',
-      createdAt: Date.now(),
-    }];
-    for await (const chunk of streamWebSessionChat(platformId, messages, { modelId: 'gpt-5-mini' })) {
-      content += chunk.delta?.content || '';
+  const messages: Message[] = [{
+    id: 'web-session-test',
+    conversationId: '',
+    role: 'user',
+    content: '请只回复：连接成功',
+    createdAt: Date.now(),
+  }];
+  // 连接测试只用纯文本模型，绝不落到 nano-banana 等图片模型消耗出图额度。
+  const candidates = ['gpt-6.2-instant-wm', 'gpt-5-mini']
+    .filter((modelId) => findTiancaiWebSessionModel(modelId)?.type === 'llm');
+  let lastError = '网页会话调用失败';
+  for (const modelId of candidates) {
+    try {
+      let content = '';
+      for await (const chunk of streamWebSessionChat(platformId, messages, { modelId })) {
+        content += chunk.delta?.content || '';
+      }
+      if (content.trim()) {
+        return {
+          ok: true,
+          durationMs: Date.now() - startedAt,
+          content: content.trim().slice(0, 200),
+          msg: '网页会话调用成功',
+        };
+      }
+      lastError = '网页已提交，但没有读到回答';
+      break;
+    } catch (error: any) {
+      lastError = error?.message || '网页会话调用失败';
+      // 只有“还没来得及发送就切换模型失败”才继续尝试下一个文本模型；已发送后不再重试，避免重复扣次。
+      if (/模型切换失败|未找到模型|模型分组|模型切换按钮/.test(lastError)) continue;
+      break;
     }
-    return {
-      ok: !!content.trim(),
-      durationMs: Date.now() - startedAt,
-      content: content.trim().slice(0, 200),
-      msg: content.trim() ? '网页会话调用成功' : '网页已提交，但没有读到回答',
-    };
-  } catch (error: any) {
-    return {
-      ok: false,
-      durationMs: Date.now() - startedAt,
-      msg: error?.message || '网页会话调用失败',
-    };
   }
+  return {
+    ok: false,
+    durationMs: Date.now() - startedAt,
+    msg: lastError,
+  };
 }
 
-export async function resetWebSessionRuntime(platformId: string): Promise<void> {
-  await closeRuntime(platformId);
+export async function resetWebSessionRuntime(platformId: string, accountId?: string): Promise<void> {
+  if (accountId) {
+    await closeRuntime(runtimeKeyFor(platformId, accountId));
+    return;
+  }
+  accountCursor.delete(platformId);
+  const prefix = `${platformId}:`;
+  await Promise.all(
+    [...runtimes.keys()]
+      .filter((key) => key.startsWith(prefix))
+      .map((key) => closeRuntime(key)),
+  );
 }
 
-export async function deleteWebSessionProfile(platformId: string): Promise<void> {
-  await closeRuntime(platformId);
-  await fs.promises.rm(profileDirFor(platformId), { recursive: true, force: true }).catch(() => {});
+export async function deleteWebSessionProfile(platformId: string, accountId?: string): Promise<void> {
+  await resetWebSessionRuntime(platformId, accountId);
+  await fs.promises.rm(profileDirFor(platformId, accountId), { recursive: true, force: true }).catch(() => {});
 }

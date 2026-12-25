@@ -720,10 +720,101 @@ export function roomArea(room: PlanRoom): number {
   return Math.round((Math.abs(sum) / 2 / 1e6) * 10) / 10;
 }
 
+function pointInRoom(x: number, y: number, polygon: Array<[number, number]>): boolean {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
+    const [xi, yi] = polygon[i];
+    const [xj, yj] = polygon[j];
+    const crosses = (yi > y) !== (yj > y)
+      && x < ((xj - xi) * (y - yi)) / (yj - yi || Number.EPSILON) + xi;
+    if (crosses) inside = !inside;
+  }
+  return inside;
+}
+
+function roomBoundaryDistance(x: number, y: number, polygon: Array<[number, number]>): number {
+  let nearest = Number.POSITIVE_INFINITY;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
+    const [ax, ay] = polygon[j];
+    const [bx, by] = polygon[i];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lengthSq = dx * dx + dy * dy;
+    const t = lengthSq > 0
+      ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / lengthSq))
+      : 0;
+    nearest = Math.min(nearest, Math.hypot(x - (ax + dx * t), y - (ay + dy * t)));
+  }
+  return nearest;
+}
+
+/**
+ * 房间标签与家具自动落点：取多边形内部离墙最远的点（近似 pole of inaccessibility）。
+ * 顶点平均会落在 L 形 / 凹多边形外侧或贴墙，导致房间名压住墙线和门窗编号。
+ */
 export function roomCenter(room: PlanRoom): [number, number] {
-  const xs = room.polygon.map((p) => p[0]);
-  const ys = room.polygon.map((p) => p[1]);
-  return [xs.reduce((a, b) => a + b, 0) / xs.length, ys.reduce((a, b) => a + b, 0) / ys.length];
+  const polygon = room.polygon.filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y));
+  if (!polygon.length) return [0, 0];
+  const fallback: [number, number] = [
+    polygon.reduce((sum, [x]) => sum + x, 0) / polygon.length,
+    polygon.reduce((sum, [, y]) => sum + y, 0) / polygon.length,
+  ];
+  if (polygon.length < 3) return fallback;
+
+  const minX = Math.min(...polygon.map(([x]) => x));
+  const maxX = Math.max(...polygon.map(([x]) => x));
+  const minY = Math.min(...polygon.map(([, y]) => y));
+  const maxY = Math.max(...polygon.map(([, y]) => y));
+  const width = maxX - minX;
+  const depth = maxY - minY;
+  if (!(width > 0 && depth > 0)) return fallback;
+
+  let best: [number, number] = fallback;
+  let bestClearance = -1;
+  let bestDistanceToFallback = Number.POSITIVE_INFINITY;
+  const consider = (x: number, y: number) => {
+    if (!pointInRoom(x, y, polygon)) return;
+    const clearance = roomBoundaryDistance(x, y, polygon);
+    const distanceToFallback = Math.hypot(x - fallback[0], y - fallback[1]);
+    if (
+      clearance > bestClearance + 1e-6
+      || (Math.abs(clearance - bestClearance) <= 1e-6 && distanceToFallback < bestDistanceToFallback)
+    ) {
+      best = [x, y];
+      bestClearance = clearance;
+      bestDistanceToFallback = distanceToFallback;
+    }
+  };
+
+  consider(fallback[0], fallback[1]);
+  consider((minX + maxX) / 2, (minY + maxY) / 2);
+  const steps = 24;
+  for (let row = 1; row < steps; row += 1) {
+    const y = minY + (depth * row) / steps;
+    for (let column = 1; column < steps; column += 1) {
+      consider(minX + (width * column) / steps, y);
+    }
+  }
+
+  // 在粗网格最优点附近逐级细化，避免标签落点随图纸尺寸产生大台阶。
+  let spanX = width / steps;
+  let spanY = depth / steps;
+  for (let pass = 0; pass < 3; pass += 1) {
+    const centerX = best[0];
+    const centerY = best[1];
+    for (let row = -4; row <= 4; row += 1) {
+      const y = centerY + (spanY * row) / 4;
+      if (y <= minY || y >= maxY) continue;
+      for (let column = -4; column <= 4; column += 1) {
+        const x = centerX + (spanX * column) / 4;
+        if (x <= minX || x >= maxX) continue;
+        consider(x, y);
+      }
+    }
+    spanX /= 4;
+    spanY /= 4;
+  }
+  return bestClearance > 0 ? best : fallback;
 }
 
 export function roomAreaLabel(room: PlanRoom): string {

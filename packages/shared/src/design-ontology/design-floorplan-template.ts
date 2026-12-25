@@ -14,6 +14,8 @@ export interface DesignTemplateFloorplan {
   /** 相对于模板根目录的本地资源路径（不是 HTTP 地址） */
   planImageUrls: string[];
   exteriorImageUrls: string[];
+  /** 管理员预生成的 Banana 平面效果图；按楼层索引保存，空字符串表示该层尚未生成。 */
+  generatedPlanImageUrls?: string[];
   attribution: string;
   license: string;
 }

@@ -152,8 +152,9 @@
               :class="{ 'is-editable': tool === 'select' }"
               :data-room-id="room.roomId"
               :x="roomCenter(room)[0]"
-              :y="screenY(roomCenter(room)[1] + 300)"
+              :y="screenY(roomCenter(room)[1] + 140)"
               text-anchor="middle"
+              dominant-baseline="central"
               @click.stop="pickRoom(room)"
             >
               {{ room.name }}
@@ -161,8 +162,9 @@
             <text
               class="plan-room-area"
               :x="roomCenter(room)[0]"
-              :y="screenY(roomCenter(room)[1] - 320)"
+              :y="screenY(roomCenter(room)[1] - 280)"
               text-anchor="middle"
+              dominant-baseline="central"
             >
               {{ roomAreaLabel(room) }}
             </text>

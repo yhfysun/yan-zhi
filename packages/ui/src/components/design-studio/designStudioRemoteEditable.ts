@@ -17,6 +17,7 @@ interface ParsedLabel {
   y: number;
   name: string;
   areaLabel: boolean;
+  areaHint?: number;
 }
 
 interface ParsedOpening {
@@ -66,6 +67,12 @@ function cleanRoomName(raw: string): string {
     .replace(/^\d+:/, '')
     .replace(/\s*\d+(?:\.\d+)?㎡\s*$/, '')
     .trim();
+}
+
+function labelAreaHint(raw: string): number | undefined {
+  const match = /(\d+(?:\.\d+)?)\s*(?:㎡|m2)/i.exec(raw);
+  const area = Number(match?.[1]);
+  return Number.isFinite(area) && area > 0 ? area : undefined;
 }
 
 function rectangle(x1: number, y1: number, x2: number, y2: number): Array<[number, number]> {
@@ -206,7 +213,16 @@ function deriveRooms(
   const rows = Math.max(1, Math.ceil(depth / cell));
   const count = cols * rows;
   const visited = new Uint8Array(count);
-  const rooms: PlanRoom[] = [];
+  const drafts: Array<{
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+    centerX: number;
+    centerY: number;
+    areaM2: number;
+    outline: Array<[number, number]>;
+  }> = [];
   const directions: Array<[number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   const cellCenter = (index: number) => ({
     x: Math.min(width, (index % cols + 0.5) * cell),
@@ -259,26 +275,68 @@ function deriveRooms(
     if (outline.length < 4) continue;
     const centerX = sumX / component.length;
     const centerY = sumY / component.length;
-    const nearest = labels
-      .filter((label) => label.x >= minX - cell && label.x <= maxX + cell
-        && label.y >= minY - cell && label.y <= maxY + cell)
-      .sort((a, b) => (
-        Number(b.areaLabel) - Number(a.areaLabel)
-        || Math.hypot(a.x - centerX, a.y - centerY) - Math.hypot(b.x - centerX, b.y - centerY)
-      ))[0]
-      || [...labels].sort((a, b) => (
-        Math.hypot(a.x - centerX, a.y - centerY) - Math.hypot(b.x - centerX, b.y - centerY)
-      ))[0];
-    const index = rooms.length + 1;
-    rooms.push({
-      id: `xz-${floorId}-room-${index}`,
-      roomId: `xz-${floorId}-room-${index}`,
-      name: nearest?.name || `房间 ${index}`,
-      floor: floorId,
-      polygon: outline,
+    let doubledArea = 0;
+    for (let i = 0; i < outline.length; i += 1) {
+      const [x1, y1] = outline[i];
+      const [x2, y2] = outline[(i + 1) % outline.length];
+      doubledArea += x1 * y2 - x2 * y1;
+    }
+    drafts.push({
+      minX,
+      minY,
+      maxX,
+      maxY,
+      centerX,
+      centerY,
+      areaM2: Math.abs(doubledArea) / 2 / 1_000_000,
+      outline,
     });
   }
-  return rooms;
+
+  // 原始 HText 与房间分区必须一对一匹配。不能把同一个标签重复分给多个连通域，
+  // 否则同一层的 L 形客厅或残余小区域会同时显示多个“客厅 / 卫生间”。
+  const assigned = new Map<number, string>();
+  const usedLabels = new Set<number>();
+  while (assigned.size < drafts.length) {
+    let best: { draftIndex: number; labelIndex: number; score: number } | null = null;
+    drafts.forEach((draft, draftIndex) => {
+      if (assigned.has(draftIndex)) return;
+      labels.forEach((label, labelIndex) => {
+        if (usedLabels.has(labelIndex)) return;
+        if (
+          label.x < draft.minX - cell * 1.5
+          || label.x > draft.maxX + cell * 1.5
+          || label.y < draft.minY - cell * 1.5
+          || label.y > draft.maxY + cell * 1.5
+        ) {
+          return;
+        }
+        const distance = Math.hypot(label.x - draft.centerX, label.y - draft.centerY);
+        const areaDelta = label.areaLabel && label.areaHint
+          ? Math.abs(label.areaHint - draft.areaM2) / Math.max(label.areaHint, draft.areaM2, 1)
+          : 0;
+        const score = distance / Math.max(cell * 2, 1) + areaDelta * 4 + (label.areaLabel ? 0 : 0.8);
+        if (!best || score < best.score) {
+          best = { draftIndex, labelIndex, score };
+        }
+      });
+    });
+    if (!best) break;
+    const match = best as { draftIndex: number; labelIndex: number; score: number };
+    assigned.set(match.draftIndex, labels[match.labelIndex].name);
+    usedLabels.add(match.labelIndex);
+  }
+
+  return drafts.map((draft, index) => {
+    const roomIndex = index + 1;
+    return {
+      id: `xz-${floorId}-room-${roomIndex}`,
+      roomId: `xz-${floorId}-room-${roomIndex}`,
+      name: assigned.get(index) || `房间 ${roomIndex}`,
+      floor: floorId,
+      polygon: draft.outline,
+    };
+  });
 }
 
 function normalizeFurnitureSize(
@@ -443,10 +501,16 @@ function parseFloor(
     const y1 = Number(text.values[1]);
     const x2 = Number(text.values[2]);
     const y2 = Number(text.values[3]);
-    const name = cleanRoomName(text.values[4] || '');
+    const rawLabel = text.values[4] || '';
+    const name = cleanRoomName(rawLabel);
     if (!name) continue;
     const point = toPlan({ sx: (x1 + x2) / 2, sy: (y1 + y2) / 2 });
-    labels.push({ ...point, name, areaLabel: text.values[5] === 'True' });
+    labels.push({
+      ...point,
+      name,
+      areaLabel: text.values[5] === 'True',
+      ...(labelAreaHint(rawLabel) ? { areaHint: labelAreaHint(rawLabel) } : {}),
+    });
   }
   // 门洞在墙体显示上确实是缺口，但房间分区不能穿过门洞；只给分区算法补临时挡板。
   const roomBarriers: PlanWall[] = [...walls];

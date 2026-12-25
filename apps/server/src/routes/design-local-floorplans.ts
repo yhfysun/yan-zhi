@@ -5,6 +5,7 @@
 
 import { Router, type Request, type Response } from 'express';
 import { authMiddleware } from '../auth.js';
+import { db } from '../db.js';
 import {
   getLocalTemplateEditable,
   getLocalTemplateImage,
@@ -13,6 +14,35 @@ import {
 
 const router = Router();
 router.use(authMiddleware);
+
+function attachGeneratedTemplateImages<T extends { sourceKey: string; floors: number }>(records: T[]): Array<T & {
+  generatedPlanImageUrls: string[];
+}> {
+  if (!records.length) return [];
+  const projectIds = [...new Set(records.map((record) => `template:${record.sourceKey}`))];
+  let rows: Array<{ project_id: string; floor_id: string; image_url: string }> = [];
+  try {
+    rows = db.prepare(
+      `SELECT project_id, floor_id, image_url
+       FROM design_gallery_image
+       WHERE asset_source = 'template'
+         AND project_id IN (${projectIds.map(() => '?').join(',')})
+       ORDER BY created_at DESC`,
+    ).all(...projectIds) as typeof rows;
+  } catch { /* 旧库尚未完成模板资产迁移时保持静态模板可用 */ }
+  const byFloor = new Map<string, string>();
+  for (const row of rows) {
+    const key = `${row.project_id}:${row.floor_id}`;
+    if (!byFloor.has(key)) byFloor.set(key, row.image_url);
+  }
+  return records.map((record) => ({
+    ...record,
+    generatedPlanImageUrls: Array.from(
+      { length: Math.max(1, Math.trunc(Number(record.floors) || 1)) },
+      (_, index) => byFloor.get(`template:${record.sourceKey}:floor${index + 1}`) || '',
+    ),
+  }));
+}
 
 function int(value: unknown): number | undefined {
   const parsed = Number(value);
@@ -43,9 +73,10 @@ router.get('/', (req: Request, res: Response) => {
     res.status(503).json({ error: result.message, code: 'LOCAL_TEMPLATE_DIR_MISSING' });
     return;
   }
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
     data: {
-      records: result.records,
+      records: attachGeneratedTemplateImages(result.records),
       total: result.records.length,
       warnings: result.warnings,
       cached: result.cached,

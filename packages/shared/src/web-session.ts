@@ -159,7 +159,7 @@ export const TIANCAI_WEB_SESSION_DEFAULTS = {
   loginUrl: 'https://vip.tiancaiai.cn/login',
   chatUrl: 'https://vip.tiancaiai.cn/',
   selectors: TIANCAI_WEB_SESSION_SELECTORS,
-  responseTimeoutMs: 180_000,
+  responseTimeoutMs: 300_000,
   quota: {
     dailyLimit: 30,
     hourlyLimit: 6,

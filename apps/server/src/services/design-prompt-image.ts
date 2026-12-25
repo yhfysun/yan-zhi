@@ -139,7 +139,9 @@ export function listPromptImageOptions(
     }
     const quota = getWebSessionQuotaUsage(row.platform_id, config);
     let reason = '';
-    if (quota.hourlyLimit > 0 && quota.hourlyUsed >= quota.hourlyLimit) {
+    if (quota.available === false && quota.unavailableReason) {
+      reason = quota.unavailableReason;
+    } else if (quota.hourlyLimit > 0 && quota.hourlyUsed >= quota.hourlyLimit) {
       reason = `天材 AI 本小时网页会话额度已用尽（${quota.hourlyUsed}/${quota.hourlyLimit}），将在下一个整点自动恢复。`;
     } else if (quota.dailyLimit > 0 && quota.dailyUsed >= quota.dailyLimit) {
       reason = `天材 AI 今日网页会话额度已用尽（${quota.dailyUsed}/${quota.dailyLimit}），请等待次日额度刷新或配置其他生图模型。`;

@@ -18,6 +18,22 @@ const FLOOR = [
   '/house/HTable52,300,300,400,420,Bottom,,1',
 ].join('\r\r\n');
 
+const FLOOR_WITH_UNLABELLED_STRIP = [
+  '/house/Size,12000,10000,55',
+  '/house/HInterPoint1,55,0,55,0',
+  '/house/HInterPoint2,1255,12000,55,12000',
+  '/house/HInterPoint3,1255,12000,1055,12000',
+  '/house/HInterPoint4,55,0,1055,0',
+  '/house/HInterPoint5,55,0,555,0',
+  '/house/HInterPoint6,1255,12000,555,12000',
+  '/house/HWall11,1,2,24,Top,Wall',
+  '/house/HWall12,2,3,24,Left,Wall',
+  '/house/HWall13,3,4,24,Bottom,Wall',
+  '/house/HWall14,4,1,24,Left,Wall',
+  '/house/HWall15,5,6,24,Top,Wall',
+  '/house/HText41,630,430,680,450,0:客厅 50㎡ ,True',
+].join('\r\r\n');
+
 describe('图库原始可编辑户型解析', () => {
   it('直接解析墙体、门窗和楼层，不经过图片识别', () => {
     const result = buildRemoteEditableSnapshot({ floorCount: 1, floors: [FLOOR] });
@@ -47,5 +63,13 @@ describe('图库原始可编辑户型解析', () => {
       w: 1000,
       h: 950,
     });
+  });
+
+  it('同一空间标签只分配一次，未标注的底层狭长区域不会被复制成第二个客厅', () => {
+    const result = buildRemoteEditableSnapshot({ floorCount: 1, floors: [FLOOR_WITH_UNLABELLED_STRIP] });
+    const rooms = result.snapshot.customRooms?.floor1 || [];
+    expect(rooms).toHaveLength(2);
+    expect(rooms.filter((room) => room.name === '客厅')).toHaveLength(1);
+    expect(rooms.some((room) => room.name.startsWith('房间 '))).toBe(true);
   });
 });

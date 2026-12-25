@@ -57,6 +57,7 @@ router.post('/generate', async (req: Request, res: Response) => {
   const size = ['1024x1024', '1024x1536', '1536x1024'].includes(requestedSize)
     ? requestedSize
     : '1024x1024';
+  const strictModel = body.strictModel === true || body.strictModel === 1 || body.strictModel === '1';
   let provider = '';
   let model = '';
   let optionId = typeof body.optionId === 'string' ? body.optionId.trim() : '';
@@ -85,7 +86,7 @@ router.post('/generate', async (req: Request, res: Response) => {
       referenceCount: referenceImageDataUrl.trim() ? 1 : 0,
       referenceBytes: base64Bytes,
       referenceImages: referenceImageDataUrl.trim() ? [referenceImageDataUrl] : [],
-      requestParams: { size },
+      requestParams: { size, ...(strictModel ? { strictModel: true } : {}) },
       durationMs: Date.now() - startedAt,
       resultUrl,
     });
@@ -107,12 +108,12 @@ router.post('/generate', async (req: Request, res: Response) => {
     : compatible[0];
   const queue: PromptImageModelOption[] = [];
   if (selected) queue.push(selected);
-  if (requestedOptionId && selected) {
+  if (!strictModel && requestedOptionId && selected) {
     // 显式选择的模型优先；失败时仍允许降级到其他兼容模型。
     for (const option of compatible) {
       if (option.id !== selected.id) queue.push(option);
     }
-  } else if (!requestedOptionId) {
+  } else if (!strictModel && !requestedOptionId) {
     for (const option of compatible) {
       if (!queue.some((item) => item.id === option.id)) queue.push(option);
     }

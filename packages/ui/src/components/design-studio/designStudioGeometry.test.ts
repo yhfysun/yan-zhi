@@ -15,6 +15,7 @@ import {
   planRooms,
   roomArea,
   roomAreaLabel,
+  roomCenter,
   stairProgress,
   wallById,
   wallLength,
@@ -96,6 +97,28 @@ describe('智造设计平面几何模型', () => {
         expect(roomArea(room)).toBeGreaterThan(0);
       }
     }
+  });
+
+  it('凹形房间的标签与家具中心落在室内安全区域，不贴外墙', () => {
+    const concave = {
+      id: 'room-concave',
+      roomId: 'concave',
+      name: '客厅',
+      floor: 'floor1' as const,
+      polygon: [
+        [0, 0],
+        [8000, 0],
+        [8000, 3000],
+        [3000, 3000],
+        [3000, 8000],
+        [0, 8000],
+      ] as Array<[number, number]>,
+    };
+    const [x, y] = roomCenter(concave);
+    const inside = (x <= 3000 && y <= 8000) || (y <= 3000 && x <= 8000);
+    expect(inside).toBe(true);
+    expect(x > 3000 && y > 3000).toBe(false);
+    expect(Math.min(x, 8000 - x, y, 8000 - y)).toBeGreaterThan(400);
   });
 
   it('一层与二层房间互不越出外包络', () => {

@@ -8343,6 +8343,28 @@ db.exec(`
   );
 `);
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_web_session_quota_updated ON web_session_quota_usage(updated_at)'); } catch {}
+db.exec(`
+  CREATE TABLE IF NOT EXISTS web_session_account_quota_usage (
+    platform_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    window_key TEXT NOT NULL,
+    window_kind TEXT NOT NULL,
+    used_count INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (platform_id, account_id, window_key)
+  );
+`);
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_web_session_account_quota_updated ON web_session_account_quota_usage(updated_at)'); } catch {}
+db.exec(`
+  CREATE TABLE IF NOT EXISTS web_session_account_health (
+    platform_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    cooldown_until INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (platform_id, account_id)
+  );
+`);
 
 // ===== LLM 任务（ReAct 循环）持久化 =====
 // 任务原本只存在内存 tasks Map 中，server 重启/崩溃后状态全丢，
@@ -9745,6 +9767,7 @@ db.exec(`
     label TEXT NOT NULL,
     image_url TEXT NOT NULL,
     model TEXT,
+    asset_source TEXT NOT NULL DEFAULT 'user',
     created_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_design_image_request_created ON design_image_request_log(created_at DESC);
@@ -9753,6 +9776,12 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_design_gallery_project ON design_gallery_image(project_id, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_design_gallery_binding ON design_gallery_image(project_id, revision, floor_id, drawing_key, created_at DESC);
 `);
+try {
+  const galleryCols = db.prepare(`SELECT name FROM pragma_table_info('design_gallery_image')`).all() as Array<{ name: string }>;
+  if (!galleryCols.some((column) => column.name === 'asset_source')) {
+    db.exec(`ALTER TABLE design_gallery_image ADD COLUMN asset_source TEXT NOT NULL DEFAULT 'user'`);
+  }
+} catch { /* 旧库迁移失败时保留启动，由首次写入暴露真实错误 */ }
 
 export function loadEffectiveTaskTypes(userId?: string): TaskTypeSpec[] {
   const out: TaskTypeSpec[] = [];

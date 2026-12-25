@@ -150,6 +150,9 @@
               <el-dropdown-item command="redo" :disabled="!canRedo">
                 <Redo2 :size="14" />重做
               </el-dropdown-item>
+                <el-dropdown-item v-if="state.templateOrigin" command="restore-template" :disabled="galleryBusy" divided>
+                  <RotateCcw :size="14" />恢复模板
+                </el-dropdown-item>
               <el-dropdown-item command="import-lineart" divided>
                 <Upload :size="14" />导入线稿（.yzline）
               </el-dropdown-item>
@@ -295,6 +298,9 @@
               <el-dropdown-item command="fit" divided>
                 <RotateCcw :size="14" />适合窗口
               </el-dropdown-item>
+                <el-dropdown-item v-if="state.templateOrigin" command="restore-template" divided>
+                  <RotateCcw :size="14" />恢复模板
+                </el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
@@ -699,6 +705,16 @@
               <span>{{ item.label }}</span>
               <strong :title="item.value">{{ item.value }}</strong>
             </div>
+          </div>
+          <div v-if="state.templateOrigin" class="ds-template-copy-row">
+            <div>
+              <span>模板副本</span>
+              <strong :title="state.templateOrigin.name">{{ state.templateOrigin.name }}</strong>
+            </div>
+            <button type="button" :disabled="galleryBusy" @click="restoreTemplateOrigin">
+              <RotateCcw :size="13" />
+              <span>{{ galleryBusy ? '恢复中…' : '恢复模板' }}</span>
+            </button>
           </div>
           <div v-if="!galleryLineArt" class="ds-simple-floor-row">
             <span>当前楼层</span>
@@ -1962,6 +1978,21 @@ type WorkspaceState = {
   site?: DesignSiteSnapshot;
   sitePlan?: SitePlanOverrides;
   siteContext?: DesignSiteContextSnapshot;
+  /** 本地模板副本的来源；只用于恢复模板，不表示当前方案仍可回写模板。 */
+  templateOrigin?: TemplateOrigin;
+};
+
+type TemplateOrigin = {
+  id: string;
+  sourceKey: string;
+  name: string;
+  widthMm: number;
+  depthMm: number;
+  floors: number;
+  editable: boolean;
+  planAsset?: string;
+  /** 管理员预生成的 Banana 图，按楼层索引保存，用于右侧“平面效果图”结果区。 */
+  generatedPlanImageUrls?: string[];
 };
 
 type FloorChangeEvent = {
@@ -2237,6 +2268,7 @@ function onStartFromScratch(): void {
   clearPlan();
   clearFurniture();
   state.selectedObjectId = '';
+  state.templateOrigin = undefined;
   project.revision = nextRevision(project.revision);
   state.revision = project.revision;
   pushHistory();
@@ -2285,6 +2317,7 @@ function applyRasterLineArt(payload: RasterLineArtApplyPayload): void {
       state.viewMode = '2d';
       rasterTraceUnderlay.value = null;
       galleryLineArt.value = null;
+      state.templateOrigin = undefined;
       project.revision = nextRevision(project.revision);
       state.revision = project.revision;
       pushHistory();
@@ -2323,10 +2356,15 @@ function clearRasterTraceUnderlay(): void {
 /** 样例切换：墙网、门窗与分层陈设一起切换到对应住宅方案。 */
 function switchSample(preset: 'villa118' | 'courtyard' | 'villa3f'): void {
   if (activePresetName() === preset) return;
+  state.templateOrigin = undefined;
   setPreset(preset);
   resetFurniture();
   state.selectedObjectId = '';
   state.roomId = preset === 'courtyard' ? 'courtyard' : 'living';
+  if (preset === 'courtyard' && state.presentation === 'quality') {
+    state.presentation = 'exterior';
+    state.floor = 'floor1';
+  }
   const nextTitle = preset === 'villa3f'
     ? '云庐 · 现代别墅'
     : preset === 'courtyard'
@@ -2677,6 +2715,28 @@ const defaultState: WorkspaceState = {
   quality: 'realistic' as 'realtime' | 'realistic' | 'photo',
 };
 
+function normalizeTemplateOrigin(value: unknown): TemplateOrigin | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const raw = value as Partial<TemplateOrigin>;
+  const sourceKey = typeof raw.sourceKey === 'string' ? raw.sourceKey.trim() : '';
+  const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+  if (!sourceKey || !name) return undefined;
+  const generatedPlanImageUrls = Array.isArray(raw.generatedPlanImageUrls)
+    ? raw.generatedPlanImageUrls.map((item) => (typeof item === 'string' ? item.trim() : ''))
+    : [];
+  return {
+    id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `local:${sourceKey}`,
+    sourceKey,
+    name,
+    widthMm: Math.max(0, Number(raw.widthMm) || 0),
+    depthMm: Math.max(0, Number(raw.depthMm) || 0),
+    floors: Math.max(1, Math.floor(Number(raw.floors) || 1)),
+    editable: raw.editable !== false,
+    ...(typeof raw.planAsset === 'string' && raw.planAsset.trim() ? { planAsset: raw.planAsset.trim() } : {}),
+    ...(generatedPlanImageUrls.some(Boolean) ? { generatedPlanImageUrls } : {}),
+  };
+}
+
 function loadState(): WorkspaceState {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
@@ -2700,6 +2760,7 @@ function loadState(): WorkspaceState {
         ? saved.selectedObjectId
         : defaultState.selectedObjectId,
       viewMode: saved.viewMode === '2d' || saved.viewMode === '3d' ? saved.viewMode : defaultState.viewMode,
+      templateOrigin: normalizeTemplateOrigin(saved.templateOrigin),
     };
   } catch {
     return { ...defaultState };
@@ -3160,53 +3221,95 @@ async function switchSimpleWorkspace(next: 'lineart' | 'prompt'): Promise<void> 
   simpleWorkspace.value = next;
 }
 
+function templateOriginFromRecord(
+  record: DesignTemplateFloorplan,
+  editable: boolean,
+): TemplateOrigin {
+  const generatedPlanImageUrls = Array.isArray(record.generatedPlanImageUrls)
+    ? record.generatedPlanImageUrls.map((item) => (typeof item === 'string' ? item.trim() : ''))
+    : [];
+  return {
+    id: record.id,
+    sourceKey: record.sourceKey,
+    name: record.name,
+    widthMm: record.widthMm,
+    depthMm: record.depthMm,
+    floors: record.floors,
+    editable,
+    ...(record.planImageUrls[0] ? { planAsset: record.planImageUrls[0] } : {}),
+    ...(generatedPlanImageUrls.some(Boolean) ? { generatedPlanImageUrls } : {}),
+  };
+}
+
+function installEditableTemplateCopy(
+  origin: TemplateOrigin,
+  editable: { floorCount: number; floors: string[] },
+): { ok: true; wallCount: number; floorCount: number } | { ok: false; message: string } {
+  const built = buildRemoteEditableSnapshot(editable);
+  if (built.floorCount <= 0) return { ok: false, message: '模板没有可编辑楼层数据' };
+  // 模板楼层必须严格等于模板层数：先补齐缺失层，再裁掉上一次模板残留的多余楼层。
+  const keptFloors = floorModels()
+    .filter((floor) => floor.level <= built.floorCount)
+    .map((floor) => ({ ...floor }));
+  for (let level = 1; level <= built.floorCount; level += 1) {
+    if (keptFloors.some((floor) => floor.level === level)) continue;
+    const added = addFloor({ level });
+    if (!added.ok || !added.floor) return { ok: false, message: added.message };
+    keptFloors.push({ ...added.floor });
+  }
+  const floorReset = restoreFloorModels(keptFloors.sort((a, b) => a.level - b.level));
+  if (!floorReset.ok) return { ok: false, message: floorReset.message };
+  syncFloors();
+  restorePlan(built.snapshot);
+  for (const floor of allPlanFloors()) healPlanConnections(floor);
+  restoreFurniture(built.furnitureSnapshot);
+  syncFurnitureFloors();
+  galleryLineArt.value = null;
+  rasterTraceUnderlay.value = null;
+  state.floor = 'floor1';
+  state.viewMode = '2d';
+  state.presentation = 'exterior';
+  state.selectedObjectId = '';
+  state.roomId = built.snapshot.customRooms?.floor1?.[0]?.roomId || '';
+  state.templateOrigin = { ...origin, editable: true };
+  closeMobilePanels();
+  simpleWorkspace.value = 'lineart';
+  const wallCount = Object.values(built.snapshot.floors || {})
+    .reduce((count, floor) => count + floor.walls.length, 0);
+  return { ok: true, wallCount, floorCount: built.floorCount };
+}
+
+function startTemplateDraft(origin: TemplateOrigin): void {
+  const title = `${origin.name}（副本）`;
+  state.projectId = DRAFT_ID;
+  state.title = title;
+  state.revision = 1;
+  project.id = DRAFT_ID;
+  project.title = title;
+  project.revision = 1;
+  state.templateOrigin = { ...origin };
+}
+
 async function onQuickUseTemplate(record: DesignTemplateFloorplan): Promise<void> {
   galleryBusy.value = true;
   showNotice('正在读取本地模板…');
   try {
     const editable = await getLocalTemplateEditable({ sourceKey: record.sourceKey });
     if (editable.ok) {
-      const built = buildRemoteEditableSnapshot(editable.data);
-      // 模板楼层必须严格等于模板层数：先补齐缺失层，再裁掉上一次模板残留的多余楼层，
-      // 否则多余层会用默认样例墙网和旧房间多边形拼在一起（出现“露天卧室”）。
-      const keptFloors = floorModels()
-        .filter((floor) => floor.level <= built.floorCount)
-        .map((floor) => ({ ...floor }));
-      for (let level = 1; level <= built.floorCount; level += 1) {
-        if (keptFloors.some((floor) => floor.level === level)) continue;
-        const added = addFloor({ level });
-        if (!added.ok || !added.floor) {
-          showNotice(added.message);
-          return;
-        }
-        keptFloors.push({ ...added.floor });
-      }
-      const floorReset = restoreFloorModels(keptFloors.sort((a, b) => a.level - b.level));
-      if (!floorReset.ok) {
-        showNotice(floorReset.message);
+      const before = snapshotState();
+      persist();
+      startTemplateDraft(templateOriginFromRecord(record, true));
+      const installed = installEditableTemplateCopy(state.templateOrigin!, editable.data);
+      if (!installed.ok) {
+        restoreState(before);
+        persist();
+        showNotice(installed.message);
         return;
       }
-      syncFloors();
-      restorePlan(built.snapshot);
-      for (const floor of allPlanFloors()) healPlanConnections(floor);
-      restoreFurniture(built.furnitureSnapshot);
-      syncFurnitureFloors();
-      galleryLineArt.value = null;
-      rasterTraceUnderlay.value = null;
-      state.floor = 'floor1';
-      state.viewMode = '2d';
-      state.presentation = 'exterior';
-      state.selectedObjectId = '';
-      state.roomId = built.snapshot.customRooms?.floor1?.[0]?.roomId || '';
-      project.revision = nextRevision(project.revision);
-      state.revision = project.revision;
-      pushHistory();
+      syncTemplatePlanEffectImages(state.templateOrigin);
+      resetHistory();
       persist();
-      closeMobilePanels();
-      simpleWorkspace.value = 'lineart';
-      const wallCount = Object.values(built.snapshot.floors || {})
-        .reduce((count, floor) => count + floor.walls.length, 0);
-      showNotice(`已载入「${record.name}」可编辑线稿：${wallCount} 段墙体，${built.floorCount} 层`);
+      showNotice(`已创建「${record.name}」模板副本：${installed.wallCount} 段墙体，${installed.floorCount} 层；原模板保持不变`);
       return;
     }
     // 静态包未随附原始可编辑构件时，直接展示本地平面图作为线稿预览，不请求外部地址。
@@ -3220,6 +3323,8 @@ async function onQuickUseTemplate(record: DesignTemplateFloorplan): Promise<void
       showNotice(`读取本地模板图片失败：${image.message}`);
       return;
     }
+    persist();
+    startTemplateDraft(templateOriginFromRecord(record, false));
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1" preserveAspectRatio="xMidYMid meet"><image href="${image.dataUrl}" x="0" y="0" width="1" height="1" preserveAspectRatio="xMidYMid meet"/></svg>`;
     galleryLineArt.value = {
       svg,
@@ -3231,9 +3336,80 @@ async function onQuickUseTemplate(record: DesignTemplateFloorplan): Promise<void
     state.viewMode = '2d';
     closeMobilePanels();
     simpleWorkspace.value = 'lineart';
-    showNotice(`已载入本地模板「${record.name}」线稿预览；导出 .yzline 可保留完整编辑数据`);
+    syncTemplatePlanEffectImages(state.templateOrigin);
+    resetHistory();
+    persist();
+    showNotice(`已创建「${record.name}」模板副本；原模板保持不变`);
   } catch (error) {
     showNotice(error instanceof Error ? error.message : '读取本地模板失败');
+  } finally {
+    galleryBusy.value = false;
+  }
+}
+
+async function restoreTemplateOrigin(): Promise<void> {
+  const origin = state.templateOrigin;
+  if (!origin || galleryBusy.value) return;
+  galleryBusy.value = true;
+  showNotice('正在恢复模板副本…');
+  try {
+    const editable = await getLocalTemplateEditable({ sourceKey: origin.sourceKey });
+    if (editable.ok) {
+      const before = snapshotState();
+      pushHistory();
+      const installed = installEditableTemplateCopy(origin, editable.data);
+      if (!installed.ok) {
+        restoreState(before);
+        showNotice(installed.message);
+        return;
+      }
+      project.revision = nextRevision(project.revision);
+      state.revision = project.revision;
+      syncTemplatePlanEffectImages(origin);
+      pushHistory();
+      persist();
+      showNotice(`已恢复模板「${origin.name}」，原模板仍保持不变；本次恢复可撤销`);
+      return;
+    }
+    if (!origin.planAsset) {
+      showNotice('原模板图片路径缺失，无法恢复');
+      return;
+    }
+    const image = await fetchLocalTemplateImage(origin.planAsset);
+    if (!image.ok) {
+      showNotice(`恢复模板失败：${image.message}`);
+      return;
+    }
+    pushHistory();
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1" preserveAspectRatio="xMidYMid meet"><image href="${image.dataUrl}" x="0" y="0" width="1" height="1" preserveAspectRatio="xMidYMid meet"/></svg>`;
+    galleryLineArt.value = {
+      svg,
+      imageDataUrl: image.dataUrl,
+      label: origin.name,
+      record: {
+        id: origin.id,
+        sourceKey: origin.sourceKey,
+        name: origin.name,
+        widthMm: origin.widthMm,
+        depthMm: origin.depthMm,
+        floors: origin.floors,
+        bedrooms: 0,
+        hasTerrace: false,
+        style: '',
+        planImageUrls: origin.planAsset ? [origin.planAsset] : [],
+        exteriorImageUrls: [],
+        attribution: '本地模板库',
+        license: '本地静态资源，仅作设计参考',
+      },
+    };
+    project.revision = nextRevision(project.revision);
+    state.revision = project.revision;
+    syncTemplatePlanEffectImages(origin);
+    pushHistory();
+    persist();
+    showNotice(`已恢复模板原图「${origin.name}」，原模板保持不变；本次恢复可撤销`);
+  } catch (error) {
+    showNotice(error instanceof Error ? error.message : '恢复模板失败');
   } finally {
     galleryBusy.value = false;
   }
@@ -3531,8 +3707,8 @@ const simplePlanEffectInputLabel = computed(() => (
     ? `${currentFloorLabel.value} 平面效果图${simplePlanEffect.value.model ? ` · ${simplePlanEffect.value.model}` : ''}`
     : '尚未生成平面效果图'
 ));
-const currentDrawingKey = computed(() => {
-  const floor = currentFloorId.value;
+function drawingKeyForFloor(floorId: string): string {
+  const floor = String(floorId);
   const plan = snapshotPlan();
   const floorPlan = plan.floors?.[floor] ?? { walls: [], openings: [] };
   const payload = JSON.stringify({
@@ -3552,7 +3728,8 @@ const currentDrawingKey = computed(() => {
     hash = Math.imul(hash, 16777619);
   }
   return `${floor}:${payload.length}:${(hash >>> 0).toString(16)}`;
-});
+}
+const currentDrawingKey = computed(() => drawingKeyForFloor(currentFloorId.value));
 
 async function refreshSimpleLineArtPreview(): Promise<void> {
   const ticket = ++simpleLineArtPreviewTicket;
@@ -3597,9 +3774,14 @@ function isCurrentGeneration(img: GenImage): boolean {
   return img.drawingKey === currentDrawingKey.value;
 }
 
-const currentGeneratedImages = computed(() => generatedImages.value.filter(isCurrentGeneration));
-const historicalGeneratedImages = computed(() => generatedImages.value.filter((img) => !isCurrentGeneration(img)));
-const visibleGeneratedImages = computed(() => historyExpanded.value ? generatedImages.value : currentGeneratedImages.value);
+const currentProjectFloorImages = computed(() => generatedImages.value.filter((img) => (
+  img.projectId === project.id && img.floorId === currentFloorId.value
+)));
+const currentGeneratedImages = computed(() => currentProjectFloorImages.value.filter(isCurrentGeneration));
+const historicalGeneratedImages = computed(() => currentProjectFloorImages.value.filter((img) => !isCurrentGeneration(img)));
+const visibleGeneratedImages = computed(() => (
+  historyExpanded.value ? historicalGeneratedImages.value : currentGeneratedImages.value
+));
 
 function restoreSimplePlanEffect(): void {
   const latest = generatedImages.value.find((img) => (
@@ -3621,8 +3803,49 @@ function restoreSimplePlanEffect(): void {
     : null;
 }
 
-restoreSimplePlanEffect();
-watch(currentDrawingKey, () => { historyExpanded.value = false; restoreSimplePlanEffect(); });
+const TEMPLATE_EFFECT_ID_PREFIX = 'template-effect:';
+function syncTemplatePlanEffectImages(origin: TemplateOrigin | undefined): void {
+  generatedImages.value = generatedImages.value.filter((img) => (
+    !img.id.startsWith(TEMPLATE_EFFECT_ID_PREFIX)
+  ));
+  if (!origin) {
+    persistGallery();
+    restoreSimplePlanEffect();
+    return;
+  }
+  const floors = allPlanFloors();
+  const urls = Array.isArray(origin.generatedPlanImageUrls) ? origin.generatedPlanImageUrls : [];
+  const templateImages = urls.flatMap((rawUrl, index): GenImage[] => {
+    const src = String(rawUrl || '').trim();
+    const floorId = `floor${index + 1}`;
+    if (!src || !floors.includes(floorId)) return [];
+    return [{
+      id: `${TEMPLATE_EFFECT_ID_PREFIX}${origin.sourceKey}:${floorId}`,
+      label: '平面效果图',
+      src,
+      model: 'nano-banana',
+      ts: Date.now() + (urls.length - index),
+      sourceRevision: project.revision,
+      projectId: project.id,
+      projectTitle: project.title,
+      floorId,
+      floorLabel: floorLabel(floorId),
+      drawingKey: drawingKeyForFloor(floorId),
+      canDelete: false,
+    }];
+  });
+  generatedImages.value = [...templateImages, ...generatedImages.value]
+    .sort((a, b) => b.ts - a.ts)
+    .slice(0, 80);
+  persistGallery();
+  restoreSimplePlanEffect();
+}
+if (state.templateOrigin) syncTemplatePlanEffectImages(state.templateOrigin);
+else restoreSimplePlanEffect();
+watch([() => project.id, currentFloorId, currentDrawingKey], () => {
+  historyExpanded.value = false;
+  restoreSimplePlanEffect();
+});
 
 function canUseAsPlanEffectBaseline(img: GenImage | null | undefined): boolean {
   return !!img
@@ -3650,7 +3873,7 @@ function setPlanEffectBaseline(img: GenImage): void {
 
 function persistGallery(): void {
   try {
-    localStorage.setItem(GALLERY_KEY, JSON.stringify(generatedImages.value.slice(0, 12)));
+    localStorage.setItem(GALLERY_KEY, JSON.stringify(generatedImages.value.slice(0, 24)));
   } catch {
     /* 超出配额则保留内存态 */
   }
@@ -3725,10 +3948,14 @@ async function deleteGalleryImage(img: GenImage): Promise<void> {
 }
 
 onMounted(() => {
+  if (state.templateOrigin) syncTemplatePlanEffectImages(state.templateOrigin);
   void loadGalleryFromServer();
   scheduleSimpleLineArtPreview();
 });
-watch(() => project.id, () => { void loadGalleryFromServer(); });
+watch(() => project.id, () => {
+  if (state.templateOrigin) syncTemplatePlanEffectImages(state.templateOrigin);
+  void loadGalleryFromServer();
+});
 
 type GenBinding = { projectId: string; projectTitle: string; revision: number; floorId: string; floorLabel: string; drawingKey: string };
 function currentGenBinding(): GenBinding {
@@ -3758,7 +3985,7 @@ function addGenImage(label: string, src: string, model?: string, binding: GenBin
     canDelete: true,
   };
   generatedImages.value.unshift(image);
-  generatedImages.value = generatedImages.value.slice(0, 12);
+  generatedImages.value = generatedImages.value.slice(0, 80);
   persistGallery();
   void saveGalleryImage(image);
 }
@@ -3779,6 +4006,10 @@ function generationInputShort(img: Pick<GenImage, 'label'>): string {
 }
 
 function deleteGenImage(img: GenImage): void {
+  if (img.canDelete === false) {
+    showNotice('模板预生成图片不可删除');
+    return;
+  }
   generatedImages.value = generatedImages.value.filter((item) => item.id !== img.id);
   if (galleryViewer.value?.id === img.id) galleryViewer.value = null;
   restoreSimplePlanEffect();
@@ -3992,6 +4223,8 @@ function handleMobilePlanMore(command: string): void {
     showTraceUnderlay.value = !showTraceUnderlay.value;
   } else if (command === 'clear-underlay') {
     clearRasterTraceUnderlay();
+  } else if (command === 'restore-template') {
+    void restoreTemplateOrigin();
   } else if (command === 'fit') {
     resetView();
   }
@@ -4108,6 +4341,7 @@ function snapshotState(): WorkspaceState {
     site: snapshotDesignSite(),
     sitePlan: snapshotSitePlanOverrides(),
     siteContext: snapshotDesignSiteContext(),
+    templateOrigin: state.templateOrigin ? { ...state.templateOrigin } : undefined,
   };
 }
 
@@ -4135,6 +4369,7 @@ function restoreState(value: WorkspaceState): void {
     ? value.presentation
     : 'exterior';
   Object.assign(state, value, { floor, domain: 'architecture', presentation });
+  state.templateOrigin = normalizeTemplateOrigin(value.templateOrigin);
   if (props.standalone2d) state.viewMode = '2d';
   if (state.selectedObjectId && objectById(state.selectedObjectId)) state.selectedObjectId = '';
   if (!state.selectedObjectId) applyFloorContext(floor, false);
@@ -4227,6 +4462,7 @@ async function applyMatchedFloorplan(
   state.presentation = 'exterior';
   state.selectedObjectId = '';
   state.roomId = 'living';
+  state.templateOrigin = undefined;
   galleryLineArt.value = null;
   project.revision = nextRevision(project.revision);
   state.revision = project.revision;
@@ -4385,6 +4621,7 @@ function createProject(): void {
   state.floor = 'floor1';
   state.selectedObjectId = '';
   state.roomId = 'living';
+  state.templateOrigin = undefined;
   setPreset('villa3f');
   resetFurniture();
   project.id = id;
@@ -4610,6 +4847,7 @@ function applyTemplate(template: 'architecture' | 'interior'): void {
   state.selectedObjectId = '';
   state.roomId = 'living';
   state.floor = 'floor1';
+  state.templateOrigin = undefined;
   project.title = template === 'interior' ? '住宅室内布置' : '住宅建筑方案';
   project.id = `design-${Date.now()}`;
   project.revision = 1;
@@ -4880,6 +5118,7 @@ async function onLineArtImportChange(event: Event): Promise<void> {
     state.presentation = 'exterior';
     state.selectedObjectId = '';
     state.roomId = planRoomPolygons(firstFloor)[0]?.roomId || '';
+    state.templateOrigin = undefined;
     project.title = document.name || project.title;
     project.revision = nextRevision(project.revision);
     state.revision = project.revision;
@@ -4911,6 +5150,7 @@ function handleMore(command: string): void {
   else if (command === 'save') openSaveAs();
   else if (command === 'undo') undo();
   else if (command === 'redo') redo();
+  else if (command === 'restore-template') void restoreTemplateOrigin();
   else if (command === 'import-lineart') openLineArtImport();
   else if (command === 'overview') overviewOpen.value = true;
 }
@@ -6045,6 +6285,64 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ds-template-copy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg-secondary);
+}
+
+.ds-template-copy-row > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ds-template-copy-row span {
+  color: var(--color-text-tertiary);
+  font-size: 10px;
+}
+
+.ds-template-copy-row strong {
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-template-copy-row button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.ds-template-copy-row button:hover,
+.ds-template-copy-row button:focus-visible {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  outline: none;
+}
+
+.ds-template-copy-row button:disabled {
+  opacity: .58;
+  cursor: wait;
 }
 
 .ds-simple-floor-row {

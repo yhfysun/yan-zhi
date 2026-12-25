@@ -19,7 +19,12 @@ function canManageAllGallery(req: Request): boolean {
   return getAuthMode() === 'guest' || userIsSuperAdmin(actorIdOf(req));
 }
 
+function assetSourceOf(row: any): 'user' | 'template' {
+  return row.asset_source === 'template' ? 'template' : 'user';
+}
+
 function rowToImage(row: any, userId: string, canManageAll: boolean) {
+  const assetSource = assetSourceOf(row);
   return {
     id: row.id,
     projectId: row.project_id,
@@ -32,7 +37,8 @@ function rowToImage(row: any, userId: string, canManageAll: boolean) {
     src: row.image_url,
     model: row.model || undefined,
     ts: Number(row.created_at) || 0,
-    canDelete: canManageAll || row.user_id === userId,
+    assetSource,
+    canDelete: assetSource === 'user' && (canManageAll || row.user_id === userId),
   };
 }
 
@@ -66,7 +72,7 @@ router.get('/', (req: Request, res: Response) => {
   try {
     const rows = db.prepare(
       `SELECT id, user_id, project_id, project_title, revision, floor_id, floor_label,
-              drawing_key, label, image_url, model, created_at
+              drawing_key, label, image_url, model, asset_source, created_at
        FROM design_gallery_image
        WHERE ${clauses.join(' AND ')}
        ORDER BY created_at DESC
@@ -104,25 +110,41 @@ router.post('/', (req: Request, res: Response) => {
   const projectTitle = cleanText(body.projectTitle, 160) || null;
   const floorLabel = cleanText(body.floorLabel, 40) || null;
   const model = cleanText(body.model, 240) || null;
+  const requestedAssetSource = cleanText(body.assetSource, 20);
+  if (requestedAssetSource && requestedAssetSource !== 'user' && requestedAssetSource !== 'template') {
+    res.status(400).json({ error: 'assetSource 只能是 user 或 template', code: 'GALLERY_ASSET_SOURCE_INVALID' });
+    return;
+  }
+  const assetSource: 'user' | 'template' = requestedAssetSource === 'template' ? 'template' : 'user';
+  if (assetSource === 'template' && !canManageAllGallery(req)) {
+    res.status(403).json({ error: '只有管理员可以登记模板生成图', code: 'GALLERY_TEMPLATE_ASSET_FORBIDDEN' });
+    return;
+  }
   try {
-    const existing = db.prepare('SELECT user_id FROM design_gallery_image WHERE id = ?').get(id) as { user_id?: string } | undefined;
+    const existing = db.prepare(
+      'SELECT user_id, asset_source FROM design_gallery_image WHERE id = ?',
+    ).get(id) as { user_id?: string; asset_source?: string } | undefined;
     if (existing && existing.user_id !== userId) {
       res.status(409).json({ error: '该效果图记录属于其他账号', code: 'GALLERY_NOT_OWNED' });
+      return;
+    }
+    if (existing && assetSourceOf(existing) !== assetSource) {
+      res.status(409).json({ error: '效果图来源不可修改', code: 'GALLERY_ASSET_SOURCE_LOCKED' });
       return;
     }
     if (existing) {
       db.prepare(
         `UPDATE design_gallery_image
          SET project_id = ?, project_title = ?, revision = ?, floor_id = ?, floor_label = ?,
-             drawing_key = ?, label = ?, image_url = ?, model = ?
+             drawing_key = ?, label = ?, image_url = ?, model = ?, asset_source = ?
          WHERE id = ? AND user_id = ?`,
-      ).run(projectId, projectTitle, revision, floorId, floorLabel, drawingKey, label, imageUrl, model, id, userId);
+      ).run(projectId, projectTitle, revision, floorId, floorLabel, drawingKey, label, imageUrl, model, assetSource, id, userId);
     } else {
       db.prepare(
         `INSERT INTO design_gallery_image
-         (id, user_id, project_id, project_title, revision, floor_id, floor_label, drawing_key, label, image_url, model, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(id, userId, projectId, projectTitle, revision, floorId, floorLabel, drawingKey, label, imageUrl, model, Date.now());
+         (id, user_id, project_id, project_title, revision, floor_id, floor_label, drawing_key, label, image_url, model, asset_source, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(id, userId, projectId, projectTitle, revision, floorId, floorLabel, drawingKey, label, imageUrl, model, assetSource, Date.now());
     }
     const row = db.prepare('SELECT * FROM design_gallery_image WHERE id = ?').get(id) as any;
     res.json({ data: rowToImage(row, userId, canManageAllGallery(req)) });
@@ -142,9 +164,20 @@ router.delete('/:id', (req: Request, res: Response) => {
     res.status(400).json({ error: 'id 为必填项' });
     return;
   }
+  const existing = db.prepare(
+    'SELECT user_id, asset_source FROM design_gallery_image WHERE id = ?',
+  ).get(id) as { user_id?: string; asset_source?: string } | undefined;
+  if (!existing) {
+    res.status(404).json({ error: '效果图不存在或无权删除', code: 'GALLERY_NOT_FOUND' });
+    return;
+  }
+  if (assetSourceOf(existing) === 'template') {
+    res.status(403).json({ error: '模板生成图不可删除', code: 'GALLERY_TEMPLATE_ASSET_PROTECTED' });
+    return;
+  }
   const result = canManageAllGallery(req)
-    ? db.prepare('DELETE FROM design_gallery_image WHERE id = ?').run(id)
-    : db.prepare('DELETE FROM design_gallery_image WHERE id = ? AND user_id = ?').run(id, userId);
+    ? db.prepare("DELETE FROM design_gallery_image WHERE id = ? AND asset_source = 'user'").run(id)
+    : db.prepare("DELETE FROM design_gallery_image WHERE id = ? AND user_id = ? AND asset_source = 'user'").run(id, userId);
   if (!result.changes) {
     res.status(404).json({ error: '效果图不存在或无权删除', code: 'GALLERY_NOT_FOUND' });
     return;

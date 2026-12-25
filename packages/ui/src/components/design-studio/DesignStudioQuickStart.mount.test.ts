@@ -99,6 +99,25 @@ describe('DesignStudioQuickStart', () => {
     await vi.waitFor(() => expect(host.textContent).toContain('读取本地模板失败'));
   });
 
+  it('已有 Banana 模板图时左侧模板缩略图仍使用原始线稿', async () => {
+    listMock.mockResolvedValue({
+      ok: true,
+      data: {
+        records: [template('已生成模板', {
+          generatedPlanImageUrls: ['/api/generated/images/template-banana.png'],
+        })],
+        total: 1,
+        warnings: [],
+        cached: false,
+      },
+    });
+    await mountPanel();
+    await vi.waitFor(() => expect(imageMock).toHaveBeenCalledWith('12x10/plan/已生成模板.jpg'));
+    expect(imageMock).not.toHaveBeenCalledWith('/api/generated/images/template-banana.png');
+    expect(host.querySelector<HTMLImageElement>('.qs-library-item img')?.getAttribute('src'))
+      .toBe('data:image/png;base64,AAA');
+  });
+
   it('面宽与进深下拉按 0.5 米步进覆盖本地模板 5~25 米', async () => {
     listMock.mockResolvedValue({ ok: true, data: { records: [], total: 0, warnings: [], cached: false } });
     await mountPanel();

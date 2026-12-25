@@ -104,6 +104,13 @@ export async function getLocalTemplateEditable(query: {
 }
 
 export function localTemplateImageUrl(assetPath: string): string {
+  if (/^https?:\/\//i.test(assetPath)) return withMediaAuthQuery(assetPath);
+  if (assetPath.startsWith('/api/')) {
+    const absolute = /^https?:\/\//i.test(API_BASE)
+      ? new URL(assetPath, API_BASE).toString()
+      : assetPath;
+    return withMediaAuthQuery(absolute);
+  }
   return withMediaAuthQuery(`${API_BASE}/design/local-floorplans/image?path=${encodeURIComponent(assetPath)}`);
 }
 

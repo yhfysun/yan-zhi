@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import type { Server } from 'node:http';
 import designLocalFloorplanRoutes from '../src/routes/design-local-floorplans.js';
+import { db } from '../src/db.js';
 import {
   clearLocalTemplateCache,
   getLocalTemplateEditable,
@@ -40,6 +41,22 @@ beforeAll(async () => {
     floorCount: 2,
     floors: ['/house/HWall1,1,2,24', '/house/HWall2,2,3,24'],
   }));
+  db.prepare('DELETE FROM design_gallery_image WHERE project_id = ?').run('template:20250101000000000001');
+  db.prepare(
+    `INSERT INTO design_gallery_image
+     (id, user_id, project_id, revision, floor_id, drawing_key, label, image_url, model, asset_source, created_at)
+     VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, 'template', ?)`,
+  ).run(
+    'template-asset-test-floor1',
+    'test-user',
+    'template:20250101000000000001',
+    'floor1',
+    'template:20250101000000000001:floor1',
+    '模板平面效果图 · 1F',
+    '/api/generated/images/template-test.png',
+    'nano-banana',
+    Date.now(),
+  );
   process.env.YZ_DESIGN_TEMPLATE_DIR = root;
   clearLocalTemplateCache();
 
@@ -62,6 +79,7 @@ beforeEach(() => {
 afterAll(async () => {
   if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
   delete process.env.YZ_DESIGN_TEMPLATE_DIR;
+  db.prepare('DELETE FROM design_gallery_image WHERE project_id = ?').run('template:20250101000000000001');
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -101,11 +119,14 @@ describe('本地模板目录解析', () => {
     if (nearest.ok) expect(nearest.records).toHaveLength(1);
   });
 
-  it('目录不存在时返回可读错误', () => {
+  it('目录不存在时返回空目录与可读提示，不把可选资源当成服务故障', () => {
     process.env.YZ_DESIGN_TEMPLATE_DIR = path.join(root, 'missing-dir');
     const result = listLocalTemplateFloorplans({ widthMm: 12000, depthMm: 10000 });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.message).toContain('本地模板目录不存在');
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.records).toEqual([]);
+      expect(result.warnings.join(' ')).toContain('本地模板库尚未安装');
+    }
     process.env.YZ_DESIGN_TEMPLATE_DIR = root;
   });
 });
@@ -133,11 +154,20 @@ describe('本地模板图片与侧车', () => {
 });
 
 describe('本地模板路由', () => {
+  it('模板目录与路由保持只读，不提供回写或删除模板的入口', () => {
+    const service = readFileSync(new URL('../src/services/design-local-floorplans.ts', import.meta.url), 'utf8');
+    const route = readFileSync(new URL('../src/routes/design-local-floorplans.ts', import.meta.url), 'utf8');
+    expect(service).not.toMatch(/writeFile|rename\(|unlink\(|rmSync|truncate/i);
+    expect(route).not.toMatch(/router\.(post|put|patch|delete)\s*\(/i);
+  });
+
   it('GET / 返回本地记录，GET /image 返回图片字节', async () => {
     const listRes = await fetch(`${baseUrl}/api/design/local-floorplans?widthMm=12000&depthMm=10000&floors=2`);
     expect(listRes.status).toBe(200);
+    expect(listRes.headers.get('cache-control')).toBe('no-store');
     const listBody = await listRes.json() as any;
     expect(listBody.data.total).toBe(1);
+    expect(listBody.data.records[0].generatedPlanImageUrls).toEqual(['/api/generated/images/template-test.png', '']);
     const imagePath = listBody.data.records[0].planImageUrls[0];
 
     const imageRes = await fetch(`${baseUrl}/api/design/local-floorplans/image?path=${encodeURIComponent(imagePath)}`);
@@ -151,5 +181,16 @@ describe('本地模板路由', () => {
     expect(badSize.status).toBe(400);
     const badPath = await fetch(`${baseUrl}/api/design/local-floorplans/image?path=${encodeURIComponent('../x.jpg')}`);
     expect(badPath.status).toBe(400);
+  });
+
+  it('缺少可选模板包时返回 200 空目录，前端不再出现 503', async () => {
+    process.env.YZ_DESIGN_TEMPLATE_DIR = path.join(root, 'missing-dir');
+    clearLocalTemplateCache();
+    const res = await fetch(`${baseUrl}/api/design/local-floorplans?widthMm=12000&depthMm=10000`);
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    expect(body.data.records).toEqual([]);
+    expect(body.data.warnings.join(' ')).toContain('本地模板库尚未安装');
+    process.env.YZ_DESIGN_TEMPLATE_DIR = root;
   });
 });

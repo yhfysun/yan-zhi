@@ -21,11 +21,39 @@
           </el-select>
           <div v-if="selectedTemplate" class="cm-tip">{{ selectedTemplate.note }}</div>
         </el-form-item>
-        <el-form-item label="账号" required>
-          <el-input v-model="form.username" autocomplete="username" placeholder="网页登录账号" />
-        </el-form-item>
-        <el-form-item :label="platformId ? '密码（留空保持不变）' : '密码'" :required="!platformId">
-          <el-input v-model="form.password" type="password" show-password autocomplete="current-password" placeholder="网页登录密码" />
+        <el-form-item label="账号池" required class="ws-span-2">
+          <div class="ws-account-pool">
+            <div v-for="(account, index) in form.accounts" :key="account.id || `new-${index}`" class="ws-account-row">
+              <el-input
+                v-model="account.username"
+                autocomplete="username"
+                :aria-label="`账号 ${index + 1}`"
+                placeholder="网页登录账号"
+              />
+              <el-input
+                v-model="account.password"
+                type="password"
+                show-password
+                autocomplete="current-password"
+                :aria-label="`密码 ${index + 1}`"
+                :placeholder="account.id ? '密码（留空保持不变）' : '网页登录密码'"
+              />
+              <button
+                type="button"
+                class="ws-account-remove"
+                :disabled="form.accounts.length <= 1"
+                :title="`移除账号 ${index + 1}`"
+                :aria-label="`移除账号 ${index + 1}`"
+                @click="removeAccount(index)"
+              >
+                <Trash2 :size="14" />
+              </button>
+            </div>
+            <el-button class="ws-account-add" @click="addAccount">
+              <Plus :size="14" />
+              添加账号
+            </el-button>
+          </div>
         </el-form-item>
         <el-form-item label="站点地址" required>
           <el-input v-model="form.siteUrl" placeholder="https://example.com" />
@@ -89,14 +117,14 @@
               <el-input-number v-model="form.quota.hourlyLimit" :min="1" :max="100" controls-position="right" />
             </el-form-item>
           </div>
-          <div class="cm-tip">额度按平台全局共享，问题真正发送前原子扣减。</div>
+          <div class="cm-tip">每个账号独立计额度，账号之间按顺序轮询；问题真正发送前原子扣减。</div>
         </el-collapse-item>
       </el-collapse>
     </el-form>
 
     <div class="ws-note">
-      登录密码加密保存；保存只写入配置，不会立刻登录。点击“检测登录”可立即自动填写并提交账号密码；
-      首次真正请求模型时也会自动尝试登录。扫码、短信、滑块和人机验证仍需用户完成。
+      账号池按顺序轮流使用，每个账号有独立浏览器登录态和小时/日额度；登录密码加密保存。
+      首次真正请求模型时会自动登录，扫码、短信、滑块和人机验证仍需用户完成。
     </div>
     <div v-if="quotaUsage" class="ws-quota">
       今日已发送 {{ quotaUsage.dailyUsed }} / {{ quotaUsage.dailyLimit }}，本小时
@@ -114,6 +142,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
+import { Plus, Trash2 } from 'lucide-vue-next';
 import {
   DEFAULT_WEB_SESSION_SELECTORS,
   TIANCAI_WEB_SESSION_SELECTORS,
@@ -149,8 +178,7 @@ const selectedTemplate = computed(() => findWebSessionTemplate(form.preset));
 const form = reactive({
   name: '',
   preset: 'generic' as WebSessionPreset,
-  username: '',
-  password: '',
+  accounts: [{ id: '', username: '', password: '' }],
   siteUrl: '',
   loginUrl: '',
   chatUrl: '',
@@ -161,6 +189,7 @@ const form = reactive({
 
 function applyPreset(): void {
   quotaUsage.value = null;
+  form.accounts = [{ id: '', username: '', password: '' }];
   if (props.preset?.protocol === 'web-session' && props.preset.webSessionDefaults) {
     const defaults = props.preset.webSessionDefaults;
     form.preset = props.preset.key === 'tiancai-web' ? 'tiancai' : 'generic';
@@ -195,6 +224,15 @@ function onTemplateChange(value: WebSessionPreset): void {
   form.selectors = { ...template.selectors };
 }
 
+function addAccount(): void {
+  form.accounts.push({ id: '', username: '', password: '' });
+}
+
+function removeAccount(index: number): void {
+  if (form.accounts.length <= 1) return;
+  form.accounts.splice(index, 1);
+}
+
 async function loadPlatform(): Promise<void> {
   if (!props.platformId) return;
   try {
@@ -204,8 +242,14 @@ async function loadPlatform(): Promise<void> {
     if (!config) throw new Error('网页会话配置为空');
     form.name = String(data.name || '');
     form.preset = config.preset === 'tiancai' ? 'tiancai' : 'generic';
-    form.username = String(data.username || '');
-    form.password = '';
+    const savedAccounts = Array.isArray(data.accounts) ? data.accounts : [];
+    form.accounts = savedAccounts.length
+      ? savedAccounts.map((account: any) => ({
+          id: String(account.id || ''),
+          username: String(account.username || ''),
+          password: '',
+        }))
+      : [{ id: '', username: String(data.username || ''), password: '' }];
     form.siteUrl = String(config.siteUrl || '');
     form.loginUrl = String(config.loginUrl || '');
     form.chatUrl = String(config.chatUrl || '');
@@ -238,29 +282,44 @@ watch(
 );
 
 function reset(): void {
-  form.username = '';
-  form.password = '';
+  form.accounts = [{ id: '', username: '', password: '' }];
   quotaUsage.value = null;
 }
 
 async function save(): Promise<void> {
   if (!form.name.trim()) { ElMessage.warning('请填写平台名称'); return; }
-  if (!form.username.trim()) { ElMessage.warning('请填写网页账号'); return; }
-  if (!props.platformId && !form.password) { ElMessage.warning('请填写网页密码'); return; }
+  if (!form.accounts.length) { ElMessage.warning('账号池至少需要一个账号'); return; }
+  for (let index = 0; index < form.accounts.length; index += 1) {
+    const account = form.accounts[index];
+    if (!account.username.trim()) {
+      ElMessage.warning(`请填写第 ${index + 1} 个账号`);
+      return;
+    }
+    if (!account.id && !account.password) {
+      ElMessage.warning(`请填写第 ${index + 1} 个账号的密码`);
+      return;
+    }
+  }
   if (!form.siteUrl.trim() || !form.loginUrl.trim() || !form.chatUrl.trim()) {
     ElMessage.warning('请填写站点、登录和聊天地址');
     return;
   }
   saving.value = true;
   try {
+    const accounts = form.accounts.map((account) => ({
+      ...(account.id ? { id: account.id } : {}),
+      username: account.username.trim(),
+      password: account.password,
+    }));
     const body = {
       name: form.name.trim(),
       preset: form.preset,
       siteUrl: form.siteUrl.trim(),
       loginUrl: form.loginUrl.trim(),
       chatUrl: form.chatUrl.trim(),
-      username: form.username.trim(),
-      password: form.password,
+      accounts,
+      username: accounts[0]?.username || '',
+      password: accounts[0]?.password || '',
       responseTimeoutMs: form.responseTimeoutMs,
       quota: form.quota,
       selectors: form.selectors,
@@ -319,6 +378,40 @@ if (props.preset?.key === 'tiancai-web') {
   gap: 0 16px;
 }
 .ws-span-2 { grid-column: 1 / -1; }
+.ws-account-pool {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ws-account-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 34px;
+  gap: 8px;
+  align-items: center;
+}
+.ws-account-remove {
+  width: 34px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--el-border-color);
+  border-radius: 6px;
+  color: var(--el-text-color-secondary);
+  background: var(--el-fill-color-blank);
+  cursor: pointer;
+}
+.ws-account-remove:hover:not(:disabled) {
+  color: var(--el-color-danger);
+  border-color: var(--el-color-danger);
+}
+.ws-account-remove:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+.ws-account-add {
+  align-self: flex-start;
+}
 .ws-advanced { margin-top: 4px; }
 .ws-note {
   margin-top: 12px;
@@ -342,5 +435,7 @@ if (props.preset?.key === 'tiancai-web') {
   .ws-grid,
   .ws-selector-grid { grid-template-columns: minmax(0, 1fr); }
   .ws-span-2 { grid-column: auto; }
+  .ws-account-row { grid-template-columns: minmax(0, 1fr) 34px; }
+  .ws-account-row > :first-child { grid-column: 1 / -1; }
 }
 </style>

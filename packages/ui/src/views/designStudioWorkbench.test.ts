@@ -664,6 +664,55 @@ describe('智造设计独立模式', () => {
     expect(format).toContain('parseDesignLineArt');
   });
 
+  it('本地模板套用后只生成用户草稿副本，可恢复模板，导出始终读取当前修改稿', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+    const api = read('../components/design-studio/designStudioFloorplanApi.ts');
+
+    expect(source).toContain('templateOrigin?: TemplateOrigin');
+    expect(source).toContain('function startTemplateDraft');
+    expect(source).toContain('已创建「${record.name}」模板副本');
+    expect(source).toContain('原模板保持不变');
+    expect(source).toContain('async function restoreTemplateOrigin');
+    expect(source).toContain('已恢复模板「${origin.name}」');
+    expect(source).toContain('本次恢复可撤销');
+    expect(source).toContain('v-if="state.templateOrigin"');
+    expect(source).toContain('command="restore-template"');
+    expect(source).toContain('state.projectId = DRAFT_ID');
+    expect(source).toContain('resetHistory();');
+    expect(source).toContain('gallery?.svg || currentRenderedPlanSvg()');
+    expect(source).toContain('currentRenderedPlanSvg()');
+    expect(source).toContain("runExport(command)");
+    expect(api).toContain('getLocalTemplateEditable');
+    expect(api).not.toMatch(/updateLocalTemplate|saveLocalTemplate|deleteLocalTemplate/i);
+  });
+
+  it('模板 Banana 图进入右侧平面效果图结果区且不可删除，不冒充本地模板缩略图', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+    const quickStart = read('../components/design-studio/DesignStudioQuickStart.vue');
+    const matcher = read('../components/design-studio/DesignStudioPlanMatcher.vue');
+    const syncStart = source.indexOf('function syncTemplatePlanEffectImages');
+    const syncEnd = source.indexOf('if (state.templateOrigin) syncTemplatePlanEffectImages');
+    const syncSource = source.slice(syncStart, syncEnd);
+
+    expect(source).toContain('generatedPlanImageUrls?: string[]');
+    expect(source).toContain('function drawingKeyForFloor');
+    expect(syncSource).toContain("label: '平面效果图'");
+    expect(syncSource).toContain("model: 'nano-banana'");
+    expect(syncSource).toContain('id: `${TEMPLATE_EFFECT_ID_PREFIX}${origin.sourceKey}:${floorId}`');
+    expect(syncSource).toContain('sourceRevision: project.revision');
+    expect(syncSource).toContain('projectId: project.id');
+    expect(syncSource).toContain('floorId,');
+    expect(syncSource).toContain('drawingKey: drawingKeyForFloor(floorId)');
+    expect(syncSource).toContain('canDelete: false');
+    expect(syncSource).not.toContain('saveGalleryImage');
+    expect(source).toContain("if (img.canDelete === false)");
+    expect(source).toContain("showNotice('模板预生成图片不可删除')");
+    expect(quickStart).toContain("return Array.isArray(item.planImageUrls) ? (item.planImageUrls[0] || '') : '';");
+    expect(quickStart).not.toContain('generatedPlanImageUrls');
+    expect(matcher).toContain(':src="localTemplateImageUrl(record.planImageUrls[0])"');
+    expect(matcher).not.toContain('previewPlanUrl');
+  });
+
   it('Web 多用户模式下生成图预览与下载使用统一媒体鉴权地址', () => {
     const source = read('./DesignStudioWorkbench.vue');
     const prompt = read('../components/design-studio/PromptJsonStudio.vue');

@@ -5,6 +5,7 @@ import {
   isHostedVerifiedTiancaiConfig,
   normalizeWebSessionConfig,
   parseStoredWebSessionConfig,
+  storedWebSessionCredentialIds,
 } from '../src/services/web-session-config.js';
 
 function message(role: Message['role'], content: string): Message {
@@ -23,6 +24,7 @@ describe('网页会话配置与提示词', () => {
     expect(config.siteUrl).toBe('https://vip.tiancaiai.cn');
     expect(config.loginUrl).toBe('https://vip.tiancaiai.cn/login');
     expect(config.selectors.send).toBe('#composer-submit-button');
+    expect(config.responseTimeoutMs).toBe(300_000);
     expect(config.quota).toEqual({ dailyLimit: 30, hourlyLimit: 6 });
     expect(isHostedVerifiedTiancaiConfig(config)).toBe(true);
   });
@@ -75,6 +77,17 @@ describe('网页会话配置与提示词', () => {
     expect(parseStoredWebSessionConfig('{bad json')).toBeNull();
   });
 
+  it('账号池凭证 ID 有序去重，并兼容旧版单账号字段', () => {
+    expect(storedWebSessionCredentialIds(JSON.stringify({
+      webSessionCredentialIds: ['acc-1', 'acc-2', 'acc-1'],
+      webSessionCredentialId: 'legacy-1',
+    }))).toEqual(['acc-1', 'acc-2', 'legacy-1']);
+    expect(storedWebSessionCredentialIds(JSON.stringify({
+      webSessionCredentialId: 'legacy-only',
+    }))).toEqual(['legacy-only']);
+    expect(storedWebSessionCredentialIds('{bad')).toEqual([]);
+  });
+
   it('历史按角色展开，system 固定在顶部', () => {
     const prompt = buildWebSessionPrompt([
       message('system', '遵守输出格式'),
@@ -85,6 +98,8 @@ describe('网页会话配置与提示词', () => {
     expect(prompt.indexOf('遵守输出格式')).toBeLessThan(prompt.indexOf('第一个问题'));
     expect(prompt).toContain('【助手】\n第一个回答');
     expect(prompt).toContain('【用户】\n继续');
+    expect(prompt).not.toContain('这是言智应用通过网页会话发来的请求');
+    expect(prompt).not.toContain('不要复述本段说明');
   });
 
   it('超长历史保留最近内容', () => {

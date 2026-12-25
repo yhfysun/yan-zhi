@@ -193,6 +193,51 @@ describe('/api/design/prompt-image', () => {
     expect(generateMock.mock.calls.map(([input]) => input.optionId)).toEqual([banana.id, pro.id]);
   });
 
+  it('strictModel=true 时固定指定模型，失败后不降级到其他平台', async () => {
+    const banana = {
+      id: 'p1::nano-banana',
+      platformId: 'p1',
+      modelId: 'nano-banana',
+      label: 'nano-banana · 天材 AI',
+      provider: '天材 AI',
+      protocol: 'web-session',
+      source: 'platform' as const,
+      supportsTextToImage: true,
+      supportsReferenceImage: true,
+      available: true,
+    };
+    const local = {
+      ...banana,
+      id: 'local::z-image-turbo',
+      platformId: 'local',
+      modelId: 'z-image-turbo',
+      provider: '本机模型',
+      protocol: 'openai',
+    };
+    listOptionsMock.mockReturnValue({ models: [banana, local], needsToken: false, reason: '' });
+    generateMock.mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      code: 'IMAGE_RATE_LIMITED',
+      error: 'nano-banana 模型已触发天材 AI 使用频率限制',
+      option: banana,
+    });
+    const res = await fetch(`${baseUrl}/api/design/prompt-image/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: '建筑效果图',
+        optionId: banana.id,
+        strictModel: true,
+      }),
+    });
+    const body = await res.json();
+    expect(res.status).toBe(429);
+    expect(body.error).toContain('nano-banana');
+    expect(generateMock).toHaveBeenCalledTimes(1);
+    expect(generateMock.mock.calls[0][0].optionId).toBe(banana.id);
+  });
+
   it('同站会话占用后不继续尝试同站其他模型', async () => {
     const banana = {
       id: 'p1::nano-banana',

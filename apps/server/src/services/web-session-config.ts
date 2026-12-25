@@ -104,6 +104,25 @@ export function parseStoredWebSessionConfig(headersJson: unknown): WebSessionCon
   }
 }
 
+/** 读取网页会话平台绑定的账号凭证 ID；兼容旧版单账号字段。 */
+export function storedWebSessionCredentialIds(headersJson: unknown): string[] {
+  try {
+    const headers = typeof headersJson === 'string' ? JSON.parse(headersJson) : headersJson;
+    if (!headers || typeof headers !== 'object') return [];
+    const source = headers as Record<string, unknown>;
+    const ids = Array.isArray(source.webSessionCredentialIds)
+      ? source.webSessionCredentialIds
+        .map((item) => String(item || '').trim())
+        .filter(Boolean)
+      : [];
+    const legacy = String(source.webSessionCredentialId || '').trim();
+    if (legacy) ids.push(legacy);
+    return [...new Set(ids)];
+  } catch {
+    return [];
+  }
+}
+
 export function messageText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
@@ -138,13 +157,12 @@ export function buildWebSessionPrompt(messages: Message[], maxChars = 120_000): 
         : '用户';
     turns.push(`【${role}】\n${text}`);
   }
-  const header = [
-    '这是言智应用通过网页会话发来的请求。请直接完成下面的对话任务；不要复述本段说明。',
-    system.length ? `\n【系统要求】\n${system.join('\n\n')}` : '',
-    '\n【对话记录】',
-  ].join('');
+  const headerParts: string[] = [];
+  if (system.length) headerParts.push(`【系统要求】\n${system.join('\n\n')}`);
+  headerParts.push('【对话记录】');
+  const header = `${headerParts.join('\n\n')}\n`;
   const body = turns.join('\n\n');
-  const full = `${header}\n${body}`;
+  const full = `${header}${body}`;
   if (full.length <= maxChars) return full;
   const marker = '\n[较早内容已省略]\n';
   const tailBudget = Math.max(0, maxChars - header.length - marker.length);

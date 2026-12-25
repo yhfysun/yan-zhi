@@ -30,6 +30,7 @@ import { encrypt } from '../utils/crypto.js';
 import {
   normalizeWebSessionConfig,
   parseStoredWebSessionConfig,
+  storedWebSessionCredentialIds,
 } from '../services/web-session-config.js';
 import {
   deleteWebSessionProfile,
@@ -42,6 +43,41 @@ const logger = createLogger('platforms');
 
 const router = Router();
 router.use(authMiddleware);
+
+interface WebSessionAccountInput {
+  id: string;
+  username: string;
+  password: string;
+}
+
+function webSessionAccountInputs(body: any): WebSessionAccountInput[] {
+  if (Array.isArray(body?.accounts)) {
+    return body.accounts.map((item: any) => ({
+      id: String(item?.id || '').trim().slice(0, 120),
+      username: String(item?.username || '').trim().slice(0, 300),
+      password: item?.password == null ? '' : String(item.password),
+    }));
+  }
+  if (body?.username !== undefined || body?.password !== undefined) {
+    return [{
+      id: '',
+      username: String(body?.username || '').trim().slice(0, 300),
+      password: body?.password == null ? '' : String(body.password),
+    }];
+  }
+  return [];
+}
+
+function webSessionAccountRows(platform: any, ownerId: string): Array<{ id: string; username: string }> {
+  const ids = storedWebSessionCredentialIds(platform?.headers_json);
+  if (!ids.length) return [];
+  const rows = db.prepare(
+    `SELECT id, username FROM saved_password
+     WHERE user_id = ? AND id IN (${ids.map(() => '?').join(',')})`,
+  ).all(ownerId, ...ids) as Array<{ id: string; username: string }>;
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return ids.map((id) => byId.get(id)).filter(Boolean) as Array<{ id: string; username: string }>;
+}
 
 /** 内置「本地模型」(Ollama) 平台的确定性 ID：任何机器一致（与 ollama-embed.ts 的特判/内存兜底对齐）。
  *  注意避开 local-model-% 前缀——index.ts 启动清理会删除该前缀的残留行。 */
@@ -238,13 +274,15 @@ router.post('/from-preset', (req: Request, res: Response) => {
 router.post('/web-session', (req: Request, res: Response) => {
   const {
     name, preset, siteUrl, loginUrl, chatUrl, selectors,
-    username, password, responseTimeoutMs, quota,
+    responseTimeoutMs, quota,
   } = req.body || {};
   const displayName = String(name || '').trim().slice(0, 64);
-  const account = String(username || '').trim().slice(0, 300);
-  const secret = String(password || '');
+  const accountInputs = webSessionAccountInputs(req.body || {});
   if (!displayName) { res.status(400).json({ error: '平台名称不能为空' }); return; }
-  if (!account || !secret) { res.status(400).json({ error: '网页会话需要填写账号和密码' }); return; }
+  if (!accountInputs.length || accountInputs.some((item) => !item.username || !item.password)) {
+    res.status(400).json({ error: '网页会话账号池至少需要一个账号，且每个账号都要填写密码' });
+    return;
+  }
 
   let config;
   try {
@@ -264,13 +302,14 @@ router.post('/web-session', (req: Request, res: Response) => {
 
   const uid = userId(req);
   const id = uuid();
-  const credentialId = `pw_webchat_${id}`;
+  const credentialIds = accountInputs.map(() => `pw_webchat_${uuid()}`);
   const now = Date.now();
   const presetKey = config.preset === 'tiancai' ? 'tiancai-web' : null;
   const modelId = config.preset === 'tiancai' ? 'gpt-6-thinking' : 'web-session';
   const headersJson = JSON.stringify({
     webSession: config,
-    webSessionCredentialId: credentialId,
+    webSessionCredentialIds: credentialIds,
+    webSessionCredentialId: credentialIds[0],
   });
   const host = new URL(config.siteUrl).hostname;
   const tx = db.transaction(() => {
@@ -287,20 +326,23 @@ router.post('/web-session', (req: Request, res: Response) => {
       presetKey,
       now,
     );
-    db.prepare(
+    const insertCredential = db.prepare(
       'INSERT INTO saved_password (id, user_id, host, url, name, username, password_enc, form_meta_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    ).run(
-      credentialId,
-      uid,
-      host,
-      config.loginUrl,
-      `网页会话 · ${displayName}`,
-      account,
-      encrypt(secret),
-      JSON.stringify({ webSessionPlatformId: id }),
-      now,
-      now,
     );
+    accountInputs.forEach((account, index) => {
+      insertCredential.run(
+        credentialIds[index],
+        uid,
+        host,
+        config.loginUrl,
+        `网页会话 · ${displayName} · ${account.username}`,
+        account.username,
+        encrypt(account.password),
+        JSON.stringify({ webSessionPlatformId: id, poolIndex: index }),
+        now,
+        now,
+      );
+    });
     const insertModel = db.prepare(
       'INSERT INTO model (id, platform_id, user_id, model_id, alias, type, context_window, capabilities_json, pricing_json, description, enabled, is_default, is_builtin, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 1, ?, 0, ?)',
     );
@@ -337,7 +379,16 @@ router.post('/web-session', (req: Request, res: Response) => {
     }
   });
   tx();
-  res.json({ data: { id, modelId } });
+  res.json({
+    data: {
+      id,
+      modelId,
+      accounts: accountInputs.map((account, index) => ({
+        id: credentialIds[index],
+        username: account.username,
+      })),
+    },
+  });
 });
 
 router.get('/:id/web-session', (req: Request, res: Response) => {
@@ -347,20 +398,22 @@ router.get('/:id/web-session', (req: Request, res: Response) => {
     return;
   }
   const config = parseStoredWebSessionConfig(row.headers_json);
-  let headers: any = {};
-  try { headers = JSON.parse(row.headers_json || '{}'); } catch {}
-  const credentialId = String(headers?.webSessionCredentialId || '');
-  const credential = credentialId
-    ? db.prepare('SELECT username FROM saved_password WHERE id = ? AND user_id = ?').get(credentialId, userId(req)) as any
-    : null;
+  const accounts = webSessionAccountRows(row, userId(req));
+  const quotaUsage = config ? getWebSessionQuotaUsage(row.id, config) : null;
+  const usageByAccount = new Map((quotaUsage?.accounts || []).map((item) => [item.accountId, item]));
   res.json({
     data: {
       id: row.id,
       name: row.name,
       config,
-      username: credential?.username || '',
-      hasPassword: !!credential,
-      quotaUsage: config ? getWebSessionQuotaUsage(row.id, config) : null,
+      username: accounts[0]?.username || '',
+      hasPassword: accounts.length > 0,
+      accounts: accounts.map((account) => ({
+        id: account.id,
+        username: account.username,
+        quotaUsage: usageByAccount.get(account.id) || null,
+      })),
+      quotaUsage,
     },
   });
 });
@@ -373,10 +426,9 @@ router.patch('/:id/web-session', async (req: Request, res: Response) => {
   }
   const {
     name, preset, siteUrl, loginUrl, chatUrl, selectors,
-    username, password, responseTimeoutMs, quota,
+    responseTimeoutMs, quota,
   } = req.body || {};
   const displayName = String(name || row.name || '').trim().slice(0, 64);
-  const account = String(username || '').trim().slice(0, 300);
   if (!displayName) { res.status(400).json({ error: '平台名称不能为空' }); return; }
   let config;
   try {
@@ -395,27 +447,112 @@ router.patch('/:id/web-session', async (req: Request, res: Response) => {
   }
   let headers: any = {};
   try { headers = JSON.parse(row.headers_json || '{}'); } catch {}
-  const credentialId = String(headers?.webSessionCredentialId || '');
-  if (!credentialId) {
+  const currentIds = storedWebSessionCredentialIds(row.headers_json);
+  if (!currentIds.length) {
     res.status(409).json({ error: '网页会话凭证缺失，请重新创建平台' });
     return;
   }
-  const currentCredential = db.prepare(
-    'SELECT username FROM saved_password WHERE id = ? AND user_id = ?',
-  ).get(credentialId, userId(req)) as any;
   const nextHost = new URL(config.siteUrl).hostname;
   let currentHost = '';
   try {
     const currentConfig = parseStoredWebSessionConfig(row.headers_json);
     currentHost = currentConfig ? new URL(currentConfig.siteUrl).hostname : '';
   } catch {}
-  const credentialChanged = !!password
-    || (!!account && account !== String(currentCredential?.username || ''))
-    || nextHost !== currentHost;
-  if (password && !account) {
-    res.status(400).json({ error: '修改密码时必须同时填写账号' });
-    return;
+
+  const poolInput = Array.isArray(req.body?.accounts);
+  const credentialInputs = webSessionAccountInputs(req.body || {});
+  const ownerId = userId(req);
+  const existingRows = db.prepare(
+    `SELECT id, username FROM saved_password
+     WHERE user_id = ? AND id IN (${currentIds.map(() => '?').join(',')})`,
+  ).all(ownerId, ...currentIds) as Array<{ id: string; username: string }>;
+  const existingById = new Map(existingRows.map((item) => [item.id, item]));
+  const operations: Array<
+    | { kind: 'update'; id: string; username: string; password: string; profileChanged: boolean }
+    | { kind: 'insert'; id: string; username: string; password: string }
+  > = [];
+  let nextIds = [...currentIds];
+
+  if (poolInput) {
+    if (!credentialInputs.length) {
+      res.status(400).json({ error: '网页会话账号池至少保留一个账号' });
+      return;
+    }
+    const seenIds = new Set<string>();
+    const seenUsernames = new Set<string>();
+    nextIds = [];
+    for (const input of credentialInputs) {
+      const usernameKey = input.username.toLowerCase();
+      if (!input.username) {
+        res.status(400).json({ error: '账号池中每个账号都必须填写账号' });
+        return;
+      }
+      if (seenUsernames.has(usernameKey)) {
+        res.status(400).json({ error: `账号池中存在重复账号：${input.username}` });
+        return;
+      }
+      seenUsernames.add(usernameKey);
+      if (input.id) {
+        if (!currentIds.includes(input.id) || !existingById.has(input.id)) {
+          res.status(400).json({ error: '账号池中包含不存在或已移除的凭证' });
+          return;
+        }
+        if (seenIds.has(input.id)) {
+          res.status(400).json({ error: '账号池中存在重复凭证 ID' });
+          return;
+        }
+        seenIds.add(input.id);
+        const current = existingById.get(input.id)!;
+        const profileChanged = !!input.password || input.username !== current.username;
+        operations.push({
+          kind: 'update',
+          id: input.id,
+          username: input.username,
+          password: input.password,
+          profileChanged,
+        });
+        nextIds.push(input.id);
+      } else {
+        if (!input.password) {
+          res.status(400).json({ error: `新账号 ${input.username} 必须填写密码` });
+          return;
+        }
+        const newId = `pw_webchat_${uuid()}`;
+        operations.push({ kind: 'insert', id: newId, username: input.username, password: input.password });
+        nextIds.push(newId);
+      }
+    }
+  } else if (credentialInputs.length) {
+    const input = credentialInputs[0];
+    const firstId = currentIds[0];
+    const current = existingById.get(firstId);
+    if (!input.username) {
+      res.status(400).json({ error: '修改网页会话账号时必须填写账号' });
+      return;
+    }
+    if (!current) {
+      if (!input.password) {
+        res.status(400).json({ error: '网页会话凭证缺失，请填写密码后重新保存' });
+        return;
+      }
+      const newId = `pw_webchat_${uuid()}`;
+      operations.push({ kind: 'insert', id: newId, username: input.username, password: input.password });
+      nextIds = [newId, ...currentIds.slice(1)];
+    } else {
+      operations.push({
+        kind: 'update',
+        id: firstId,
+        username: input.username,
+        password: input.password,
+        profileChanged: !!input.password || input.username !== current.username,
+      });
+    }
   }
+
+  const removedIds = currentIds.filter((id) => !nextIds.includes(id));
+  const changedProfileIds = operations
+    .filter((item) => item.kind === 'insert' || item.profileChanged)
+    .map((item) => item.id);
   const now = Date.now();
   const tx = db.transaction(() => {
     db.prepare(
@@ -423,35 +560,72 @@ router.patch('/:id/web-session', async (req: Request, res: Response) => {
     ).run(
       displayName,
       config.chatUrl,
-      JSON.stringify({ ...headers, webSession: config, webSessionCredentialId: credentialId }),
+      JSON.stringify({
+        ...headers,
+        webSession: config,
+        webSessionCredentialIds: nextIds,
+        webSessionCredentialId: nextIds[0],
+      }),
       config.preset === 'tiancai' ? 'tiancai-web' : null,
       row.id,
     );
-    if (account && password) {
+    for (const operation of operations) {
+      if (operation.kind === 'insert') {
+        db.prepare(
+          `INSERT INTO saved_password
+           (id, user_id, host, url, name, username, password_enc, form_meta_json, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          operation.id,
+          ownerId,
+          nextHost,
+          config.loginUrl,
+          `网页会话 · ${displayName} · ${operation.username}`,
+          operation.username,
+          encrypt(operation.password),
+          JSON.stringify({ webSessionPlatformId: row.id }),
+          now,
+          now,
+        );
+      } else if (operation.password) {
+        db.prepare(
+          `UPDATE saved_password
+           SET host = ?, url = ?, name = ?, username = ?, password_enc = ?, updated_at = ?
+           WHERE id = ? AND user_id = ?`,
+        ).run(
+          nextHost,
+          config.loginUrl,
+          `网页会话 · ${displayName} · ${operation.username}`,
+          operation.username,
+          encrypt(operation.password),
+          now,
+          operation.id,
+          ownerId,
+        );
+      } else {
+        db.prepare(
+          `UPDATE saved_password
+           SET host = ?, url = ?, name = ?, username = ?, updated_at = ?
+           WHERE id = ? AND user_id = ?`,
+        ).run(
+          nextHost,
+          config.loginUrl,
+          `网页会话 · ${displayName} · ${operation.username}`,
+          operation.username,
+          now,
+          operation.id,
+          ownerId,
+        );
+      }
+    }
+    for (const removedId of removedIds) {
+      db.prepare('DELETE FROM saved_password WHERE id = ? AND user_id = ?').run(removedId, ownerId);
       db.prepare(
-        'UPDATE saved_password SET host = ?, url = ?, name = ?, username = ?, password_enc = ?, updated_at = ? WHERE id = ? AND user_id = ?',
-      ).run(
-        nextHost,
-        config.loginUrl,
-        `网页会话 · ${displayName}`,
-        account,
-        encrypt(String(password)),
-        now,
-        credentialId,
-        userId(req),
-      );
-    } else if (account) {
+        'DELETE FROM web_session_account_quota_usage WHERE platform_id = ? AND account_id = ?',
+      ).run(row.id, removedId);
       db.prepare(
-        'UPDATE saved_password SET host = ?, url = ?, name = ?, username = ?, updated_at = ? WHERE id = ? AND user_id = ?',
-      ).run(
-        nextHost,
-        config.loginUrl,
-        `网页会话 · ${displayName}`,
-        account,
-        now,
-        credentialId,
-        userId(req),
-      );
+        'DELETE FROM web_session_account_health WHERE platform_id = ? AND account_id = ?',
+      ).run(row.id, removedId);
     }
     db.prepare(
       'UPDATE model SET alias = ?, description = ? WHERE platform_id = ? AND user_id = ?',
@@ -459,13 +633,27 @@ router.patch('/:id/web-session', async (req: Request, res: Response) => {
       displayName,
       config.preset === 'tiancai' ? '天材 AI 网页会话模型' : '通用网页会话模型（DOM 提交与回答读回）',
       row.id,
-      userId(req),
+      ownerId,
     );
   });
   tx();
-  if (credentialChanged) await deleteWebSessionProfile(row.id);
-  else await resetWebSessionRuntime(row.id);
-  res.json({ data: { id: row.id } });
+  if (nextHost !== currentHost) {
+    await deleteWebSessionProfile(row.id);
+  } else {
+    for (const id of new Set([...removedIds, ...changedProfileIds])) {
+      await deleteWebSessionProfile(row.id, id);
+    }
+    if (!removedIds.length && !changedProfileIds.length) {
+      await resetWebSessionRuntime(row.id);
+    }
+  }
+  const updated = db.prepare('SELECT * FROM platform WHERE id = ?').get(row.id) as any;
+  res.json({
+    data: {
+      id: row.id,
+      accounts: webSessionAccountRows(updated, ownerId),
+    },
+  });
 });
 
 router.post('/:id/web-session/login-test', async (req: Request, res: Response) => {
@@ -475,7 +663,8 @@ router.post('/:id/web-session/login-test', async (req: Request, res: Response) =
     res.status(404).json({ error: '网页会话平台不存在' });
     return;
   }
-  const result = await testWebSessionLogin(row.id);
+  const accountId = String(req.body?.accountId || '').trim() || undefined;
+  const result = await testWebSessionLogin(row.id, accountId);
   res.status(result.ok ? 200 : 409).json({ data: result });
 });
 
@@ -511,12 +700,12 @@ router.delete('/:id', async (req: Request, res: Response) => {
   if (!existing) { res.status(404).json({ error: '平台不存在' }); return; }
 
   if (existing.protocol === 'web-session') {
-    let headers: any = {};
-    try { headers = JSON.parse(existing.headers_json || '{}'); } catch {}
-    const credentialId = String(headers?.webSessionCredentialId || '');
-    if (credentialId) {
+    for (const credentialId of storedWebSessionCredentialIds(existing.headers_json)) {
       db.prepare('DELETE FROM saved_password WHERE id = ? AND user_id = ?').run(credentialId, userId(req));
     }
+    db.prepare('DELETE FROM web_session_account_quota_usage WHERE platform_id = ?').run(pid);
+    db.prepare('DELETE FROM web_session_account_health WHERE platform_id = ?').run(pid);
+    db.prepare('DELETE FROM web_session_quota_usage WHERE platform_id = ?').run(pid);
     await deleteWebSessionProfile(pid);
   }
   if (existing.protocol === 'subscription') {
