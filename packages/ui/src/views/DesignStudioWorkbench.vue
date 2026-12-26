@@ -150,9 +150,9 @@
               <el-dropdown-item command="redo" :disabled="!canRedo">
                 <Redo2 :size="14" />重做
               </el-dropdown-item>
-                <el-dropdown-item v-if="state.templateOrigin" command="restore-template" :disabled="galleryBusy" divided>
-                  <RotateCcw :size="14" />恢复模板
-                </el-dropdown-item>
+              <el-dropdown-item v-if="state.templateOrigin" command="restore-template" :disabled="galleryBusy" divided>
+                <RotateCcw :size="14" />恢复模板
+              </el-dropdown-item>
               <el-dropdown-item command="import-lineart" divided>
                 <Upload :size="14" />导入线稿（.yzline）
               </el-dropdown-item>
@@ -298,9 +298,9 @@
               <el-dropdown-item command="fit" divided>
                 <RotateCcw :size="14" />适合窗口
               </el-dropdown-item>
-                <el-dropdown-item v-if="state.templateOrigin" command="restore-template" divided>
-                  <RotateCcw :size="14" />恢复模板
-                </el-dropdown-item>
+              <el-dropdown-item v-if="state.templateOrigin" command="restore-template" divided>
+                <RotateCcw :size="14" />恢复模板
+              </el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
@@ -606,6 +606,8 @@
             :paused="stage !== 'plan'"
             :selected-object-id="state.selectedObjectId"
             :room-id="state.roomId"
+            :room-key="activeShowcaseRoomKey"
+            :wall-color="showcaseWallEditable ? showcaseWallColor : ''"
             @select="selectObject"
             @edit-request="onSceneEditRequest"
             @enter-room="enterRoom"
@@ -774,40 +776,15 @@
                 <span>{{ simpleHouseBusy ? '生成中…' : simplePlanEffect ? '完整房屋图' : '先完成平面图' }}</span>
               </button>
             </div>
-            <div class="ds-simple-input-list" aria-label="生图输入参考图">
-              <div class="ds-simple-input-row">
-                <div class="ds-simple-input-thumb">
-                  <img v-if="simpleLineArtPreview" :src="simpleLineArtPreview" alt="平面效果图输入参考图" />
-                  <ScanLine v-else :size="16" />
-                </div>
-                <div class="ds-simple-input-copy">
-                  <strong>平面效果图 ← 二维线稿</strong>
-                  <span>输入：{{ simpleLineArtInputLabel }}。{{ simpleLineArtInputDetail }}</span>
-                </div>
-              </div>
-              <div class="ds-simple-input-row">
-                <div class="ds-simple-input-thumb">
-                  <img
-                    v-if="simplePlanEffect"
-                    :src="authMediaUrl(simplePlanEffect.src)"
-                    alt="完整房屋图输入参考图"
-                  />
-                  <Box v-else :size="16" />
-                </div>
-                <div class="ds-simple-input-copy">
-                  <strong>完整房屋图 ← 平面效果图基准</strong>
-                  <span v-if="simplePlanEffect">输入：{{ simplePlanEffectInputLabel }}</span>
-                  <span v-if="simplePlanEffect" class="ds-simple-input-meta">
-                    约束：{{ simpleBuildingConstraintLabel }}
-                  </span>
-                  <span v-else>尚未生成平面效果图</span>
-                </div>
-              </div>
-            </div>
-            <details v-if="simpleSpatialNarrative.text" class="ds-simple-layout-note">
-              <summary>已写入提示词的楼层与方位约束</summary>
-              <p>{{ simpleLayoutPromptSummary }}</p>
-            </details>
+            <button
+              type="button"
+              class="ds-simple-ref-btn"
+              :disabled="referencePreviewBusy"
+              @click="openReferencePreview"
+            >
+              <Eye :size="13" />
+              <span>{{ referencePreviewBusy ? '导出中…' : '查看参考线稿' }}</span>
+            </button>
             <div v-if="visibleGeneratedImages.length" class="ds-simple-results">
               <div
                 v-for="img in visibleGeneratedImages.slice(0, 6)"
@@ -819,7 +796,7 @@
                   class="ds-simple-result-open"
                   :class="{ 'is-history': !isCurrentGeneration(img) }"
                   :title="generationImageTitle(img)"
-                  @click="galleryViewer = img"
+                  @click="openGalleryViewer(img)"
                 >
                   <img :src="authMediaUrl(img.src)" :alt="img.label" loading="lazy" />
                   <span>
@@ -900,6 +877,15 @@
               @click="rightTab = 'layout'"
             >
               <Sofa :size="14" />布置
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="rightTab === 'showcase'"
+              :class="{ active: rightTab === 'showcase' }"
+              @click="rightTab = 'showcase'"
+            >
+              <Camera :size="14" />样板间
             </button>
             <button
               v-if="proMode"
@@ -1094,6 +1080,309 @@
 
         </div>
 
+        <div v-else-if="rightTab === 'showcase'" class="ds-inspector ds-showcase-panel">
+          <section class="ds-showcase-section">
+            <header>
+              <span>3D SHOWCASE</span>
+              <strong>样板间工作面</strong>
+            </header>
+            <div class="ds-showcase-modes" role="group" aria-label="样板间工作模式">
+              <button type="button" :class="{ active: state.presentation === 'quality' }" @click="enterShowcaseMode('quality')">
+                样板间
+              </button>
+              <button type="button" :class="{ active: state.presentation === 'cutaway' || allPlanFloors().includes(state.presentation) }" @click="enterShowcaseMode('working')">
+                自由摆放
+              </button>
+              <button type="button" :class="{ active: state.presentation === 'top' }" @click="enterShowcaseMode('top')">
+                正交俯视
+              </button>
+              <button type="button" :class="{ active: state.presentation === 'tour' }" @click="enterWholeHouseTour">
+                全屋漫游
+              </button>
+            </div>
+            <p class="ds-showcase-note">{{ showcaseModeHint }}</p>
+          </section>
+
+          <section class="ds-showcase-section">
+            <header>
+              <span>LAYOUT SNAPSHOTS</span>
+              <strong>布局方案</strong>
+            </header>
+            <div class="ds-showcase-actions">
+              <button type="button" class="primary" @click="saveCurrentShowcaseLayout">
+                <Save :size="13" />保存当前布局
+              </button>
+              <button type="button" :disabled="!showcaseHasReference" @click="restoreShowcaseReference">
+                <RotateCcw :size="13" />恢复样板间
+              </button>
+            </div>
+            <div v-if="showcaseLayoutList.length" class="ds-showcase-layouts">
+              <div v-for="layout in showcaseLayoutList" :key="layout.id">
+                <span>
+                  <strong>{{ layout.name }}</strong>
+                  <small>{{ formatShowcaseLayoutTime(layout.createdAt) }}</small>
+                </span>
+                <button type="button" title="恢复此布局" @click="restoreShowcaseLayoutRecord(layout)">
+                  <RotateCcw :size="13" />
+                </button>
+                <button type="button" title="删除此布局" @click="deleteShowcaseLayout(layout.id)">
+                  <Trash2 :size="13" />
+                </button>
+              </div>
+            </div>
+            <p v-else class="ds-showcase-note">还没有命名布局。调整家具后可保存为“留宿版”“预算版”等方案。</p>
+          </section>
+
+          <section class="ds-showcase-section">
+            <header>
+              <span>WALL FINISH</span>
+              <strong>整间墙面试色</strong>
+            </header>
+            <label class="ds-showcase-field">
+              <span>当前房间</span>
+              <select :value="activeShowcaseRoomKey" @change="onShowcaseRoomChange">
+                <option v-for="room in showcaseRooms" :key="room.id" :value="room.id">
+                  {{ room.name }}
+                </option>
+              </select>
+            </label>
+            <div class="ds-showcase-swatches" aria-label="墙面颜色">
+              <button
+                v-for="preset in SHOWCASE_WALL_PRESETS"
+                :key="preset.key"
+                type="button"
+                :title="preset.label"
+                :aria-label="preset.label"
+                :class="{ active: showcaseWallColor.toLowerCase() === preset.value.toLowerCase() }"
+                :style="{ background: preset.value }"
+                :disabled="!showcaseWallEditable"
+                @click="applyShowcaseWallColor(preset.value)"
+              />
+            </div>
+            <div class="ds-showcase-color-row">
+              <label>
+                <span>自定义</span>
+                <input
+                  type="color"
+                  :value="showcaseWallColor"
+                  :disabled="!showcaseWallEditable"
+                  @change="(event) => applyShowcaseWallColor((event.target as HTMLInputElement).value)"
+                />
+              </label>
+              <button type="button" :disabled="!showcaseWallEditable" @click="resetShowcaseWallColor">
+                <RotateCcw :size="13" />恢复原色
+              </button>
+            </div>
+            <p v-if="!showcaseWallEditable" class="ds-showcase-note">
+              厨房、卫生间、浴室与露台保留固定砖面，不参与整间乳胶漆试色。
+            </p>
+          </section>
+
+          <section class="ds-showcase-section">
+            <header>
+              <span>REAL PRODUCT</span>
+              <strong>商品资料</strong>
+            </header>
+            <template v-if="selectedFurniture">
+              <div class="ds-product-head">
+                <img v-if="selectedFurniture.product?.imageUrl" :src="selectedFurniture.product.imageUrl" alt="" />
+                <span v-else><Boxes :size="20" /></span>
+                <div>
+                  <strong>{{ selectedFurniture.product?.title || selectedFurniture.name }}</strong>
+                  <small>{{ PRODUCT_ASSET_STATUS_LABELS[selectedFurniture.product?.status || 'parametric'] }}</small>
+                </div>
+              </div>
+              <div class="ds-product-grid">
+                <label>
+                  <span>商品名称</span>
+                  <input
+                    type="text"
+                    :value="selectedFurniture.product?.title || ''"
+                    placeholder="例如：BILD 装饰画"
+                    @change="(event) => patchSelectedProduct({ title: (event.target as HTMLInputElement).value })"
+                  />
+                </label>
+                <label>
+                  <span>来源链接</span>
+                  <input
+                    type="url"
+                    :value="selectedFurniture.product?.sourceUrl || ''"
+                    placeholder="https://..."
+                    @change="(event) => patchSelectedProduct({ sourceUrl: (event.target as HTMLInputElement).value })"
+                  />
+                </label>
+                <label>
+                  <span>价格</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    :value="selectedFurniture.product?.price ?? ''"
+                    @change="(event) => setSelectedProductPrice((event.target as HTMLInputElement).value)"
+                  />
+                </label>
+                <label>
+                  <span>币种</span>
+                  <input
+                    type="text"
+                    maxlength="6"
+                    :value="selectedFurniture.product?.currency || 'CNY'"
+                    @change="(event) => patchSelectedProduct({ currency: (event.target as HTMLInputElement).value })"
+                  />
+                </label>
+                <label>
+                  <span>资产状态</span>
+                  <select
+                    :value="selectedFurniture.product?.status || 'parametric'"
+                    @change="(event) => setSelectedProductStatus((event.target as HTMLSelectElement).value)"
+                  >
+                    <option v-for="status in PRODUCT_STATUS_OPTIONS" :key="status" :value="status">
+                      {{ PRODUCT_ASSET_STATUS_LABELS[status] }}
+                    </option>
+                  </select>
+                </label>
+                <label>
+                  <span>模型地址</span>
+                  <input
+                    type="url"
+                    :value="selectedFurniture.product?.modelUrl || ''"
+                    placeholder="GLB / GLTF URL"
+                    @change="(event) => patchSelectedProduct({ modelUrl: (event.target as HTMLInputElement).value, status: (event.target as HTMLInputElement).value ? 'reconstructed' : 'parametric' })"
+                  />
+                </label>
+                <label class="wide">
+                  <span>商品图片地址</span>
+                  <input
+                    type="url"
+                    :value="selectedFurniture.product?.imageUrl || ''"
+                    placeholder="https://..."
+                    @change="(event) => patchSelectedProduct({ imageUrl: (event.target as HTMLInputElement).value })"
+                  />
+                </label>
+                <label class="wide">
+                  <span>备注</span>
+                  <input
+                    type="text"
+                    :value="selectedFurniture.product?.note || ''"
+                    placeholder="尺寸出处、评论读取情况或人工复核说明"
+                    @change="(event) => patchSelectedProduct({ note: (event.target as HTMLInputElement).value })"
+                  />
+                </label>
+              </div>
+              <div class="ds-product-meta">
+                <span>采集 {{ selectedFurniture.product?.capturedAt || '未记录' }}</span>
+                <span>评论 {{ selectedFurniture.product?.commentsRead ? '已读取' : '未读取' }}</span>
+                <span>尺寸来源 {{ selectedFurniture.product?.dimensionsSource || '当前模型参数' }}</span>
+              </div>
+              <div class="ds-reconstruct-box">
+                <div class="ds-reconstruct-head">
+                  <span>
+                    <strong>商品图转近似 3D</strong>
+                    <small>Replicate · TRELLIS</small>
+                  </span>
+                  <em :class="{ ready: reconstruct3d.hasReplicateToken }">
+                    {{ reconstruct3d.hasReplicateToken ? '已连接' : '未配置' }}
+                  </em>
+                </div>
+                <div v-if="!reconstruct3d.hasReplicateToken" class="ds-reconstruct-token">
+                  <input
+                    v-model.trim="reconstruct3d.token"
+                    type="password"
+                    autocomplete="off"
+                    placeholder="粘贴 Replicate API Token"
+                  />
+                  <button type="button" :disabled="reconstruct3d.savingToken" @click="saveReplicateToken">
+                    {{ reconstruct3d.savingToken ? '保存中…' : '保存 Token' }}
+                  </button>
+                </div>
+                <div class="ds-reconstruct-actions">
+                  <button type="button" :disabled="reconstructBusy" @click="reconstructImageInput?.click()">
+                    <Upload :size="13" />{{ reconstruct3d.referenceName || '选择商品参考图' }}
+                  </button>
+                  <button type="button" class="primary" :disabled="!reconstructCanStart" @click="startProductReconstruction">
+                    <Sparkles :size="13" />{{ reconstructBusy ? '生成中…' : '生成近似 3D' }}
+                  </button>
+                  <button v-if="reconstructBusy" type="button" @click="cancelProductReconstruction">终止</button>
+                </div>
+                <img v-if="reconstruct3d.referenceDataUrl" class="ds-reconstruct-preview" :src="reconstruct3d.referenceDataUrl" alt="商品图转 3D 参考图" />
+                <p class="ds-reconstruct-state" :class="{ error: !!reconstruct3d.error }">
+                  {{ reconstruct3d.error || reconstructStageLabel }}
+                </p>
+                <input
+                  ref="reconstructImageInput"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  class="ds-hidden-file"
+                  @change="onReconstructImageChange"
+                />
+              </div>
+              <div class="ds-showcase-actions">
+                <button
+                  v-if="selectedFurniture.product?.sourceUrl"
+                  type="button"
+                  @click="openProductSource(selectedFurniture.product.sourceUrl)"
+                >
+                  <Eye :size="13" />查看原商品
+                </button>
+                <button type="button" @click="applyFurnitureDimensionsAsProductSource">
+                  <Ruler :size="13" />记录当前尺寸出处
+                </button>
+              </div>
+            </template>
+            <p v-else class="ds-showcase-note">在 2D 或 3D 视口中选中家具后，可录入真实商品、价格、链接和模型状态。</p>
+          </section>
+
+          <section class="ds-showcase-section">
+            <header>
+              <span>BUDGET</span>
+              <strong>本层预算汇总</strong>
+            </header>
+            <div class="ds-showcase-budget">
+              <div><span>家具件数</span><strong>{{ showcaseBudget.totalItems }}</strong></div>
+              <div><span>已记录价格</span><strong>{{ showcaseBudget.pricedItems }}</strong></div>
+              <div><span>未记录价格</span><strong>{{ showcaseBudget.unpricedItems }}</strong></div>
+            </div>
+            <div class="ds-budget-totals">
+              <strong v-for="line in showcaseBudgetLines" :key="line">{{ line }}</strong>
+            </div>
+            <p class="ds-showcase-note">预算仅汇总当前楼层的缓存价格，不含运费、安装与页面优惠变化。</p>
+          </section>
+
+          <section class="ds-showcase-section">
+            <header>
+              <span>LOCAL ASSETS</span>
+              <strong>模型与烘焙</strong>
+            </header>
+            <div class="ds-blender-status" :class="{ ready: blenderCapability.installed }">
+              <strong>{{ blenderCapability.loading ? '正在探测 Blender…' : blenderCapability.installed ? `Blender ${blenderCapability.version || ''}` : '未检测到 Blender' }}</strong>
+              <small>{{ blenderCapability.installed ? '可继续做本地 GLB 导出与烘焙' : (blenderCapability.hint || '请安装 Blender 或设置 YZ_BLENDER_PATH') }}</small>
+            </div>
+            <div class="ds-showcase-actions">
+              <button type="button" :disabled="blenderCapability.loading" @click="refreshBlenderCapability">
+                <RotateCcw :size="13" />重新检测
+              </button>
+              <button type="button" @click="exportCurrentSceneGlb()">
+                <Download :size="13" />导出当前场景 GLB
+              </button>
+            </div>
+            <div class="ds-showcase-actions">
+              <button type="button" @click="catalogInput?.click()">
+                <Upload :size="13" />导入商品资料
+              </button>
+              <button type="button" @click="downloadProductCatalogTemplate">
+                <Download :size="13" />下载 CSV 模板
+              </button>
+            </div>
+            <input
+              ref="catalogInput"
+              type="file"
+              accept=".csv,.json,text/csv,application/json"
+              class="ds-hidden-file"
+              @change="onProductCatalogFile"
+            />
+          </section>
+        </div>
+
         <div v-else-if="rightTab === 'layout'" class="ds-inspector">
           <section class="ds-furniture-library" aria-label="家具库">
             <header>
@@ -1286,15 +1575,35 @@
     </section>
 
     <Teleport to="body">
-      <div v-if="galleryViewer" class="ds-gen-viewer" role="dialog" aria-modal="true" @click="galleryViewer = null">
-        <div class="ds-gen-viewer-body" @click.stop>
+      <div v-if="galleryViewer" class="ds-gen-viewer" role="dialog" aria-modal="true" @click="closeGalleryViewer">
+        <div class="ds-gen-viewer-body" :class="{ 'is-compare': galleryViewerMode === 'compare' }" @click.stop>
           <header class="ds-gen-viewer-head">
             <div class="ds-gen-viewer-title">
               <strong>{{ galleryViewer.sourceRevision === project.revision ? '当前' : '历史' }} · {{ galleryViewer.label }}</strong>
               <span class="ds-gen-model">输入参考图：{{ generationInputLabel(galleryViewer) }}</span>
               <span v-if="galleryViewer.model" class="ds-gen-model">模型：{{ galleryViewer.model }}</span>
             </div>
-            <div>
+            <div class="ds-gen-viewer-tabs" role="tablist" aria-label="图片查看方式">
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="galleryViewerMode === 'image'"
+                :class="{ active: galleryViewerMode === 'image' }"
+                @click="setGalleryViewerMode('image')"
+              >
+                <Image :size="13" />效果图
+              </button>
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="galleryViewerMode === 'compare'"
+                :class="{ active: galleryViewerMode === 'compare' }"
+                @click="setGalleryViewerMode('compare')"
+              >
+                <PanelLeft :size="13" />左右对比
+              </button>
+            </div>
+            <div class="ds-gen-viewer-actions">
               <button type="button" class="ds-gen-btn" @click="copyGenImage(galleryViewer)">
                 <Copy :size="14" />
                 复制图片
@@ -1322,12 +1631,57 @@
                 <Trash2 :size="14" />
                 删除
               </button>
-              <button type="button" class="ds-icon-button" aria-label="关闭" @click="galleryViewer = null">
+              <button type="button" class="ds-icon-button" aria-label="关闭" @click="closeGalleryViewer">
                 <X :size="16" />
               </button>
             </div>
           </header>
-          <img :src="authMediaUrl(galleryViewer.src)" :alt="galleryViewer.label" />
+          <div v-if="galleryViewerMode === 'image'" class="ds-gen-viewer-single" role="tabpanel">
+            <img :src="authMediaUrl(galleryViewer.src)" :alt="galleryViewer.label" />
+          </div>
+          <div v-else class="ds-gen-viewer-compare-grid" role="tabpanel">
+            <figure class="ds-gen-compare-pane">
+              <figcaption>
+                <span><ScanLine :size="14" />当前线稿</span>
+                <small>{{ galleryViewer.floorLabel || currentFloorLabel }}</small>
+              </figcaption>
+              <div class="ds-gen-compare-stage">
+                <img v-if="galleryViewerLineArt" :src="galleryViewerLineArt" alt="当前楼层线稿" />
+                <span v-else class="ds-gen-compare-loading">
+                  <ScanLine :size="20" />
+                  {{ galleryViewerLineArtBusy ? '正在生成线稿…' : '暂未生成线稿' }}
+                </span>
+              </div>
+            </figure>
+            <figure class="ds-gen-compare-pane">
+              <figcaption>
+                <span><Image :size="14" />平面效果图</span>
+                <small v-if="galleryViewer.model">{{ galleryViewer.model }}</small>
+              </figcaption>
+              <div class="ds-gen-compare-stage">
+                <img :src="authMediaUrl(galleryViewer.src)" :alt="galleryViewer.label" />
+              </div>
+            </figure>
+          </div>
+        </div>
+      </div>
+      <div v-if="referencePreviewSrc" class="ds-gen-viewer" role="dialog" aria-modal="true" @click="referencePreviewSrc = ''">
+        <div class="ds-gen-viewer-body" @click.stop>
+          <header class="ds-gen-viewer-head">
+            <div class="ds-gen-viewer-title">
+              <strong>参考线稿</strong>
+            </div>
+            <div>
+              <button type="button" class="ds-gen-btn" @click="downloadReferencePreview">
+                <Download :size="14" />
+                保存
+              </button>
+              <button type="button" class="ds-icon-button" aria-label="关闭" @click="referencePreviewSrc = ''">
+                <X :size="16" />
+              </button>
+            </div>
+          </header>
+          <img :src="referencePreviewSrc" alt="参考线稿" />
         </div>
       </div>
     </Teleport>
@@ -1433,6 +1787,8 @@
             :lite-assets="props.liteAssets"
             :selected-object-id="state.selectedObjectId"
             :room-id="state.roomId"
+            :room-key="activeShowcaseRoomKey"
+            :wall-color="showcaseWallEditable ? showcaseWallColor : ''"
             @select="selectObject"
             @edit-request="onSceneEditRequest"
             @enter-room="enterRoom"
@@ -1490,6 +1846,8 @@
         :lite-assets="props.liteAssets"
         :selected-object-id="state.selectedObjectId"
         :room-id="state.roomId"
+        :room-key="activeShowcaseRoomKey"
+        :wall-color="showcaseWallEditable ? showcaseWallColor : ''"
         @select="selectObject"
         @edit-request="onSceneEditRequest"
         @enter-room="enterRoom"
@@ -1737,6 +2095,7 @@ import {
   Copy,
   DoorOpen,
   Download,
+  Eye,
   FileImage,
   FileText,
   FileJson,
@@ -1776,10 +2135,17 @@ import {
   X,
 } from 'lucide-vue-next';
 import { ElMessage, ElMessageBox } from 'element-plus';
+import './designStudioShowcase.css';
 import { leadOf, type LeadMode } from '../stores/mode';
 import { useAuthStore } from '../stores/auth';
 import { API_BASE, api, buildRequestHeaders, withMediaAuthQuery } from '../api/client';
-import { validateJiangxiRuralPlan, type DesignExpressionKind } from '@yan-zhi/shared';
+import {
+  validateJiangxiRuralPlan,
+  type DesignExpressionKind,
+  type Drama3dConfig,
+  type Drama3dJob,
+} from '@yan-zhi/shared';
+import { downscaleImageBase64 } from '../utils/image-compress';
 import {
   DESIGN_PROPOSALS,
   proposalForDomain,
@@ -1832,11 +2198,43 @@ import {
   restoreFurniture,
   rotateFurniture,
   setFurnitureMaterial,
+  setFurnitureProduct,
   snapshotFurniture,
+  summarizeFurnitureBudget,
   syncFurnitureFloors,
+  PRODUCT_ASSET_STATUS_LABELS,
+  type DesignProductAssetStatus,
   type FurnitureSnapshot,
+  type FurnitureProductMeta,
   type FurnitureTemplate,
 } from '../components/design-studio/designStudioFurnitureStore';
+import {
+  DEFAULT_WALL_PAINT,
+  SHOWCASE_WALL_PRESETS,
+  clearWallPaint,
+  ensureShowcaseReference,
+  getWallPaint,
+  isPaintableRoomName,
+  removeShowcaseLayout,
+  restoreShowcaseStore,
+  restoreWallPaint,
+  saveShowcaseLayout,
+  setShowcaseReference,
+  setWallPaint,
+  showcaseLayouts,
+  showcaseReference,
+  snapshotShowcaseStore,
+  snapshotWallPaint,
+  type ShowcaseLayoutRecord,
+  type ShowcaseSceneSnapshot,
+  type ShowcaseStoreSnapshot,
+} from '../components/design-studio/designStudioShowcaseStore';
+import {
+  applyProductCatalog,
+  formatBudgetSummary,
+  parseProductCatalog,
+  productCatalogTemplate,
+} from '../components/design-studio/designStudioProductImport';
 import {
   allPlanFloors,
   healPlanConnections,
@@ -1890,17 +2288,16 @@ import {
   fetchLocalTemplateImage,
   getLocalTemplateEditable,
 } from '../components/design-studio/designStudioFloorplanApi';
-import { renderDesignImage, saveDesignCompositeImage } from '../components/design-studio/designAiRenderApi';
+import { renderDesignImage } from '../components/design-studio/designAiRenderApi';
 import { buildPlanSpatialNarrative } from '../components/design-studio/designStudioPlanNarrative';
 import { buildHouseRenderPrompt } from '../components/design-studio/designStudioHouseRenderPrompt';
 import {
   buildDesignGeometryConditions,
-  compactRoomLayoutPrompt,
-  squareDesignPlanSvg,
+  buildDesignRenderPromptJson,
   type PlanGeometryAssets,
 } from '../components/design-studio/designStudioGeometryExport';
 import {
-  composeGeometryLockedPlan,
+  buildDesignGeometryPayload,
   DESIGN_GEOMETRY_RASTER_SIZE,
   type RasterizedPlanGeometryAssets,
 } from '../components/design-studio/designStudioGeometryComposite';
@@ -1947,6 +2344,7 @@ type SceneExpose = {
     onProgress?: (ratio: number) => void,
   ) => Promise<Blob>;
   renderPreview: (onProgress?: (ratio: number) => void) => Promise<string>;
+  exportGlb: () => Promise<ArrayBuffer>;
   resetView: () => void;
   focusSelected: () => void;
 };
@@ -1978,6 +2376,7 @@ type WorkspaceState = {
   site?: DesignSiteSnapshot;
   sitePlan?: SitePlanOverrides;
   siteContext?: DesignSiteContextSnapshot;
+  showcase?: ShowcaseStoreSnapshot;
   /** 本地模板副本的来源；只用于恢复模板，不表示当前方案仍可回写模板。 */
   templateOrigin?: TemplateOrigin;
 };
@@ -2519,6 +2918,8 @@ onMounted(() => {
   restoreState({ ...state });
   resetHistory();
   persist();
+  void refreshBlenderCapability();
+  void refreshReconstructConfig();
   window.addEventListener('resize', onViewportResize);
 });
 
@@ -2742,7 +3143,7 @@ function loadState(): WorkspaceState {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
     if (!saved || typeof saved !== 'object') return { ...defaultState };
     const spatialSaved = saved.domain === 'architecture' || saved.domain === 'interior';
-    const presentation = spatialSaved && ['exterior', 'tour', 'cutaway', 'floor1', 'floor2', 'floor3'].includes(saved.presentation)
+    const presentation = spatialSaved && ['exterior', 'tour', 'quality', 'top', 'cutaway', 'floor1', 'floor2', 'floor3'].includes(saved.presentation)
       ? saved.presentation
       : defaultState.presentation;
     return {
@@ -2769,6 +3170,21 @@ function loadState(): WorkspaceState {
 
 const state = reactive<WorkspaceState>(loadState());
 if (props.standalone2d) state.viewMode = '2d';
+restoreShowcaseStore(state.showcase);
+watch(
+  () => selectedFurniture.value?.id || '',
+  (id, previous) => {
+    if (!id || id === previous) return;
+    reconstruct3d.referenceDataUrl = '';
+    reconstruct3d.referenceName = '';
+    if (!reconstruct3d.job || reconstruct3d.job.targetId !== id) {
+      clearReconstructTimer();
+      reconstruct3d.job = null;
+      reconstruct3d.error = '';
+      void refreshReconstructConfig();
+    }
+  },
+);
 const project = reactive({ id: state.projectId, title: state.title, revision: state.revision });
 const stage = ref<'plan' | 'express' | 'deliver'>('plan');
 watch(
@@ -3023,7 +3439,7 @@ function onViewportResize(): void {
   }
   lastViewportWidth = width;
 }
-const rightTab = ref<'browse' | 'inspector' | 'layout' | 'site' | 'quality' | 'assets' | 'assistant'>('browse');
+const rightTab = ref<'browse' | 'inspector' | 'showcase' | 'layout' | 'site' | 'quality' | 'assets' | 'assistant'>('browse');
 const treeSearch = ref('');
 const collapsedSections = ref(new Set<string>());
 const proposalDismissed = ref(false);
@@ -3039,7 +3455,544 @@ const aiSceneRef = ref<SceneExpose | null>(null);
 const aiPlanRef = ref<PlanExpose | null>(null);
 const expandedSceneRef = ref<SceneExpose | null>(null);
 const expandedPlanRef = ref<PlanExpose | null>(null);
+const catalogInput = ref<HTMLInputElement | null>(null);
+const reconstructImageInput = ref<HTMLInputElement | null>(null);
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+
+const PRODUCT_STATUS_OPTIONS: readonly DesignProductAssetStatus[] = [
+  'parametric',
+  'photo-only',
+  'proxy-ready',
+  'reconstructed',
+  'dimension-verified',
+  'baked',
+];
+
+const blenderCapability = reactive({
+  loading: false,
+  installed: false,
+  version: '',
+  hint: '',
+});
+
+const reconstruct3d = reactive<{
+  configLoading: boolean;
+  savingToken: boolean;
+  hasReplicateToken: boolean;
+  token: string;
+  referenceDataUrl: string;
+  referenceName: string;
+  creating: boolean;
+  job: Drama3dJob | null;
+  error: string;
+}>({
+  configLoading: false,
+  savingToken: false,
+  hasReplicateToken: false,
+  token: '',
+  referenceDataUrl: '',
+  referenceName: '',
+  creating: false,
+  job: null,
+  error: '',
+});
+let reconstructPollTimer: ReturnType<typeof setTimeout> | null = null;
+
+const showcaseRooms = computed(() => planRoomPolygons(state.floor).map((room) => ({
+  id: room.id,
+  roomId: room.roomId,
+  name: roomDisplayName(room.roomId, room.name),
+})));
+
+const activeShowcaseRoomKey = computed(() => {
+  const preferred = [state.selectedObjectId, state.roomId].filter(Boolean);
+  return showcaseRooms.value.find((room) => preferred.includes(room.id) || preferred.includes(room.roomId))?.id
+    || showcaseRooms.value[0]?.id
+    || '';
+});
+
+const activeShowcaseRoom = computed(() => (
+  showcaseRooms.value.find((room) => room.id === activeShowcaseRoomKey.value) || null
+));
+
+const showcaseWallEditable = computed(() => (
+  !!activeShowcaseRoom.value && isPaintableRoomName(activeShowcaseRoom.value.name)
+));
+
+const showcaseWallColor = computed(() => (
+  activeShowcaseRoomKey.value ? getWallPaint(state.floor, activeShowcaseRoomKey.value) : DEFAULT_WALL_PAINT
+));
+
+const showcaseHasReference = computed(() => Boolean(showcaseReference()));
+const showcaseLayoutList = computed(() => [...showcaseLayouts()]);
+const showcaseBudget = computed(() => summarizeFurnitureBudget(furnitureItems(state.floor)));
+const showcaseBudgetLines = computed(() => formatBudgetSummary(showcaseBudget.value));
+const showcaseModeHint = computed(() => {
+  if (state.presentation === 'quality') return '查看当前房间的柔光样板间；拖动只调整构图，不改家具坐标。';
+  if (state.presentation === 'top') return '正交俯视可核对占地、通道与门扇开启，滚轮缩放。';
+  if (state.presentation === 'tour') return '从首层玄关出发逛整屋；点视口“进入行走视角”，可跨房间、上下楼梯并用 E/点击开关门。';
+  return '自由摆放模式沿用现有 3D 拖拽与检查器，修改后自动记为当前工作布局。';
+});
+const reconstructBusy = computed(() => (
+  reconstruct3d.creating
+  || (!!reconstruct3d.job && ['queued', 'running'].includes(reconstruct3d.job.status))
+));
+const reconstructCanStart = computed(() => (
+  !!selectedFurniture.value
+  && !!reconstruct3d.referenceDataUrl
+  && reconstruct3d.hasReplicateToken
+  && !reconstructBusy.value
+));
+const reconstructStageLabel = computed(() => {
+  if (reconstruct3d.creating) return '正在创建图片转 3D 任务';
+  const job = reconstruct3d.job;
+  if (!job) return reconstruct3d.hasReplicateToken ? '可生成近似 3D' : '尚未配置 Replicate Token';
+  if (job.stage === 'reference') return '正在处理商品图';
+  if (job.stage === 'mesh') return `正在生成 3D 网格 · ${job.progress || 0}%`;
+  if (job.stage === 'download') return '正在下载并校验 GLB';
+  if (job.stage === 'done') return '已生成并写入商品模型';
+  if (job.stage === 'failed') return job.error || '3D 生成失败';
+  if (job.stage === 'canceled') return '任务已取消';
+  return job.status === 'queued' ? '任务排队中' : '3D 任务进行中';
+});
+
+function captureShowcaseScene(): ShowcaseSceneSnapshot {
+  return {
+    preset: activePresetName(),
+    plan: snapshotPlan(),
+    furniture: snapshotFurniture(),
+    floors: snapshotFloorModels(),
+    wallPaint: snapshotWallPaint(),
+  };
+}
+
+function restoreShowcaseScene(scene: ShowcaseSceneSnapshot): void {
+  restoreFloorModels(scene.floors);
+  if (scene.preset) setPreset(scene.preset);
+  restorePlan(scene.plan);
+  restoreFurniture(scene.furniture);
+  syncFloors();
+  syncFurnitureFloors();
+  restoreWallPaint(scene.wallPaint);
+  if (!allPlanFloors().includes(state.floor)) state.floor = allPlanFloors()[0] || 'floor1';
+  state.viewMode = '3d';
+  state.roomId = planRoomPolygons(state.floor)[0]?.roomId || state.roomId;
+  state.selectedObjectId = state.roomId;
+  commitEdit();
+}
+
+function ensureCurrentShowcaseReference(): void {
+  ensureShowcaseReference(captureShowcaseScene());
+}
+
+function enterShowcaseMode(mode: 'quality' | 'working' | 'top' | 'tour'): void {
+  state.viewMode = '3d';
+  rightOpen.value = true;
+  if (mode === 'quality') {
+    ensureCurrentShowcaseReference();
+    setPresentation('quality');
+    return;
+  }
+  if (mode === 'top') {
+    setPresentation('top');
+    return;
+  }
+  if (mode === 'tour') {
+    setPresentation('tour');
+    return;
+  }
+  state.presentation = state.floor as DesignPresentation;
+  state.selectedObjectId = state.selectedObjectId || state.roomId;
+  persist();
+}
+
+function enterWholeHouseTour(): void {
+  const entry = planRoomPolygons('floor1').find((room) => room.roomId === 'entry' || room.name.includes('玄关'))
+    || planRoomPolygons('floor1')[0];
+  if (entry) {
+    state.floor = 'floor1';
+    state.roomId = entry.roomId;
+    state.selectedObjectId = entry.id;
+  }
+  leftOpen.value = false;
+  rightOpen.value = true;
+  rightTab.value = 'showcase';
+  setPresentation('tour');
+  showNotice('已切到全屋漫游起点：进入行走视角后，可从玄关走到各房间并上下楼梯');
+}
+
+async function saveCurrentShowcaseLayout(): Promise<void> {
+  ensureCurrentShowcaseReference();
+  try {
+    const result = await ElMessageBox.prompt(
+      '输入布局名称，例如“包豪斯版”“留宿版”或“预算版”。',
+      '保存当前布局',
+      {
+        confirmButtonText: '保存',
+        cancelButtonText: '取消',
+        inputValue: `布局 ${showcaseLayoutList.value.length + 1}`,
+        inputValidator: (value) => Boolean(String(value || '').trim()) || '请输入布局名称',
+      },
+    );
+    const record = saveShowcaseLayout(String(result.value || ''), captureShowcaseScene());
+    commitEdit();
+    showNotice(`已保存布局「${record.name}」`);
+  } catch {
+    // 用户取消
+  }
+}
+
+function restoreShowcaseReference(): void {
+  const reference = showcaseReference();
+  if (!reference) {
+    showNotice('尚未建立样板间基准');
+    return;
+  }
+  restoreShowcaseScene(reference);
+  showNotice('已恢复样板间基准布局');
+}
+
+function restoreShowcaseLayoutRecord(layout: ShowcaseLayoutRecord): void {
+  restoreShowcaseScene(layout.scene);
+  showNotice(`已恢复布局「${layout.name}」`);
+}
+
+function deleteShowcaseLayout(id: string): void {
+  if (removeShowcaseLayout(id)) {
+    commitEdit();
+    showNotice('已删除布局');
+  }
+}
+
+function formatShowcaseLayoutTime(timestamp: number): string {
+  try {
+    return new Date(timestamp).toLocaleString('zh-CN', {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
+function onShowcaseRoomChange(event: Event): void {
+  const roomKey = (event.target as HTMLSelectElement).value;
+  if (!roomKey) return;
+  const room = showcaseRooms.value.find((item) => item.id === roomKey);
+  if (!room) return;
+  state.roomId = room.roomId;
+  state.selectedObjectId = room.id;
+  rightTab.value = 'showcase';
+  persist();
+}
+
+function applyShowcaseWallColor(color: string): void {
+  if (!activeShowcaseRoomKey.value || !showcaseWallEditable.value) return;
+  setWallPaint(state.floor, activeShowcaseRoomKey.value, color);
+  commitEdit();
+}
+
+function resetShowcaseWallColor(): void {
+  if (!activeShowcaseRoomKey.value) return;
+  clearWallPaint(state.floor, activeShowcaseRoomKey.value);
+  commitEdit();
+}
+
+function patchSelectedProduct(patch: Partial<Record<keyof FurnitureProductMeta, unknown>>): void {
+  if (!selectedFurniture.value) return;
+  setFurnitureProduct(selectedFurniture.value.id, patch as Partial<FurnitureProductMeta>);
+  commitEdit();
+}
+
+function setSelectedProductPrice(value: string): void {
+  const trimmed = value.trim();
+  patchSelectedProduct({ price: trimmed === '' ? undefined : Number(trimmed) });
+}
+
+function setSelectedProductStatus(value: string): void {
+  if (!(PRODUCT_STATUS_OPTIONS as readonly string[]).includes(value)) return;
+  patchSelectedProduct({ status: value as DesignProductAssetStatus });
+}
+
+function applyFurnitureDimensionsAsProductSource(): void {
+  if (!selectedFurniture.value) return;
+  patchSelectedProduct({
+    dimensionsSource: `${selectedFurniture.value.w}×${selectedFurniture.value.h}×${selectedFurniture.value.height} mm（当前模型参数）`,
+  });
+}
+
+function openProductSource(url?: string): void {
+  const target = String(url || '').trim();
+  if (!/^https?:\/\//i.test(target)) {
+    showNotice('商品链接必须以 http:// 或 https:// 开头');
+    return;
+  }
+  window.open(target, '_blank', 'noopener,noreferrer');
+}
+
+async function onProductCatalogFile(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  try {
+    const rows = parseProductCatalog(await file.text(), file.name);
+    if (!rows.length) throw new Error('文件中没有可导入的商品记录');
+    const result = applyProductCatalog(rows);
+    commitEdit();
+    const unmatched = result.unmatched.length ? `，${result.unmatched.length} 条未匹配` : '';
+    showNotice(`已导入 ${result.matched} 条商品资料${unmatched}`);
+  } catch (error) {
+    showNotice(error instanceof Error ? `商品资料导入失败：${error.message}` : '商品资料导入失败');
+  } finally {
+    input.value = '';
+  }
+}
+
+function downloadProductCatalogTemplate(): void {
+  const text = productCatalogTemplate(furnitureItems(state.floor));
+  const blob = new Blob([`\uFEFF${text}`], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = 'design-product-catalog-template.csv';
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+async function refreshBlenderCapability(): Promise<void> {
+  blenderCapability.loading = true;
+  try {
+    const response = await fetch(`${API_BASE}/plugin/design-studio/showcase/capabilities?refresh=1`, {
+      headers: buildRequestHeaders(),
+    });
+    if (!response.ok) throw new Error(`Blender 检测接口返回 HTTP ${response.status}`);
+    const payload = await response.json() as {
+      data?: { blender?: { installed?: boolean; version?: string; hint?: string } };
+    };
+    const blender = payload.data?.blender;
+    blenderCapability.installed = blender?.installed === true;
+    blenderCapability.version = String(blender?.version || '');
+    blenderCapability.hint = String(blender?.hint || '');
+  } catch (error) {
+    blenderCapability.installed = false;
+    blenderCapability.version = '';
+    blenderCapability.hint = error instanceof Error ? error.message : '无法检测本机 Blender';
+  } finally {
+    blenderCapability.loading = false;
+  }
+}
+
+function reconstructJobStorageKey(furnitureId: string): string {
+  return `yz:design-showcase:3d-job:${furnitureId}`;
+}
+
+function clearReconstructTimer(): void {
+  if (reconstructPollTimer) clearTimeout(reconstructPollTimer);
+  reconstructPollTimer = null;
+}
+
+function scheduleReconstructPoll(): void {
+  clearReconstructTimer();
+  if (!reconstructBusy.value || !reconstruct3d.job?.id) return;
+  reconstructPollTimer = setTimeout(() => void refreshReconstructJob(), 2200);
+}
+
+async function refreshReconstructConfig(): Promise<void> {
+  reconstruct3d.configLoading = true;
+  reconstruct3d.error = '';
+  try {
+    const result = await api.get<Drama3dConfig>('/plugin/clip-mode/3d/config');
+    if ('error' in result) throw new Error(result.error);
+    reconstruct3d.hasReplicateToken = result.data.hasReplicateToken === true;
+  } catch (error) {
+    reconstruct3d.hasReplicateToken = false;
+    reconstruct3d.error = error instanceof Error ? error.message : '3D 重建服务配置读取失败';
+  } finally {
+    reconstruct3d.configLoading = false;
+  }
+  const furnitureId = selectedFurniture.value?.id;
+  const storedId = furnitureId ? localStorage.getItem(reconstructJobStorageKey(furnitureId)) : '';
+  if (storedId && !reconstruct3d.job) {
+    reconstruct3d.job = {
+      id: storedId,
+      projectId: project.id,
+      targetKind: 'prop',
+      targetId: furnitureId!,
+      targetName: selectedFurniture.value?.name || '家具',
+      mode: 'image',
+      quality: 'standard',
+      prompt: '',
+      status: 'running',
+      stage: 'queued',
+      progress: 1,
+      provider: 'replicate',
+      model: 'firtoz/trellis',
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    await refreshReconstructJob();
+  }
+}
+
+async function saveReplicateToken(): Promise<void> {
+  const token = reconstruct3d.token.trim();
+  if (!token) {
+    reconstruct3d.error = '请输入 Replicate API Token';
+    return;
+  }
+  reconstruct3d.savingToken = true;
+  reconstruct3d.error = '';
+  try {
+    const result = await api.put<Drama3dConfig>('/plugin/clip-mode/3d/config', {
+      provider: 'replicate',
+      apiToken: token,
+    });
+    if ('error' in result) throw new Error(result.error);
+    reconstruct3d.hasReplicateToken = result.data.hasReplicateToken === true;
+    reconstruct3d.token = '';
+    showNotice('Replicate Token 已保存');
+  } catch (error) {
+    reconstruct3d.error = error instanceof Error ? error.message : 'Replicate Token 保存失败';
+  } finally {
+    reconstruct3d.savingToken = false;
+  }
+}
+
+function readFileBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '');
+    reader.onerror = () => reject(reader.error || new Error('商品图读取失败'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function onReconstructImageChange(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  reconstruct3d.error = '';
+  try {
+    const raw = await readFileBase64(file);
+    const compressed = await downscaleImageBase64(raw, file.type || 'image/jpeg', {
+      maxEdge: 1024,
+      maxBytes: 220 * 1024,
+      qualitySteps: [0.78, 0.62, 0.48],
+    });
+    reconstruct3d.referenceDataUrl = `data:${compressed.mime};base64,${compressed.base64}`;
+    reconstruct3d.referenceName = file.name;
+  } catch (error) {
+    reconstruct3d.error = error instanceof Error ? error.message : '商品图处理失败';
+  }
+}
+
+async function startProductReconstruction(): Promise<void> {
+  if (!selectedFurniture.value || !reconstructCanStart.value) return;
+  clearReconstructTimer();
+  reconstruct3d.creating = true;
+  reconstruct3d.error = '';
+  try {
+    const result = await api.post<{ job: Drama3dJob }>('/plugin/clip-mode/3d/jobs', {
+      projectId: project.id,
+      targetKind: 'prop',
+      targetId: selectedFurniture.value.id,
+      targetName: selectedFurniture.value.product?.title || selectedFurniture.value.name,
+      mode: 'image',
+      quality: 'standard',
+      sourceImageDataUrl: reconstruct3d.referenceDataUrl,
+    });
+    if ('error' in result) throw new Error(result.error);
+    reconstruct3d.job = result.data.job;
+    localStorage.setItem(reconstructJobStorageKey(selectedFurniture.value.id), result.data.job.id);
+    scheduleReconstructPoll();
+  } catch (error) {
+    reconstruct3d.error = error instanceof Error ? error.message : '图片转 3D 任务创建失败';
+  } finally {
+    reconstruct3d.creating = false;
+  }
+}
+
+async function refreshReconstructJob(): Promise<void> {
+  const job = reconstruct3d.job;
+  if (!job?.id) return;
+  try {
+    const result = await api.get<{ job: Drama3dJob }>(`/plugin/clip-mode/3d/jobs/${encodeURIComponent(job.id)}`);
+    if ('error' in result) {
+      if (result.status === 404) {
+        clearReconstructTimer();
+        reconstruct3d.job = null;
+      }
+      throw new Error(result.error);
+    }
+    reconstruct3d.job = result.data.job;
+    if (reconstruct3d.job.status === 'succeeded') {
+      const item = findFurnitureItem(reconstruct3d.job.targetId);
+      if (item) {
+        const modelUrl = `${API_BASE}/plugin/clip-mode/3d/jobs/${encodeURIComponent(reconstruct3d.job.id)}/file`;
+        setFurnitureProduct(item.id, {
+          modelUrl,
+          status: 'reconstructed',
+          capturedAt: reconstruct3d.job.updatedAt
+            ? new Date(reconstruct3d.job.updatedAt).toISOString()
+            : new Date().toISOString(),
+          note: `Replicate TRELLIS 图片转 3D · ${reconstruct3d.job.id}`,
+        });
+        localStorage.removeItem(reconstructJobStorageKey(item.id));
+        commitEdit();
+        showNotice('商品图片已转成近似 3D 模型并写入家具');
+      }
+      clearReconstructTimer();
+      return;
+    }
+    if (['failed', 'canceled'].includes(reconstruct3d.job.status)) {
+      reconstruct3d.error = reconstruct3d.job.error || (reconstruct3d.job.status === 'canceled' ? '3D 任务已取消' : '3D 生成失败');
+      const itemId = reconstruct3d.job.targetId;
+      localStorage.removeItem(reconstructJobStorageKey(itemId));
+      clearReconstructTimer();
+      return;
+    }
+    scheduleReconstructPoll();
+  } catch (error) {
+    reconstruct3d.error = error instanceof Error ? error.message : '3D 任务状态读取失败';
+    scheduleReconstructPoll();
+  }
+}
+
+async function cancelProductReconstruction(): Promise<void> {
+  const job = reconstruct3d.job;
+  if (!job?.id) return;
+  try {
+    const result = await api.post(`/plugin/clip-mode/3d/jobs/${encodeURIComponent(job.id)}/cancel`);
+    if ('error' in result) throw new Error(result.error);
+    await refreshReconstructJob();
+  } catch (error) {
+    reconstruct3d.error = error instanceof Error ? error.message : '终止 3D 任务失败';
+  }
+}
+
+async function exportCurrentSceneGlb(useAiScene = false): Promise<void> {
+  const scene = useAiScene ? aiSceneRef.value : sceneRef.value;
+  if (!scene?.exportGlb) {
+    showNotice('当前 3D 视口尚未就绪');
+    return;
+  }
+  try {
+    const buffer = await scene.exportGlb();
+    const blob = new Blob([buffer], { type: 'model/gltf-binary' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `${project.title || 'design-studio'}-rev${project.revision}.glb`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    showNotice('当前可见场景已导出为 GLB');
+  } catch (error) {
+    showNotice(error instanceof Error ? `GLB 导出失败：${error.message}` : 'GLB 导出失败');
+  }
+}
 
 // ---------- 2D 编辑工具（真实功能：画墙 / 点墙放门窗 / 轴网与尺寸显隐） ----------
 type PlanToolKey = 'select' | 'wall' | 'door' | 'window';
@@ -3153,22 +4106,9 @@ const simpleSpatialNarrative = computed(() => (
         furniture: furnitureItems(state.floor),
       })
 ));
-const simplePlanFootprintArea = computed(() => {
-  const { widthMm, depthMm } = simplePlanSize.value;
-  return Math.round(((widthMm * depthMm) / 1e6) * 10) / 10;
-});
 const simplePlanNetArea = computed(() => {
   const total = planRoomPolygons(state.floor).reduce((sum, room) => sum + roomArea(room), 0);
   return Math.round(total * 10) / 10;
-});
-const simpleBuildingConstraintLabel = computed(() => {
-  const floors = simplePlanSize.value.floors;
-  return `${floors === 1 ? '单层' : `${floors} 层`} · 占地约 ${simplePlanFootprintArea.value}㎡ · ${simplePlanSize.value.rooms} 个空间`;
-});
-const simpleLayoutPromptSummary = computed(() => {
-  const floors = simplePlanSize.value.floors;
-  const floorText = floors === 1 ? '1 层（单层住宅）' : `${floors} 层`;
-  return `当前方案：${floorText}；建筑占地约 ${simplePlanFootprintArea.value}㎡；室内空间 ${simplePlanSize.value.rooms} 个${simplePlanNetArea.value > 0 ? `（净面积合计约 ${simplePlanNetArea.value}㎡）` : ''}。${simpleSpatialNarrative.value.text}`;
 });
 // 简单模式左栏「选户型」常驻，只有用户自己点关闭才收起。
 const pickerOpen = ref<boolean>(true);
@@ -3460,9 +4400,8 @@ async function currentSimpleGeometryAssets(floor: DesignFloor): Promise<Rasteriz
   const geometry = activePlan?.captureGeometryAssets?.();
   if (!geometry) return null;
   const size = DESIGN_GEOMETRY_RASTER_SIZE;
-  // 模型参考图直接用应用导出的平面 PNG（含原图房间名/门窗编号/配色），只做方形适配；
-  // 不再用另一套 cleanSvg 重新栅格化——避免样式与画幅对不上导致色块/线条失真。
-  const exportedReferenceSvg = squareDesignPlanSvg(currentRenderedPlanSvg());
+  // 模型参考图使用干净户型线稿：保留房间名、房间底色、家具与墙门窗，去掉轴号/尺寸/门窗编号/面积/图签。
+  const exportedReferenceSvg = geometry.cleanPlanSvg;
   const rasterize = (svg: string, background?: 'white' | 'transparent'): Promise<string> => (
     rasterizeLineArtSvg(svg, {
       longSide: size,
@@ -3499,6 +4438,8 @@ async function currentSimpleGeometryAssets(floor: DesignFloor): Promise<Rasteriz
     furniture: furnitureItems(floor),
   });
   return {
+    lineworkSvg: geometry.lineworkSvg,
+    cleanPlanSvg: geometry.cleanPlanSvg,
     cleanLineArtDataUrl,
     overlayDataUrl,
     wallMaskDataUrl,
@@ -3511,21 +4452,34 @@ async function currentSimpleGeometryAssets(floor: DesignFloor): Promise<Rasteriz
   };
 }
 
-function buildGeometryStylizedPrompt(input: {
-  compactRoomLayout: string;
-  entranceLine: string;
-  floorLabel: string;
-}): string {
-  return [
-    '将输入的二维住宅线稿渲染成写实俯视室内平面效果图。',
-    '输入图是应用直接导出的平面 PNG（房间名、门窗编号与配色用于核对功能和方位）：以输入图的墙体/门窗/房间/家具几何为唯一底稿，严格保持所有形状、位置、比例不变，禁止重新排布、增删隔墙或改变门窗位置。',
-    input.compactRoomLayout ? `房间功能与方位（必须按图对应位置保留）：${input.compactRoomLayout}。` : '',
-    input.entranceLine,
-    `当前只生成 ${input.floorLabel} 这一层，画面完整包含整层平面。`,
-    '材质：暖白墙面、原木地板、真实家具材质、柔和自然光影，现代居家风格。',
-    '输出正上方 90° 垂直俯视平面效果图，不要轴测、立面、透视或整栋房屋。',
-    '画面干净，无文字、无数字、无尺寸线、无轴号、无水印。',
-  ].filter(Boolean).join('');
+async function currentReferenceLineArtDataUrl(): Promise<string> {
+  const assets = await currentSimpleGeometryAssets(currentFloorId.value as DesignFloor);
+  return assets?.cleanLineArtDataUrl || await currentSimpleLineArtDataUrl();
+}
+
+async function openReferencePreview(): Promise<void> {
+  if (referencePreviewBusy.value) return;
+  referencePreviewBusy.value = true;
+  try {
+    const src = await currentReferenceLineArtDataUrl();
+    if (!src) {
+      showNotice('当前没有可导出的参考线稿');
+      return;
+    }
+    referencePreviewSrc.value = src;
+  } catch (error) {
+    showNotice(error instanceof Error ? error.message : '导出参考线稿失败');
+  } finally {
+    referencePreviewBusy.value = false;
+  }
+}
+
+function downloadReferencePreview(): void {
+  if (!referencePreviewSrc.value) return;
+  const anchor = document.createElement('a');
+  anchor.href = referencePreviewSrc.value;
+  anchor.download = `参考线稿-${currentFloorLabel.value}.png`;
+  anchor.click();
 }
 
 async function generateSimpleLineartImage(kind: 'stylized-2d' | 'render-3d'): Promise<void> {
@@ -3563,9 +4517,6 @@ async function generateSimpleLineartImage(kind: 'stylized-2d' | 'render-3d'): Pr
     const lineartInputFact = `本次输入参考图：${simpleLineArtInputLabel.value}，${
       geometryAssets ? '应用导出的平面 PNG（1024×1024 方形适配；墙体/门窗/房间 mask 仅用于生成后合成）' : simpleLineArtInputDetail.value
     }。`;
-    const compactRoomLayout = geometryAssets && narrative
-      ? compactRoomLayoutPrompt(narrative.roomLines)
-      : '';
     const prompt = kind === 'render-3d'
       ? buildHouseRenderPrompt({
           floors: simplePlanSize.value.floors,
@@ -3578,11 +4529,7 @@ async function generateSimpleLineartImage(kind: 'stylized-2d' | 'render-3d'): Pr
           inputLabel: planInputLabel,
         })
       : geometryAssets
-        ? buildGeometryStylizedPrompt({
-            compactRoomLayout,
-            entranceLine: narrative?.entranceLine || '',
-            floorLabel: binding.floorLabel,
-          })
+        ? buildDesignRenderPromptJson(geometryAssets.conditions)
         : [
           '将输入的二维住宅线稿转成写实俯视室内平面效果图，作为下一步完整房屋图的唯一基准。',
           lineartInputFact,
@@ -3603,30 +4550,12 @@ async function generateSimpleLineartImage(kind: 'stylized-2d' | 'render-3d'): Pr
       prompt,
       strength: kind === 'stylized-2d' && geometryAssets ? 0.8 : undefined,
       size: kind === 'stylized-2d' && geometryAssets ? '1024x1024' : undefined,
+      geometry: geometryAssets ? buildDesignGeometryPayload(geometryAssets) : undefined,
       projectId: project.id,
       projectTitle: project.title,
     });
     if (result.ok && result.data.images[0]) {
-      let url = result.data.images[0].url;
-      let lockSummary = '';
-      let compositeError = '';
-      if (kind === 'stylized-2d' && geometryAssets) {
-        try {
-          const rawDataUrl = await imageUrlToDataUrl(url);
-          const composite = await composeGeometryLockedPlan(rawDataUrl, geometryAssets, DESIGN_GEOMETRY_RASTER_SIZE);
-          const metrics = composite.metrics;
-          if (metrics.nonWhiteRatio < 0.01 || metrics.wallEdgeCoverage < 0.02) {
-            showNotice(`平面效果图未通过几何校验（墙线覆盖 ${(metrics.wallEdgeCoverage * 100).toFixed(0)}%），请重试`);
-            return;
-          }
-          const saved = await saveDesignCompositeImage(composite.dataUrl);
-          if (!saved.ok) throw new Error(saved.message);
-          url = saved.data.url;
-          lockSummary = `（已按原始墙线/门窗 mask 合成，墙线覆盖 ${(metrics.wallEdgeCoverage * 100).toFixed(0)}%）`;
-        } catch (error) {
-          compositeError = `几何锁定合成失败：${error instanceof Error ? error.message : '未知错误'}，已保留模型原图`;
-        }
-      }
+      const url = result.data.images[0].url;
       addGenImage(label, url, result.data.model, binding);
       if (kind === 'stylized-2d') {
         const stillCurrent = binding.projectId === project.id
@@ -3641,7 +4570,7 @@ async function generateSimpleLineartImage(kind: 'stylized-2d' | 'render-3d'): Pr
             drawingKey: binding.drawingKey,
             ...(result.data.model ? { model: result.data.model } : {}),
           };
-          showNotice(compositeError || (lockSummary ? `平面效果图已完成${lockSummary}` : '平面效果图已完成，现在可以生成完整房屋图'));
+          showNotice('平面效果图已完成，现在可以生成完整房屋图');
         } else {
           showNotice(`平面效果图已完成，已归入 ${binding.floorLabel}`);
         }
@@ -3685,12 +4614,54 @@ function loadGallery(): GenImage[] {
 const generatedImages = ref<GenImage[]>(loadGallery());
 const genBusy = ref(false);
 const galleryViewer = ref<GenImage | null>(null);
+const galleryViewerMode = ref<'image' | 'compare'>('image');
+const galleryViewerLineArt = ref('');
+const galleryViewerLineArtBusy = ref(false);
+let galleryViewerLineArtTicket = 0;
+const referencePreviewSrc = ref('');
+const referencePreviewBusy = ref(false);
 const historyExpanded = ref(false);
 const currentFloorId = computed(() => String(state.floor));
 const currentFloorLabel = computed(() => floorLabel(state.floor));
-const simpleLineArtPreview = ref('');
-let simpleLineArtPreviewTicket = 0;
-let simpleLineArtPreviewTimer: ReturnType<typeof setTimeout> | null = null;
+
+function openGalleryViewer(img: GenImage): void {
+  galleryViewerLineArtTicket += 1;
+  galleryViewer.value = img;
+  galleryViewerMode.value = 'image';
+  galleryViewerLineArt.value = '';
+  galleryViewerLineArtBusy.value = false;
+}
+
+function closeGalleryViewer(): void {
+  galleryViewerLineArtTicket += 1;
+  closeGalleryViewer();
+  galleryViewerMode.value = 'image';
+  galleryViewerLineArt.value = '';
+  galleryViewerLineArtBusy.value = false;
+}
+
+async function setGalleryViewerMode(mode: 'image' | 'compare'): Promise<void> {
+  galleryViewerMode.value = mode;
+  if (mode !== 'compare' || !galleryViewer.value || galleryViewerLineArt.value || galleryViewerLineArtBusy.value) return;
+  const ticket = ++galleryViewerLineArtTicket;
+  galleryViewerLineArtBusy.value = true;
+  try {
+    const src = await currentReferenceLineArtDataUrl();
+    if (ticket !== galleryViewerLineArtTicket || !galleryViewer.value) return;
+    if (!src) {
+      showNotice('当前没有可用于对比的线稿');
+      return;
+    }
+    galleryViewerLineArt.value = src;
+  } catch (error) {
+    if (ticket === galleryViewerLineArtTicket) {
+      showNotice(error instanceof Error ? error.message : '生成对比线稿失败');
+    }
+  } finally {
+    if (ticket === galleryViewerLineArtTicket) galleryViewerLineArtBusy.value = false;
+  }
+}
+
 const simpleLineArtInputLabel = computed(() => {
   const gallery = galleryLineArt.value;
   if (gallery) return `本地模板「${gallery.label}」${gallery.imageDataUrl ? '原图' : '线稿'}`;
@@ -3702,11 +4673,6 @@ const simpleLineArtInputDetail = computed(() => {
   if (gallery) return '本地模板线稿渲染为 PNG 后送入模型';
   return '应用导出的平面 PNG（1024×1024 方形适配）直接送入模型；墙体/门窗/房间 mask 只用于生成后校验与合成';
 });
-const simplePlanEffectInputLabel = computed(() => (
-  simplePlanEffect.value
-    ? `${currentFloorLabel.value} 平面效果图${simplePlanEffect.value.model ? ` · ${simplePlanEffect.value.model}` : ''}`
-    : '尚未生成平面效果图'
-));
 function drawingKeyForFloor(floorId: string): string {
   const floor = String(floorId);
   const plan = snapshotPlan();
@@ -3730,26 +4696,6 @@ function drawingKeyForFloor(floorId: string): string {
   return `${floor}:${payload.length}:${(hash >>> 0).toString(16)}`;
 }
 const currentDrawingKey = computed(() => drawingKeyForFloor(currentFloorId.value));
-
-async function refreshSimpleLineArtPreview(): Promise<void> {
-  const ticket = ++simpleLineArtPreviewTicket;
-  try {
-    const src = galleryLineArt.value
-      ? await currentSimpleLineArtDataUrl({ longSide: 640, minLongSide: 320 })
-      : await rasterizeLineArtSvg(squareDesignPlanSvg(currentRenderedPlanSvg()), {
-          longSide: 640,
-          minLongSide: 320,
-        });
-    if (ticket === simpleLineArtPreviewTicket) simpleLineArtPreview.value = src;
-  } catch {
-    if (ticket === simpleLineArtPreviewTicket) simpleLineArtPreview.value = '';
-  }
-}
-function scheduleSimpleLineArtPreview(): void {
-  if (simpleLineArtPreviewTimer) clearTimeout(simpleLineArtPreviewTimer);
-  simpleLineArtPreviewTimer = setTimeout(() => { void refreshSimpleLineArtPreview(); }, 220);
-}
-watch([currentDrawingKey, galleryLineArt], () => scheduleSimpleLineArtPreview(), { immediate: true });
 
 function isPlanEffectImage(img: Pick<GenImage, 'label'> | null | undefined): boolean {
   return img?.label === '平面效果图';
@@ -3950,7 +4896,6 @@ async function deleteGalleryImage(img: GenImage): Promise<void> {
 onMounted(() => {
   if (state.templateOrigin) syncTemplatePlanEffectImages(state.templateOrigin);
   void loadGalleryFromServer();
-  scheduleSimpleLineArtPreview();
 });
 watch(() => project.id, () => {
   if (state.templateOrigin) syncTemplatePlanEffectImages(state.templateOrigin);
@@ -4011,7 +4956,7 @@ function deleteGenImage(img: GenImage): void {
     return;
   }
   generatedImages.value = generatedImages.value.filter((item) => item.id !== img.id);
-  if (galleryViewer.value?.id === img.id) galleryViewer.value = null;
+  if (galleryViewer.value?.id === img.id) closeGalleryViewer();
   restoreSimplePlanEffect();
   persistGallery();
   void deleteGalleryImage(img);
@@ -4233,6 +5178,10 @@ function handleMobilePlanMore(command: string): void {
 const presentationOptions = computed<Array<{ key: DesignPresentation; label: string }>>(() => {
   const options: Array<{ key: DesignPresentation; label: string }> = [
     { key: 'exterior', label: '外观' },
+    ...(allPlanFloors().some((floor) => planRoomPolygons(floor).length)
+      ? [{ key: 'quality' as const, label: '品质' }]
+      : []),
+    { key: 'top', label: '俯视' },
     { key: 'tour', label: '漫游' },
     { key: 'cutaway', label: '室内' },
   ];
@@ -4341,6 +5290,7 @@ function snapshotState(): WorkspaceState {
     site: snapshotDesignSite(),
     sitePlan: snapshotSitePlanOverrides(),
     siteContext: snapshotDesignSiteContext(),
+    showcase: snapshotShowcaseStore(),
     templateOrigin: state.templateOrigin ? { ...state.templateOrigin } : undefined,
   };
 }
@@ -4385,6 +5335,7 @@ function restoreState(value: WorkspaceState): void {
   restoreDesignSite(value.site);
   restoreSitePlanOverrides(value.sitePlan);
   restoreDesignSiteContext(value.siteContext);
+  restoreShowcaseStore(value.showcase);
 }
 
 function onSiteChanged(): void {
@@ -4721,6 +5672,32 @@ function setPresentation(presentation: DesignPresentation): void {
   if (floorId) applyFloorContext(floorId, true);
   if (presentation === 'tour') {
     state.floor = roomById(state.roomId)?.floor || state.floor;
+  }
+  if (presentation === 'quality') {
+    ensureCurrentShowcaseReference();
+    let rooms = planRoomPolygons(state.floor);
+    if (!rooms.length) {
+      const fallbackFloor = allPlanFloors().find((floor) => planRoomPolygons(floor).length);
+      if (!fallbackFloor) {
+        showNotice('当前方案还没有可进入品质样板间的房间');
+        state.presentation = 'exterior';
+        return;
+      }
+      state.floor = fallbackFloor;
+      rooms = planRoomPolygons(fallbackFloor);
+    }
+    const current = rooms.find((room) => room.id === state.selectedObjectId || room.roomId === state.roomId)
+      || rooms[0];
+    state.roomId = current.roomId;
+    state.selectedObjectId = current.id;
+    leftOpen.value = false;
+    rightOpen.value = true;
+    rightTab.value = 'showcase';
+  }
+  if (presentation === 'top') {
+    leftOpen.value = false;
+    rightOpen.value = true;
+    rightTab.value = 'showcase';
   }
   persist();
 }
@@ -5210,6 +6187,7 @@ watch(
 
 onBeforeUnmount(() => {
   if (noticeTimer) clearTimeout(noticeTimer);
+  clearReconstructTimer();
   window.removeEventListener('mousemove', onColDragMove);
   window.removeEventListener('mouseup', endColDrag);
   window.removeEventListener('resize', onViewportResize);
@@ -5497,6 +6475,47 @@ window.addEventListener('keydown', onWorkspaceKeydown);
 }
 
 /* 顶栏挤不下时：只留图标，不显示文字（避免折行） */
+.ds-showcase-panel { gap: 0; padding: 12px 14px 24px; overflow: auto; }
+.ds-showcase-section { display: grid; gap: 10px; padding: 0 0 16px; margin-bottom: 16px; border-bottom: 1px solid var(--color-border); }
+.ds-showcase-section > header { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.ds-showcase-section > header span { color: var(--color-text-tertiary); font-size: 10px; font-weight: 700; letter-spacing: .08em; }
+.ds-showcase-section > header strong { color: var(--color-text-primary); font-size: 13px; }
+.ds-showcase-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.ds-showcase-modes button, .ds-showcase-actions button, .ds-showcase-color-row button, .ds-showcase-layouts button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; padding: 7px 9px;
+  color: var(--color-text-secondary); font-size: 12px; background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm); cursor: pointer;
+}
+.ds-showcase-modes button:hover, .ds-showcase-actions button:hover, .ds-showcase-color-row button:hover, .ds-showcase-layouts button:hover {
+  color: var(--color-text-primary); border-color: color-mix(in srgb, var(--color-primary) 36%, var(--color-border));
+}
+.ds-showcase-modes button.active, .ds-showcase-actions button.primary {
+  color: var(--color-primary); background: color-mix(in srgb, var(--color-primary) 9%, var(--color-bg-primary));
+  border-color: color-mix(in srgb, var(--color-primary) 40%, var(--color-border));
+}
+.ds-showcase-modes button:disabled, .ds-showcase-actions button:disabled, .ds-showcase-color-row button:disabled { opacity: .45; cursor: not-allowed; }
+.ds-showcase-note { margin: 0; color: var(--color-text-tertiary); font-size: 11px; line-height: 1.55; }
+.ds-showcase-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.ds-showcase-layouts { display: grid; gap: 6px; }
+.ds-showcase-layouts > div { display: grid; grid-template-columns: minmax(0, 1fr) 30px 30px; align-items: center; gap: 5px; padding: 7px 8px; background: var(--color-bg-secondary); border-radius: var(--radius-sm); }
+.ds-showcase-layouts > div > span { display: grid; min-width: 0; gap: 2px; }
+.ds-showcase-layouts strong, .ds-showcase-layouts small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-showcase-layouts strong { color: var(--color-text-primary); font-size: 12px; }
+.ds-showcase-layouts small { color: var(--color-text-tertiary); font-size: 10px; }
+.ds-showcase-layouts button { width: 30px; height: 28px; padding: 0; }
+.ds-showcase-field, .ds-product-grid label { display: grid; gap: 4px; color: var(--color-text-tertiary); font-size: 11px; }
+.ds-showcase-field select, .ds-product-grid input, .ds-product-grid select {
+  width: 100%; min-width: 0; height: 31px; padding: 0 8px; color: var(--color-text-primary); font-size: 12px;
+  background: var(--color-bg-primary); border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+}
+.ds-showcase-swatches { display: grid; grid-template-columns: repeat(8, 28px); gap: 7px; }
+.ds-showcase-swatches button { width: 28px; height: 28px; padding: 0; border: 2px solid color-mix(in srgb, var(--color-border) 80%, transparent); border-radius: 50%; cursor: pointer; }
+.ds-showcase-swatches button.active { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.ds-showcase-swatches button:disabled { opacity: .38; cursor: not-allowed; }
+.ds-showcase-color-row { display: flex; align-items: end; justify-content: space-between; gap: 8px; }
+.ds-showcase-color-row label { display: flex; align-items: center; gap: 7px; color: var(--color-text-tertiary); font-size: 11px; }
+.ds-showcase-color-row input[type="color"] { width: 34px; height: 28px; padding: 0; border: 0; background: transparent; }
+
 @media (max-width: 1080px) {
   .ds-app-actions .ds-btn-label {
     display: none;
@@ -5794,7 +6813,8 @@ window.addEventListener('keydown', onWorkspaceKeydown);
 }
 
 .ds-gen-viewer-body {
-  max-width: min(960px, 96vw);
+  width: min(1040px, 96vw);
+  max-width: min(1040px, 96vw);
   max-height: 92vh;
   display: flex;
   flex-direction: column;
@@ -5806,10 +6826,16 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   box-shadow: 0 24px 70px rgb(0 0 0 / 45%);
 }
 
+.ds-gen-viewer-body.is-compare {
+  width: min(1360px, 96vw);
+  max-width: min(1360px, 96vw);
+}
+
 .ds-gen-viewer-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
   color: #fff;
   padding: 2px 4px 0;
@@ -5822,7 +6848,44 @@ window.addEventListener('keydown', onWorkspaceKeydown);
 }
 .ds-gen-viewer-title {
   min-width: 0;
+  flex: 1 1 260px;
   flex-wrap: wrap;
+}
+.ds-gen-viewer-tabs {
+  flex: 0 0 auto;
+  padding: 2px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 8px;
+  background: rgb(255 255 255 / 6%);
+}
+.ds-gen-viewer-tabs button {
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  color: #aebccd;
+  background: transparent;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ds-gen-viewer-tabs button:hover,
+.ds-gen-viewer-tabs button:focus-visible {
+  color: #fff;
+  outline: none;
+}
+.ds-gen-viewer-tabs button.active {
+  color: #fff;
+  background: #4f46e5;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 28%);
+}
+.ds-gen-viewer-actions {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .ds-gen-model {
   max-width: 220px;
@@ -5856,6 +6919,113 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   object-fit: contain;
   border-radius: 8px;
   background: #0b1017;
+}
+
+.ds-gen-viewer-single {
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+}
+
+.ds-gen-viewer-compare-grid {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ds-gen-compare-pane {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0;
+}
+
+.ds-gen-compare-pane figcaption {
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #e5edf6;
+  font-size: 11px;
+}
+
+.ds-gen-compare-pane figcaption > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 650;
+}
+
+.ds-gen-compare-pane figcaption small {
+  color: #93a4b8;
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-gen-compare-stage {
+  height: min(68vh, 720px);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: 10px;
+  background: #0b1017;
+}
+
+.ds-gen-compare-stage img {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border-radius: 0;
+  object-fit: contain;
+}
+
+.ds-gen-compare-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #93a4b8;
+  font-size: 12px;
+}
+
+@media (max-width: 860px) {
+  .ds-gen-viewer {
+    padding: 10px;
+  }
+  .ds-gen-viewer-body,
+  .ds-gen-viewer-body.is-compare {
+    width: 96vw;
+    max-width: 96vw;
+    max-height: 96vh;
+    padding: 10px;
+  }
+  .ds-gen-viewer-title {
+    flex-basis: 100%;
+  }
+  .ds-gen-viewer-tabs {
+    order: 2;
+  }
+  .ds-gen-viewer-actions {
+    order: 1;
+    flex: 1 1 180px;
+  }
+  .ds-gen-viewer-compare-grid {
+    grid-template-columns: 1fr;
+    overflow: auto;
+  }
+  .ds-gen-compare-stage {
+    height: auto;
+    aspect-ratio: 1;
+  }
 }
 
 .ds-commandbar {
@@ -6468,92 +7638,22 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   opacity: .62;
 }
 
-.ds-simple-input-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.ds-simple-input-row {
-  display: flex;
+.ds-simple-ref-btn {
+  align-self: flex-start;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 6px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  background: var(--color-bg-secondary);
-}
-
-.ds-simple-input-thumb {
-  width: 58px;
-  height: 44px;
-  flex: 0 0 58px;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  border: 1px solid var(--color-border);
-  border-radius: 5px;
-  color: var(--color-text-tertiary);
-  background: #fff;
-}
-
-.ds-simple-input-thumb img {
-  width: 100%;
-  height: 100%;
-  display: block;
-  object-fit: contain;
-}
-
-.ds-simple-input-copy {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.ds-simple-input-copy strong {
-  color: var(--color-text);
-  font-size: 10.5px;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-}
-
-.ds-simple-input-copy span {
-  color: var(--color-text-tertiary);
-  font-size: 9.5px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-
-.ds-simple-input-copy .ds-simple-input-meta {
+  gap: 4px;
+  padding: 2px 0;
+  border: 0;
   color: var(--color-primary);
-  font-weight: 600;
-}
-
-.ds-simple-layout-note {
-  padding: 6px 8px;
-  border: 1px dashed var(--color-border);
-  border-radius: 8px;
-  color: var(--color-text-secondary);
-  background: var(--color-bg-secondary);
-  font-size: 10px;
-}
-
-.ds-simple-layout-note summary {
-  color: var(--color-text);
-  font-size: 10.5px;
-  font-weight: 650;
+  background: transparent;
+  font-size: 11px;
   cursor: pointer;
 }
 
-.ds-simple-layout-note p {
-  margin: 6px 0 0;
-  max-height: 150px;
-  overflow: auto;
-  white-space: pre-wrap;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
+.ds-simple-ref-btn:disabled {
+  opacity: .62;
+  cursor: wait;
 }
 
 .ds-simple-upload {

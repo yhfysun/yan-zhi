@@ -94,6 +94,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { WebGLPathTracer } from 'three-gpu-pathtracer';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -130,6 +131,24 @@ import {
   staleDynamicGroupIds,
 } from './designStudioSceneFloors';
 import { internalSize, JITTER_PATTERN, OFFLINE_RENDER_TILE, planTiles, type OfflineRenderOptions } from './offlineRender';
+import { advanceDoorProgress, doorIsPassable, easeDoorOpening } from './designStudioDoorMotion';
+import {
+  buildQualityBedroomAccessories,
+  buildQualityRoomLighting,
+  buildQualityRoomShell,
+  openingSpanMm,
+  QUALITY_BEDROOM_FOV,
+  qualityBedroomCamera,
+  qualityOrbitLimits,
+  qualityRectFromGeo,
+  rectangularBoundsMm,
+  type QualityBedAnchor,
+  type QualityBedroomCamera,
+  type QualityBedroomMaterials,
+  type QualityOrbitLimits,
+  type QualityRectM,
+  type QualityRoomOpening,
+} from './designStudioQualitySlice';
 
 /** 楼层墙网包络（geo mm），用于参数化楼板/屋顶 */
 function wallExtents(floor: DesignFloor): { minX: number; maxX: number; minY: number; maxY: number } {
@@ -160,12 +179,16 @@ const props = withDefaults(defineProps<{
   floor: DesignFloor;
   selectedObjectId?: string;
   roomId?: string;
+  roomKey?: string;
+  wallColor?: string;
   quality?: 'realtime' | 'realistic' | 'photo';
   paused?: boolean;
   liteAssets?: boolean;
 }>(), {
   selectedObjectId: 'sofa-linen',
   roomId: 'living',
+  roomKey: '',
+  wallColor: '',
   quality: 'realistic',
   paused: false,
   liteAssets: false,
@@ -189,6 +212,7 @@ const assetStatus = ref('');
 let renderer: THREE.WebGLRenderer | null = null;
 let scene: THREE.Scene | null = null;
 let camera: THREE.PerspectiveCamera | null = null;
+let orthoCamera: THREE.OrthographicCamera | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let animationFrame = 0;
 let disposed = false;
@@ -208,6 +232,13 @@ const extraFurnitureGroups = new Map<string, THREE.Group>();
 const plantFallbackGroup = new THREE.Group();
 const structureGroup = new THREE.Group();
 const siteGroup = new THREE.Group();
+const mainLightGroup = new THREE.Group();
+const qualityBedroomGroup = new THREE.Group();
+const qualityShellGroup = new THREE.Group();
+const qualityDressingGroup = new THREE.Group();
+const qualityLightGroup = new THREE.Group();
+const qualityModelGroup = new THREE.Group();
+qualityBedroomGroup.add(qualityShellGroup, qualityDressingGroup, qualityLightGroup, qualityModelGroup);
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 const interactiveMeshes: THREE.Object3D[] = [];
@@ -224,6 +255,11 @@ const orbit = {
 let dragStart: { x: number; y: number; yaw: number; pitch: number; moved: boolean } | null = null;
 /** 右键拖拽平移（环游视图） */
 let panStart: { x: number; y: number } | null = null;
+let qualityRoomRect: QualityRectM | null = null;
+let qualityCameraSpec: QualityBedroomCamera | null = null;
+let qualityOrbitRange: QualityOrbitLimits | null = null;
+const qualityRoomName = ref('主卧');
+let qualityTopZoom = 1;
 
 // ---------- B1 行走视角（PointerLock + WASD + 墙体碰撞） ----------
 const walkActive = ref(false);
@@ -350,10 +386,14 @@ let sceneMaterials: SceneMaterials | null = null;
 let furnitureDrag: { id: string; plane: THREE.Plane; grab: THREE.Vector3; moved: boolean } | null = null;
 
 // ---------- B5 GLTF 家具资产管道（有模型用模型，失败回落参数化） ----------
-interface FurnitureModelSpec { url: string; rotationY: number }
+interface FurnitureModelSpec { url: string; rotationY: number; fitToDimensions?: boolean }
 
 /** 家具 → GLTF 资产映射（Poly Haven / Khronos CC0 资产；未映射品类使用参数化软体模型） */
 function furnitureModelSpec(item: FurnitureItem): FurnitureModelSpec | null {
+  const productModelUrl = String(item.product?.modelUrl || '').trim();
+  if (productModelUrl) {
+    return { url: productModelUrl, rotationY: 0, fitToDimensions: true };
+  }
   if (item.kind === 'seating' && item.id.includes('sofa')) {
     // 现代客厅主沙发优先用蓝丝绒弧形沙发；旧沙发仍保留在素材库供替换。
     return { url: 'models/khronos/GlamVelvetSofa.glb', rotationY: 0 };
@@ -375,7 +415,8 @@ function furnitureModelSpec(item: FurnitureItem): FurnitureModelSpec | null {
     return { url: 'models/polyhaven/coffee_table_round_01/coffee_table_round_01_1k.gltf', rotationY: 0 };
   }
   if (item.kind === 'bed') {
-    return { url: 'models/polyhaven/old_bed_frame/old_bed_frame_1k.gltf', rotationY: 0 };
+    // 旧铁架资产与住宅卧室语境冲突；床体由参数化软包/木作/床品组合，尺寸与摆位仍由家具 store 控制。
+    return null;
   }
   if (item.kind === 'table' && (item.id.includes('dining-table') || item.name.includes('餐桌'))) {
     return { url: 'models/polyhaven/dining_table/dining_table_1k.gltf', rotationY: 0 };
@@ -422,21 +463,42 @@ function ensureGltfSource(url: string, onReady: () => void): void {
   gltfCache.set(url, 'loading');
   gltfWaiters.set(url, [onReady]);
   const loader = new GLTFLoader(loadingManager);
-  loader.load(
-    assetUrl(url),
-    (gltf) => {
-      gltfCache.set(url, gltf.scene);
-      gltfWaiters.get(url)?.forEach((callback) => callback());
-      gltfWaiters.delete(url);
-    },
-    undefined,
-    () => {
-      gltfCache.set(url, 'failed');
-      gltfWaiters.get(url)?.forEach((callback) => callback());
-      gltfWaiters.delete(url);
-      showAssetStatus('部分家具模型载入失败，已使用参数化软体家具');
-    },
-  );
+  const resolvedUrl = /^(?:https?:)?\/\//i.test(url) || /^(?:data:|blob:)/i.test(url) || url.startsWith('/api/')
+    ? url
+    : assetUrl(url);
+  const loaded = (gltf: { scene: THREE.Group }): void => {
+    gltfCache.set(url, gltf.scene);
+    gltfWaiters.get(url)?.forEach((callback) => callback());
+    gltfWaiters.delete(url);
+  };
+  const failed = (): void => {
+    gltfCache.set(url, 'failed');
+    gltfWaiters.get(url)?.forEach((callback) => callback());
+    gltfWaiters.delete(url);
+    showAssetStatus('部分家具模型载入失败，已使用参数化软体家具');
+  };
+  const authenticatedApi = resolvedUrl.startsWith('/api/')
+    || (() => {
+      try {
+        const parsed = new URL(resolvedUrl, window.location.origin);
+        return parsed.origin === window.location.origin && parsed.pathname.startsWith('/api/');
+      } catch {
+        return false;
+      }
+    })();
+  if (authenticatedApi) {
+    const token = window.localStorage.getItem('auth_token') || '';
+    void fetch(resolvedUrl, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    }).then(async (response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return await response.arrayBuffer();
+    }).then((buffer) => {
+      loader.parse(buffer, '', loaded, failed);
+    }).catch(failed);
+    return;
+  }
+  loader.load(resolvedUrl, loaded, undefined, failed);
 }
 
 /** 把 GLTF 实例按占地尺寸适配进家具组（居中 + 落地 + 等比缩放） */
@@ -460,7 +522,13 @@ function mountModelIntoEntry(entry: FurnitureEntry, item: FurnitureItem, spec: F
   const size = box.getSize(new THREE.Vector3());
   const fp = furnitureFootprint(item);
   // 等比缩放到占地内（不放大余量，避免模型顶穿墙体）
-  const scale = Math.min((fp.w / 1000) / Math.max(size.x, 0.01), (fp.h / 1000) / Math.max(size.z, 0.01));
+  const footprintScale = Math.min(
+    (fp.w / 1000) / Math.max(size.x, 0.01),
+    (fp.h / 1000) / Math.max(size.z, 0.01),
+  );
+  const scale = spec.fitToDimensions
+    ? Math.min(footprintScale, (item.height / 1000) / Math.max(size.y, 0.01))
+    : footprintScale;
   inner.scale.setScalar(scale);
   const fitted = new THREE.Box3().setFromObject(inner);
   inner.position.y -= fitted.min.y;
@@ -477,12 +545,16 @@ function mountModelIntoEntry(entry: FurnitureEntry, item: FurnitureItem, spec: F
 const sceneLabel = computed(() => {
   if (props.domain === 'mechanical') return 'MB-120 · 实时工作视口';
   if (props.domain === 'structure') return '结构模型 · 轴网与构件';
+  if (props.presentation === 'quality') return `${qualityRoomName.value} · 品质样板间`;
+  if (props.presentation === 'top') return '正交俯视 · 布局检查';
   if (props.presentation === 'tour') return '人眼看房 · 实时';
   if (props.presentation === 'exterior') return '住宅外观 · 实时';
   return `${props.floor === 'floor2' ? 'F2' : 'F1'} · 实时剖切`;
 });
 
 const presentationTitle = computed(() => {
+  if (props.presentation === 'quality') return `${qualityRoomName.value} · 品质样板间`;
+  if (props.presentation === 'top') return '正交俯视检查';
   if (props.domain === 'architecture') return props.presentation === 'exterior' ? '完整建筑外观' : '建筑空间';
   if (props.domain === 'interior') return props.presentation === 'tour' ? roomName(props.roomId) : '室内剖切';
   if (props.domain === 'structure') return '结构与轴网';
@@ -490,6 +562,8 @@ const presentationTitle = computed(() => {
 });
 
 const presentationHint = computed(() => {
+  if (props.presentation === 'quality') return '柔光窗景 · 分块软包 · 2K 墙面 · 固定摄影机位';
+  if (props.presentation === 'top') return '正交相机 · 滚轮缩放 · 可直接点选与拖拽家具';
   if (props.presentation === 'tour') {
     if (walkActive.value && walkLocked.value) return '行走中 · WASD 或按住鼠标拖动 · 空格跳上家具 · E 开门 · Esc 退出';
     if (walkActive.value) return '点击门开关 · 单指拖动行走 · 双指拖动转视角';
@@ -526,7 +600,8 @@ const visibleRooms = computed(() => {
   });
 });
 const showRoomHotspots = computed(() => (
-  ['cutaway', 'frame'].includes(props.presentation) || allFloorIds().includes(props.presentation)
+  props.presentation !== 'quality'
+  && (['cutaway', 'frame'].includes(props.presentation) || allFloorIds().includes(props.presentation))
 ));
 
 function assetUrl(path: string): string {
@@ -568,6 +643,12 @@ function buildComposer(): void {
 
 function renderFrame(): void {
   if (!renderer || !scene || !camera) return;
+  const viewCamera = activeCamera();
+  if (!viewCamera) return;
+  if (props.presentation === 'top') {
+    renderer.render(scene, viewCamera);
+    return;
+  }
   if (!composer && !composerBroken && props.quality !== 'realtime') buildComposer();
   if (composer && props.quality !== 'realtime') {
     try {
@@ -579,7 +660,7 @@ function renderFrame(): void {
       composerBroken = true;
     }
   }
-  renderer.render(scene, camera);
+  renderer.render(scene, viewCamera);
 }
 
 function showAssetStatus(message: string, duration = 3600): void {
@@ -606,9 +687,10 @@ function roomName(roomId = 'living'): string {
 
 function disposeMaterial(material: THREE.Material | THREE.Material[]): void {
   const list = Array.isArray(material) ? material : [material];
+  const cachedTextures = new Set(textureCache.values());
   for (const item of list) {
     for (const value of Object.values(item)) {
-      if (value instanceof THREE.Texture && !textureCache.has(value.uuid)) value.dispose();
+      if (value instanceof THREE.Texture && !cachedTextures.has(value)) value.dispose();
     }
     item.dispose();
   }
@@ -619,6 +701,13 @@ function disposeGroup(group: THREE.Object3D): void {
     if (!(child instanceof THREE.Mesh)) return;
     child.geometry.dispose();
     disposeMaterial(child.material);
+  });
+  group.clear();
+}
+
+function clearGroupGeometry(group: THREE.Object3D): void {
+  group.traverse((child) => {
+    if (child instanceof THREE.Mesh) child.geometry.dispose();
   });
   group.clear();
 }
@@ -1167,6 +1256,7 @@ function buildHouse(materials: SceneMaterials): void {
             closedAngle: leafEntries[0]?.closedAngle ?? 0,
             ajarAngle: leafEntries[0]?.ajarAngle ?? 0,
             open: false,
+            progress: 0,
             anchor: new THREE.Vector3(pos[0], base + 1.0, pos[2]),
             leaves: leafEntries,
           });
@@ -1623,6 +1713,7 @@ interface SceneMaterials {
   dark: THREE.Material;
   screen: THREE.Material;
   glass: THREE.Material;
+  quality: QualityBedroomMaterials;
 }
 
 const furnitureVariantMaterials = new Map<string, THREE.MeshStandardMaterial>();
@@ -1633,6 +1724,7 @@ const doorLeafRegistry = new Map<string, {
   closedAngle: number;
   ajarAngle: number;
   open: boolean;
+  progress: number;
   anchor: THREE.Vector3; // 洞口中心（世界坐标），开门后射线打不到门扇时用它就近拾取
   leaves: Array<{ group: THREE.Group; closedAngle: number; ajarAngle: number }>;
 }>();
@@ -1641,16 +1733,33 @@ function toggleDoor(openingId: string): void {
   const entry = doorLeafRegistry.get(openingId);
   if (!entry) return;
   entry.open = !entry.open;
-  for (const leaf of entry.leaves) {
-    leaf.group.rotation.y = entry.open ? leaf.ajarAngle : leaf.closedAngle;
+}
+
+function updateDoorAnimations(deltaSeconds: number): void {
+  if (!doorLeafRegistry.size) return;
+  for (const entry of doorLeafRegistry.values()) {
+    entry.progress = advanceDoorProgress(entry.progress, entry.open, deltaSeconds);
+    const eased = easeDoorOpening(entry.progress);
+    if (entry.progress === 0) {
+      for (const leaf of entry.leaves) leaf.group.rotation.y = leaf.closedAngle;
+      continue;
+    }
+    if (entry.progress === 1) {
+      for (const leaf of entry.leaves) leaf.group.rotation.y = leaf.ajarAngle;
+      continue;
+    }
+    for (const leaf of entry.leaves) {
+      leaf.group.rotation.y = THREE.MathUtils.lerp(leaf.closedAngle, leaf.ajarAngle, eased);
+    }
   }
 }
 
 /** 从相机/点击位置拾取门（返回洞口 id） */
 function pickDoorAt(ndcX: number, ndcY: number, maxDistance = 3.5): string | null {
-  if (!camera) return null;
+  const viewCamera = activeCamera();
+  if (!viewCamera) return null;
   pointer.set(ndcX, ndcY);
-  raycaster.setFromCamera(pointer, camera);
+  raycaster.setFromCamera(pointer, viewCamera);
   const hits = raycaster.intersectObjects(interactiveMeshes.filter((mesh) => mesh.visible), true);
   for (const hit of hits) {
     if (hit.distance > maxDistance) return null;
@@ -1775,14 +1884,26 @@ function buildFurnitureParts(parent: THREE.Group, item: FurnitureItem, materials
     return;
   }
   if (item.kind === 'bed') {
-    // 床头在本地 -Z 方向。床架 + 床垫 + 床品被层（折角）+ 枕头 + 软包床头板
-    soft([W, H * 0.4, D], 0.08, [0, H * 0.2, 0], materials.oak);
-    soft([W * 0.96, H * 0.3, D * 0.94], 0.07, [0, H * 0.5, D * 0.02], mat);
-    soft([W * 0.98, H * 0.16, D * 0.55], 0.1, [0, H * 0.66, D * 0.18], materials.oak);
-    soft([W * 0.9, H * 0.05, D * 0.12], 0.03, [0, H * 0.73, D * 0.42], materials.marble);
-    soft([W * 0.36, H * 0.14, D * 0.16], 0.06, [-W * 0.22, H * 0.62, -(D / 2 - D * 0.2)], materials.marble);
-    soft([W * 0.36, H * 0.14, D * 0.16], 0.06, [W * 0.22, H * 0.62, -(D / 2 - D * 0.2)], materials.marble);
-    soft([W, H * 0.95, 0.07], 0.025, [0, H * 0.48, -(D / 2 - 0.035)], materials.oak);
+    // 床头在本地 -Z 方向。低床架 + 床垫 + 被层 + 两只睡枕 + 分块软包床头。
+    const headboardHeight = Math.max(H * 1.68, 0.96);
+    soft([W * 0.98, 0.2, D * 0.96], 0.05, [0, 0.12, 0], materials.quality.oak);
+    soft([W * 0.94, 0.25, D * 0.9], 0.075, [0, 0.31, 0.02], materials.linen);
+    soft([W * 0.97, 0.075, D * 0.6], 0.035, [0, 0.46, D * 0.16], materials.linen);
+    soft([W * 0.99, 0.045, D * 0.34], 0.018, [0, 0.51, D * 0.27], materials.quality.curtainHeavy);
+    soft([W * 1.04, headboardHeight, 0.11], 0.045, [0, headboardHeight / 2, -(D / 2 - 0.06)], materials.quality.benchFabric);
+    const channelCount = 7;
+    const channelWidth = (W * 0.94) / channelCount;
+    for (let index = 0; index < channelCount; index += 1) {
+      soft(
+        [channelWidth * 0.9, headboardHeight * 0.88, 0.035],
+        0.01,
+        [-W * 0.47 + channelWidth * (index + 0.5), headboardHeight * 0.5, -(D / 2 - 0.115)],
+        materials.quality.benchFabric,
+      );
+    }
+    soft([W * 0.34, 0.15, D * 0.17], 0.055, [-W * 0.22, 0.61, -(D / 2 - D * 0.2)], materials.quality.trim);
+    soft([W * 0.34, 0.15, D * 0.17], 0.055, [W * 0.22, 0.61, -(D / 2 - D * 0.2)], materials.quality.trim);
+    soft([W * 0.22, 0.13, D * 0.13], 0.045, [0, 0.61, -(D / 2 - D * 0.28)], materials.quality.benchFabric);
     return;
   }
   if (item.kind === 'table') {
@@ -1950,7 +2071,7 @@ function walkBlocked(x: number, z: number, base: number, feet = base): boolean {
   }
   // 关闭的门扇阻挡通行：打开后才能穿过（AABB 取世界坐标，含墙高过滤）
   for (const entry of doorLeafRegistry.values()) {
-    if (entry.open) continue;
+    if (doorIsPassable(entry.progress)) continue;
     const box = new THREE.Box3().setFromObject(entry.group);
     if (box.max.y < yMin || box.min.y > yMax) continue;
     if (x < box.min.x - WALK_RADIUS || x > box.max.x + WALK_RADIUS) continue;
@@ -2262,9 +2383,10 @@ function loadFurnitureModels(): void {
 
 function buildEnvironment(): void {
   if (!scene) return;
+  mainLightGroup.clear();
   const lite = props.liteAssets;
   const hemi = new THREE.HemisphereLight(0xeaf4ff, 0x786b55, lite ? 1.05 : 0.7);
-  scene.add(hemi);
+  mainLightGroup.add(hemi);
   const sun = new THREE.DirectionalLight(0xffefd8, lite ? 1.9 : 1.7);
   sun.position.set(-9, 15, 8);
   sun.castShadow = true;
@@ -2275,16 +2397,196 @@ function buildEnvironment(): void {
   sun.shadow.camera.right = 18;
   sun.shadow.camera.top = 18;
   sun.shadow.camera.bottom = -18;
-  scene.add(sun);
+  mainLightGroup.add(sun);
   const fill = new THREE.DirectionalLight(0xbcd7ff, lite ? 0.65 : 0.5);
   fill.position.set(8, 7, -8);
-  scene.add(fill);
+  mainLightGroup.add(fill);
   const warm = new THREE.PointLight(0xffc98b, 2.4, 6.5, 2);
   warm.position.set(-2.5, 2.6, 1.2);
-  scene.add(warm);
+  mainLightGroup.add(warm);
   const kitchen = new THREE.PointLight(0xffd0a0, 2.0, 5.5, 2);
   kitchen.position.set(3.2, 2.25, -1.8);
-  scene.add(kitchen);
+  mainLightGroup.add(kitchen);
+  scene.add(mainLightGroup);
+}
+
+function resolveQualityBedroomData(): {
+  roomId: string;
+  roomName: string;
+  rect: QualityRectM;
+  openings: QualityRoomOpening[];
+  bed?: QualityBedAnchor;
+} | null {
+  if (props.liteAssets) return null;
+  const floor = props.floor || 'floor2';
+  const rooms = planRoomPolygons(floor);
+  const preferred = [props.roomKey, props.roomId].filter(Boolean);
+  const room = rooms.find((candidate) => preferred.includes(candidate.id) || preferred.includes(candidate.roomId))
+    || rooms.find((candidate) => candidate.roomId === 'master')
+    || rooms[0];
+  if (!room) return null;
+  const bounds = rectangularBoundsMm(room.polygon);
+  if (!bounds) return null;
+  const rect = qualityRectFromGeo(bounds, geoToSceneX, geoToSceneZ);
+  const walls = planWalls(floor);
+  const openings: QualityRoomOpening[] = [];
+  for (const opening of planOpenings(floor)) {
+    const wall = walls.find((candidate) => candidate.id === opening.wallId);
+    if (!wall) continue;
+    const horizontal = Math.abs(wall.y2 - wall.y1) <= 1;
+    const side: QualityRoomOpening['side'] | null = horizontal
+      ? (
+          Math.abs(wall.y1 - bounds.maxY) <= wall.thickness / 2 + 90
+            ? 'north'
+            : Math.abs(wall.y1 - bounds.minY) <= wall.thickness / 2 + 90
+              ? 'south'
+              : null
+        )
+      : (
+          Math.abs(wall.x1 - bounds.maxX) <= wall.thickness / 2 + 90
+            ? 'east'
+            : Math.abs(wall.x1 - bounds.minX) <= wall.thickness / 2 + 90
+              ? 'west'
+              : null
+        );
+    if (!side) continue;
+    let start = 0;
+    let end = 0;
+    if (horizontal) {
+      const span = openingSpanMm(wall, opening);
+      if (!span) continue;
+      if (span.maxX <= bounds.minX || span.minX >= bounds.maxX) continue;
+      start = geoToSceneX(span.minX);
+      end = geoToSceneX(span.maxX);
+    } else {
+      const ascending = wall.y2 >= wall.y1;
+      const center = ascending ? wall.y1 + opening.center : wall.y1 - opening.center;
+      const min = center - opening.width / 2;
+      const max = center + opening.width / 2;
+      if (max <= bounds.minY || min >= bounds.maxY) continue;
+      start = geoToSceneZ(min);
+      end = geoToSceneZ(max);
+    }
+    const isWindow = opening.kind === 'window';
+    const sillM = isWindow ? (opening.sillHeight ?? 900) / 1000 : 0;
+    const lintelM = (opening.lintelHeight ?? (isWindow ? 2400 : 2100)) / 1000;
+    openings.push({
+      id: opening.id,
+      side,
+      kind: opening.kind,
+      start: Math.min(start, end),
+      end: Math.max(start, end),
+      sillM,
+      lintelM,
+    });
+  }
+  const isMasterRoom = room.id === 'room-master' || room.id === 'cy2-master' || room.name.includes('主卧');
+  const bedItem = isMasterRoom ? findFurnitureItem('furn-bed-master') : undefined;
+  let bed: QualityBedAnchor | undefined;
+  if (bedItem) {
+    const footprint = furnitureFootprint(bedItem);
+    bed = {
+      x: geoToSceneX(footprint.x + footprint.w / 2),
+      z: geoToSceneZ(footprint.y + footprint.h / 2),
+      width: footprint.w / 1000,
+      depth: footprint.h / 1000,
+      rotation: THREE.MathUtils.degToRad(-(bedItem.rotation ?? 0)),
+    };
+  }
+  return {
+    roomId: room.roomId,
+    roomName: roomDisplayName(room.roomId, room.name),
+    rect,
+    openings,
+    bed,
+  };
+}
+
+function rebuildQualityBedroom(materials: SceneMaterials): void {
+  clearGroupGeometry(qualityShellGroup);
+  clearGroupGeometry(qualityDressingGroup);
+  qualityLightGroup.clear();
+  const data = resolveQualityBedroomData();
+  if (!data) {
+    qualityRoomRect = null;
+    qualityCameraSpec = null;
+    qualityOrbitRange = null;
+    return;
+  }
+  const floor = props.floor || 'floor2';
+  const floorY = walkBaseOf(floor);
+  qualityRoomName.value = data.roomName;
+  qualityRoomRect = data.rect;
+  qualityCameraSpec = qualityBedroomCamera(data.rect, floorY);
+  qualityOrbitRange = qualityOrbitLimits(qualityCameraSpec);
+  if (materials.quality.wall instanceof THREE.MeshStandardMaterial) {
+    const wallColor = /^#[0-9a-f]{6}$/i.test(props.wallColor || '') ? props.wallColor! : '#f1ebe1';
+    materials.quality.wall.color.set(wallColor);
+  }
+  qualityShellGroup.add(buildQualityRoomShell({
+    rect: data.rect,
+    floorY,
+    wallHeight: wallHeightOf(floor),
+    openings: data.openings,
+    materials: materials.quality,
+    showArt: data.roomId === 'master',
+  }));
+  if (data.bed) {
+    qualityDressingGroup.add(buildQualityBedroomAccessories({
+      bed: data.bed,
+      floorY,
+      materials: materials.quality,
+    }));
+  }
+  qualityLightGroup.add(buildQualityRoomLighting({
+    rect: data.rect,
+    floorY,
+    openings: data.openings,
+  }));
+}
+
+function loadQualityHeroModels(): void {
+  if (props.liteAssets || activePresetName() === 'courtyard') return;
+  const master = planRoomPolygons('floor2').find((room) => (
+    room.id === 'room-master' || room.id === 'cy2-master' || room.name.includes('主卧')
+  ));
+  const bounds = master ? rectangularBoundsMm(master.polygon) : null;
+  if (!bounds) return;
+  const masterRect = qualityRectFromGeo(bounds, geoToSceneX, geoToSceneZ);
+  qualityModelGroup.clear();
+  const loader = new GLTFLoader(loadingManager);
+  const floorY = walkBaseOf('floor2');
+  const load = (url: string, onReady: (source: THREE.Group) => void): void => {
+    loader.load(
+      assetUrl(url),
+      (gltf) => {
+        if (disposed) return;
+        onReady(gltf.scene);
+      },
+      undefined,
+      () => {
+        if (!disposed) showAssetStatus('品质卧室单件陈设载入失败，已保留基础场景', 3600);
+      },
+    );
+  };
+  load('models/polyhaven/modern_arm_chair_01/modern_arm_chair_01_1k.gltf', (source) => {
+    qualityModelGroup.add(mountGltfModel(source, {
+      targetSize: 0.88,
+      position: [masterRect.minX + 0.62, floorY, masterRect.minZ + 0.86],
+      rotationY: Math.PI * 0.72,
+      objectId: 'quality-master-chair',
+      floorY,
+    }));
+  });
+  load('models/polyhaven/potted_plant_01/potted_plant_01_1k.gltf', (source) => {
+    qualityModelGroup.add(mountGltfModel(source, {
+      targetSize: 1.28,
+      position: [masterRect.maxX - 0.42, floorY, masterRect.maxZ - 0.48],
+      rotationY: -0.5,
+      objectId: 'quality-master-plant',
+      floorY,
+    }));
+  });
 }
 
 function buildMaterials() {
@@ -2578,6 +2880,92 @@ function buildMaterials() {
     }),
     screen: new THREE.MeshStandardMaterial({ color: 0x10161a, roughness: 0.16, metalness: 0.35 }),
     glass: new THREE.MeshStandardMaterial({ color: 0xcfe4ea, transparent: true, opacity: 0.25, roughness: 0.12, metalness: 0.05 }),
+    quality: {
+      floor: pbrMaterial({
+        color: 0xffffff,
+        diffuse: 'textures/wood_floor/wood_floor_diffuse_1k.jpg',
+        arm: 'textures/wood_floor/wood_floor_arm_1k.jpg',
+        normal: 'textures/wood_floor/wood_floor_nor_gl_1k.jpg',
+        repeat: 2.4,
+        roughness: 0.44,
+      }),
+      wall: pbrMaterial({
+        color: 0xf1ebe1,
+        diffuse: 'textures/painted_plaster_wall/painted_plaster_wall_diff_2k.jpg',
+        arm: 'textures/painted_plaster_wall/painted_plaster_wall_arm_2k.jpg',
+        normal: 'textures/painted_plaster_wall/painted_plaster_wall_nor_gl_2k.jpg',
+        repeat: 1.8,
+        roughness: 0.9,
+      }),
+      ceiling: new THREE.MeshStandardMaterial({ color: 0xf4f1eb, roughness: 0.94, metalness: 0 }),
+      trim: new THREE.MeshStandardMaterial({ color: 0xe9e3d8, roughness: 0.48, metalness: 0 }),
+      oak: pbrMaterial({
+        color: 0xd8c6ad,
+        diffuse: 'textures/rectangular_parquet/rectangular_parquet_diff_1k.jpg',
+        arm: 'textures/rectangular_parquet/rectangular_parquet_arm_1k.jpg',
+        normal: 'textures/rectangular_parquet/rectangular_parquet_nor_gl_1k.jpg',
+        repeat: 1.25,
+        roughness: 0.56,
+      }),
+      stone: pbrMaterial({
+        color: 0xe9e4dc,
+        diffuse: 'textures/marble_01/marble_01_diff_1k.jpg',
+        arm: 'textures/marble_01/marble_01_arm_1k.jpg',
+        normal: 'textures/marble_01/marble_01_nor_gl_1k.jpg',
+        repeat: 1.2,
+        roughness: 0.34,
+      }),
+      metal: new THREE.MeshStandardMaterial({ color: 0x786b5c, roughness: 0.28, metalness: 0.68 }),
+      glass: new THREE.MeshBasicMaterial({
+        color: 0xb7cecd,
+        transparent: true,
+        opacity: 0.08,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+      rug: pbrMaterial({
+        color: 0xd8cfbf,
+        diffuse: 'textures/poly_wool_herringbone/poly_wool_herringbone_diff_1k.jpg',
+        arm: 'textures/poly_wool_herringbone/poly_wool_herringbone_arm_1k.jpg',
+        normal: 'textures/poly_wool_herringbone/poly_wool_herringbone_nor_gl_1k.jpg',
+        repeat: 4,
+        roughness: 0.98,
+      }),
+      curtainSheer: new THREE.MeshStandardMaterial({
+        color: 0xd7d2c9,
+        roughness: 1,
+        transparent: true,
+        opacity: 0.28,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+      curtainHeavy: new THREE.MeshStandardMaterial({
+        color: 0x8a806c,
+        roughness: 0.88,
+        side: THREE.DoubleSide,
+      }),
+      benchFabric: new THREE.MeshStandardMaterial({ color: 0x9b806e, roughness: 0.94 }),
+      lampShade: new THREE.MeshStandardMaterial({
+        color: 0xf2ddbd,
+        emissive: 0xffad5a,
+        emissiveIntensity: 0.68,
+        transparent: true,
+        opacity: 0.86,
+        roughness: 0.86,
+        side: THREE.DoubleSide,
+      }),
+      recessedLight: new THREE.MeshStandardMaterial({
+        color: 0xfff5e4,
+        emissive: 0xffc884,
+        emissiveIntensity: 2.8,
+        roughness: 0.4,
+      }),
+      artWarm: new THREE.MeshStandardMaterial({ color: 0xc6a18a, roughness: 0.95 }),
+      artCool: new THREE.MeshStandardMaterial({ color: 0x8f9b99, roughness: 0.95 }),
+      vase: new THREE.MeshStandardMaterial({ color: 0xb7a895, roughness: 0.72 }),
+      windowSky: new THREE.MeshBasicMaterial({ color: 0xb9c8c6, toneMapped: false }),
+      windowGarden: new THREE.MeshBasicMaterial({ color: 0x82907d, toneMapped: false }),
+    },
   };
 }
 
@@ -2615,6 +3003,7 @@ function buildScene(): void {
     scene = new THREE.Scene();
     scene.background = new THREE.Color(props.liteAssets ? 0xbcd2df : 0xdde7e6);
     camera = new THREE.PerspectiveCamera(38, 1, 0.08, 180);
+    orthoCamera = new THREE.OrthographicCamera(-8, 8, 6, -6, 0.1, 120);
     buildComposer();
 
     loadingManager = new THREE.LoadingManager(
@@ -2640,13 +3029,15 @@ function buildScene(): void {
     buildHouse(materials);
     buildWalkColliders();
     buildFurniture(materials);
-    scene.add(siteGroup, shellGroup, furnitureGroup, furnitureTwoGroup, furnitureThreeGroup);
+    rebuildQualityBedroom(materials);
+    scene.add(siteGroup, shellGroup, furnitureGroup, furnitureTwoGroup, furnitureThreeGroup, qualityBedroomGroup);
     // 动态楼层（floor4+）：把注册表里新建的楼层壳与家具组挂进场景
     attachDynamicGroups();
     if (hasDynamicShellFloors()) {
       showAssetStatus('已为新增楼层生成楼板与屋顶：示例三层自带屋顶仍按预设渲染，外观请人工复核', 5200);
     }
     buildEnvironment();
+    loadQualityHeroModels();
 
     if (!props.liteAssets) {
       const hdriLoader = new HDRLoader(loadingManager);
@@ -2663,11 +3054,12 @@ function buildScene(): void {
           hdr.mapping = THREE.EquirectangularReflectionMapping;
           scene.environment = hdr;
           // ★ 天空 HDRI 本身高亮，此前 1.2~1.45 叠加强平行光导致「过曝离谱」；降到常规建筑可视化区间。
-          scene.environmentIntensity = props.quality === 'photo' ? 0.9 : 0.75;
+          const qualitySample = props.presentation === 'quality';
+          scene.environmentIntensity = qualitySample ? 0.26 : props.quality === 'photo' ? 0.9 : 0.75;
           // 实拍 HDRI 天空背景：比纯色渐变真实得多；虚化避免抢房子细节
           scene.background = hdr;
           scene.backgroundBlurriness = 0.34;
-          scene.backgroundIntensity = props.quality === 'photo' ? 0.62 : 0.5;
+          scene.backgroundIntensity = qualitySample ? 0.46 : props.quality === 'photo' ? 0.62 : 0.5;
         },
         undefined,
         () => {
@@ -2699,15 +3091,48 @@ function applyPresentation(): void {
   const exterior = props.presentation === 'exterior';
   const frame = props.presentation === 'frame' || props.domain === 'structure';
   const tour = props.presentation === 'tour';
+  const quality = props.presentation === 'quality';
+  const top = props.presentation === 'top';
   const structure = props.domain === 'structure';
   const singleFloorView = allFloorIds().includes(props.presentation);
-  const cutaway = props.presentation === 'cutaway' || singleFloorView || tour;
+  const cutaway = props.presentation === 'cutaway' || singleFloorView || tour || top;
   // 多层剖切（cutaway 按钮）= 上下堆叠；单层按钮 / 看房 = 仅当前层
   const multi = props.presentation === 'cutaway';
   const active = props.floor;
 
+  if (quality) {
+    siteGroup.visible = false;
+    structureGroup.visible = false;
+    qualityBedroomGroup.visible = !!qualityRoomRect;
+    qualityModelGroup.visible = qualityRoomName.value === '主卧';
+    mainLightGroup.visible = false;
+    for (const [, group] of allFloorGroups()) group.visible = false;
+    for (const [id, group] of allFurnitureGroups()) group.visible = id === active;
+    for (const [id, entry] of furnitureMeshRegistry) entry.group.visible = id !== 'furn-ac-master';
+    camera.fov = QUALITY_BEDROOM_FOV;
+    camera.updateProjectionMatrix();
+    if (scene) {
+      scene.environmentIntensity = 0.26;
+      scene.backgroundIntensity = 0.46;
+    }
+    if (!walkActive.value) setView('quality', false);
+    return;
+  }
+
+  qualityBedroomGroup.visible = false;
+  mainLightGroup.visible = true;
+  for (const [, entry] of furnitureMeshRegistry) entry.group.visible = true;
+  if (camera.fov !== ORBIT_FOV) {
+    camera.fov = ORBIT_FOV;
+    camera.updateProjectionMatrix();
+  }
+  if (scene) {
+    scene.environmentIntensity = props.quality === 'photo' ? 0.9 : 0.75;
+    scene.backgroundIntensity = props.quality === 'photo' ? 0.62 : 0.5;
+  }
+
   // 地坪/场地是建筑坐落的地面，任何视图都不应消失（此前 tour/interior 隐藏导致房子"悬空、地面没了"）。
-  siteGroup.visible = true;
+  siteGroup.visible = !top;
   structureGroup.visible = structure;
 
   // 楼层壳 / 家具可见性以注册表为准，支持 floor4+：
@@ -2761,14 +3186,34 @@ function applyPresentation(): void {
       if (mesh.userData.kind === 'wall' || mesh.userData.kind === 'glass') mesh.visible = false;
     }
   }
+  if (top) {
+    siteGroup.visible = false;
+    structureGroup.visible = false;
+  }
 
   if (!walkActive.value) {
-    setView(tour ? 'tour' : exterior ? 'exterior' : frame ? 'frame' : 'cutaway', false);
+    setView(top ? 'top' : tour ? 'tour' : exterior ? 'exterior' : frame ? 'frame' : 'cutaway', false);
   }
 }
 
-function setView(view: 'exterior' | 'cutaway' | 'frame' | 'tour', animate = true): void {
+function setView(view: 'exterior' | 'cutaway' | 'frame' | 'tour' | 'quality' | 'top', animate = true): void {
   if (!camera) return;
+  if (view === 'top') {
+    qualityTopZoom = 1;
+    const width = canvasRef.value?.clientWidth || 1;
+    const height = canvasRef.value?.clientHeight || 1;
+    updateTopCamera(width, height);
+    return;
+  }
+  if (view === 'quality') {
+    if (!qualityCameraSpec) return;
+    orbit.target.set(...qualityCameraSpec.target);
+    orbit.yaw = qualityCameraSpec.yaw;
+    orbit.pitch = qualityCameraSpec.pitch;
+    orbit.radius = qualityCameraSpec.radius;
+    applyCamera(animate);
+    return;
+  }
   if (view === 'tour') {
     // 看房待机 = 环游视图：可拖旋转/滚轮缩放/点选，进入行走才锁定鼠标
     const room = DESIGN_ROOMS.find((item) => item.id === props.roomId) || DESIGN_ROOMS[0];
@@ -2811,6 +3256,34 @@ function applyCamera(animate = false): void {
   camera.lookAt(orbit.target);
 }
 
+function activeCamera(): THREE.Camera | null {
+  return props.presentation === 'top' && orthoCamera ? orthoCamera : camera;
+}
+
+function updateTopCamera(width: number, height: number): void {
+  if (!orthoCamera) return;
+  const extent = wallExtents(props.floor);
+  const spanX = Math.max(4, (extent.maxX - extent.minX) / 1000);
+  const spanY = Math.max(4, (extent.maxY - extent.minY) / 1000);
+  const centerX = geoToSceneX((extent.minX + extent.maxX) / 2);
+  const centerZ = geoToSceneZ((extent.minY + extent.maxY) / 2);
+  const floorY = walkBaseOf(props.floor);
+  let halfWidth = spanX / 2 + 1.1;
+  let halfHeight = spanY / 2 + 1.1;
+  const aspect = Math.max(0.1, width / Math.max(1, height));
+  if (aspect > halfWidth / halfHeight) halfWidth = halfHeight * aspect;
+  else halfHeight = halfWidth / aspect;
+  orthoCamera.position.set(centerX, floorY + 24, centerZ);
+  orthoCamera.up.set(0, 0, 1);
+  orthoCamera.lookAt(centerX, floorY, centerZ);
+  orthoCamera.left = -halfWidth;
+  orthoCamera.right = halfWidth;
+  orthoCamera.top = halfHeight;
+  orthoCamera.bottom = -halfHeight;
+  orthoCamera.zoom = qualityTopZoom;
+  orthoCamera.updateProjectionMatrix();
+}
+
 function resize(): void {
   if (!canvasRef.value || !renderer || !camera) return;
   const width = Math.max(canvasRef.value.clientWidth, 1);
@@ -2818,7 +3291,15 @@ function resize(): void {
   renderer.setSize(width, height, false);
   composer?.setSize(width, height);
   camera.aspect = width / height;
+  if (props.presentation === 'quality') {
+    camera.fov = THREE.MathUtils.clamp(
+      QUALITY_BEDROOM_FOV * Math.sqrt(0.95 / Math.min(camera.aspect, 0.95)),
+      QUALITY_BEDROOM_FOV,
+      78,
+    );
+  }
   camera.updateProjectionMatrix();
+  updateTopCamera(width, height);
 }
 
 function animate(): void {
@@ -2830,6 +3311,8 @@ function animate(): void {
     lastFrameTime = now;
     return;
   }
+  const deltaSeconds = Math.min((now - lastFrameTime) / 1000, 0.05);
+  updateDoorAnimations(deltaSeconds);
   if (walkActive.value && props.presentation === 'tour') updateWalk(now);
   else if (props.presentation === 'tour') applyCamera(true);
   lastFrameTime = now;
@@ -2838,11 +3321,13 @@ function animate(): void {
 
 /** 拾取家具组（objectId 以 furn- 开头） */
 function furnitureGroupAt(event: PointerEvent): THREE.Object3D | null {
-  if (!canvasRef.value || !camera) return null;
+  if (!canvasRef.value) return null;
+  const viewCamera = activeCamera();
+  if (!viewCamera) return null;
   const rect = canvasRef.value.getBoundingClientRect();
   pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
   pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-  raycaster.setFromCamera(pointer, camera);
+  raycaster.setFromCamera(pointer, viewCamera);
   const hits = raycaster.intersectObjects(interactiveMeshes.filter((mesh) => mesh.visible), true);
   for (const hit of hits) {
     let cursor: THREE.Object3D | null = hit.object;
@@ -2877,7 +3362,7 @@ function onPointerDown(event: PointerEvent): void {
     return;
   }
   // 待机（环游视图）与剖切共用：右键平移 → 家具拾取拖拽 → 左键环游旋转
-  if (event.button === 2) {
+  if (event.button === 2 && props.presentation !== 'quality' && props.presentation !== 'top') {
     panStart = { x: event.clientX, y: event.clientY };
     canvasRef.value?.setPointerCapture(event.pointerId);
     return;
@@ -2890,9 +3375,12 @@ function onPointerDown(event: PointerEvent): void {
       canvasRef.value?.setPointerCapture(event.pointerId);
       emit('select', id);
       // 家具拖拽只在编辑语境可用（室内域 / 剖切与单层视图）；外观等展示模式仅选中
-      const dragEnabled = props.domain === 'interior'
+      const dragEnabled = props.presentation !== 'quality' && (
+        props.domain === 'interior'
         || props.presentation === 'cutaway'
-        || allFloorIds().includes(props.presentation);
+        || props.presentation === 'top'
+        || allFloorIds().includes(props.presentation)
+      );
       if (!dragEnabled) {
         dragStart = { x: event.clientX, y: event.clientY, yaw: orbit.yaw, pitch: orbit.pitch, moved: false };
         return;
@@ -2965,11 +3453,13 @@ function onPointerMove(event: PointerEvent): void {
     return;
   }
   if (furnitureDrag) {
-    if (!canvasRef.value || !camera) return;
+    if (!canvasRef.value) return;
+    const viewCamera = activeCamera();
+    if (!viewCamera) return;
     const rect = canvasRef.value.getBoundingClientRect();
     pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-    raycaster.setFromCamera(pointer, camera);
+    raycaster.setFromCamera(pointer, viewCamera);
     const hitPoint = new THREE.Vector3();
     if (raycaster.ray.intersectPlane(furnitureDrag.plane, hitPoint)) {
       const target = hitPoint.clone().sub(furnitureDrag.grab);
@@ -2982,12 +3472,17 @@ function onPointerMove(event: PointerEvent): void {
     }
     return;
   }
+  if (props.presentation === 'top') return;
   if (!dragStart) return;
   const dx = event.clientX - dragStart.x;
   const dy = event.clientY - dragStart.y;
   dragStart.moved = dragStart.moved || Math.abs(dx) + Math.abs(dy) > 3;
   orbit.yaw = dragStart.yaw - dx * 0.006;
   orbit.pitch = THREE.MathUtils.clamp(dragStart.pitch + dy * 0.004, -0.04, 1.16);
+  if (props.presentation === 'quality' && qualityOrbitRange) {
+    orbit.yaw = THREE.MathUtils.clamp(orbit.yaw, qualityOrbitRange.yawMin, qualityOrbitRange.yawMax);
+    orbit.pitch = THREE.MathUtils.clamp(orbit.pitch, qualityOrbitRange.pitchMin, qualityOrbitRange.pitchMax);
+  }
   applyCamera();
 }
 
@@ -3016,7 +3511,14 @@ function onPointerUp(event: PointerEvent): void {
 
 function onWheel(event: WheelEvent): void {
   if (walkActive.value) return;
-  orbit.radius = THREE.MathUtils.clamp(orbit.radius + event.deltaY * 0.015, 10, 42);
+  if (props.presentation === 'top') {
+    qualityTopZoom = THREE.MathUtils.clamp(qualityTopZoom - event.deltaY * 0.0012, 0.6, 3.2);
+    updateTopCamera(canvasRef.value?.clientWidth || 1, canvasRef.value?.clientHeight || 1);
+    return;
+  }
+  const minRadius = props.presentation === 'quality' ? qualityOrbitRange?.radiusMin ?? 2.1 : 10;
+  const maxRadius = props.presentation === 'quality' ? qualityOrbitRange?.radiusMax ?? 2.95 : 42;
+  orbit.radius = THREE.MathUtils.clamp(orbit.radius + event.deltaY * 0.015, minRadius, maxRadius);
   applyCamera();
 }
 
@@ -3025,17 +3527,31 @@ function onKeyDown(event: KeyboardEvent): void {
     // 行走移动由 window 键盘监听接管（PointerLock 期间画布不持焦点）
     return;
   }
-  if (event.key === '+' || event.key === '=') orbit.radius = Math.max(4, orbit.radius - 1.2);
-  if (event.key === '-') orbit.radius = Math.min(42, orbit.radius + 1.2);
+  if (props.presentation === 'top' && (event.key === '+' || event.key === '=' || event.key === '-')) {
+    qualityTopZoom = THREE.MathUtils.clamp(
+      qualityTopZoom + (event.key === '-' ? -0.12 : 0.12),
+      0.6,
+      3.2,
+    );
+    updateTopCamera(canvasRef.value?.clientWidth || 1, canvasRef.value?.clientHeight || 1);
+    return;
+  }
+  const minRadius = props.presentation === 'quality' ? qualityOrbitRange?.radiusMin ?? 2.1 : 10;
+  const maxRadius = props.presentation === 'quality' ? qualityOrbitRange?.radiusMax ?? 2.95 : 42;
+  const step = props.presentation === 'quality' ? 0.16 : 1.2;
+  if (event.key === '+' || event.key === '=') orbit.radius = Math.max(minRadius, orbit.radius - step);
+  if (event.key === '-') orbit.radius = Math.min(maxRadius, orbit.radius + step);
   applyCamera();
 }
 
 function objectAt(event: MouseEvent | PointerEvent): THREE.Object3D | null {
-  if (!canvasRef.value || !camera) return null;
+  if (!canvasRef.value) return null;
+  const viewCamera = activeCamera();
+  if (!viewCamera) return null;
   const rect = canvasRef.value.getBoundingClientRect();
   pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
   pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-  raycaster.setFromCamera(pointer, camera);
+  raycaster.setFromCamera(pointer, viewCamera);
   const hits = raycaster.intersectObjects(interactiveMeshes.filter((mesh) => mesh.visible), true);
   const hit = hits[0]?.object;
   if (!hit) return null;
@@ -3084,7 +3600,18 @@ function retry(): void {
 }
 
 function resetView(): void {
-  setView(props.presentation === 'exterior' ? 'exterior' : props.presentation === 'frame' ? 'frame' : 'cutaway', false);
+  setView(
+    props.presentation === 'quality'
+      ? 'quality'
+      : props.presentation === 'top'
+        ? 'top'
+      : props.presentation === 'exterior'
+        ? 'exterior'
+        : props.presentation === 'frame'
+          ? 'frame'
+          : 'cutaway',
+    false,
+  );
 }
 
 function capturePng(width = 3840, height = 2160): string {
@@ -3099,6 +3626,7 @@ function capturePng(width = 3840, height = 2160): string {
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
   applyCamera();
+  updateTopCamera(width, height);
   renderFrame();
   const result = canvasRef.value.toDataURL('image/png');
   renderer.setPixelRatio(oldPixelRatio);
@@ -3262,7 +3790,7 @@ async function renderPreview(onProgress?: (ratio: number) => void): Promise<stri
     tracer.bounces = 4;
     tracer.multipleImportanceSampling = true;
     tracer.filterGlossyFactor = 0.4;
-    await tracer.setSceneAsync(scene, camera);
+    await tracer.setSceneAsync(scene, activeCamera() || camera);
     tracer.reset();
     for (let step = 0; step < targetSamples * 2 && tracer.samples < targetSamples; step += 1) {
       tracer.renderSample();
@@ -3289,11 +3817,53 @@ async function renderPreview(onProgress?: (ratio: number) => void): Promise<stri
   }
 }
 
+async function exportGlb(): Promise<ArrayBuffer> {
+  if (!scene) throw new Error('三维场景尚未就绪');
+  const exportRoot = new THREE.Group();
+  const furnitureRoot = new THREE.Group();
+  const roomRect = props.presentation === 'quality' ? qualityRoomRect : null;
+  for (const [id, entry] of furnitureMeshRegistry) {
+    const item = findFurnitureItem(id);
+    if (!item || item.floor !== props.floor) continue;
+    if (roomRect) {
+      const fp = furnitureFootprint(item);
+      const centerX = geoToSceneX(fp.x + fp.w / 2);
+      const centerZ = geoToSceneZ(fp.y + fp.h / 2);
+      if (centerX < roomRect.minX - 0.1 || centerX > roomRect.maxX + 0.1
+        || centerZ < roomRect.minZ - 0.1 || centerZ > roomRect.maxZ + 0.1) continue;
+    }
+    furnitureRoot.add(entry.group.clone(true));
+  }
+  exportRoot.add(furnitureRoot);
+  if (props.presentation === 'quality' && roomRect) {
+    const roomRoot = qualityBedroomGroup.clone(true);
+    roomRoot.visible = true;
+    exportRoot.add(roomRoot);
+  } else {
+    exportRoot.add(floorGroupFor(props.floor).clone(true));
+    if (props.domain === 'structure') exportRoot.add(structureGroup.clone(true));
+  }
+  exportRoot.updateMatrixWorld(true);
+  const exporter = new GLTFExporter();
+  return await new Promise<ArrayBuffer>((resolve, reject) => {
+    exporter.parse(
+      exportRoot,
+      (result) => {
+        if (result instanceof ArrayBuffer) resolve(result);
+        else reject(new Error('GLB 导出器未返回二进制结果'));
+      },
+      (error) => reject(error instanceof Error ? error : new Error(String(error))),
+      { binary: true, onlyVisible: true, trs: false, maxTextureSize: 1024 },
+    );
+  });
+}
+
 watch(
-  () => [props.domain, props.presentation, props.floor, props.quality],
+  () => [props.domain, props.presentation, props.floor, props.quality, props.roomKey, props.roomId, props.wallColor],
   () => {
     if (!scene) buildScene();
     else {
+      if (sceneMaterials) rebuildQualityBedroom(sceneMaterials);
       applyPresentation();
       resize();
     }
@@ -3304,7 +3874,11 @@ watch(
 watch(
   () => allFloorIds().flatMap((floor) => furnitureItems(floor)),
   () => {
-    if (scene && sceneMaterials) refreshFurniture(sceneMaterials);
+    if (scene && sceneMaterials) {
+      refreshFurniture(sceneMaterials);
+      rebuildQualityBedroom(sceneMaterials);
+      if (props.presentation === 'quality') applyPresentation();
+    }
   },
   { deep: true },
 );
@@ -3327,6 +3901,7 @@ watch(
     buildWalkColliders();
     attachDynamicGroups();
     refreshFurniture(sceneMaterials);
+    rebuildQualityBedroom(sceneMaterials);
     applyPresentation();
   },
   { deep: true },
@@ -3399,7 +3974,17 @@ onBeforeUnmount(() => {
   if (assetStatusTimer !== null) window.clearTimeout(assetStatusTimer);
   resizeObserver?.disconnect();
   window.removeEventListener('resize', resize);
-  for (const group of [siteGroup, shellGroup, furnitureGroup, furnitureTwoGroup, furnitureThreeGroup, floorThreeGroup, structureGroup]) disposeGroup(group);
+  for (const group of [
+    siteGroup,
+    shellGroup,
+    furnitureGroup,
+    furnitureTwoGroup,
+    furnitureThreeGroup,
+    floorThreeGroup,
+    structureGroup,
+    qualityBedroomGroup,
+    mainLightGroup,
+  ]) disposeGroup(group);
   // 动态楼层（floor4+）组随组件卸载一并释放，避免 GPU 资源泄漏
   for (const group of extraFloorGroups.values()) disposeGroup(group);
   for (const group of extraFurnitureGroups.values()) disposeGroup(group);
@@ -3417,7 +4002,7 @@ onBeforeUnmount(() => {
   renderer?.dispose();
 });
 
-defineExpose({ capturePng, renderOffline, renderPreview, resetView, focusSelected });
+defineExpose({ capturePng, renderOffline, renderPreview, exportGlb, resetView, focusSelected });
 </script>
 
 <style scoped>

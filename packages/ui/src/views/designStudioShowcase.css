@@ -1,0 +1,116 @@
+.ds-showcase-panel { gap: 0; padding: 12px 14px 24px; overflow: auto; }
+.ds-showcase-section { display: grid; gap: 10px; padding: 0 0 16px; margin-bottom: 16px; border-bottom: 1px solid var(--color-border); }
+.ds-showcase-section > header { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.ds-showcase-section > header span { color: var(--color-text-tertiary); font-size: 10px; font-weight: 700; letter-spacing: .08em; }
+.ds-showcase-section > header strong { color: var(--color-text-primary); font-size: 13px; }
+.ds-showcase-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.ds-showcase-modes button,
+.ds-showcase-actions button,
+.ds-showcase-color-row button,
+.ds-showcase-layouts button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; padding: 7px 9px;
+  color: var(--color-text-secondary); font-size: 12px; background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm); cursor: pointer;
+}
+.ds-showcase-modes button:hover,
+.ds-showcase-actions button:hover,
+.ds-showcase-color-row button:hover,
+.ds-showcase-layouts button:hover {
+  color: var(--color-text-primary);
+  border-color: color-mix(in srgb, var(--color-primary) 36%, var(--color-border));
+}
+.ds-showcase-modes button.active,
+.ds-showcase-actions button.primary {
+  color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 9%, var(--color-bg-primary));
+  border-color: color-mix(in srgb, var(--color-primary) 40%, var(--color-border));
+}
+.ds-showcase-modes button:disabled,
+.ds-showcase-actions button:disabled,
+.ds-showcase-color-row button:disabled { opacity: .45; cursor: not-allowed; }
+.ds-showcase-note { margin: 0; color: var(--color-text-tertiary); font-size: 11px; line-height: 1.55; }
+.ds-showcase-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.ds-showcase-layouts { display: grid; gap: 6px; }
+.ds-showcase-layouts > div {
+  display: grid; grid-template-columns: minmax(0, 1fr) 30px 30px; align-items: center; gap: 5px;
+  padding: 7px 8px; background: var(--color-bg-secondary); border-radius: var(--radius-sm);
+}
+.ds-showcase-layouts > div > span { display: grid; min-width: 0; gap: 2px; }
+.ds-showcase-layouts strong,
+.ds-showcase-layouts small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-showcase-layouts strong { color: var(--color-text-primary); font-size: 12px; }
+.ds-showcase-layouts small { color: var(--color-text-tertiary); font-size: 10px; }
+.ds-showcase-layouts button { width: 30px; height: 28px; padding: 0; }
+.ds-showcase-field,
+.ds-product-grid label { display: grid; gap: 4px; color: var(--color-text-tertiary); font-size: 11px; }
+.ds-showcase-field select,
+.ds-product-grid input,
+.ds-product-grid select {
+  width: 100%; min-width: 0; height: 31px; padding: 0 8px; color: var(--color-text-primary); font-size: 12px;
+  background: var(--color-bg-primary); border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+}
+.ds-showcase-swatches { display: grid; grid-template-columns: repeat(8, 28px); gap: 7px; }
+.ds-showcase-swatches button {
+  width: 28px; height: 28px; padding: 0;
+  border: 2px solid color-mix(in srgb, var(--color-border) 80%, transparent); border-radius: 50%; cursor: pointer;
+}
+.ds-showcase-swatches button.active { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.ds-showcase-swatches button:disabled { opacity: .38; cursor: not-allowed; }
+.ds-showcase-color-row { display: flex; align-items: end; justify-content: space-between; gap: 8px; }
+.ds-showcase-color-row label { display: flex; align-items: center; gap: 7px; color: var(--color-text-tertiary); font-size: 11px; }
+.ds-showcase-color-row input[type="color"] { width: 34px; height: 28px; padding: 0; border: 0; background: transparent; }
+.ds-product-head { display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: center; gap: 9px; }
+.ds-product-head img,
+.ds-product-head > span { width: 48px; height: 48px; object-fit: cover; border-radius: var(--radius-sm); }
+.ds-product-head > span { display: grid; place-items: center; color: var(--color-text-tertiary); background: var(--color-bg-secondary); }
+.ds-product-head > div { display: grid; min-width: 0; gap: 2px; }
+.ds-product-head strong,
+.ds-product-head small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-product-head strong { color: var(--color-text-primary); font-size: 12px; }
+.ds-product-head small { color: var(--color-text-tertiary); font-size: 10px; }
+.ds-product-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.ds-product-grid label.wide { grid-column: 1 / -1; }
+.ds-product-meta { display: flex; flex-wrap: wrap; gap: 5px 10px; color: var(--color-text-tertiary); font-size: 10px; }
+.ds-reconstruct-box { display: grid; gap: 8px; padding: 10px; background: var(--color-bg-secondary); border-radius: var(--radius-sm); }
+.ds-reconstruct-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ds-reconstruct-head > span { display: grid; gap: 2px; }
+.ds-reconstruct-head strong { color: var(--color-text-primary); font-size: 12px; }
+.ds-reconstruct-head small { color: var(--color-text-tertiary); font-size: 9px; letter-spacing: .04em; }
+.ds-reconstruct-head em { padding: 2px 6px; color: var(--color-warning); font-size: 10px; font-style: normal; border: 1px solid currentColor; border-radius: 999px; }
+.ds-reconstruct-head em.ready { color: var(--color-success); }
+.ds-reconstruct-token { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+.ds-reconstruct-token input { min-width: 0; height: 30px; padding: 0 8px; color: var(--color-text-primary); background: var(--color-bg-primary); border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
+.ds-reconstruct-token button, .ds-reconstruct-actions button { padding: 6px 8px; color: var(--color-text-secondary); font-size: 11px; background: var(--color-bg-primary); border: 1px solid var(--color-border); border-radius: var(--radius-sm); cursor: pointer; }
+.ds-reconstruct-token button:disabled, .ds-reconstruct-actions button:disabled { opacity: .45; cursor: not-allowed; }
+.ds-reconstruct-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.ds-reconstruct-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: 1; }
+.ds-reconstruct-actions button.primary { color: var(--color-primary); border-color: color-mix(in srgb, var(--color-primary) 40%, var(--color-border)); }
+.ds-reconstruct-preview { width: 100%; max-height: 150px; object-fit: contain; background: var(--color-bg-primary); border-radius: var(--radius-sm); }
+.ds-reconstruct-state { margin: 0; color: var(--color-text-tertiary); font-size: 10px; line-height: 1.5; }
+.ds-reconstruct-state.error { color: var(--color-danger); }
+.ds-showcase-budget { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.ds-showcase-budget > div { display: grid; gap: 3px; padding: 8px; background: var(--color-bg-secondary); border-radius: var(--radius-sm); }
+.ds-showcase-budget span { color: var(--color-text-tertiary); font-size: 10px; }
+.ds-showcase-budget strong { color: var(--color-text-primary); font-size: 15px; }
+.ds-budget-totals { display: flex; flex-wrap: wrap; gap: 6px; }
+.ds-budget-totals strong {
+  padding: 5px 8px; color: var(--color-primary); font-size: 12px;
+  background: color-mix(in srgb, var(--color-primary) 8%, transparent); border-radius: var(--radius-sm);
+}
+.ds-blender-status {
+  display: grid; gap: 3px; padding: 9px 10px;
+  background: color-mix(in srgb, var(--color-warning) 8%, var(--color-bg-secondary));
+  border-left: 3px solid var(--color-warning); border-radius: var(--radius-sm);
+}
+.ds-blender-status.ready {
+  background: color-mix(in srgb, var(--color-success) 8%, var(--color-bg-secondary));
+  border-left-color: var(--color-success);
+}
+.ds-blender-status strong { color: var(--color-text-primary); font-size: 12px; }
+.ds-blender-status small { color: var(--color-text-tertiary); font-size: 10px; line-height: 1.5; }
+.ds-hidden-file { display: none; }
+
+@media (max-width: 820px) {
+  .ds-showcase-panel { padding: 10px 12px 22px; }
+  .ds-showcase-swatches { grid-template-columns: repeat(4, 30px); }
+}

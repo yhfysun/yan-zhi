@@ -16,6 +16,8 @@ export type DesignPresentation =
   | 'floor2'
   | 'floor3'
   | 'tour'
+  | 'quality'
+  | 'top'
   | 'drawing'
   | 'solid'
   | 'exploded';

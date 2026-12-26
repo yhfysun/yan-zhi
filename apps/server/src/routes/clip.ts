@@ -243,7 +243,11 @@ router.post('/3d/jobs', (req: Request, res: Response) => {
     const userId = req.user?.userId || 'guest';
     const job = createDrama3dJob(userId, {
       projectId: String(req.body?.projectId || ''),
-      targetKind: req.body?.targetKind === 'scene' ? 'scene' : 'character',
+      targetKind: req.body?.targetKind === 'scene'
+        ? 'scene'
+        : req.body?.targetKind === 'prop'
+          ? 'prop'
+          : 'character',
       targetId: String(req.body?.targetId || ''),
       targetName: String(req.body?.targetName || ''),
       mode: req.body?.mode === 'image' ? 'image' : 'text',

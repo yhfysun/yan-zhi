@@ -6,6 +6,7 @@
  */
 import type { PluginManifest, PluginModule } from '@yan-zhi/core';
 import { applyBuiltinSeed } from '../host-bridge.js';
+import designShowcaseRouter from '../routes/design-showcase.js';
 import { designStudioScene } from './design-studio/seed.js';
 
 export const DESIGN_STUDIO_ID = 'design-studio';
@@ -33,8 +34,11 @@ export const designStudioManifest: PluginManifest = {
 };
 
 const designStudioModule: PluginModule = {
-  activate() {
+  activate(ctx) {
     applyBuiltinSeed({ scenes: [designStudioScene] });
+    ctx.registerBackendRoute((app: unknown) => {
+      (app as { use: (path: string, router: unknown) => void }).use('/showcase', designShowcaseRouter);
+    });
   },
 };
 

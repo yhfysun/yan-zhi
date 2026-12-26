@@ -211,6 +211,33 @@ describe('智造设计独立模式', () => {
     expect(scene).toContain('window.requestAnimationFrame');
   });
 
+  it('主卧品质样片接入现有 3D 视图：建筑收口、室内摄影光、布料与 2K 墙面', () => {
+    const workbench = read('./DesignStudioWorkbench.vue');
+    const scene = read('../components/design-studio/DesignStudioScene.vue');
+    const quality = read('../components/design-studio/designStudioQualitySlice.ts');
+
+    expect(workbench).toContain("key: 'quality' as const, label: '品质'");
+    expect(workbench).toContain('state.roomId = current.roomId');
+    expect(workbench).toContain("rightTab.value = 'showcase'");
+    expect(scene).toContain('rebuildQualityBedroom');
+    expect(scene).toContain('qualityBedroomGroup');
+    expect(scene).toContain('painted_plaster_wall_diff_2k.jpg');
+    expect(scene).toContain('品质样板间');
+    expect(quality).toContain('buildQualityRoomShell');
+    expect(quality).toContain('buildQualityBedroomAccessories');
+    expect(quality).toContain('RectAreaLight');
+    expect(quality).toContain('curtainPanel');
+    expect(quality).toContain('addBedsideLamp');
+    expect(workbench).toContain('saveCurrentShowcaseLayout');
+    expect(workbench).toContain('applyShowcaseWallColor');
+    expect(workbench).toContain('patchSelectedProduct');
+    expect(workbench).toContain('startProductReconstruction');
+    expect(workbench).toContain("'/plugin/clip-mode/3d/jobs'");
+    expect(workbench).toContain('setFurnitureProduct(item.id');
+    expect(scene).toContain('GLTFExporter');
+    expect(scene).toContain('OrthographicCamera');
+  });
+
   it('三维楼层、楼板和坡屋顶从真实墙网与层高派生，不再拼硬编码悬浮盒', () => {
     const workbench = read('./DesignStudioWorkbench.vue');
     const scene = read('../components/design-studio/DesignStudioScene.vue');
@@ -310,6 +337,21 @@ describe('智造设计独立模式', () => {
     // 碰撞体来源是场景墙体盒体（userData.kind），而不是写死坐标
     expect(scene).toContain("mesh.userData.kind !== 'wall'");
     expect(scene).toContain('furnitureFootprint');
+  });
+
+  it('全屋漫游从玄关出发，门扇使用平滑开合动画且未完全打开前不可穿行', () => {
+    const scene = read('../components/design-studio/DesignStudioScene.vue');
+    const workbench = read('./DesignStudioWorkbench.vue');
+    const motion = read('../components/design-studio/designStudioDoorMotion.ts');
+
+    expect(workbench).toContain('全屋漫游');
+    expect(workbench).toContain('function enterWholeHouseTour');
+    expect(workbench).toContain("room.roomId === 'entry'");
+    expect(scene).toContain('updateDoorAnimations');
+    expect(scene).toContain('doorIsPassable(entry.progress)');
+    expect(scene).toContain('easeDoorOpening(entry.progress)');
+    expect(motion).toContain('DOOR_OPEN_SECONDS');
+    expect(motion).toContain('Math.exp');
   });
 
   it('T5 3D 场景按动态楼层注册表渲染，不再写死三层', () => {
@@ -610,19 +652,20 @@ describe('智造设计独立模式', () => {
     expect(source).toContain('furnitureFact');
   });
 
-  it('平面效果图提示词写入具体方位，右侧面板展示输入参考图与方位约束', () => {
+  it('平面效果图提示词写入具体方位，右侧面板不暴露内部输入与调试摘要', () => {
     const source = read('./DesignStudioWorkbench.vue');
     const narrative = read('../components/design-studio/designStudioPlanNarrative.ts');
 
     expect(source).toContain('buildPlanSpatialNarrative');
     expect(source).toContain('const simpleSpatialNarrative = computed');
     expect(source).toContain('输入图真实布局（图面上北下南、左西右东');
-    expect(source).toContain('输入参考图');
-    expect(source).toContain('ds-simple-input-row');
-    expect(source).toContain('已写入提示词的楼层与方位约束');
-    expect(source).toContain('simpleBuildingConstraintLabel');
-    expect(source).toContain('simplePlanFootprintArea');
-    expect(source).toContain('simpleLayoutPromptSummary');
+    expect(source).not.toContain('ds-simple-input-list');
+    expect(source).not.toContain('ds-simple-input-row');
+    expect(source).not.toContain('已写入提示词的楼层与方位约束');
+    expect(source).not.toContain('ds-simple-layout-note');
+    expect(source).not.toContain('simplePlanEffectInputLabel');
+    expect(source).not.toContain('simpleBuildingConstraintLabel');
+    expect(source).not.toContain('simpleLayoutPromptSummary');
     expect(source).toContain('generationInputLabel');
     expect(source).toContain('simpleLineArtInputDetail');
     expect(source).toContain('isKnownTextOnlyGeneratedModel');
@@ -631,23 +674,55 @@ describe('智造设计独立模式', () => {
     expect(narrative).toContain('不得增减、合并、改名或调换位置');
   });
 
-  it('路径 B：模型参考图用导出的平面 PNG（方形适配），mask 只用于生成后合成锁定', () => {
+  it('路径 B：模型参考图保留房间名与家具的干净户型线稿，前端直接展示模型原图不再合成', () => {
     const source = read('./DesignStudioWorkbench.vue');
     const plan = read('../components/design-studio/DesignStudioPlan.vue');
     expect(source).toContain('captureGeometryAssets');
     expect(source).toContain('currentSimpleGeometryAssets');
     expect(source).toContain('buildDesignGeometryConditions');
-    expect(source).toContain('composeGeometryLockedPlan');
-    expect(source).toContain('saveDesignCompositeImage');
-    expect(source).toContain('squareDesignPlanSvg(currentRenderedPlanSvg())');
+    expect(source).not.toContain('composeGeometryLockedPlan');
+    expect(source).not.toContain('saveDesignCompositeImage');
+    expect(source).toContain('const exportedReferenceSvg = geometry.cleanPlanSvg;');
+    expect(source).toContain('cleanPlanSvg: geometry.cleanPlanSvg');
+    expect(source).not.toContain('squareDesignPlanSvg(currentRenderedPlanSvg())');
     expect(source).toContain('rasterize(exportedReferenceSvg)');
     expect(source).toContain("strength: kind === 'stylized-2d' && geometryAssets ? 0.8 : undefined");
-    expect(source).toContain('房间功能与方位（必须按图对应位置保留）');
+    expect(source).toContain('buildDesignGeometryPayload');
+    expect(source).toContain('geometry: geometryAssets ? buildDesignGeometryPayload(geometryAssets) : undefined');
+    expect(source).toContain('lineworkSvg: geometry.lineworkSvg');
+    expect(source).toContain('const url = result.data.images[0].url;');
+    expect(source).toContain('buildDesignRenderPromptJson(geometryAssets.conditions)');
+    expect(source).toContain('查看参考线稿');
+    expect(source).toContain('openReferencePreview');
+    expect(source).toContain('const currentProjectFloorImages = computed');
+    expect(source).toContain('img.projectId === project.id && img.floorId === currentFloorId.value');
+    expect(source).toContain('historyExpanded.value ? historicalGeneratedImages.value : currentGeneratedImages.value');
+    expect(source).toContain('watch([() => project.id, currentFloorId, currentDrawingKey]');
+    expect(source).not.toContain('房间功能与方位（必须按图对应位置保留）');
     expect(plan).toContain('captureGeometryAssets(): PlanGeometryAssets | null');
+    expect(plan).toContain('stripPlanAnnotations(cleanPlan, { keepRoomNames: true })');
+    expect(plan).toContain("const cleanPlanSvg = finalizeGeometrySvg(cleanPlan, square, { background: '#ffffff' })");
+    expect(plan).toContain("keepOnlyPlanGroups(linework, ['.plan-walls', '.plan-jambs', '.plan-windows', '.plan-doors'])");
+    expect(plan).toContain("const lineworkSvg = finalizeGeometrySvg(linework, square, { background: '#ffffff' })");
     expect(plan).toContain("'.plan-room-name'");
     expect(plan).toContain("'.plan-room-area'");
     expect(plan).toContain("'.plan-dimensions'");
     expect(plan).toContain('geometryRoomColor(index)');
+  });
+
+  it('生成图查看弹窗支持效果图与当前楼层线稿左右对比', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+
+    expect(source).toContain("galleryViewerMode = ref<'image' | 'compare'>('image')");
+    expect(source).toContain('@click="setGalleryViewerMode(\'compare\')"');
+    expect(source).toContain('async function currentReferenceLineArtDataUrl');
+    expect(source).toContain('class="ds-gen-viewer-compare-grid"');
+    expect(source).toContain('当前线稿');
+    expect(source).toContain('平面效果图');
+    expect(source).toContain('grid-template-columns: repeat(2, minmax(0, 1fr));');
+    expect(source).toContain('@media (max-width: 860px)');
+    expect(source).toContain('grid-template-columns: 1fr;');
+    expect(source).toContain('@click="openGalleryViewer(img)"');
   });
 
   it('线稿工程支持自有格式导出与原样导入', () => {

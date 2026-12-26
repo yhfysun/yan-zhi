@@ -14,7 +14,57 @@ import { allFloorIds } from './designStudioFloors';
  * 几何模型里的 FLOOR*_FURNITURE 只是初始默认值。
  */
 
-export type FurnitureItem = PlanFurniture & { invalid?: boolean };
+export type DesignProductAssetStatus =
+  | 'parametric'
+  | 'photo-only'
+  | 'proxy-ready'
+  | 'reconstructed'
+  | 'dimension-verified'
+  | 'baked';
+
+export interface FurnitureProductMeta {
+  title?: string;
+  sourceUrl?: string;
+  imageUrl?: string;
+  modelUrl?: string;
+  price?: number;
+  currency?: string;
+  capturedAt?: string;
+  status?: DesignProductAssetStatus;
+  note?: string;
+  dimensionsSource?: string;
+  commentsRead?: boolean;
+}
+
+export type FurnitureItem = PlanFurniture & {
+  invalid?: boolean;
+  product?: FurnitureProductMeta;
+};
+
+export interface FurnitureBudgetSummary {
+  totalItems: number;
+  pricedItems: number;
+  unpricedItems: number;
+  currencyTotals: Record<string, number>;
+}
+
+const PRODUCT_ASSET_STATUSES: readonly DesignProductAssetStatus[] = [
+  'parametric',
+  'photo-only',
+  'proxy-ready',
+  'reconstructed',
+  'dimension-verified',
+  'baked',
+];
+
+export const PRODUCT_ASSET_STATUS_LABELS: Record<DesignProductAssetStatus, string> = {
+  parametric: '参数化占位',
+  'photo-only': '仅商品图片',
+  'proxy-ready': '近似代理',
+  reconstructed: '近似重建',
+  'dimension-verified': '已校准尺寸',
+  baked: '已烘焙',
+};
 
 const INTERIOR = { minX: 240, minY: 240, maxX: 13360, maxY: 8160 } as const;
 const SNAP = 50;
@@ -73,6 +123,13 @@ function validate(item: FurnitureItem): void {
 
 function snap(value: number): number {
   return Math.round(value / SNAP) * SNAP;
+}
+
+function cloneFurnitureItem(item: FurnitureItem): FurnitureItem {
+  return {
+    ...item,
+    ...(item.product ? { product: { ...item.product } } : {}),
+  };
 }
 
 export function furnitureItems(floor: PlanFloor): FurnitureItem[] {
@@ -265,6 +322,64 @@ export function setFurnitureMaterial(
   return item;
 }
 
+export function setFurnitureProduct(
+  id: string,
+  patch: Partial<FurnitureProductMeta>,
+): FurnitureItem | undefined {
+  const item = find(id);
+  if (!item) return undefined;
+  const product: FurnitureProductMeta = { ...(item.product || {}) };
+  for (const [key, raw] of Object.entries(patch)) {
+    if (raw === undefined || raw === null || raw === '') {
+      delete (product as Record<string, unknown>)[key];
+      continue;
+    }
+    if (key === 'price') {
+      const price = Number(raw);
+      if (!Number.isFinite(price) || price < 0) continue;
+      product.price = Math.round(price * 100) / 100;
+      continue;
+    }
+    if (key === 'commentsRead') {
+      product.commentsRead = raw === true;
+      continue;
+    }
+    if (key === 'status') {
+      if (PRODUCT_ASSET_STATUSES.includes(raw as DesignProductAssetStatus)) {
+        product.status = raw as DesignProductAssetStatus;
+      }
+      continue;
+    }
+    (product as Record<string, unknown>)[key] = String(raw).trim();
+  }
+  if (product.currency) product.currency = product.currency.toUpperCase();
+  if (Object.keys(product).length) item.product = product;
+  else delete item.product;
+  return item;
+}
+
+export function summarizeFurnitureBudget(items: readonly FurnitureItem[]): FurnitureBudgetSummary {
+  const currencyTotals: Record<string, number> = {};
+  let pricedItems = 0;
+  let unpricedItems = 0;
+  for (const item of items) {
+    const price = item.product?.price;
+    if (typeof price === 'number' && Number.isFinite(price) && price >= 0) {
+      const currency = (item.product?.currency || 'CNY').toUpperCase();
+      currencyTotals[currency] = Math.round(((currencyTotals[currency] || 0) + price) * 100) / 100;
+      pricedItems += 1;
+    } else {
+      unpricedItems += 1;
+    }
+  }
+  return {
+    totalItems: items.length,
+    pricedItems,
+    unpricedItems,
+    currencyTotals,
+  };
+}
+
 // ---------- 撤销/重做快照 ----------
 
 /** 家具重命名（2D 标签与检查器同步） */
@@ -295,7 +410,7 @@ export interface FurnitureSnapshot {
 export function snapshotFurniture(): FurnitureSnapshot {
   const floors: Record<PlanFloor, FurnitureItem[]> = {};
   for (const floor of allFloorIds()) {
-    floors[floor] = furnitureItems(floor).map((item) => ({ ...item }));
+    floors[floor] = furnitureItems(floor).map(cloneFurnitureItem);
   }
   return {
     version: FURNITURE_LAYOUT_VERSION,
@@ -329,7 +444,7 @@ export function restoreFurniture(snapshot: FurnitureSnapshot): void {
   }
   for (const floor of Object.keys(state)) delete state[floor];
   for (const [floor, items] of Object.entries(source)) {
-    state[floor] = items.map((item) => ({ ...item }));
+    state[floor] = items.map(cloneFurnitureItem);
   }
   for (const floor of allFloorIds()) {
     for (const item of furnitureItems(floor)) validate(item);
