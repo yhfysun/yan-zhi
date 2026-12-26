@@ -993,7 +993,7 @@
             v-if="!isMobileShell && !isWebConnectorAgent"
             v-model:visible="modelPopOpen"
             placement="top-end"
-            :width="260"
+            :width="336"
             trigger="click"
             :show-arrow="false"
             transition="pop-select-fade"
