@@ -199,6 +199,8 @@ vi.mock('../src/db.js', () => ({
   db: hoisted.db,
   // 2026-10-02：补齐 db.js 导出（手写白名单 mock 必须与生产代码同步，否则报
   //   `No "X" export is defined on the "../src/db.js" mock`，表象却是「任务 failed」）。
+  // db.js:120 新增 `export const dataDir`（host-bridge 也 re-export 它）→ 同步补，否则模块加载即炸。
+  dataDir: '/tmp/yz-test-data',
   MESSAGE_LIST_COLS:
   'id, conversation_id, user_id, role, content, tool_calls_json, tool_call_id, reasoning_content, tokens, parent_tool_call_id, sub_agent_id, sub_agent_name, sub_agent_depth, created_at',
   deleteMessageSummariesAfter: () => 0,

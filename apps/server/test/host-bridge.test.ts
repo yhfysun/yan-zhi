@@ -27,7 +27,7 @@ const EXPECTED_EXPORTS = [
   'checkDangerousCommand', 'checkPathAccess', 'clearAuthorization', 'clearMessageSummaries',
   'collectPathArgs', 'commandExecutionScope', 'createLogger', 'dataDir', 'db', 'decrypt',
   'encrypt', 'getAuthorizedDirs', 'getLatestMessageSummary', 'getRuntimeWindow', 'gitService', 'hasSqliteVec',
-  'insertMessageSummary', 'isCommandAuthorized', 'isDangerToolAuthorized', 'isPluginGranted',
+  'insertMessageSummary', 'isCommandAuthorized', 'isDangerToolAuthorized',   'isPluginGranted', 'workspaceModuleGranted',
   'isWithinRoot', 'pluginAclBypassed', 'getLlmTask', 'subscribeLlmTask',
   'llmJson', 'extractJson', 'listReadContracts', 'runReadContract',
   'loadEffectiveTaskTypes', 'lookupOnPath', 'MESSAGE_LIST_COLS', 'normalizeForCompare',
