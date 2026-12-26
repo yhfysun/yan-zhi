@@ -47,6 +47,11 @@ files:
   - computer-control-overlay.html
   - computer-control-preload.cjs
   - computer-control-bridge.cjs
+  - voice-companion.cjs
+  - voice-companion.html
+  - voice-companion.js
+  - voice-companion-preload.cjs
+  - voice-ptt-listener.cjs
   - splash.html
   - splash-preload.cjs
   - splash-progress.cjs

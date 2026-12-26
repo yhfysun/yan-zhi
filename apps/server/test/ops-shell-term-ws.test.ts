@@ -55,7 +55,7 @@ vi.mock('ssh2', async () => {
   return { Client: FakeClient };
 });
 
-import { handleTerminalWs, opsShellModule } from '../src/plugins/ops-shell.js';
+import { handleTerminalWs, opsShellModule, sweepIdleSshConnections } from '../src/plugins/ops-shell.js';
 import type { PluginWebSocket, PluginWsRequest } from '@yan-zhi/core';
 import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -140,9 +140,15 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  opsShellModule.deactivate?.();
   setRecordingsDirForTest(null);
   try { rmSync(recDir, { recursive: true, force: true }); } catch { /* ignore */ }
 });
+
+/** 模拟前端显式断开（关闭窗口/标签），该路径必须立刻回收 PTY。 */
+function closeSession(ws: FakeWs) {
+  ws.emit('message', Buffer.from(JSON.stringify({ type: 'close' })), false);
+}
 
 describe('WS 终端 · 握手', () => {
   it('连上后先发 ready 帧，并用请求里的行列开 PTY', async () => {
@@ -225,9 +231,15 @@ describe('WS 终端 · 生命周期', () => {
     expect(ws.of('exit')).toHaveLength(1);
   });
 
-  it('客户端断开 → 关掉服务端 PTY（否则会话泄漏）', async () => {
+  it('★ 客户端网络断开 → 宽限期保留 PTY，等待自动续接', async () => {
     const { ws, ch } = await open([conn()]);
     ws.close();
+    expect(ch.closed).toBe(false);
+  });
+
+  it('★ 显式关闭会话 → 立刻回收服务端 PTY 并释放连接租约', async () => {
+    const { ws, ch } = await open([conn()]);
+    closeSession(ws);
     expect(ch.closed).toBe(true);
   });
 
@@ -255,7 +267,91 @@ describe('WS 终端 · 生命周期', () => {
       ws.emit('pong');
       await vi.advanceTimersByTimeAsync(31000);
       expect(ws.closed).toBe(false);
+      closeSession(ws);
+      expect(ch.closed).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('应用层 ping 得到 pong（客户端半开探活不依赖浏览器内部 ping 帧）', async () => {
+    const { ws } = await open([conn()]);
+    ws.emit('message', Buffer.from(JSON.stringify({ type: 'ping' })), false);
+    expect(ws.of('pong')).toHaveLength(1);
+    closeSession(ws);
+  });
+
+  it('★ 活跃终端持有连接池租约，超过空闲阈值也不会被回收', async () => {
+    const { ws } = await open([conn()]);
+    const client = sshClients[sshClients.length - 1];
+    expect(client.ended).not.toBe(true);
+    sweepIdleSshConnections(Date.now() + 11 * 60 * 1000);
+    expect(client.ended, '活跃终端被空闲回收器误杀').not.toBe(true);
+    closeSession(ws);
+    sweepIdleSshConnections(Date.now() + 12 * 60 * 1000);
+    expect(client.ended).toBe(true);
+  });
+
+  it('★ 断线后按 sessionId 续接同一 PTY，并按字节偏移补齐断线期间输出', async () => {
+    const { ws: first, ch } = await open([conn()]);
+    const id = first.of('ready')[0].sessionId;
+    expect(id).toMatch(/^term-/);
+    const before = Buffer.from('before\r\n');
+    ch.emit('data', before);
+    expect(first.binary()).toEqual([before]);
+    first.close();
+    expect(ch.closed).toBe(false);
+
+    const away = Buffer.from('while-away\r\n');
+    ch.emit('data', away);
+    const second = new FakeWs();
+    await handleTerminalWs(
+      second,
+      req(`connectionId=ops-1&sessionId=${encodeURIComponent(id)}&receivedBytes=${before.length}&cols=100&rows=40`),
+    );
+    expect(second.of('ready')[0]).toMatchObject({
+      sessionId: id, resumed: true, replayFrom: before.length, replayedBytes: away.length, truncated: false,
+    });
+    expect(second.binary()).toEqual([away]);
+
+    second.emit('message', Buffer.from('ls\r'), true);
+    expect(ch.writes.map((b: Buffer) => b.toString())).toContain('ls\r');
+    closeSession(second);
+    expect(ch.closed).toBe(true);
+  });
+
+  it('客户端未收到的旧输出在重连时也一并补发（避免 ACK 前丢包）', async () => {
+    const { ws: first, ch } = await open([conn()]);
+    const id = first.of('ready')[0].sessionId;
+    const firstChunk = Buffer.from('chunk-1\r\n');
+    ch.emit('data', firstChunk);
+    first.close();
+    const secondChunk = Buffer.from('chunk-2\r\n');
+    ch.emit('data', secondChunk);
+    const second = new FakeWs();
+    await handleTerminalWs(
+      second,
+      req(`connectionId=ops-1&sessionId=${encodeURIComponent(id)}&receivedBytes=0&cols=100&rows=40`),
+    );
+    expect(Buffer.concat(second.binary()).toString()).toBe('chunk-1\r\nchunk-2\r\n');
+    closeSession(second);
+  });
+
+  it('会话不存在时返回 SESSION_NOT_FOUND，前端可自动新建终端', async () => {
+    await activate(storage);
+    const ws = new FakeWs();
+    await handleTerminalWs(ws, req('connectionId=ops-1&sessionId=term-expired&receivedBytes=0'));
+    expect(ws.of('error')[0]).toMatchObject({ code: 'SESSION_NOT_FOUND' });
+    expect(ws.closed).toBe(true);
+  });
+
+  it('超过断开保留窗口仍无人续接 → 回收 PTY', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ws, ch } = await open([conn()]);
       ws.close();
+      expect(ch.closed).toBe(false);
+      await vi.advanceTimersByTimeAsync(11 * 60 * 1000);
       expect(ch.closed).toBe(true);
     } finally {
       vi.useRealTimers();
@@ -271,7 +367,7 @@ describe('WS 终端 · 会话录制', () => {
     const { ws, ch } = await open([conn()]);
     ch.emit('data', Buffer.from('$ ls\r\nfile.txt\r\n'));
     ws.emit('message', Buffer.from('ls\r'), true);
-    ws.close();                       // 客户端断开 → cleanup 收尾录像
+    closeSession(ws);                 // 显式关闭 → 收尾录像
     await settle();
 
     const idx = (await storage.get('recordings')) as any[];
@@ -292,13 +388,13 @@ describe('WS 终端 · 会话录制', () => {
   it('ready 帧告诉前端这次会话在录制', async () => {
     const { ws } = await open([conn()]);
     expect(ws.of('ready')[0]).toMatchObject({ recording: true });
-    ws.close();
+    closeSession(ws);
   });
 
   it('resize 也进录像（回放时按时间点重排，避免长行错位）', async () => {
     const { ws } = await open([conn()]);
     ws.emit('message', Buffer.from(JSON.stringify({ type: 'resize', cols: 132, rows: 43 })), false);
-    ws.close();
+    closeSession(ws);
     await settle();
 
     const idx = (await storage.get('recordings')) as any[];
@@ -308,7 +404,7 @@ describe('WS 终端 · 会话录制', () => {
 
   it('★ 会话尚未产生任何输出时也有录像（只有头行的合法 .cast）', async () => {
     const { ws } = await open([conn()]);
-    ws.close();
+    closeSession(ws);
     await settle();
 
     const idx = (await storage.get('recordings')) as any[];

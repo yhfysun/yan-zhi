@@ -23,6 +23,7 @@ const CAREER_SEED = readFileSync(resolve(ROOT, 'apps/server/src/plugins/career-m
 const CSS = readFileSync(resolve(__dirname, '../components/career/career-workbench.css'), 'utf8');
 const MODE_SWITCH = readFileSync(resolve(__dirname, '../components/MobileModeSwitch.vue'), 'utf8');
 const DESKTOP_MODE_SWITCH = readFileSync(resolve(__dirname, '../components/workbench/ModeSwitcher.vue'), 'utf8');
+const MODE_ICONS = readFileSync(resolve(__dirname, '../components/workbench/mode-icons.ts'), 'utf8');
 const APP = readFileSync(resolve(__dirname, '../App.vue'), 'utf8');
 const WEB_TOPBAR = readFileSync(resolve(__dirname, '../components/WebTopBar.vue'), 'utf8');
 const MODES = JSON.parse(readFileSync(resolve(ROOT, 'build/modes.catalog.json'), 'utf8'));
@@ -42,8 +43,9 @@ describe('CareerWorkbench 双端模式', () => {
     });
     expect(MOBILE.profiles.default.modes).toContain('career');
     expect(MOBILE.profiles.default.plugins).toContain('career-mode');
-    expect(MODE_SWITCH).toContain('Suitcase');
-    expect(DESKTOP_MODE_SWITCH).toContain('Suitcase');
+    expect(MODE_SWITCH).toContain('resolveModeIcon');
+    expect(DESKTOP_MODE_SWITCH).toContain('resolveModeIcon');
+    expect(MODE_ICONS).toContain('Suitcase');
   });
 
   it('uses a desktop master-detail layout and a mobile bottom sheet', () => {

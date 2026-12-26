@@ -38,6 +38,7 @@ import { DEFAULT_CONTEXT_WINDOW } from '../constants.js';
 import { matchesModelSlot, type ModelPoolRouting, type ModelPools as SharedModelPools } from '@yan-zhi/shared';
 import { TOKEN_DEAD_PLATFORM_IDS_SQL } from './token-pool.js';
 import { loadModelHealthMap, modelHealthScoreAt, stableHealthOrder } from './model-health.js';
+import { compareModelPriority } from './model-ranking.js';
 
 const logger = createLogger('model-pools');
 
@@ -201,7 +202,7 @@ export function orderPoolEntries(
       const aCooling = a.health <= 0 ? 1 : 0;
       const bCooling = b.health <= 0 ? 1 : 0;
       if (aCooling !== bCooling) return aCooling - bCooling;
-      const priority = (Number(b.entry.model.priority) || 0) - (Number(a.entry.model.priority) || 0);
+      const priority = compareModelPriority(a.entry.model, b.entry.model);
       if (priority !== 0) return priority;
       if (b.health !== a.health) return b.health - a.health;
       return a.index - b.index;
@@ -279,7 +280,7 @@ export function resolvePool(db: YzSqliteDb, opts: ResolvePoolOpts, slot: Slot): 
 
   // L4 自动兜底：全部生效模型按槽位筛，模型自定义优先级优先，其次 is_default。
   const rows = loadEffectiveModels(db, userId).filter((r) => matchesSlot(r.type, capsOf(r), slot));
-  rows.sort((a, b) => (Number(b.priority) || 0) - (Number(a.priority) || 0)
+  rows.sort((a, b) => compareModelPriority(a, b)
     || (b.is_default || 0) - (a.is_default || 0)
     || (b.created_at || 0) - (a.created_at || 0));
   return rows.map((r) => ({

@@ -26,7 +26,7 @@ function createComputerControlOverlay(options = {}) {
   const resolveForeground = options.resolveForeground;
   const overlayFile = options.overlayFile || path.join(__dirname, 'computer-control-overlay.html');
   const preloadFile = options.preloadFile || path.join(__dirname, 'computer-control-preload.cjs');
-  const ttlMs = Math.max(250, Math.min(2_000, Number(options.ttlMs) || DEFAULT_TTL_MS));
+  const ttlMs = Math.max(250, Math.min(15_000, Number(options.ttlMs) || DEFAULT_TTL_MS));
   const watchdogMs = Math.max(50, Number(options.watchdogMs) || DEFAULT_WATCHDOG_MS);
   const now = options.now || Date.now;
   const setIntervalFn = options.setIntervalFn || setInterval;
@@ -92,8 +92,27 @@ function createComputerControlOverlay(options = {}) {
   function applyRendererState(win, rect, preview, input) {
     if (!win?.webContents || typeof win.webContents.executeJavaScript !== 'function') return;
     let script = `document.documentElement.dataset.preview=${JSON.stringify(preview ? '1' : '0')};`;
+    script += 'window.__setGuideAnnotation?.(null);';
     if (input?.toolName) {
       script += `window.__setControlAction?.(${JSON.stringify(String(input.toolName))});`;
+    }
+    const annotation = input?.annotation;
+    if (annotation
+      && [annotation.x, annotation.y, annotation.width, annotation.height].every((value) => Number.isFinite(Number(value)))
+      && Number(annotation.width) >= 4 && Number(annotation.height) >= 4) {
+      const topLeft = screen.screenToDipPoint({ x: Number(annotation.x), y: Number(annotation.y) });
+      const bottomRight = screen.screenToDipPoint({
+        x: Number(annotation.x) + Number(annotation.width),
+        y: Number(annotation.y) + Number(annotation.height),
+      });
+      const guide = {
+        x: Math.round(topLeft.x - rect.x),
+        y: Math.round(topLeft.y - rect.y),
+        width: Math.max(4, Math.round(bottomRight.x - topLeft.x)),
+        height: Math.max(4, Math.round(bottomRight.y - topLeft.y)),
+        label: String(annotation.label || '').slice(0, 64),
+      };
+      script += `window.__setGuideAnnotation?.(${JSON.stringify(guide)});`;
     }
     const cx = Number(input?.cursor?.x);
     const cy = Number(input?.cursor?.y);
@@ -143,7 +162,11 @@ function createComputerControlOverlay(options = {}) {
 
     const rect = toDipRect(screen, foreground.rect);
     const hwnd = String(foreground.hwnd || '');
-    const expiresAt = now() + ttlMs;
+    const requestedTtl = Number(input.ttlMs);
+    const leaseTtl = Number.isFinite(requestedTtl)
+      ? Math.max(500, Math.min(15_000, Math.floor(requestedTtl)))
+      : ttlMs;
+    const expiresAt = now() + leaseTtl;
     const preview = input.preview !== false;
 
     if (active && active.sessionId !== sessionId) teardown('session-replaced');

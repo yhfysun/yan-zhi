@@ -18,6 +18,7 @@ export { CodeRefsTool } from './code-refs';
 export { CodeGraphTool } from './code-graph';
 export { CodeDiagnosticsTool, runCodeDiagnostics, invalidateDiagnosticsCache, type DiagnosticsRun } from './code-diagnostics';
 export { CodeVerifyTool, buildCodeVerifyPlan, detectPackageManager, type CodeVerifyMode, type PackageManager } from './code-verify';
+export { CodeDebtScanTool, type CodeDebtItem } from './code-debt-scan';
 export { SandboxExecTool, buildDockerSandboxArgs } from './sandbox-exec';
 export { GitWorktreeTool, buildGitWorktreeArgs } from './git-worktree';
 export { loadTsCompiler, tryParseAst, parseWithTs, type AstFileSummary } from './code-ast';
@@ -123,6 +124,7 @@ import { CodeRefsTool } from './code-refs';
 import { CodeGraphTool } from './code-graph';
 import { CodeDiagnosticsTool } from './code-diagnostics';
 import { CodeVerifyTool } from './code-verify';
+import { CodeDebtScanTool } from './code-debt-scan';
 import { GitWorktreeTool } from './git-worktree';
 import { JsExecTool } from './js-exec';
 import { DeviceDebugToolClasses } from './device-debug';
@@ -212,6 +214,7 @@ export function registerBuiltInTools(registry: ToolRegistry): void {
   // 配合 llm-task-manager 的编辑后自动诊断钩子，改完代码当场发现类型/语法错误。
   registry.register(new CodeDiagnosticsTool());
   registry.register(new CodeVerifyTool());
+  registry.register(new CodeDebtScanTool());
   // 宿主 Docker 不是应用自带沙箱，也不保证所有安装环境都有 Docker。
   // 保留实现供后续显式启用的可选集成，但绝不默认注册为代码智能体能力。
   registry.register(new GitWorktreeTool());

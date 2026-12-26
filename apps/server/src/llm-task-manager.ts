@@ -31,6 +31,7 @@ import { WEB_CONNECTOR_AGENT_ID } from './builtin-web-agents.js';
 import { resolvePool, resolveFailoverChain, resolveFirstModel, selectSubAgentModelIdPriority, SLOTS, type Slot } from './services/model-pools.js';
 import { shouldRetryStatus, TOKEN_DEAD_PLATFORM_IDS_SQL } from './services/token-pool.js';
 import { recordModelFailure, recordModelSuccess, resolveModelPrimaryId } from './services/model-health.js';
+import { compareModelPriority, modelPriorityOrderSql } from './services/model-ranking.js';
 import { normalizePermissionMode, checkToolPermission, filterToolsByPermission, permissionModePrompt, checkWorkflowPermission, parseToolAuthResult, type PermissionMode } from './tool-permission.js';
 import { checkLiveTool, isLiveMode } from './live-mode.js';
 import {
@@ -56,6 +57,9 @@ import {
 import { conversationExecutionProfile } from './services/conversation-execution-profile.js';
 // ★ 安装类资源强制确认（2026-10-22）：任何权限模式都要问，与只读授权闸分离
 import { getInstaller } from './services/installer-registry.js';
+import { shouldInjectSkillBody } from './services/skill-injection.js';
+import { buildBrandKitPromptForContext } from './services/brand-kit.js';
+import { buildUiDesignPromptForWorkspace } from './services/ui-design-workbench.js';
 import { humanBytes } from '@yan-zhi/shared';
 import { ensureToolsInitialized } from './mcp/index.js';
 import { executeApiTool, isApiExecutableTool } from './mcp/api-tool-executor.js';
@@ -1149,7 +1153,9 @@ function listAvailableModels(userId: string, args: Record<string, unknown>, task
       all.push({ platformName: p.name, platformId: p.id, protocol: p.protocol || 'openai', m });
     }
   }
-  all.sort((a, b) => a.platformName.localeCompare(b.platformName) || (a.m.alias || a.m.model_id).localeCompare(b.m.alias || b.m.model_id));
+  all.sort((a, b) => compareModelPriority(a.m, b.m)
+    || a.platformName.localeCompare(b.platformName)
+    || (a.m.alias || a.m.model_id).localeCompare(b.m.alias || b.m.model_id));
 
   const total = all.length;
   if (total === 0) {
@@ -1174,7 +1180,9 @@ function listAvailableModels(userId: string, args: Record<string, unknown>, task
     const desc = r.m.description ? ` | 描述: ${r.m.description}` : '';
     const capStr = caps.length ? ` | 能力: ${caps.join(',')}` : '';
     const star = markIds?.has(r.m.id) ? '★' : '';
-    lines.push(`  - ${star}${alias} (model: \`${r.m.model_id}\`, id: \`${r.m.id}\`) [type=${type}${capStr}]${desc}`);
+    const priority = Number(r.m.priority) || 0;
+    const priorityStr = priority ? ` | 优先级: ${priority}` : '';
+    lines.push(`  - ${star}${alias} (model: \`${r.m.model_id}\`, id: \`${r.m.id}\`) [type=${type}${capStr}]${priorityStr}${desc}`);
   }
 
   const pageLabel = `第 ${offset + 1}-${offset + page.length} 条 / 共 ${total} 条`;
@@ -2206,7 +2214,7 @@ export async function appCreateTask(task: LlmTask, args: any): Promise<string> {
       `SELECT m.id, m.platform_id FROM model m JOIN platform p ON p.id = m.platform_id
        WHERE m.user_id = ? AND m.enabled = 1 AND m.type = 'llm' AND m.visible = 1 AND p.llm_enabled = 1
          AND p.id NOT IN (${TOKEN_DEAD_PLATFORM_IDS_SQL})
-       ORDER BY CASE WHEN m.is_default = 1 AND p.is_builtin = 0 THEN 0 WHEN m.is_default = 1 THEN 1 ELSE 2 END, m.created_at ASC
+        ORDER BY ${modelPriorityOrderSql('m')}, CASE WHEN m.is_default = 1 AND p.is_builtin = 0 THEN 0 WHEN m.is_default = 1 THEN 1 ELSE 2 END, m.created_at ASC
        LIMIT 1`,
     ).get(task.userId) as any;
     if (fallback) { platformId = fallback.platform_id; modelId = fallback.id; }
@@ -4999,7 +5007,7 @@ async function runReActLoop(task: LlmTask, params: {
       const imageModel = db.prepare(`
         SELECT model_id, alias FROM model
          WHERE platform_id = ? AND enabled = 1 AND visible = 1 AND type = 'image'
-         ORDER BY is_default DESC, created_at ASC
+         ORDER BY ${modelPriorityOrderSql()}, is_default DESC, created_at ASC
          LIMIT 1
       `).get(platform.id) as { model_id?: string; alias?: string | null } | undefined;
       systemPromptBuilt += [
@@ -11072,6 +11080,21 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
         }
       } catch { /* 场景缺失按无场景自由对话 */ }
     }
+    if (opts?.conversationId || effectiveWorkspaceDir) {
+      try {
+        const brandContext = buildBrandKitPromptForContext(userId, {
+          conversationId: opts?.conversationId || null,
+          workspaceDir: effectiveWorkspaceDir || null,
+        });
+        if (brandContext) basePrompt += (basePrompt ? '\n\n' : '') + brandContext;
+      } catch { /* BrandKit 表未就绪或旧项目无数据时不影响普通对话 */ }
+    }
+    if (effectiveWorkspaceDir) {
+      try {
+        const uiDesignContext = buildUiDesignPromptForWorkspace(userId, effectiveWorkspaceDir);
+        if (uiDesignContext) basePrompt += (basePrompt ? '\n\n' : '') + uiDesignContext;
+      } catch { /* 未建 UI 设计项目或插件停用时不注入 */ }
+    }
     const isHarness = !agent?.type || agent.type === 'harness';
 
     // 浏览器单入口：非 pageAgent 智能体统一注入同一份委派规则。
@@ -11324,7 +11347,7 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
         ].join('\n');
       };
       for (const skId of skillIds) {
-        const sk = db.prepare('SELECT name, description, body, triggers_json, enabled, files_json, page_asset_refs_json, asset_capabilities_json FROM skill WHERE id = ? AND (user_id = ? OR user_id IS NULL OR is_public = 1)').get(skId, userId) as any;
+        const sk = db.prepare('SELECT name, description, body, triggers_json, enabled, always_inject, files_json, page_asset_refs_json, asset_capabilities_json FROM skill WHERE id = ? AND (user_id = ? OR user_id IS NULL OR is_public = 1)').get(skId, userId) as any;
         if (!sk || !sk.enabled) continue;
         // 项目技能目录里有同名技能 → 跳过 DB 版（项目 SOP 覆盖通用技能）
         if (projectSkillNames.has(String(sk.name || '').toLowerCase())) continue;
@@ -11334,7 +11357,11 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
         skillLines.push(`- **${sk.name}**: ${sk.description || ''}${hit ? ' ← **本次命中，按它的流程执行**' : ''}`);
         // 命中 → 注入完整流程；未命中 → 不注入 body（省预算，也避免模型被无关流程带偏）。
         // 用户输入为空（定时任务/IM 无正文）时退化为全量注入：没有触发词可判，宁多勿漏。
-        const shouldInjectBody = hit || !userQuery.trim();
+        const shouldInjectBody = shouldInjectSkillBody({
+          triggerHit: hit,
+          userQuery,
+          alwaysInject: Number(sk.always_inject) === 1,
+        });
         // ★ 截断走 truncateSkillBody 单点（口径/文案与项目技能共用）——此前内联 2000
         //   与项目技能各自的常量/文案已出现半角-全角漂移，不再各写一份。
         const body = truncateSkillBody(sk.body || '');

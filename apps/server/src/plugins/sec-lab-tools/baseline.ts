@@ -48,7 +48,7 @@ export function auditHeaders(headers: Record<string, string | string[] | undefin
       if (h.name === 'strict-transport-security' && /max-age=0\b/i.test(String(v))) {
         findings.push({ title: 'HSTS max-age=0（等于关闭）', severity: 'medium', detail: String(v), remediation: h.fix });
       }
-      if (h.name === 'content-security-policy' && /unsafe-inline|unsafe-eval/i.test(String(v))) {
+  if (h.name === 'content-security-policy' && /unsafe-inline|(?<!wasm-)unsafe-eval/i.test(String(v))) {
         findings.push({ title: 'CSP 含 unsafe-inline / unsafe-eval', severity: 'low', detail: String(v), remediation: '移除 unsafe-*，改用 nonce 或 hash。' });
       }
     }

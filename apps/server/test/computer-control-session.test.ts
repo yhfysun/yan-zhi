@@ -106,6 +106,18 @@ describe('window binding and observation versions', () => {
     expect(c.get('s1')?.phase).toBe('observing');
     expect(c.get('s1')?.observation).toBeNull();
   });
+
+  it('physically rejects input for voice Guide/Dry-run read-only sessions', () => {
+    const c = new ComputerControlCoordinator();
+    c.start({ sessionId: 'voice-guide', deviceId: 'pc', conversationId: 'voice:task-1' });
+    c.bindWindow('voice-guide', windowA);
+    c.observe('voice-guide', { version: 'obs-voice', windowId: 'w1', refs: ['uia:1'], createdAt: 1 });
+    c.setReadOnly('voice-guide', 'VOICE_READ_ONLY');
+
+    expect(() => c.beginAction('voice-guide', 'local_write')).toThrow(/只允许观察|VOICE_READ_ONLY|禁止/);
+    expect(c.get('voice-guide')?.readOnlyReason).toBe('VOICE_READ_ONLY');
+    expect(c.get('voice-guide')?.phase).toBe('observing');
+  });
 });
 
 describe('risk and handoff rules', () => {

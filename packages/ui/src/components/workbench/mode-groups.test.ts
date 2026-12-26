@@ -7,6 +7,7 @@ const defs = [
   { key: 'office', label: '办公模式', desc: 'a' },
   { key: 'live', label: '直播模式', desc: 'live' },
   { key: 'dev', label: '开发模式', desc: 'b' },
+  { key: 'qa', label: '测试模式', desc: 'qa' },
   { key: 'ops', label: '运维模式', desc: 'c' },
   { key: 'sec', label: '安全模式', desc: 'd' },
   { key: 'wf', label: '工作流模式', desc: 'e' },
@@ -43,8 +44,10 @@ describe('mode menu grouping', () => {
     expect(groups[0].modes.map((mode) => mode.key)).toEqual(['office', 'live', 'shop', 'video-commerce']);
     const work = groups.find((group) => group.label === '专业工作');
     expect(work?.modes.map((mode) => mode.key)).not.toContain('shop');
+    expect(work?.modes.map((mode) => mode.key)).toContain('qa');
     expect(work?.modes.map((mode) => mode.key)).toContain('cnc-studio');
     expect(work?.modes.map((mode) => mode.key)).toContain('electronics-studio');
+    expect(groups.find((group) => group.key === 'more')).toBeUndefined();
     expect(groups.some((group) => group.label === '生活')).toBe(false);
   });
 
@@ -73,13 +76,17 @@ describe('mode menu grouping', () => {
       .toEqual([custom.key]);
   });
 
-  it('renders the switcher straight from groupModeDefs', () => {
+  it('renders both mode switchers straight from groupModeDefs', () => {
     // ★ 分组结构与顺序必须同源，渲染层不能另写一套归类或按当前页面重排。
     const switcher = readFileSync(resolve(__dirname, 'ModeSwitcher.vue'), 'utf8');
+    const mobileSwitcher = readFileSync(resolve(__dirname, '../MobileModeSwitch.vue'), 'utf8');
     expect(switcher).toContain('groupModeDefs(visibleModeDefs.value)');
-    expect(switcher).toContain('group.label');
-    expect(switcher).toContain('group.modes.map(toItem)');
-    // 单项分组摊平，避免「点进去只有一个模式」的多余层级
-    expect(switcher).toContain('if (children.length === 1) return children[0]');
+    expect(switcher).toContain('v-for="group in groupedModes"');
+    expect(switcher).toContain('v-for="option in activeOptions"');
+    expect(switcher).toContain('activeGroupKey');
+    expect(mobileSwitcher).toContain('groupModeDefs(visibleDefs.value)');
+    expect(mobileSwitcher).toContain('v-for="group in groupedOptions"');
+    expect(mobileSwitcher).toContain('v-for="group in displayedGroups"');
+    expect(mobileSwitcher).toContain('selectedGroup');
   });
 });

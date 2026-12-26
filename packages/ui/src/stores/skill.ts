@@ -18,6 +18,8 @@ export interface Skill {
   pageAssets?: string[];
   capabilities?: string[];
   enabled: boolean;
+  /** 常驻注入正文；普通 Skill 仍按 triggers 命中后才注入。 */
+  alwaysInject?: boolean;
   isPublic?: boolean;
   /** 团队来源（服务端 SQL 唯一判定）：挂载 Skill 选择器据此显示「团队」标签 */
   shared?: boolean;
@@ -41,12 +43,76 @@ export interface SkillAuditResult {
   fileCount: number;
   totalFileChars: number;
   checks: SkillAuditCheck[];
+  manifest?: {
+    evidencePolicy: string;
+    sources: Array<{ id: string; title: string; license?: string }>;
+    coverage: string[];
+    notCovered: string[];
+    unknownResponse: string;
+  };
+  evals?: {
+    status: 'pass' | 'warn' | 'fail' | 'skipped';
+    total: number;
+    passed: number;
+    failed: number;
+    criticalFailed: number;
+    detail: string;
+  };
 }
 
 export interface SkillRecommendation {
   skill: Skill;
   score: number;
   reasons: string[];
+}
+
+export interface SkillModelEvalCase {
+  id: string;
+  input: string;
+  critical: boolean;
+  passed: boolean;
+  retrievedIds: string[];
+  issues: string[];
+  output: string;
+  tokens: number;
+  costCny: number;
+  failureStage?: 'data' | 'retrieval' | 'model' | 'environment';
+}
+
+export interface SkillModelEvalResult {
+  status: 'pass' | 'warn' | 'fail' | 'skipped';
+  total: number;
+  attempted: number;
+  passed: number;
+  failed: number;
+  criticalFailed: number;
+  stoppedByBudget: boolean;
+  costCny: number;
+  costLimitCny: number;
+  tokens: number;
+  packageDigest: string;
+  cases: SkillModelEvalCase[];
+  detail: string;
+}
+
+export interface SkillModelEvalRun {
+  id: string;
+  skillId: string;
+  userId: string;
+  platformId: string;
+  modelId: string;
+  packageDigest: string;
+  status: SkillModelEvalResult['status'];
+  result: SkillModelEvalResult;
+  costCny: number;
+  tokens: number;
+  createdAt: number;
+  stale: boolean;
+}
+
+export interface SkillModelEvalList {
+  currentDigest: string;
+  runs: SkillModelEvalRun[];
 }
 
 interface ResourceLink {
@@ -191,9 +257,9 @@ export const useSkillStore = defineStore('skill', () => {
 
   async function createCustom(
     name: string, description: string, bodyMd: string, triggers: string[] = [],
-    files?: Array<{ path: string; content: string }>,
+    files?: Array<{ path: string; content: string }>, alwaysInject = false,
   ): Promise<string> {
-    const r = await api.post<any>('/skills', { name, description, triggers, body: bodyMd, category: '自定义', files });
+    const r = await api.post<any>('/skills', { name, description, triggers, body: bodyMd, category: '自定义', files, alwaysInject });
     if ('data' in r) {
       skills.value.unshift(rowToSkill(r.data));
       return (r.data as any).id;
@@ -201,12 +267,13 @@ export const useSkillStore = defineStore('skill', () => {
     throw new Error('创建失败');
   }
 
-  async function updateSkill(id: string, patch: { description?: string; bodyMd?: string; triggers?: string[]; files?: Array<{ path: string; content: string }> | null }) {
+  async function updateSkill(id: string, patch: { description?: string; bodyMd?: string; triggers?: string[]; files?: Array<{ path: string; content: string }> | null; alwaysInject?: boolean }) {
     const body: any = {};
     if (patch.description !== undefined) body.description = patch.description;
     if (patch.bodyMd !== undefined) body.body = patch.bodyMd;
     if (patch.triggers !== undefined) body.triggers = patch.triggers;
     if (patch.files !== undefined) body.files = patch.files;
+    if (patch.alwaysInject !== undefined) body.alwaysInject = patch.alwaysInject;
     if (Object.keys(body).length === 0) return;
     await api.patch(`/skills/${id}`, body);
     await loadSkills();
@@ -252,6 +319,32 @@ export const useSkillStore = defineStore('skill', () => {
     });
   }
 
+  async function loadModelEvalRuns(skillId: string): Promise<SkillModelEvalList> {
+    const r = await api.get<SkillModelEvalList>(
+      `/skills/${encodeURIComponent(skillId)}/model-evaluations`,
+    );
+    if ('data' in r) return r.data;
+    throw new Error(r.error || '模型评测记录读取失败');
+  }
+
+  async function runModelEval(
+    skillId: string,
+    payload: {
+      platformId?: string;
+      modelId?: string;
+      maxCases?: number;
+      costLimitCny?: number;
+      maxTokens?: number;
+    },
+  ): Promise<SkillModelEvalRun> {
+    const r = await api.post<SkillModelEvalRun>(
+      `/skills/${encodeURIComponent(skillId)}/model-evaluations`,
+      payload,
+    );
+    if ('data' in r) return r.data;
+    throw new Error(r.error || '模型端到端评测失败');
+  }
+
   async function importFromMd(md: string): Promise<string> {
     const parsed = parseSkillMd(md);
     return createCustom(parsed.frontmatter.name, parsed.frontmatter.description || '', parsed.body, parsed.frontmatter.triggers || []);
@@ -270,7 +363,7 @@ export const useSkillStore = defineStore('skill', () => {
   return {
     skills, marketSkills, loading, category, search, filteredMarket, formatInstalls,
     loadSkills, invalidateSkills, install, createCustom, updateSkill, toggleEnabled, togglePublic, uninstall,
-    auditSkill, recommendSkills, importFromMd, exportToMd,
+    auditSkill, recommendSkills, loadModelEvalRuns, runModelEval, importFromMd, exportToMd,
   };
 });
 
@@ -303,6 +396,7 @@ function rowToSkill(r: any): Skill {
     return {
       id: r.id, name: r.name, description: r.description,
       source: r.source, enabled: !!r.enabled,
+      alwaysInject: !!r.always_inject,
       isPublic: !!r.is_public,
       shared: !!r.shared,
       frontmatter: safeJson(r.frontmatter_json, { name: r.name }),
@@ -327,6 +421,7 @@ function rowToSkill(r: any): Skill {
     pageAssets: safeJson<string[]>(r.page_asset_refs_json, []),
     capabilities: safeJson<string[]>(r.asset_capabilities_json, []),
     enabled: !!r.enabled,
+    alwaysInject: !!r.always_inject,
     category: r.category,
     author: r.author,
     installs: r.installs,

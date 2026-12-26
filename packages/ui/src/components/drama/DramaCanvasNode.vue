@@ -48,6 +48,7 @@ const icon = computed(() => node.value ? ICONS[node.value.type] : Layers);
     <strong>{{ node.label }}</strong>
     <p v-if="node.error">{{ node.error }}</p>
     <p v-else-if="node.output?.file">{{ String(node.output.file).split(/[\\/]/).pop() }}</p>
+    <p v-else-if="node.output?.url">{{ String(node.output.url).split(/[\\/]/).pop() }}</p>
     <p v-else-if="node.output?.taskId">任务 {{ node.output.taskId }}</p>
     <Handle type="source" :position="Position.Right" />
   </div>

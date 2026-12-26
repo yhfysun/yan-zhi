@@ -104,4 +104,41 @@ describe('gateway model resolver · 网页连接器隔离', () => {
       expect(result.model.id).toBe('m-openai');
     }
   });
+
+  it('auto 媒体模型按模型平台优先级选择', () => {
+    db.prepare(`
+      INSERT INTO platform (id, user_id, name, protocol, api_url, llm_enabled)
+      VALUES (?, ?, ?, ?, ?, 1)
+    `).run('p-media', 'guest', '媒体平台', 'openai', 'https://media.example.com');
+    const insert = db.prepare(`
+      INSERT INTO model
+        (id, platform_id, user_id, model_id, alias, type, capabilities_json, enabled, visible, is_default, priority, created_at)
+      VALUES (?, ?, ?, ?, ?, 'image', '["image"]', 1, 1, 0, ?, ?)
+    `);
+    insert.run('m-img-low', 'p-media', 'guest', 'image-low', 'Image Low', 10, Date.now());
+    insert.run('m-img-high', 'p-media', 'guest', 'image-high', 'Image High', 100, Date.now() + 1);
+
+    const result = resolveGatewayModel(db, 'guest', 'auto', ['*'], 'image');
+    expect('error' in result).toBe(false);
+    if (!('error' in result)) expect(result.model.id).toBe('m-img-high');
+  });
+
+  it('显式模型名跨平台重名时优先命中更高优先级模型', () => {
+    db.prepare(`
+      INSERT INTO platform (id, user_id, name, protocol, api_url, llm_enabled)
+      VALUES (?, ?, ?, ?, ?, 1)
+    `).run('p-openai-high', 'guest', '高优先级平台', 'openai', 'https://high.example.com');
+    db.prepare(`
+      INSERT INTO model
+        (id, platform_id, user_id, model_id, alias, type, capabilities_json, enabled, visible, is_default, priority, created_at)
+      VALUES (?, ?, ?, ?, ?, 'llm', '[]', 1, 1, 0, ?, ?)
+    `).run('m-openai-high', 'p-openai-high', 'guest', 'chat-openai', 'OpenAI High', 100, Date.now() + 2);
+
+    const result = resolveGatewayModel(db, 'guest', 'chat-openai', ['*']);
+    expect('error' in result).toBe(false);
+    if (!('error' in result)) {
+      expect(result.platform.id).toBe('p-openai-high');
+      expect(result.model.id).toBe('m-openai-high');
+    }
+  });
 });

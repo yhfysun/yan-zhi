@@ -29,6 +29,7 @@ import {
   createCncJob,
   loadCncJob,
   readCncJobBuffer,
+  type CncJob,
 } from './jobs.js';
 import {
   detectCncSlicers,
@@ -36,6 +37,15 @@ import {
   validateSlicerProfilePath,
   type CncSlicerId,
 } from './slicer.js';
+import {
+  inspectThreeMf,
+  inspectThreeMfHoles,
+  parseThreeMf,
+  repairThreeMfMesh,
+  resizeThreeMfHoles,
+  writeThreeMf,
+  type HoleInspectOptions,
+} from './threemf.js';
 import { listSerialPorts } from '../embedded-mode/serial-bridge.js';
 
 function userIdOf(req: Request): string {
@@ -69,6 +79,28 @@ function localOnly(req: Request, res: Response): boolean {
   return false;
 }
 
+function publicJob(job: CncJob) {
+  return {
+    id: job.id,
+    filename: job.filename,
+    extension: job.extension,
+    size: job.size,
+    sha256: job.sha256,
+    source: job.source,
+    createdAt: job.createdAt,
+  };
+}
+
+function holeOptionsFromBody(body: any, meshIndex?: number): HoleInspectOptions {
+  return {
+    meshIndex: meshIndex === undefined ? (body?.meshIndex === undefined ? 0 : Number(body.meshIndex)) : meshIndex,
+    axis: body?.axis === undefined ? undefined : Number(body.axis) as 0 | 1 | 2,
+    planes: body?.planes === undefined ? undefined : Number(body.planes),
+    minDiameterMm: body?.minDiameterMm === undefined ? undefined : Number(body.minDiameterMm),
+    minConfidence: body?.minConfidence === undefined ? undefined : Number(body.minConfidence),
+  };
+}
+
 export function createCncStudioRouter(): Router {
   ensureCncDeviceTable();
   const router = Router();
@@ -81,6 +113,7 @@ export function createCncStudioRouter(): Router {
     res.json({
       ready: true,
       adapters: ['octoprint', 'moonraker', 'prusalink', 'grbl', 'bambu-connect', 'local-export'],
+      meshAdapters: ['threemf-inspect', 'threemf-repair', 'threemf-hole-resize'],
       localOnly: true,
     });
   });
@@ -167,6 +200,107 @@ export function createCncStudioRouter(): Router {
 
   router.get('/slicers', async (_req: Request, res: Response) => {
     res.json({ slicers: await detectCncSlicers() });
+  });
+
+  router.post('/threemf/inspect', async (req: Request, res: Response) => {
+    const job = await loadCncJob(userIdOf(req), String(req.body?.jobId || ''));
+    if (!job) {
+      fail(res, 404, 'NOT_FOUND', '3MF 作业不存在或不属于当前用户');
+      return;
+    }
+    if (job.extension !== '.3mf') {
+      fail(res, 400, 'INVALID_INPUT', '仅 .3mf 作业支持网格检查');
+      return;
+    }
+    try {
+      const document = parseThreeMf(await readCncJobBuffer(job));
+      const inspection = inspectThreeMf(document);
+      const options = holeOptionsFromBody(req.body);
+      const holeInspection = document.meshes[options.meshIndex ?? 0]
+        ? inspectThreeMfHoles(document, options)
+        : null;
+      res.json({ ok: true, job: publicJob(job), inspection, holeInspection });
+    } catch (error) {
+      fail(res, 400, 'THREEMF_INVALID', `3MF 检查失败：${String((error as Error)?.message || error)}`);
+    }
+  });
+
+  router.post('/threemf/repair', async (req: Request, res: Response) => {
+    const userId = userIdOf(req);
+    const job = await loadCncJob(userId, String(req.body?.jobId || ''));
+    if (!job) {
+      fail(res, 404, 'NOT_FOUND', '3MF 作业不存在或不属于当前用户');
+      return;
+    }
+    if (job.extension !== '.3mf') {
+      fail(res, 400, 'INVALID_INPUT', '仅 .3mf 作业支持网格修复');
+      return;
+    }
+    try {
+      const meshIndex = req.body?.meshIndex === undefined ? 0 : Number(req.body.meshIndex);
+      const document = parseThreeMf(await readCncJobBuffer(job));
+      const repaired = repairThreeMfMesh(document, meshIndex);
+      const meshes = document.meshes.map((mesh, index) => index === meshIndex ? repaired.mesh : mesh);
+      const buffer = writeThreeMf(document, meshes);
+      const stem = path.basename(job.filename, '.3mf') || 'model';
+      const created = await createCncJob(userId, `${stem}.repaired.3mf`, buffer, 'processed');
+      if (!created.ok) {
+        fail(res, 400, 'JOB_CREATE_FAILED', created.message);
+        return;
+      }
+      res.status(201).json({
+        ok: true,
+        job: publicJob(created.job),
+        meshIndex,
+        report: repaired.report,
+      });
+    } catch (error) {
+      fail(res, 400, 'THREEMF_REPAIR_FAILED', `3MF 修复失败：${String((error as Error)?.message || error)}`);
+    }
+  });
+
+  router.post('/threemf/resize-holes', async (req: Request, res: Response) => {
+    const userId = userIdOf(req);
+    const job = await loadCncJob(userId, String(req.body?.jobId || ''));
+    if (!job) {
+      fail(res, 404, 'NOT_FOUND', '3MF 作业不存在或不属于当前用户');
+      return;
+    }
+    if (job.extension !== '.3mf') {
+      fail(res, 400, 'INVALID_INPUT', '仅 .3mf 作业支持孔径调整');
+      return;
+    }
+    try {
+      const meshIndex = req.body?.meshIndex === undefined ? 0 : Number(req.body.meshIndex);
+      const holeIds = Array.isArray(req.body?.holeIds) ? req.body.holeIds.map(Number) : [];
+      const targetDiameterMm = Number(req.body?.targetDiameterMm);
+      const document = parseThreeMf(await readCncJobBuffer(job));
+      const resized = resizeThreeMfHoles(
+        document,
+        meshIndex,
+        holeIds,
+        targetDiameterMm,
+        holeOptionsFromBody(req.body, meshIndex),
+      );
+      const buffer = writeThreeMf(document, resized.meshes);
+      const stem = path.basename(job.filename, '.3mf') || 'model';
+      const diameterStamp = String(Number(targetDiameterMm.toFixed(2))).replace(/\./g, 'p');
+      const created = await createCncJob(userId, `${stem}.holes-${diameterStamp}mm.3mf`, buffer, 'processed');
+      if (!created.ok) {
+        fail(res, 400, 'JOB_CREATE_FAILED', created.message);
+        return;
+      }
+      res.status(201).json({
+        ok: true,
+        job: publicJob(created.job),
+        meshIndex,
+        inspection: resized.result.inspection,
+        changes: resized.result.changes,
+        repairs: resized.result.repairs,
+      });
+    } catch (error) {
+      fail(res, 400, 'THREEMF_RESIZE_FAILED', `3MF 孔径调整失败：${String((error as Error)?.message || error)}`);
+    }
   });
 
   router.post('/slicers/slice', async (req: Request, res: Response) => {

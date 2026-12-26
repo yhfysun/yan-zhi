@@ -7,6 +7,7 @@ import { db } from '../db.js';
 import { createLogger } from './logger.js';
 import { chatViaRow, type PlatformModelRow } from './llm-call.js';
 import { getNewsFeed, getNewsQuoteDetail, searchQuotes } from './news-service.js';
+import { modelPriorityOrderSql } from './model-ranking.js';
 import {
   buildKlineAnalysisPrompt,
   buildKlineTechnicalSnapshot,
@@ -299,7 +300,7 @@ function findModelRows(userId = 'guest'): PlatformModelRow[] {
      WHERE m.enabled = 1 AND m.type = 'llm' AND m.visible = 1 AND p.llm_enabled = 1
        AND (m.user_id = ? OR m.is_public = 1)
        AND (p.user_id = ? OR p.is_public = 1)
-     ORDER BY
+     ORDER BY ${modelPriorityOrderSql('m')},
        CASE
          WHEN lower(p.name) LIKE '%agnes%' OR lower(p.id) LIKE 'agens-%' THEN 0
          WHEN p.name LIKE '%讯飞%' OR lower(p.name) LIKE '%spark%' THEN 1

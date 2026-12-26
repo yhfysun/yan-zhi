@@ -122,7 +122,7 @@
 
             <!-- 工作区二：知识页（编译层 —— 提案审核 + 页面树 + 引用锚点）-->
             <el-tab-pane label="知识页" name="pages">
-              <KbPagesPanel ref="kbPagesRef" :base-id="selected.id" />
+              <KbPagesPanel ref="kbPagesRef" :base-id="selected.id" :can-manage="canManageSelected" />
             </el-tab-pane>
 
             <!-- 工作区三：关系（既有图谱能力保留）-->
@@ -132,7 +132,7 @@
 
             <!-- 工作区四：健康（审计报告 + 分级问题）-->
             <el-tab-pane label="健康" name="health">
-              <KbHealthPanel ref="kbHealthRef" :base-id="selected.id" />
+              <KbHealthPanel ref="kbHealthRef" :base-id="selected.id" :can-manage="canManageSelected" />
             </el-tab-pane>
           </el-tabs>
 
@@ -330,6 +330,11 @@ async function errOr<T>(p: Promise<T>): Promise<T | { error: string }> {
 const bases = ref<any[]>([]);
 const selected = ref<any | null>(null);
 const selectedId = ref('');
+const canManageSelected = computed(() => {
+  const ownerId = String(selected.value?.userId || '');
+  const currentUserId = String(authStore.user?.id || '');
+  return !!ownerId && !!currentUserId && ownerId === currentUserId;
+});
 const qaDialogOpen = ref(false);
 const docs = ref<any[]>([]);
 const results = ref<any[]>([]);

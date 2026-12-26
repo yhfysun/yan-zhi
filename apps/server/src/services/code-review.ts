@@ -86,6 +86,10 @@ export interface BlockingFinding {
   file?: string;
   line?: number;
   reason: string;
+  /** 这个问题不放会怎样，帮助审查结论直接进入人工决策。 */
+  impact?: string;
+  /** 建议的最小修复方向；审查员仍不修改代码。 */
+  fix?: string;
   suggestedCheck?: string;
 }
 
@@ -198,6 +202,8 @@ function normalizeFinding(raw: any): BlockingFinding | null {
     ...(file ? { file } : {}),
     ...(line !== undefined ? { line } : {}),
     reason: reason || '（未说明原因）',
+    ...(raw.impact ? { impact: String(raw.impact).trim().slice(0, 1000) } : {}),
+    ...(raw.fix ? { fix: String(raw.fix).trim().slice(0, 1000) } : {}),
     ...(raw.suggestedCheck ? { suggestedCheck: String(raw.suggestedCheck) } : {}),
   };
 }
@@ -357,7 +363,7 @@ export function buildReviewContext(input: ReviewContextInput): string {
     '{',
     '  "status": "passed | changes_requested | blocked",',
     '  "blockingFindings": [',
-    '    { "title": "...", "file": "相对路径", "line": 123, "reason": "为什么是问题", "suggestedCheck": "建议补什么检查" }',
+    '    { "title": "...", "file": "相对路径", "line": 123, "reason": "代码现在做什么、为什么会错", "impact": "不修会发生什么", "fix": "最小修复方向", "suggestedCheck": "建议补什么检查" }',
     '  ],',
     '  "nonBlockingFindings": ["..."],',
     '  "missingTests": ["..."],',
@@ -366,6 +372,8 @@ export function buildReviewContext(input: ReviewContextInput): string {
     '',
     '硬性要求：',
     '- 每条 blockingFindings 必须给出 file（相对路径）；拿不准位置就不要列为阻断项，放进 nonBlockingFindings。',
+    '- 阻断项必须同时说明代码现状、错误机制、影响和最小修复方向；不得只写一句主观评价。',
+    '- 除 diff 外，沿调用方、未改动文件、测试和验证证据检查回归；验证证据跟随代码版本变化时视为过期。',
     '- 不要因为代码风格不同而阻断。',
     '- 只找真实缺陷、回归、安全问题和缺失测试。',
     '- 你只能读取与报告，不能修改任何代码。',

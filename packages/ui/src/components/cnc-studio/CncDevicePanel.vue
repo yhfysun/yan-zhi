@@ -272,11 +272,95 @@
               <div class="cdp-job-icon"><FileCode :size="20" /></div>
               <div class="cdp-job-copy">
                 <strong>{{ currentJob.filename }}</strong>
-                <span>{{ formatBytes(currentJob.size) }} · {{ currentJob.source === 'sliced' ? '真实切片输出' : '用户导入' }} · {{ formatTime(currentJob.createdAt) }}</span>
+                <span>{{ formatBytes(currentJob.size) }} · {{ jobSourceLabel(currentJob.source) }} · {{ formatTime(currentJob.createdAt) }}</span>
                 <code>SHA-256 {{ currentJob.sha256 }}</code>
               </div>
               <button type="button" title="清除当前文件" aria-label="清除当前文件" @click="clearJob"><X :size="15" /></button>
             </div>
+
+            <section v-if="currentJob && isThreeMfJob" class="cdp-threemf-section" aria-label="3MF 网格检查与修复">
+              <header class="cdp-threemf-head">
+                <div>
+                  <span>3MF 网格工具</span>
+                  <strong>读取当前作业，修改只生成派生副本</strong>
+                </div>
+                <div class="cdp-threemf-actions">
+                  <select v-if="threeMfObjects.length > 1" v-model.number="threeMfMeshIndex" aria-label="选择 3MF 对象" @change="clearThreeMfHoles">
+                    <option v-for="item in threeMfObjects" :key="item.objectId" :value="item.index">
+                      #{{ item.index + 1 }} {{ item.name || item.objectId }}
+                    </option>
+                  </select>
+                  <select v-model.number="threeMfAxis" aria-label="孔轴向" @change="clearThreeMfHoles">
+                    <option :value="2">Z 轴孔</option>
+                    <option :value="1">Y 轴孔</option>
+                    <option :value="0">X 轴孔</option>
+                  </select>
+                  <button type="button" class="cdp-secondary" :disabled="!!threeMfBusy" @click="inspectCurrentThreeMf">
+                    <RefreshCw :size="13" :class="{ 'is-spin': threeMfBusy === 'inspect' }" />
+                    {{ threeMfBusy === 'inspect' ? '检查中' : '检查网格' }}
+                  </button>
+                  <button type="button" class="cdp-secondary" :disabled="!!threeMfBusy" @click="repairCurrentThreeMf">
+                    <Save :size="13" :class="{ 'is-spin': threeMfBusy === 'repair' }" />
+                    {{ threeMfBusy === 'repair' ? '修复中' : '清理网格' }}
+                  </button>
+                </div>
+              </header>
+
+              <p v-if="threeMfMessage" class="cdp-threemf-message" :class="{ 'is-error': threeMfMessageError }">
+                <CircleX v-if="threeMfMessageError" :size="14" />
+                <CircleCheck v-else :size="14" />
+                <span>{{ threeMfMessage }}</span>
+              </p>
+
+              <div v-if="threeMfActiveObject" class="cdp-mesh-summary">
+                <span><strong>{{ threeMfActiveObject.vertexCount.toLocaleString() }}</strong> 顶点</span>
+                <span><strong>{{ threeMfActiveObject.faceCount.toLocaleString() }}</strong> 三角面</span>
+                <span><strong>{{ formatMeshNumber(threeMfActiveObject.boundingBox.size[0]) }} × {{ formatMeshNumber(threeMfActiveObject.boundingBox.size[1]) }} × {{ formatMeshNumber(threeMfActiveObject.boundingBox.size[2]) }}</strong> mm</span>
+                <span :class="{ 'is-warn': !threeMfActiveObject.watertight }">
+                  <strong>{{ meshTopologyLabel(threeMfActiveObject) }}</strong>
+                  {{ threeMfActiveObject.watertight ? '拓扑检查通过' : '需进一步检查' }}
+                </span>
+                <span v-if="threeMfActiveObject.degenerateFaceCount">
+                  <strong>{{ threeMfActiveObject.degenerateFaceCount }}</strong> 退化面
+                </span>
+                <span v-if="threeMfActiveObject.unreferencedVertexCount">
+                  <strong>{{ threeMfActiveObject.unreferencedVertexCount }}</strong> 孤立顶点
+                </span>
+              </div>
+
+              <div v-if="threeMfHoles.length" class="cdp-hole-editor">
+                <header>
+                  <div>
+                    <span>候选孔</span>
+                    <strong>{{ threeMfHoles.length }} 个 · 置信度 ≥ 0.70</strong>
+                  </div>
+                  <small>中心坐标按垂直于所选轴的平面显示</small>
+                </header>
+                <div class="cdp-hole-list">
+                  <label v-for="hole in threeMfHoles" :key="hole.holeId" class="cdp-hole-row">
+                    <input v-model="selectedHoleIds" type="checkbox" :value="hole.holeId" />
+                    <span class="cdp-hole-id">#{{ hole.holeId + 1 }}</span>
+                    <strong>Ø {{ formatMeshNumber(hole.diameterMm) }} mm</strong>
+                    <small>中心 {{ formatMeshNumber(hole.centerMm[0]) }}, {{ formatMeshNumber(hole.centerMm[1]) }} · 轴向 {{ formatMeshNumber(hole.axisMinMm) }}–{{ formatMeshNumber(hole.axisMaxMm) }} mm · {{ Math.round(hole.confidence * 100) }}%</small>
+                  </label>
+                </div>
+                <div class="cdp-hole-resize">
+                  <label>
+                    <span>目标孔径</span>
+                    <div>
+                      <input v-model.number="threeMfTargetDiameter" type="number" min="0.1" max="1000" step="0.1" aria-label="目标孔径" />
+                      <small>mm</small>
+                    </div>
+                  </label>
+                  <button type="button" class="cdp-primary" :disabled="!!threeMfBusy || !selectedHoleIds.length" @click="resizeSelectedThreeMfHoles">
+                    <Scissors :size="13" :class="{ 'is-spin': threeMfBusy === 'resize' }" />
+                    {{ threeMfBusy === 'resize' ? '调整中' : `调整所选孔（${selectedHoleIds.length}）` }}
+                  </button>
+                </div>
+              </div>
+
+              <p class="cdp-threemf-note">网格统计按对象本地坐标计算，不含组件变换；清理只处理重复顶点、退化面和孤立顶点，不替代法线、壁厚、悬垂或切片器验证。</p>
+            </section>
 
             <div v-if="currentJob && selectedDevice" class="cdp-send-box">
               <div class="cdp-send-target">
@@ -404,7 +488,7 @@ interface JobPublic {
   extension?: string;
   size: number;
   sha256: string;
-  source: 'upload' | 'sliced';
+  source: 'upload' | 'sliced' | 'processed';
   createdAt: number;
 }
 
@@ -412,6 +496,33 @@ interface SlicerInfo {
   id: SlicerKey;
   label: string;
   executable: string;
+}
+
+interface ThreeMfObject {
+  index: number;
+  objectId: string;
+  name: string;
+  vertexCount: number;
+  faceCount: number;
+  boundingBox: { min: number[]; max: number[]; size: number[] };
+  watertight: boolean;
+  edgeManifold: boolean;
+  windingConsistent: boolean;
+  volumeMm3: number | null;
+  surfaceAreaMm2: number;
+  degenerateFaceCount: number;
+  unreferencedVertexCount: number;
+}
+
+interface ThreeMfHole {
+  holeId: number;
+  centerMm: [number, number];
+  diameterMm: number;
+  axisMinMm: number;
+  axisMaxMm: number;
+  axis: 0 | 1 | 2;
+  confidence: number;
+  vertexCount: number;
 }
 
 interface GrblJob {
@@ -464,6 +575,15 @@ const panelMessageIsError = ref(false);
 const importing = ref(false);
 const slicing = ref(false);
 const sending = ref(false);
+const threeMfBusy = ref<'' | 'inspect' | 'repair' | 'resize'>('');
+const threeMfMessage = ref('');
+const threeMfMessageError = ref(false);
+const threeMfObjects = ref<ThreeMfObject[]>([]);
+const threeMfHoles = ref<ThreeMfHole[]>([]);
+const threeMfMeshIndex = ref(0);
+const threeMfAxis = ref<0 | 1 | 2>(2);
+const selectedHoleIds = ref<number[]>([]);
+const threeMfTargetDiameter = ref(3);
 const bambuUrl = ref('');
 const currentJob = ref<JobPublic | null>(null);
 const grblJob = ref<GrblJob | null>(null);
@@ -499,6 +619,14 @@ const grbl = reactive({
 let grblPollTimer: ReturnType<typeof setTimeout> | null = null;
 
 const selectedDevice = computed(() => devices.value.find((item) => item.id === selectedId.value) || null);
+const isThreeMfJob = computed(() => {
+  const job = currentJob.value;
+  if (!job) return false;
+  return String(job.extension || '').toLowerCase() === '.3mf' || job.filename.toLowerCase().endsWith('.3mf');
+});
+const threeMfActiveObject = computed(() => (
+  threeMfObjects.value.find((item) => item.index === threeMfMeshIndex.value) || null
+));
 const isHttpAdapter = computed(() => ['octoprint', 'moonraker', 'prusalink'].includes(form.adapter));
 const sendButtonLabel = computed(() => {
   const adapter = selectedDevice.value?.adapter;
@@ -558,6 +686,41 @@ function setMessage(message: string, isError = false): void {
   panelMessage.value = message;
   panelMessageIsError.value = isError;
   emit('notice', message);
+}
+
+function setThreeMfMessage(message: string, isError = false): void {
+  threeMfMessage.value = message;
+  threeMfMessageError.value = isError;
+}
+
+function resetThreeMfResults(): void {
+  threeMfObjects.value = [];
+  threeMfHoles.value = [];
+  selectedHoleIds.value = [];
+  setThreeMfMessage('');
+}
+
+function clearThreeMfHoles(): void {
+  threeMfHoles.value = [];
+  selectedHoleIds.value = [];
+  setThreeMfMessage('');
+}
+
+function formatMeshNumber(value: number): string {
+  if (!Number.isFinite(value)) return '—';
+  return Math.abs(value) >= 100 ? value.toFixed(1).replace(/\.0$/, '') : value.toFixed(2).replace(/\.?0+$/, '');
+}
+
+function meshTopologyLabel(object: ThreeMfObject): string {
+  if (object.watertight) return '水密闭合';
+  if (object.edgeManifold && !object.windingConsistent) return '绕序/法线不一致';
+  return '非闭合或非流形';
+}
+
+function jobSourceLabel(source: JobPublic['source']): string {
+  if (source === 'sliced') return '真实切片输出';
+  if (source === 'processed') return '3MF 派生副本';
+  return '用户导入';
 }
 
 async function loadDevices(): Promise<void> {
@@ -816,7 +979,7 @@ function jobFromPayload(raw: any): JobPublic {
     extension: job.extension ? String(job.extension) : undefined,
     size: Number(job.size || 0),
     sha256: String(job.sha256),
-    source: job.source === 'sliced' ? 'sliced' : 'upload',
+    source: job.source === 'sliced' || job.source === 'processed' ? job.source : 'upload',
     createdAt: Number(job.createdAt || Date.now()),
   };
 }
@@ -839,6 +1002,8 @@ async function importFile(event: Event): Promise<void> {
       contentBase64,
     }));
     currentJob.value = jobFromPayload(data);
+    threeMfMeshIndex.value = 0;
+    resetThreeMfResults();
     grblJob.value = null;
     confirmStart.value = false;
     setMessage(`已准备 ${currentJob.value.filename}`);
@@ -846,6 +1011,105 @@ async function importFile(event: Event): Promise<void> {
     setMessage(`导入失败：${(error as Error).message}`, true);
   } finally {
     importing.value = false;
+  }
+}
+
+async function inspectCurrentThreeMf(): Promise<void> {
+  const job = currentJob.value;
+  if (!job) return;
+  threeMfBusy.value = 'inspect';
+  setThreeMfMessage('');
+  try {
+    const data = unwrap<any>(await api.post('/plugin/cnc-studio/threemf/inspect', {
+      jobId: job.id,
+      meshIndex: threeMfMeshIndex.value,
+      axis: threeMfAxis.value,
+      planes: 20,
+      minDiameterMm: 0.5,
+      minConfidence: 0.7,
+    }));
+    threeMfObjects.value = data.inspection?.objects || [];
+    threeMfHoles.value = data.holeInspection?.holes || [];
+    selectedHoleIds.value = [];
+    if (threeMfHoles.value.length) {
+      threeMfTargetDiameter.value = Number(threeMfHoles.value[0].diameterMm.toFixed(2));
+    }
+    const objectCount = threeMfObjects.value.length;
+    const holeCount = threeMfHoles.value.length;
+    const unitNote = data.inspection?.file?.unitKnown === false ? '；模型单位未识别，数值按毫米处理' : '';
+    setThreeMfMessage(
+      holeCount
+        ? `已检查 ${objectCount} 个对象，发现 ${holeCount} 个候选孔${unitNote}`
+        : `已检查 ${objectCount} 个对象；当前轴向未发现达到阈值的圆柱孔${unitNote}`,
+    );
+  } catch (error) {
+    resetThreeMfResults();
+    setThreeMfMessage(`检查失败：${(error as Error).message}`, true);
+  } finally {
+    threeMfBusy.value = '';
+  }
+}
+
+async function repairCurrentThreeMf(): Promise<void> {
+  const job = currentJob.value;
+  if (!job) return;
+  threeMfBusy.value = 'repair';
+  try {
+    const data = unwrap<any>(await api.post('/plugin/cnc-studio/threemf/repair', {
+      jobId: job.id,
+      meshIndex: threeMfMeshIndex.value,
+    }));
+    currentJob.value = jobFromPayload(data);
+    threeMfMeshIndex.value = 0;
+    resetThreeMfResults();
+    const report = data.report || {};
+    setThreeMfMessage(
+      `已生成 ${currentJob.value.filename}：合并 ${report.verticesMerged || 0} 个顶点，移除 ${report.degenerateFacesRemoved || 0} 个退化面`,
+    );
+    setMessage(`3MF 派生副本已生成：${currentJob.value.filename}`);
+  } catch (error) {
+    setThreeMfMessage(`修复失败：${(error as Error).message}`, true);
+  } finally {
+    threeMfBusy.value = '';
+  }
+}
+
+async function resizeSelectedThreeMfHoles(): Promise<void> {
+  const job = currentJob.value;
+  if (!job) return;
+  if (!selectedHoleIds.value.length) {
+    setThreeMfMessage('先勾选至少一个候选孔', true);
+    return;
+  }
+  if (!Number.isFinite(threeMfTargetDiameter.value) || threeMfTargetDiameter.value <= 0) {
+    setThreeMfMessage('目标孔径必须大于 0', true);
+    return;
+  }
+  const changedCount = selectedHoleIds.value.length;
+  threeMfBusy.value = 'resize';
+  try {
+    const data = unwrap<any>(await api.post('/plugin/cnc-studio/threemf/resize-holes', {
+      jobId: job.id,
+      meshIndex: threeMfMeshIndex.value,
+      holeIds: selectedHoleIds.value,
+      targetDiameterMm: threeMfTargetDiameter.value,
+      axis: threeMfAxis.value,
+      planes: 20,
+      minDiameterMm: 0.5,
+      minConfidence: 0.7,
+    }));
+    currentJob.value = jobFromPayload(data);
+    threeMfMeshIndex.value = 0;
+    resetThreeMfResults();
+    const moved = Array.isArray(data.changes)
+      ? data.changes.reduce((sum: number, item: any) => sum + Number(item.verticesMoved || 0), 0)
+      : 0;
+    setThreeMfMessage(`已生成 ${currentJob.value.filename}：调整 ${changedCount} 个孔，移动 ${moved} 个壁面顶点`);
+    setMessage(`3MF 孔径派生副本已生成：${currentJob.value.filename}`);
+  } catch (error) {
+    setThreeMfMessage(`孔径调整失败：${(error as Error).message}`, true);
+  } finally {
+    threeMfBusy.value = '';
   }
 }
 
@@ -862,6 +1126,8 @@ async function sliceCurrentModel(): Promise<void> {
       profilePath: profilePath.value || undefined,
     }));
     currentJob.value = jobFromPayload(data);
+    threeMfMeshIndex.value = 0;
+    resetThreeMfResults();
     grblJob.value = null;
     confirmStart.value = false;
     setMessage(`真实切片完成：${currentJob.value.filename}`);
@@ -874,6 +1140,8 @@ async function sliceCurrentModel(): Promise<void> {
 
 function clearJob(): void {
   currentJob.value = null;
+  threeMfMeshIndex.value = 0;
+  resetThreeMfResults();
   grblJob.value = null;
   confirmStart.value = false;
   bambuUrl.value = '';
@@ -1685,6 +1953,221 @@ onBeforeUnmount(() => {
   font-size: 8px;
 }
 
+.cdp-threemf-section {
+  display: grid;
+  gap: 9px;
+  padding: 11px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+}
+
+.cdp-threemf-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cdp-threemf-head span,
+.cdp-threemf-head strong {
+  display: block;
+}
+
+.cdp-threemf-head span {
+  color: var(--color-text-tertiary);
+  font-size: 8px;
+}
+
+.cdp-threemf-head strong {
+  margin-top: 2px;
+  font-size: var(--font-size-xs);
+}
+
+.cdp-threemf-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.cdp-threemf-actions select {
+  min-height: 31px;
+  padding: 0 7px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  background: var(--color-surface);
+  font: inherit;
+  font-size: 9px;
+}
+
+.cdp-threemf-message {
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 7px 9px;
+  border: 1px solid color-mix(in srgb, var(--color-success) 34%, var(--color-border));
+  border-radius: var(--radius-xs);
+  color: var(--color-text-secondary);
+  background: color-mix(in srgb, var(--color-success) 8%, var(--color-surface));
+  font-size: 9px;
+  line-height: 1.45;
+}
+
+.cdp-threemf-message.is-error {
+  border-color: color-mix(in srgb, var(--color-danger) 34%, var(--color-border));
+  background: color-mix(in srgb, var(--color-danger) 8%, var(--color-surface));
+}
+
+.cdp-threemf-message svg {
+  flex: none;
+}
+
+.cdp-mesh-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 5px;
+}
+
+.cdp-mesh-summary > span {
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  color: var(--color-text-tertiary);
+  background: var(--color-surface);
+  font-size: 8px;
+  line-height: 1.45;
+}
+
+.cdp-mesh-summary strong {
+  display: block;
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cdp-mesh-summary > span.is-warn {
+  border-color: color-mix(in srgb, var(--color-warning) 36%, var(--color-border));
+  background: color-mix(in srgb, var(--color-warning) 7%, var(--color-surface));
+}
+
+.cdp-hole-editor {
+  display: grid;
+  gap: 8px;
+  padding-top: 9px;
+  border-top: 1px solid var(--color-border);
+}
+
+.cdp-hole-editor > header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cdp-hole-editor > header span,
+.cdp-hole-editor > header strong {
+  display: block;
+}
+
+.cdp-hole-editor > header span,
+.cdp-hole-editor > header small {
+  color: var(--color-text-tertiary);
+  font-size: 8px;
+}
+
+.cdp-hole-editor > header strong {
+  margin-top: 1px;
+  font-size: 10px;
+}
+
+.cdp-hole-list {
+  display: grid;
+  gap: 4px;
+}
+
+.cdp-hole-row {
+  display: grid;
+  grid-template-columns: 18px 34px minmax(86px, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: 7px;
+  padding: 7px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface);
+  cursor: pointer;
+}
+
+.cdp-hole-row:has(input:checked) {
+  border-color: var(--color-primary-ring);
+  background: var(--color-primary-soft);
+}
+
+.cdp-hole-row strong {
+  font-size: 10px;
+}
+
+.cdp-hole-row small,
+.cdp-hole-id {
+  overflow: hidden;
+  color: var(--color-text-tertiary);
+  font-size: 8px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cdp-hole-resize {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cdp-hole-resize label {
+  display: grid;
+  gap: 4px;
+  color: var(--color-text-secondary);
+  font-size: 9px;
+}
+
+.cdp-hole-resize label > div {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cdp-hole-resize input {
+  width: 110px;
+  min-height: 31px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  outline: none;
+  color: var(--color-text);
+  background: var(--color-surface);
+  font: inherit;
+}
+
+.cdp-hole-resize input:focus {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px var(--color-primary-ring);
+}
+
+.cdp-threemf-note {
+  margin: 0;
+  color: var(--color-text-tertiary);
+  font-size: 8px;
+  line-height: 1.5;
+}
+
 .cdp-send-box {
   display: grid;
   gap: 10px;
@@ -1848,6 +2331,30 @@ onBeforeUnmount(() => {
 
   .cdp-slice-row {
     grid-template-columns: 1fr;
+  }
+
+  .cdp-threemf-head,
+  .cdp-hole-editor > header,
+  .cdp-hole-resize {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .cdp-threemf-actions {
+    justify-content: flex-start;
+  }
+
+  .cdp-hole-row {
+    grid-template-columns: 18px 34px minmax(0, 1fr);
+  }
+
+  .cdp-hole-row small {
+    grid-column: 2 / -1;
+    white-space: normal;
+  }
+
+  .cdp-hole-resize button {
+    width: 100%;
   }
 }
 </style>

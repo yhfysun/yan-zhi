@@ -1,6 +1,7 @@
 /** 工具商城 store — 统一管理自定义工具 + 远程商城 */
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
+import { toolExecutionSide, type ToolExecutionSide } from '@yan-zhi/shared';
 import { api } from '../api/client';
 import { useAuthStore } from './auth';
 
@@ -26,6 +27,8 @@ export interface BuiltinToolItem {
   description: string;
   inputSchema: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
+  source?: 'builtin' | 'api';
+  executionSide: ToolExecutionSide;
 }
 
 /** 内置工具分类配置（有序，前缀/名称匹配，未命中归入"其他"） */
@@ -99,7 +102,12 @@ export const useToolsStore = defineStore('tools', () => {
   async function loadBuiltinTools() {
     try {
       const r = await api.get<any[]>('/tools/builtin');
-      builtinTools.value = ((r as any).data as any[]) || [];
+      builtinTools.value = (((r as any).data as any[]) || []).map((item) => ({
+        ...item,
+        executionSide: item?.executionSide === 'frontend_shell' || item?.executionSide === 'backend'
+          ? item.executionSide
+          : toolExecutionSide(String(item?.name || '')),
+      }));
     } catch {
       builtinTools.value = [];
     }

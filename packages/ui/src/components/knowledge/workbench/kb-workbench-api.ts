@@ -42,7 +42,7 @@ export const kbWorkbenchApi = {
 };
 
 async function unwrap<T = any>(path: string, call: () => Promise<any>): Promise<T> {
-  const res = await call;
+  const res = await call();
   if (res && typeof res === 'object' && 'error' in res) throw new Error(String((res as any).error));
   return ((res as any)?.data ?? res) as T;
 }

@@ -45,12 +45,12 @@ describe('webPreferences 结构解析', () => {
 
   it('CSP 只截取应用 CSP（不含产物预览那段 unsafe-eval）', () => {
     const text = [
-      'const csp = "default-src \'self\'; script-src \'self\';";',
+      'const csp = "default-src \'self\'; script-src \'self\' \'wasm-unsafe-eval\';";',
       'session.defaultSession.webRequest.onHeadersReceived(() => {});',
       'script-src \'unsafe-inline\' \'unsafe-eval\' https:;',
     ].join('\n');
     const csp = extractMainCsp(text);
-    expect(csp?.text).not.toContain('unsafe-eval');
+    expect(csp?.text).not.toMatch(/(?<!wasm-)unsafe-eval/i);
     expect(csp?.line).toBe(1);
   });
 });

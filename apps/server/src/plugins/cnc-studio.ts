@@ -11,6 +11,7 @@ import { applyBuiltinSeed } from '../host-bridge.js';
 import { ensureCncDeviceTable } from './cnc-studio/device-store.js';
 import { createCncStudioRouter, stopCncStudioDevices } from './cnc-studio/routes.js';
 import { cncStudioScene } from './cnc-studio/seed.js';
+import { THREEMF_TOOLS } from './cnc-studio/threemf-tools.js';
 
 export const CNC_STUDIO_ID = 'cnc-studio';
 
@@ -19,7 +20,7 @@ export const cncStudioManifest: PluginManifest = {
   name: '数控工作室',
   version: '0.2.0',
   category: '制造',
-  description: '3D 打印建模与设备中心：参数化模板、打印前检查、STL/项目导出，以及 OctoPrint、Moonraker、PrusaLink、GRBL、Bambu Connect 和本地制造包适配。',
+  description: '3D 打印建模与设备中心：参数化模板、打印前检查、STL/项目导出、3MF 网格检查/修复/孔径调整，以及 OctoPrint、Moonraker、PrusaLink、GRBL、Bambu Connect 和本地制造包适配。',
   permissions: ['network', 'fs'],
   contributes: {
     mode: {
@@ -41,6 +42,7 @@ const cncStudioModule: PluginModule = {
   activate(ctx) {
     ensureCncDeviceTable();
     applyBuiltinSeed({ scenes: [cncStudioScene] });
+    for (const tool of THREEMF_TOOLS) ctx.registerTool(tool);
     ctx.registerBackendRoute((app: unknown) => {
       (app as { use: (handler: unknown) => void }).use(createCncStudioRouter());
     });

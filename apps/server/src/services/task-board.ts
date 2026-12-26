@@ -10,6 +10,7 @@
 import { EventEmitter } from 'node:events';
 import { v4 as uuid } from 'uuid';
 import { db } from '../db.js';
+import { modelPriorityOrderSql } from './model-ranking.js';
 
 export type BoardIssueStatus = 'todo' | 'in_progress' | 'in_review' | 'blocked' | 'done' | 'canceled';
 export type BoardIssuePriority = 'low' | 'medium' | 'high' | 'urgent';
@@ -1253,7 +1254,7 @@ export function openIssueConversation(userId: string, issueId: string): { conver
   const issue = requireIssue(userId, issueId);
   if (issue.conversationId) return { conversationId: issue.conversationId };
   const model = db
-    .prepare('SELECT id, platform_id FROM model WHERE user_id = ? AND enabled = 1 ORDER BY is_default DESC, created_at ASC LIMIT 1')
+    .prepare(`SELECT id, platform_id FROM model WHERE user_id = ? AND enabled = 1 ORDER BY ${modelPriorityOrderSql()}, is_default DESC, created_at ASC LIMIT 1`)
     .get(userId) as { id: string; platform_id: string } | undefined;
   if (!model) throw new BoardError('没有可用模型，请先在「设置 → 模型平台」配置并启用模型');
   const conversationId = uuid();

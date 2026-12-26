@@ -444,6 +444,7 @@ export const useGitStore = defineStore('git', () => {
   }
   // ===== 面板缓存（后端落在仓库内 .yan-zhi/git-cache.json，随仓库走）=====
   async function readRepoCache(repo: string): Promise<Record<string, unknown> | null> {
+    if (!repo.trim()) return null;
     const res = await api.get<Record<string, unknown> | null>(
       `/git/cache?repo=${encodeURIComponent(repo)}`,
     );
@@ -453,10 +454,12 @@ export const useGitStore = defineStore('git', () => {
   }
 
   async function writeRepoCache(repo: string, data: Record<string, unknown>, ui?: Record<string, unknown>) {
+    if (!repo.trim()) return { data: { ok: true } };
     return api.post('/git/cache', { repo, data, ui: ui || {} });
   }
 
   async function clearRepoCache(repo: string) {
+    if (!repo.trim()) return { data: { ok: true } };
     return api.delete(`/git/cache?repo=${encodeURIComponent(repo)}`);
   }
 

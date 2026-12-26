@@ -10,6 +10,7 @@ import { generateImageForUser } from '../src/mcp/api-tool-executor.js';
 import { readLocalImageFileUrl } from '../src/services/media-local-file.js';
 import { registerArtifactHooks } from '../src/services/artifact-hooks.js';
 import { clearToolHooks, runAfterToolHooks } from '../src/services/tool-hooks.js';
+import type { DesignGeometryPayload } from '@yan-zhi/shared';
 
 const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 const seededUser = db.prepare('SELECT id FROM user LIMIT 1').get() as { id?: string } | undefined;
@@ -17,6 +18,30 @@ const USER = seededUser?.id || 'guest';
 const PLATFORM_ID = 'p-media-local-file-test';
 const MODEL_ROW_ID = 'm-media-local-file-test';
 const EDIT_MODEL_ROW_ID = 'm-media-reference-edit-test';
+const LOCAL_PLATFORM_ID = 'p-media-local-gateway-test';
+const LOCAL_MODEL_ROW_ID = 'm-media-local-gateway-edit-test';
+const GEOMETRY_PAYLOAD: DesignGeometryPayload = {
+  schema: 'yanzhi.design.geometry',
+  schemaVersion: 1,
+  conditions: {
+    schema: 'yanzhi.design.geometry',
+    schemaVersion: 1,
+    floor: 'floor1',
+    floorLabel: '1F 首层',
+    storey_count: 1,
+    width_mm: 12240,
+    depth_mm: 10240,
+    rooms: [],
+    openings: [],
+    furniture: [],
+  },
+  assets: {
+    linework_svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path d="M0 0"/></svg>',
+    wall_mask_png: `data:image/png;base64,${PNG_BASE64}`,
+    opening_mask_png: `data:image/png;base64,${PNG_BASE64}`,
+    room_mask_png: `data:image/png;base64,${PNG_BASE64}`,
+  },
+};
 
 let tempDir = '';
 let imagePath = '';
@@ -26,6 +51,9 @@ let server: Server;
 let baseUrl = '';
 let generationHits = 0;
 let editHits = 0;
+let localEditHits = 0;
+let lastLocalEditBody: any = null;
+let lastLocalGenerationModel = '';
 
 beforeAll(async () => {
   tempDir = mkdtempSync(path.join(tmpdir(), 'yz-media-local-file-'));
@@ -42,6 +70,15 @@ beforeAll(async () => {
   });
   app.post('/v1/images/edits', (_req, res) => {
     editHits += 1;
+    res.json({ data: [{ url: responseUrl }] });
+  });
+  app.post('/local-llm/v1/images/generations', (req, res) => {
+    lastLocalGenerationModel = String(req.body?.model || '');
+    res.json({ data: [{ url: responseUrl }] });
+  });
+  app.post('/local-llm/v1/images/edits', (req, res) => {
+    localEditHits += 1;
+    lastLocalEditBody = req.body;
     res.json({ data: [{ url: responseUrl }] });
   });
   await new Promise<void>((resolve) => {
@@ -76,19 +113,42 @@ beforeAll(async () => {
     JSON.stringify(['image', 'image-to-image']),
     now,
   );
+  db.prepare(
+    `INSERT OR REPLACE INTO platform
+     (id, user_id, name, protocol, api_url, api_key_enc, headers_json, status, is_builtin, preset_key, llm_enabled, pause_min_ms, pause_max_ms, created_at)
+     VALUES (?, ?, ?, ?, ?, NULL, '{}', 1, 0, NULL, 1, 0, 0, ?)`,
+  ).run(LOCAL_PLATFORM_ID, USER, '本机模型（local-llm 测试）', 'openai', `${baseUrl}/local-llm/v1`, now);
+  db.prepare(
+    `INSERT OR REPLACE INTO model
+     (id, platform_id, user_id, model_id, alias, type, context_window, capabilities_json, pricing_json, description, enabled, visible, is_default, is_builtin, created_at)
+     VALUES (?, ?, ?, ?, ?, 'image', NULL, ?, '{}', NULL, 1, 1, 0, 0, ?)`,
+  ).run(
+    LOCAL_MODEL_ROW_ID,
+    LOCAL_PLATFORM_ID,
+    USER,
+    'z-image-local-edit-test',
+    '本机网关结构化图生图测试',
+    JSON.stringify(['image', 'image-to-image']),
+    now,
+  );
 });
 
 beforeEach(() => {
   responseUrl = imageUrl;
   generationHits = 0;
   editHits = 0;
+  localEditHits = 0;
+  lastLocalEditBody = null;
+  lastLocalGenerationModel = '';
 });
 
 afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   db.prepare('DELETE FROM model WHERE id = ?').run(MODEL_ROW_ID);
   db.prepare('DELETE FROM model WHERE id = ?').run(EDIT_MODEL_ROW_ID);
+  db.prepare('DELETE FROM model WHERE id = ?').run(LOCAL_MODEL_ROW_ID);
   db.prepare('DELETE FROM platform WHERE id = ?').run(PLATFORM_ID);
+  db.prepare('DELETE FROM platform WHERE id = ?').run(LOCAL_PLATFORM_ID);
   rmSync(tempDir, { recursive: true, force: true });
 });
 
@@ -160,6 +220,53 @@ describe('本机生图 file:// 结果', () => {
     expect(result.ok).toBe(true);
     expect(generationHits).toBe(0);
     expect(editHits).toBe(1);
+  });
+
+  it('local-llm 网关 JSON 请求体携带纯线稿 SVG、类别 mask PNG 与结构化条件', async () => {
+    const ref = `data:image/png;base64,${PNG_BASE64}`;
+    const result = await generateImageForUser({
+      userId: USER,
+      prompt: '按输入线稿与结构化几何条件渲染写实俯视室内平面效果图',
+      platformId: LOCAL_PLATFORM_ID,
+      model: 'z-image-local-edit-test',
+      strength: 0.8,
+      images: [ref],
+      geometry: GEOMETRY_PAYLOAD,
+    });
+    expect(result.ok).toBe(true);
+    expect(localEditHits).toBe(1);
+    expect(lastLocalEditBody).toMatchObject({
+      model: 'z-image-local-edit-test',
+      strength: 0.8,
+      geometry: {
+        schema: 'yanzhi.design.geometry',
+        schemaVersion: 1,
+        conditions: {
+          storey_count: 1,
+          rooms: [],
+          openings: [],
+          furniture: [],
+        },
+        assets: {
+          linework_svg: expect.stringContaining('<svg'),
+          wall_mask_png: expect.stringContaining('data:image/png;base64,'),
+          opening_mask_png: expect.stringContaining('data:image/png;base64,'),
+          room_mask_png: expect.stringContaining('data:image/png;base64,'),
+        },
+      },
+    });
+    expect(lastLocalEditBody.image).toBe(PNG_BASE64);
+  });
+
+  it('未显式传模型时，媒体工具自动选择模型平台优先级最高的可用生图模型', async () => {
+    db.prepare('UPDATE model SET priority = 10 WHERE id = ?').run(MODEL_ROW_ID);
+    db.prepare('UPDATE model SET priority = 100 WHERE id = ?').run(LOCAL_MODEL_ROW_ID);
+    const result = await generateImageForUser({
+      userId: USER,
+      prompt: '按模型平台优先级自动选择本机模型',
+    });
+    expect(result.ok).toBe(true);
+    expect(lastLocalGenerationModel).toBe('z-image-local-edit-test');
   });
 
   it('媒体产物登记时把实际生成模型写入 conversation_file', async () => {

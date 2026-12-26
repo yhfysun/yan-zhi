@@ -40,6 +40,7 @@ import { applyBuiltinSeed } from './db.js';
 import { authMiddleware } from './auth.js';
 import { hardDeleteRow } from './services/conversation-lifecycle.js';
 import { resolveArtifactRoot, resolveArtifactDirFor, ensureArtifactDirFor } from './services/artifact-dir.js';
+import { modelPriorityOrderSql } from './services/model-ranking.js';
 import { chatViaRow } from './services/llm-call.js';
 import { listReadContracts, runReadContract } from './services/read-contracts.js';
 import { buildSpawnEnv, loadDevEnv, resolveToolExe } from './services/dev-env.js';
@@ -82,8 +83,10 @@ export interface LlmJsonOptions {
   userId: string;
   system?: string;
   user: string;
+  imageParts?: Array<{ mime: string; base64: string }>;
   maxTokens?: number;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 /** 宽松 JSON 提取：容忍 ```json 围栏与前后说明文字；取不到返回 undefined（不抛） */
@@ -103,26 +106,48 @@ export function extractJson(text: string): unknown {
 
 export async function llmJson(opts: LlmJsonOptions): Promise<LlmJsonResult> {
   try {
-    const row = db
+    const rows = db
       .prepare(
         `SELECT m.*, p.id AS pid, p.api_url, p.api_key_enc, p.protocol, p.headers_json
          FROM model m JOIN platform p ON p.id = m.platform_id
          WHERE m.user_id = ? AND m.enabled = 1 AND m.type = 'llm'
-         ORDER BY m.is_default DESC, m.created_at ASC LIMIT 1`,
+         ORDER BY ${modelPriorityOrderSql('m')}, m.is_default DESC, m.created_at ASC LIMIT 24`,
       )
-      .get(opts.userId);
+      .all(opts.userId) as Array<Record<string, unknown>>;
+    const supportsVision = (row: Record<string, unknown>): boolean => {
+      try {
+        const caps = JSON.parse(String(row.capabilities_json || '[]'));
+        return Array.isArray(caps) && caps.includes('vision');
+      } catch {
+        return false;
+      }
+    };
+    // An attached frame must prefer an explicitly vision-capable model. If no
+    // model declares the capability, keep the historical default-model fallback.
+    const row = (opts.imageParts?.length ? rows.find(supportsVision) : null) || rows[0];
     if (!row) return { ok: false, code: 'no-model', error: '未配置可用模型' };
 
-    const messages: Array<{ role: 'system' | 'user' | 'assistant' | 'tool'; content: string }> = [];
+    const messages: Array<{
+      role: 'system' | 'user' | 'assistant' | 'tool';
+      content: string;
+      imageParts?: Array<{ mime: string; base64: string }>;
+    }> = [];
     if (opts.system) messages.push({ role: 'system', content: opts.system });
-    messages.push({ role: 'user', content: opts.user });
+    messages.push({
+      role: 'user',
+      content: opts.user,
+      ...(opts.imageParts?.length ? { imageParts: opts.imageParts } : {}),
+    });
 
     const controller = new AbortController();
+    const abortFromCaller = () => controller.abort();
+    if (opts.signal?.aborted) controller.abort();
+    else opts.signal?.addEventListener('abort', abortFromCaller, { once: true });
     const timer = setTimeout(() => controller.abort(), Math.max(1000, opts.timeoutMs ?? 20000));
     let content = '';
     let tokens = 0;
     try {
-      const r = await chatViaRow(row as never, messages, {
+      const r = await chatViaRow(row as never, messages as never, {
         maxTokens: opts.maxTokens,
         signal: controller.signal,
       });
@@ -130,6 +155,7 @@ export async function llmJson(opts: LlmJsonOptions): Promise<LlmJsonResult> {
       tokens = r.tokens;
     } finally {
       clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', abortFromCaller);
     }
     // data 为 undefined 时由调用方判定 bad-json（本函数只负责尽力解析）
     return { ok: true, text: content, data: extractJson(content), tokens };

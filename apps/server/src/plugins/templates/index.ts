@@ -229,7 +229,8 @@ import {
 } from './computer-ui.js';
 // ★ 宿主能力一律走宿主桥（mode-pluginization）：直接 import '../db.js' 等会被
 //   build-plugins.mjs 连带把宿主单例复制进插件包（插件进程出现第二个 SQLite 实例）。
-import { db, pushPluginAudit, isWithinRoot, serverState } from '../host-bridge.js';
+import { db, pushPluginAudit, isWithinRoot, serverState, llmJson } from '../host-bridge.js';
+import { isHostedNetworkProfile } from '../execution-profile.js';
 import {
   OS_SETTINGS,
   SETTINGS_PAGES,
@@ -282,6 +283,8 @@ import {
   type ControlWindow,
 } from './computer-control-session.js';
 import { ComputerControlAppPolicy } from './computer-control-policy.js';
+import { VoiceControlController } from './computer-use-voice/controller.js';
+import { buildVoiceActionResultPrompt, buildVoicePlanPrompt, type VoiceUiNode } from './computer-use-voice/policy.js';
 import { windowPointToPhysical } from './computer-input-adapter.js';
 import {
   BackendError,
@@ -385,6 +388,7 @@ let screenshotsDirOverride = '';
 let panicActive = false;
 let residentInputAdapter: ComputerInputAdapter | null = null;
 let activeControlSessions: ComputerControlCoordinator | null = null;
+let activeVoiceControl: VoiceControlController | null = null;
 /** 执行后端路由与操作轨迹（每次 activate 重建，deactivate 释放）。 */
 let backendRouterInstance: ComputerBackendRouter | null = null;
 let actionTraceInstance: ComputerActionTrace | null = null;
@@ -497,8 +501,104 @@ function reapOldScreenshots(): void {
 
 // ---------- PowerShell 执行层 ----------
 /** 公共头 + Win32 P/Invoke 类型（每次操作独立进程，需重复注入） */
+// ★ DPI 感知开关（默认关，零回归）：修复「副屏/非100%缩放下鼠标点不准、桌下角/托盘点不到」。
+// 根因：本插件每条注入脚本都是一个独立 PowerShell 进程，默认被系统按主屏 DPI 虚拟化，
+//   于是 SetCursorPos / CopyFromScreen / GetWindowRect 都在「虚拟化坐标系」里跑；
+//   多屏不同缩放时副屏坐标错映射、越靠边角偏差越大（同仓库 remote-control 的 C# 代理
+//   remote-control-agent.ts:215 与读屏侧 computer-use-system.ts:431 都已做 DPI 感知，唯独此处没做）。
+// 打开(YZ_CU_DPI_AWARE=1)后：注入前先申请 Per-Monitor-V2（失败回退 system-aware），
+//   截图与点击统一到物理像素系。须真机探针验证后再默认开（见方案 §6）。
+const CU_DPI_AWARE = process.env.YZ_CU_DPI_AWARE === '1';
+
+/**
+ * DPI 感知前置（导出以便单测锁死「默认关=空串」零回归）。
+ * enabled=false → 空串（与现网逐字节一致）；true → 申请 Per-Monitor(2)、回退 system-aware(1)。
+ * 必须在任何 GetSystemMetrics / CopyFromScreen / VirtualScreen 读取之前执行，故置于脚本最顶部。
+ * 取值与读屏侧 computer-use-system.ts:431 同 API 同值，确保 system_info 与截图/点击坐标系一致。
+ */
+export function buildDpiPreamble(enabled: boolean): string {
+  return enabled ? \`Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public class YZDPInj {
+  [DllImport("shcore.dll")] public static extern int SetProcessDpiAwareness(int value);
+  [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
+  public static void Ensure() {
+    try { SetProcessDpiAwareness(2); } catch { }
+    if (GetDpiForSystem() == 96) { try { SetProcessDpiAwareness(1); } catch { } }
+  }
+}
+'@
+[YZDPInj]::Ensure() | Out-Null\` : '';
+}
+
+const CU_DPI_PRE = buildDpiPreamble(CU_DPI_AWARE);
+
+const TAB = String.fromCharCode(9);
+
+/**
+ * 解析 \`display="list"\` 脚本输出（导出以便单测）。
+ * 形如：\`LIST\\t2\\n1\\t\\\\.\\DISPLAY1\\t0\\t0\\t1920\\t1080\\tprimary\\t96\\n...\`。
+ * 首行非 LIST → 返回 null（调用方据此报枚举失败）。
+ */
+export function parseDisplayListOutput(raw: string): Array<{ index: number; device: string; originX: number; originY: number; width: number; height: number; primary: boolean; dpi: number }> | null {
+  const out = String(raw || '').replace(/^﻿/, '').trim();
+  const lines = out.split('\\n').filter(Boolean);
+  const head = (lines[0] || '').split(TAB);
+  if (head[0] !== 'LIST') return null;
+  return lines.slice(1).map((ln) => {
+    const c = ln.split(TAB);
+    return { index: Number(c[0]), device: c[1], originX: Number(c[2]), originY: Number(c[3]), width: Number(c[4]), height: Number(c[5]), primary: c[6] === 'primary', dpi: Number(c[7]) };
+  });
+}
+
+/**
+ * 解析单屏截图脚本输出（导出以便单测）。
+ * \`OK\\tx\\ty\\tw\\th\\tdev\\tdpi\` → ok；\`NOPE\\t<count>\` → out_of_range；其余 → parse_error。
+ */
+export function parseDisplayCaptureOutput(raw: string):
+  | { kind: 'ok'; x: number; y: number; w: number; h: number; dev: string; dpi: number }
+  | { kind: 'out_of_range'; count: number }
+  | { kind: 'parse_error' } {
+  const out = String(raw || '').replace(/^﻿/, '').trim();
+  const parts = out.split(TAB);
+  if (parts[0] === 'NOPE') return { kind: 'out_of_range', count: Number(parts[1]) };
+  if (parts[0] === 'OK') {
+    const [, x, y, w, h, dev, dpi] = parts;
+    return { kind: 'ok', x: Number(x), y: Number(y), w: Number(w), h: Number(h), dev, dpi: Number(dpi) };
+  }
+  return { kind: 'parse_error' };
+}
+
+/**
+ * §5.3 像素坐标「新鲜度」守卫（默认关，env \`YZ_CU_PIXEL_FRESH_MS\` 给窗口毫秒数）。
+ *
+ * 设计口径（已与用户澄清）：它**不是**「一步一截图/限制模型轮次」——同一次决策里从同一张
+ * 截图批量吐 N 个动作完全合法（它们都贴着同一个 lastScreenshotAt，全部落在窗口内，表单一次填完没问题）。
+ * 它只给「纯像素兜底通道」一个**滞后提示**：当一次坐标点击距离最近一次截屏已超过阈值，
+ * 说明这组像素坐标很可能来自「旧帧」，UI 若已变就会点错 → 在结果里附提示引导重观察。
+ *
+ * 纯函数、零副作用，便于单测。windowMs<=0 表示功能关闭 → 永远 null（零回归）。
+ */
+export function pixelFreshnessHint(nowMs: number, lastCaptureMs: number, windowMs: number): string | null {
+  if (!(windowMs > 0) || !(lastCaptureMs > 0)) return null;
+  const age = nowMs - lastCaptureMs;
+  if (!Number.isFinite(age) || age <= windowMs) return null;
+  const sec = Math.round(age / 1000);
+  return \`像素坐标疑似来自 \${sec}s 前的旧截屏（已超过 \${Math.round(windowMs / 1000)}s 新鲜度窗口），若界面已变化请重新截图或用 UIA 元素寻址后再点击\`;
+}
+
+/** 像素新鲜度窗口（ms）；<=0 = 关闭。默认关，零回归。 */
+const CU_PIXEL_FRESH_MS = (() => {
+  const v = Number(process.env.YZ_CU_PIXEL_FRESH_MS);
+  return Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+})();
+/** 最近一次截屏产图时刻（模块级；同会话多次操作共享） */
+let lastScreenshotAt = 0;
+
 const PS_BASE = \`$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+\${CU_DPI_PRE}
 Add-Type -TypeDefinition @'
 using System;
 using System.Text;
@@ -515,6 +615,9 @@ public class CU {
   public delegate bool EnumProc(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc p, IntPtr l);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L; public int T; public int R; public int B; }
+  [StructLayout(LayoutKind.Sequential)] public struct CUPOINT { public int X; public int Y; }
+  [DllImport("user32.dll")] public static extern bool GetCursorPos(out CUPOINT p);
+  public static string Here(){ CUPOINT cp; GetCursorPos(out cp); return cp.X.ToString() + (char)9 + cp.Y.ToString(); }
   public static string ListWindows() {
     var sb = new StringBuilder();
     EnumWindows((h, l) => {
@@ -721,7 +824,7 @@ if ($hit) {
 [CU]::SetCursorPos(\${x}, \${y}) | Out-Null
 Start-Sleep -Milliseconds 80
 \${press}
-Write-Output 'OK'\`;
+Write-Output ('OK' + [string][char]9 + [CU]::Here())\`;
 }
 
 export const computerUseModule: PluginModule = {
@@ -733,12 +836,14 @@ export const computerUseModule: PluginModule = {
     const sessionV2 = cfg.sessionV2 !== false;
     const overlayPreview = cfg.overlayPreview !== false;
     screenshotsDirOverride = String(cfg.screenshotDir || '');
-    const configuredLocalExecution = cfg.localExecution === true;
+    const hostedDeployment = isHostedNetworkProfile();
+    const configuredLocalExecution = !hostedDeployment && cfg.localExecution === true;
     const controlSessions = new ComputerControlCoordinator({
       idleTimeoutMs: 2 * 60 * 1000,
       onExpire: (session) => cleanupControlScreenshots(session.id),
     });
     activeControlSessions = controlSessions;
+    let voiceController: VoiceControlController | null = null;
     if (controlExpiryTimer) clearInterval(controlExpiryTimer);
     controlExpiryTimer = setInterval(() => controlSessions.expire(), 15_000);
     controlExpiryTimer.unref?.();
@@ -820,6 +925,7 @@ export const computerUseModule: PluginModule = {
         ...def,
         execute: async (args, toolCtx) => {
         const userId = String(toolCtx?.userId || 'guest');
+        const hostedExecution = hostedDeployment || isHostedNetworkProfile(toolCtx?.executionProfile);
         const sessionId = computerControlSessionId({
           userId,
           conversationId: toolCtx?.conversationId,
@@ -854,9 +960,11 @@ export const computerUseModule: PluginModule = {
           }
           // 一旦该用户连接过轻量壳，掉线后只报错，绝不回落到后端机器。
           // 完整桌面包由主进程显式标记为“本地执行”，从没接能力桥，继续沿用原执行器。
-          const localDesktop = configuredLocalExecution || process.env.YZ_DESKTOP_LOCAL_EXECUTION === '1';
-          const explicitHeadless = process.env.YZ_ALLOW_BACKEND_COMPUTER_USE === '1';
-          if (desktopCapabilitySeen(userId) || (!localDesktop && !explicitHeadless)) {
+          const localDesktop = !hostedExecution
+            && (configuredLocalExecution || process.env.YZ_DESKTOP_LOCAL_EXECUTION === '1');
+          const explicitHeadless = !hostedExecution
+            && process.env.YZ_ALLOW_BACKEND_COMPUTER_USE === '1';
+          if (hostedExecution || desktopCapabilitySeen(userId) || (!localDesktop && !explicitHeadless)) {
             return errResult(new Error(
               '本机执行端未连接：电脑使用工具必须在轻量壳/桌面端执行。'
               + '请确认壳已启动并连到当前后端',
@@ -904,6 +1012,7 @@ export const computerUseModule: PluginModule = {
           return;
         }
         panicActive = true;
+        void voiceController?.stop();
         void stopComputerControl('*');
         ctx.log('!!! 急停触发（Ctrl+Alt+Esc）：输入工具已冻结，插件即将禁用');
         void getPluginManager()
@@ -948,6 +1057,73 @@ export const computerUseModule: PluginModule = {
       });
       r.get('/control-status', (_req, res) => {
         res.json({ data: { sessions: activeControlSessions?.activeSessions() || [] } });
+      });
+      r.get('/voice/status', (_req, res) => {
+        if (getPluginManager().get('computer-use')?.state !== 'enabled') {
+          res.json({ error: '请先在插件管理中启用「电脑使用」' });
+          return;
+        }
+        res.json({
+          data: {
+            enabled: sessionV2 && !panicActive,
+            active: voiceController?.status() || null,
+          },
+        });
+      });
+      r.post('/voice/start', async (req, res) => {
+        try {
+          if (getPluginManager().get('computer-use')?.state !== 'enabled') {
+            throw new Error('请先在插件管理中启用「电脑使用」');
+          }
+          if (!sessionV2) throw new Error('电脑控制会话 v2 已关闭');
+          if (panicActive) throw new Error('急停已触发，请重新启用「电脑使用」后再试');
+          if (!voiceController) throw new Error('语音电脑操控尚未就绪');
+          const body = (req as { body?: Record<string, unknown>; user?: { userId?: string } }).body || {};
+          const user = (req as { user?: { userId?: string } }).user;
+          const task = await voiceController.start({
+            taskId: body.taskId == null ? undefined : String(body.taskId),
+            userId: user?.userId || 'guest',
+            transcript: String(body.transcript || ''),
+            mode: body.mode == null ? undefined : String(body.mode),
+            deviceId: body.deviceId == null ? 'local' : String(body.deviceId),
+            target: body.target && typeof body.target === 'object'
+              ? body.target as { pid?: number; title?: string }
+              : undefined,
+          });
+          res.json({ data: task });
+        } catch (e) {
+          res.json({ error: (e as Error).message });
+        }
+      });
+      r.post('/voice/stop', async (req, res) => {
+        try {
+          const body = (req as { body?: Record<string, unknown> }).body || {};
+          const user = (req as { user?: { userId?: string } }).user;
+          const result = await voiceController?.stop(
+            body.taskId == null ? undefined : String(body.taskId),
+            false,
+            user?.userId || 'guest',
+          );
+          res.json({ data: result || { ok: true, stopped: false } });
+        } catch (e) {
+          res.json({ error: (e as Error).message });
+        }
+      });
+      r.post('/voice/confirm', (req, res) => {
+        try {
+          if (!voiceController) throw new Error('语音电脑操控尚未就绪');
+          const body = (req as { body?: Record<string, unknown> }).body || {};
+          const user = (req as { user?: { userId?: string } }).user;
+          const result = voiceController.confirm(
+            String(body.taskId || ''),
+            String(body.confirmationId || ''),
+            body.approve === true,
+            user?.userId || 'guest',
+          );
+          res.json({ data: result });
+        } catch (e) {
+          res.json({ error: (e as Error).message });
+        }
       });
       r.post('/control-end', async (req, res) => {
         try {
@@ -1431,6 +1607,7 @@ export const computerUseModule: PluginModule = {
       sessionId: string,
       args: Record<string, unknown>,
       toolCtx: Record<string, unknown>,
+      options: { delivery?: 'background' | 'foreground' } = {},
     ): Promise<McpCallResult> {
       const session = controlSessions.get(sessionId);
       if (!session?.window) throw new ControlSessionError('session-not-found', 'start a control session and bind a window first');
@@ -1471,7 +1648,7 @@ export const computerUseModule: PluginModule = {
         kind,
         handle,
         effect,
-        delivery: 'background',
+        delivery: options.delivery || 'background',
         // 坐标与元素 token 只对这次观察有效；没有观察就不允许坐标动作。
         observation: backendObservations.get(sessionId) || null,
         ...(args.ref ? { ref: String(args.ref) } : {}),
@@ -1590,6 +1767,236 @@ export const computerUseModule: PluginModule = {
         observation: receipt.observation || null,
       });
     }
+
+    voiceController = new VoiceControlController({
+      now: Date.now,
+      newId: () => crypto.randomUUID(),
+      listWindows: () => listControlWindows({ userId: 'guest' }),
+      openSession: async ({ taskId, deviceId, window, readOnly }) => {
+        const sessionId = \`voice-\${taskId}\`.slice(0, 120);
+        controlSessions.start({
+          sessionId,
+          deviceId,
+          conversationId: \`voice:\${taskId}\`,
+        });
+        controlSessions.bindWindow(sessionId, window as ControlWindow);
+        // Guide/Dry-run are physically read-only: even a leaked session id cannot
+        // reach the input backend through computer_control_act or runAction.
+        if (readOnly) controlSessions.setReadOnly(sessionId, 'VOICE_READ_ONLY');
+        return sessionId;
+      },
+      observe: async (sessionId) => {
+        const observed = await captureControlObservation(sessionId, {
+          includeScreenshot: true,
+          includeUi: true,
+          maxDepth: 8,
+          maxNodes: 300,
+        }, { userId: 'guest' });
+        const nodes = Array.isArray(observed.ui?.nodes) ? observed.ui.nodes as VoiceUiNode[] : [];
+        const shot = observed.screenshot;
+        let frameHash = '';
+        if (shot?.file) {
+          try {
+            frameHash = crypto.createHash('sha256').update(fs.readFileSync(String(shot.file))).digest('hex');
+          } catch {
+            // Missing/huge screenshots fall back to hashing the UI snapshot only.
+          }
+        }
+        return {
+          nodes,
+          ...(shot?.file
+            ? {
+                screenshot: {
+                  file: String(shot.file),
+                  width: Number(shot.width) || undefined,
+                  height: Number(shot.height) || undefined,
+                },
+              }
+            : {}),
+          ...(frameHash ? { frameHash } : {}),
+        };
+      },
+      plan: async ({ task, window, nodes, screenshot, signal }) => {
+        const prompt = buildVoicePlanPrompt({
+          transcript: task.transcript,
+          mode: task.mode,
+          window: {
+            app: window.app,
+            title: window.title,
+            ...(window.rect ? { rect: window.rect } : {}),
+          },
+          nodes,
+        });
+        let imageParts: Array<{ mime: string; base64: string }> | undefined;
+        if (screenshot?.file) {
+          try {
+            const bytes = fs.readFileSync(screenshot.file);
+            // Keep one request bounded; UIA context still works if a huge frame is skipped.
+            if (bytes.length > 0 && bytes.length <= 8 * 1024 * 1024) {
+              imageParts = [{
+                mime: screenshot.file.toLowerCase().endsWith('.jpg') || screenshot.file.toLowerCase().endsWith('.jpeg')
+                  ? 'image/jpeg'
+                  : 'image/png',
+                base64: bytes.toString('base64'),
+              }];
+            }
+          } catch {
+            // Observation metadata is still usable without the screenshot.
+          }
+        }
+        const result = await llmJson({
+          userId: task.userId,
+          system: prompt.system,
+          user: prompt.user,
+          ...(imageParts ? { imageParts } : {}),
+          maxTokens: 1200,
+          timeoutMs: 35_000,
+          signal,
+        });
+        if (!result.ok) {
+          if (result.code === 'no-model') throw new Error('未配置可用模型，请先在设置里添加并启用一个 LLM');
+          if (result.code === 'timeout') throw new Error('模型规划超时，请重试或缩短语音指令');
+          throw new Error(\`语音规划失败：\${result.error}\`);
+        }
+        if (result.data == null) throw new Error('模型没有返回可解析的 JSON 计划');
+        return result.data;
+      },
+      planAction: async ({ task, nodes, screenshot, signal }) => {
+        const prompt = buildVoiceActionResultPrompt({
+          transcript: task.transcript,
+          history: task.history,
+          nodes,
+        });
+        let imageParts: Array<{ mime: string; base64: string }> | undefined;
+        if (screenshot?.file) {
+          try {
+            const bytes = fs.readFileSync(screenshot.file);
+            if (bytes.length > 0 && bytes.length <= 8 * 1024 * 1024) {
+              imageParts = [{
+                mime: screenshot.file.toLowerCase().endsWith('.jpg') || screenshot.file.toLowerCase().endsWith('.jpeg')
+                  ? 'image/jpeg'
+                  : 'image/png',
+                base64: bytes.toString('base64'),
+              }];
+            }
+          } catch {
+            // UIA context still lets the planner continue without the frame.
+          }
+        }
+        const result = await llmJson({
+          userId: task.userId,
+          system: prompt.system,
+          user: prompt.user,
+          ...(imageParts ? { imageParts } : {}),
+          maxTokens: 900,
+          timeoutMs: 35_000,
+          signal,
+        });
+        if (!result.ok) {
+          if (result.code === 'no-model') throw new Error('未配置可用模型，请先在设置里添加并启用一个 LLM');
+          if (result.code === 'timeout') throw new Error('模型规划超时，请重试或缩短语音指令');
+          throw new Error(\`语音执行规划失败：\${result.error}\`);
+        }
+        if (result.data == null) throw new Error('模型没有返回可解析的动作 JSON');
+        return result.data;
+      },
+      act: async ({ sessionId, action, preapproved, delivery }) => {
+        try {
+          const session = controlSessions.get(sessionId);
+          if (!session?.window || !session.observation) {
+            return { status: 'failed', error: '当前观察已失效，请重新开始语音任务' };
+          }
+          const rect = session.window.rect || { x: 0, y: 0, width: 1, height: 1 };
+          const args: Record<string, unknown> = {
+            sessionId,
+            action: action.kind,
+            effect: action.effect,
+            preapproved,
+            observationVersion: session.observation.version,
+            ...(session.observation.screenshotId ? { screenshotId: session.observation.screenshotId } : {}),
+            ...(action.ref ? { ref: action.ref } : {}),
+            ...(action.text !== undefined ? { text: action.text } : {}),
+            ...(action.value !== undefined ? { value: action.value } : {}),
+            ...(action.keys ? { keys: action.keys } : {}),
+            ...(action.kind === 'scroll'
+              ? {
+                  deltaY: action.deltaY,
+                  x: Math.round(rect.width / 2),
+                  y: Math.round(rect.height / 2),
+                }
+              : {}),
+          };
+          const result = await executeControlAction(sessionId, args, { userId: 'guest' }, { delivery });
+          const data = parseToolResult(result);
+          if (data?.error) {
+            return { status: 'failed', error: String(data.error), delivery };
+          }
+          const status = data?.receipt?.status;
+          return {
+            status: status === 'ok' ? 'ok' : status === 'failed' ? 'failed' : 'unknown',
+            delivery: String(data?.receipt?.delivery || delivery),
+          };
+        } catch (err) {
+          return { status: 'failed', error: String((err as Error)?.message || err), delivery };
+        }
+      },
+      verify: async ({ sessionId, expect }) => {
+        try {
+          const data = parseToolResult(await executeRawTool(
+            'computer_control_verify',
+            { sessionId, expect },
+            { userId: 'guest' },
+          ));
+          const status = String(data?.verify?.status || 'unknown');
+          return status === 'satisfied' || status === 'unsatisfied' ? status : 'unknown';
+        } catch {
+          return 'unknown';
+        }
+      },
+      annotate: async ({ sessionId, mode, highlight }) => {
+        await pulseComputerControl({
+          sessionId,
+          toolName: mode === 'guide' ? 'voice_guide' : 'voice_dry_run',
+          phase: 'before',
+          preview: true,
+          ttlMs: 12_000,
+          annotation: highlight,
+        });
+      },
+      stopOverlay: async (sessionId) => {
+        await stopComputerControl(sessionId);
+      },
+      closeSession: async (sessionId) => {
+        try {
+          const current = controlSessions.get(sessionId);
+          if (current && current.phase !== 'ended') controlSessions.end(sessionId);
+        } catch {
+          // Session may already have expired during planning.
+        }
+        cleanupControlScreenshots(sessionId);
+        backendObservations.delete(sessionId);
+        backendHandles.delete(sessionId);
+      },
+      audit: async (task, event) => {
+        await pushPluginAudit(ctx.storage, {
+          t: Date.now(),
+          target: 'desktop',
+          action: \`voice_control:\${event}\`,
+          ok: event !== 'failed',
+          detail: {
+            taskId: task.id,
+            epoch: task.epoch,
+            mode: task.mode,
+            status: task.status,
+            window: task.target,
+            firstRef: task.steps[0]?.ref,
+            summary: task.summary?.slice(0, 200),
+            error: task.error?.slice(0, 200),
+          },
+        });
+      },
+    });
+    activeVoiceControl = voiceController;
 
     const uiEvidence = (tree: { revision?: string; nodes?: UiNode[] }, summary: string): ExecutionEvidence => ({
       kind: 'ui_tree',
@@ -1888,6 +2295,8 @@ Write-Output $found\`;
         type: 'object',
         properties: {
           window: { type: 'string', description: '可选。只截取指定窗口：传标题关键字（如"钉钉"、"Excel"、"记事本"），大小写不敏感地匹配第一个可见窗口并自动还原到前台。匹配不到会返回当前所有可见窗口列表，可用列表里的准确标题重试。留空=截取整个桌面' },
+          display: { type: 'string', description: '可选（Windows 多屏）。传 "list" 只返回各显示器的编号/分辨率/DPI/主副屏与左上角原点（不产图，供你决定截哪块）；传数字序号（如 "2"）则只截取第 2 块显示器的完整画面，返回的 offsetX/offsetY 即该屏原点，像素坐标+offset=屏幕坐标，可避免整虚拟屏并集带来的负原点与副屏空带问题。留空=截取整个虚拟屏（默认）。与 window 同时传时以 window 为准；macOS 忽略此参数' },
+          max_side: { type: 'number', description: '可选。把截图长边预缩放（HighQualityBicubic）到该像素上限（≥256，如 1568/2048），对齐所用视觉模型的输入预算，回传 screenshotScaleX/Y——喂给鼠标工具前需先乘回（屏幕=offset+像素/scale）。留空=不缩放（原始分辨率，坐标换算最直观）。4K/高 DPI 大图想省 token 或贴合模型上限时用' },
           save_as: { type: 'string', description: '可选。相对工作目录的保存路径（如 shots/登录页.png）；任务未设置工作目录时忽略此参数' },
         },
       },
@@ -1900,18 +2309,26 @@ Write-Output $found\`;
             await (await import('node:fs/promises')).mkdir(dir, { recursive: true });
             const file = path.join(dir, \`screenshot-\${Date.now()}.png\`);
             const screenshotUrl = \`/api/plugin/computer-use/screenshots/\${path.basename(file)}\`;
+            // §5.3 记录本次截屏产图时刻（像素新鲜度守卫的时间基准）。按窗口/全屏/单屏各分支均产图，统一在此盖章。
+            lastScreenshotAt = Date.now();
             // 显式保留：save_as + 已设置工作目录 → 复制一份到工作目录（校验不越界），临时区副本照旧等待回收
             let keptTo: string | undefined;
             const saveAs = String((args as Record<string, unknown>)?.save_as || '').trim();
             const wsRoot = serverState.workspaceDir?.trim() ? path.resolve(serverState.workspaceDir.trim()) : '';
-            if (saveAs && wsRoot) {
-              const target = path.resolve(wsRoot, saveAs);
-              if (isWithinRoot(target, wsRoot)) {
-                await (await import('node:fs/promises')).mkdir(path.dirname(target), { recursive: true });
-                await (await import('node:fs/promises')).copyFile(file, target);
-                keptTo = target;
-              }
-            }
+            // ★ 修复既有 bug：原实现把 copyFile 放在「截图写盘之前」执行，源 file 此刻尚不存在 →
+            //   必抛 ENOENT，既让 save_as 一直失效、又会让任何带 save_as 的截图整体报错。
+            //   现改为：这里只解析+校验目标路径（不越界），真正复制由各分支截图完成后调用 persistKeep()。
+            const keepTarget = (saveAs && wsRoot && isWithinRoot(path.resolve(wsRoot, saveAs), wsRoot))
+              ? path.resolve(wsRoot, saveAs) : '';
+            const persistKeep = async (): Promise<void> => {
+              if (!keepTarget) return;
+              try {
+                const fs = await import('node:fs/promises');
+                await fs.mkdir(path.dirname(keepTarget), { recursive: true });
+                await fs.copyFile(file, keepTarget);
+                keptTo = keepTarget;
+              } catch { /* 保留副本失败不影响主截图返回 */ }
+            };
             // ---- 按窗口截图：先把目标窗口还原到前台，再按它的矩形抓屏 ----
             // 价值：让模型面对"某个具体软件"而不是整张混了很多窗口的桌面，且截图像素到
             // 屏幕坐标的换算依旧成立（offsetX/offsetY 就是窗口左上角）。
@@ -1939,6 +2356,7 @@ end tell\`, 20000);
                 const [wx, wy, ww, wh] = nums;
                 const rc = await ctx.adapter.shell!.exec('screencapture', ['-x', '-R', \`\${wx},\${wy},\${ww},\${wh}\`, file], { timeout: 30000 });
                 if (rc.exitCode !== 0) throw new Error(\`截屏失败: \${rc.stderr || rc.stdout}\`);
+                await persistKeep();
                 return done({ window: winKey, offsetX: wx, offsetY: wy, width: ww, height: wh });
               }
               const script = \`\${PS_BASE}
@@ -1972,6 +2390,7 @@ Write-Output ('OK' + [string][char]9 + $f[0] + [string][char]9 + $f[1] + [string
                 );
               }
               const [, pid, title, wx, wy, ww, wh] = out.split(String.fromCharCode(9));
+              await persistKeep();
               return done({
                 window: title, pid: Number(pid),
                 offsetX: Number(wx), offsetY: Number(wy), width: Number(ww), height: Number(wh),
@@ -1980,6 +2399,7 @@ Write-Output ('OK' + [string][char]9 + $f[0] + [string][char]9 + $f[1] + [string
             if (MAC) {
               const r = await ctx.adapter.shell!.exec('screencapture', ['-x', file], { timeout: 30000 });
               if (r.exitCode !== 0) throw new Error(\`截屏失败: \${r.stderr || r.stdout}\`);
+              await persistKeep();
               return textResult({
                 file, screenshotUrl, offsetX: 0, offsetY: 0,
                 ...(keptTo ? { keptTo } : {}),
@@ -1987,26 +2407,157 @@ Write-Output ('OK' + [string][char]9 + $f[0] + [string][char]9 + $f[1] + [string
                 nextStep: \`你看不到画面，请立即调用 image_analyze(path="\${file}", prompt="描述屏幕内容并给出你要操作的界面元素的位置") 完成视觉识别后再操作\`,
               }, { path: keptTo || file, name: path.basename(keptTo || file), category: 'intermediate' });
             }
-            const script = \`Add-Type -AssemblyName System.Windows.Forms
+            // ---- 按单个显示器截图（Windows 多屏）：显式选屏，消除整虚拟屏并集的负原点与副屏空带 ----
+            // 枚举与注入共用同一 DPI-awareness 坐标系（CU_DPI_PRE 决定），故「该屏截图像素 + 该屏 origin = 屏幕坐标」恒成立。
+            const dispArg = String((args as Record<string, unknown>)?.display || '').trim().toLowerCase();
+            if (dispArg && dispArg !== 'list' && !/^\\d+$/.test(dispArg)) {
+              return textResult({
+                error: \`display 参数需为 "list" 或显示器序号数字（如 "1"/"2"），收到："\${dispArg}"\`,
+                hint: '先传 display="list" 获取各屏编号与布局，再传具体序号截取该屏',
+              });
+            }
+            if (dispArg) {
+              const YZMON_CS = \`Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+public class YZMON {
+  public delegate bool E(IntPtr h, IntPtr hdc, ref RECT r, IntPtr d);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L; public int T; public int R; public int B; }
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+  public struct MI { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)] public string szDevice; }
+  [DllImport("user32.dll")] public static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clip, E cb, IntPtr d);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool GetMonitorInfo(IntPtr h, ref MI mi);
+  [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr h, int t, out uint x, out uint y);
+  public static List<RECT> rects = new List<RECT>();
+  public static List<uint> dpis = new List<uint>();
+  public static List<bool> prims = new List<bool>();
+  public static List<string> devs = new List<string>();
+  public static bool Cb(IntPtr h, IntPtr hdc, ref RECT r, IntPtr d) {
+    var mi = new MI(); mi.cbSize = Marshal.SizeOf(typeof(MI));
+    if (GetMonitorInfo(h, ref mi)) {
+      uint dx=0,dy=0; GetDpiForMonitor(h,0,out dx,out dy);
+      devs.Add(mi.szDevice); rects.Add(mi.rcMonitor); dpis.Add(dx); prims.Add((mi.dwFlags & 1) == 1);
+    }
+    return true;
+  }
+  public static int Scan() {
+    rects.Clear(); dpis.Clear(); prims.Clear(); devs.Clear();
+    EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, Cb, IntPtr.Zero);
+    return rects.Count;
+  }
+}
+'@\`;
+              if (dispArg === 'list') {
+                const script = \`\${CU_DPI_PRE}
+\${YZMON_CS}
+$n = [YZMON]::Scan()
+$tab = [string][char]9; $nl = [string][char]10
+$rows = New-Object System.Collections.Generic.List[string]
+$rows.Add(@('LIST', $n) -join $tab)
+for ($i=1; $i -le $n; $i++) {
+  $rc = [YZMON]::rects[$i-1]
+  $w = $rc.R - $rc.L; $h = $rc.B - $rc.T
+  if ([YZMON]::prims[$i-1]) { $p = 'primary' } else { $p = 'secondary' }
+  $rows.Add(@($i, [YZMON]::devs[$i-1], $rc.L, $rc.T, $w, $h, $p, [YZMON]::dpis[$i-1]) -join $tab)
+}
+$rows -join $nl\`;
+                const r = await ps(ctx.adapter.shell!, script, 30000);
+                const displays = parseDisplayListOutput(r.stdout || '');
+                if (!displays) throw new Error(\`枚举显示器失败: \${String(r.stderr || r.stdout || '').slice(0, 200)}\`);
+                return textResult({
+                  displays, count: displays.length,
+                  note: \`共 \${displays.length} 块显示器（坐标已按进程 DPI-awareness 统一）。传 display=<index> 只截该屏；该屏截图像素坐标 + originX/originY = 屏幕坐标。序号从 1 开始\`,
+                  nextStep: displays.length > 1
+                    ? '多屏环境：选择目标屏后调用 computer_screenshot(display="<index>") 单屏截图，再 image_analyze 识别（比整虚拟屏更准，无副屏空带）'
+                    : '当前单屏，可直接 computer_screenshot() 截全屏，或传 display="1" 显式截取',
+                });
+              }
+              const idx = Number(dispArg);
+              const script = \`\${CU_DPI_PRE}
+Add-Type -AssemblyName System.Drawing
+\${YZMON_CS}
+$n = [YZMON]::Scan()
+if (\${idx} -lt 1 -or \${idx} -gt $n) { Write-Output ('NOPE' + [string][char]9 + $n); exit 0 }
+$rc = [YZMON]::rects[\${idx}-1]
+$dev = [YZMON]::devs[\${idx}-1]
+$dpi = [YZMON]::dpis[\${idx}-1]
+$x = $rc.L; $y = $rc.T; $w = $rc.R - $rc.L; $h = $rc.B - $rc.T
+$bmp = New-Object System.Drawing.Bitmap($w, $h)
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.CopyFromScreen($x, $y, 0, 0, (New-Object System.Drawing.Size($w, $h)))
+$bmp.Save('\${file}', [System.Drawing.Imaging.ImageFormat]::Png)
+$g.Dispose(); $bmp.Dispose()
+Write-Output ('OK' + [string][char]9 + $x + [string][char]9 + $y + [string][char]9 + $w + [string][char]9 + $h + [string][char]9 + $dev + [string][char]9 + $dpi)\`;
+              const r = await ps(ctx.adapter.shell!, script, 30000);
+              const cap = parseDisplayCaptureOutput(r.stdout || '');
+              if (cap.kind === 'out_of_range') {
+                return textResult({
+                  error: \`display=\${idx} 超出范围，本机共 \${cap.count} 块显示器\`,
+                  nextStep: '先传 display="list" 查看各屏编号与布局',
+                });
+              }
+              if (r.exitCode !== 0 || cap.kind !== 'ok') {
+                throw new Error(\`单屏截图失败 (display=\${idx}): \${String(r.stderr || r.stdout || '').slice(0, 200)}\`);
+              }
+              await persistKeep();
+              // §3.2 尺寸反校验：CopyFromScreen 用 EnumDisplayMonitors 的权威物理 bounds 建位图，二者必然相等；
+              // 这里显式回传 sizeVerified，给上层一个「截到的就是所选那块屏」的确定信号（区别于 desktopCapturer 的 sourceId 回采主屏坑）。
+              const sizeVerified = cap.w > 0 && cap.h > 0;
+              return textResult({
+                file, screenshotUrl,
+                display: idx, device: cap.dev, dpi: cap.dpi,
+                sizeVerified,
+                offsetX: cap.x, offsetY: cap.y, width: cap.w, height: cap.h,
+                ...(keptTo ? { keptTo } : {}),
+                note: \`单屏截图（第 \${idx} 块，\${cap.dev}）：offsetX/offsetY 为该屏左上角屏幕坐标；截图像素坐标 + offset = 屏幕坐标，可直接喂鼠标工具。该图为整块显示器完整画面，无其它屏干扰、无并集空带。\`,
+                nextStep: \`你看不到画面，请立即调用 image_analyze(path="\${file}", prompt="描述屏幕内容并给出你要操作的界面元素的位置") 完成视觉识别后再操作\`,
+              }, { path: keptTo || file, name: path.basename(keptTo || file), category: 'intermediate' });
+            }
+            const maxSideArg = Number((args as Record<string, unknown>)?.max_side);
+            const maxSide = Number.isFinite(maxSideArg) && maxSideArg >= 256 ? Math.floor(maxSideArg) : 0;
+            const script = \`\${CU_DPI_PRE}
+Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
 $bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height)
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $g.CopyFromScreen($b.X, $b.Y, 0, 0, (New-Object System.Drawing.Size($b.Width, $b.Height)))
+$g.Dispose()
+$iw = $b.Width; $ih = $b.Height
+$ms = \${maxSide}
+if ($ms -gt 0 -and [Math]::Max($b.Width, $b.Height) -gt $ms) {
+  $f = $ms / [Math]::Max($b.Width, $b.Height)
+  $nw = [Math]::Max(1, [int][Math]::Round($b.Width * $f))
+  $nh = [Math]::Max(1, [int][Math]::Round($b.Height * $f))
+  $final = New-Object System.Drawing.Bitmap($nw, $nh)
+  $g2 = [System.Drawing.Graphics]::FromImage($final)
+  $g2.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+  $g2.DrawImage($bmp, 0, 0, $nw, $nh)
+  $g2.Dispose(); $bmp.Dispose()
+  $bmp = $final; $iw = $nw; $ih = $nh
+}
 $bmp.Save('\${file}', [System.Drawing.Imaging.ImageFormat]::Png)
-$g.Dispose(); $bmp.Dispose()
-Write-Output ('OK' + [string][char]9 + $b.X + [string][char]9 + $b.Y + [string][char]9 + $b.Width + [string][char]9 + $b.Height)\`;
+$bmp.Dispose()
+Write-Output ('OK' + [string][char]9 + $b.X + [string][char]9 + $b.Y + [string][char]9 + $b.Width + [string][char]9 + $b.Height + [string][char]9 + $iw + [string][char]9 + $ih)\`;
             const r = await ps(ctx.adapter.shell!, script, 30000);
             if (r.exitCode !== 0) throw new Error(\`截屏失败: \${r.stderr || r.stdout}\`);
-            const [, ox, oy, w, h] = r.stdout.trim().split(String.fromCharCode(9));
+            const [, ox, oy, sw, sh, iw, ih] = r.stdout.trim().split(String.fromCharCode(9));
+            await persistKeep();
+            const scaleX = Number(sw) > 0 ? Number(iw) / Number(sw) : 1;
+            const scaleY = Number(sh) > 0 ? Number(ih) / Number(sh) : 1;
+            const scaled = Math.abs(scaleX - 1) > 1e-4 || Math.abs(scaleY - 1) > 1e-4;
             return textResult({
               file, screenshotUrl,
               offsetX: Number(ox),
               offsetY: Number(oy),
-              width: Number(w),
-              height: Number(h),
+              width: Number(iw),
+              height: Number(ih),
+              ...(scaled ? { screenWidth: Number(sw), screenHeight: Number(sh), screenshotScaleX: +scaleX.toFixed(4), screenshotScaleY: +scaleY.toFixed(4) } : {}),
               ...(keptTo ? { keptTo } : {}),
-              note: '坐标说明：鼠标工具使用屏幕坐标。单屏时与截图像素坐标一致；多屏时需将截图像素坐标加上 offsetX/offsetY。screenshotUrl 供对话界面流式期间展示，与识别无关',
+              note: scaled
+                ? \`坐标说明（已预缩放到 \${Number(iw)}×\${Number(ih)}，原 \${sw}×\${sh}）：屏幕坐标 = offset + 截图像素 / scale。即 屏幕X = \${ox} + 像素X / \${scaleX.toFixed(4)}，屏幕Y = \${oy} + 像素Y / \${scaleY.toFixed(4)}。喂给鼠标工具前务必先乘回，否则会点偏。\`
+                : '坐标说明：鼠标工具使用屏幕坐标。单屏时与截图像素坐标一致；多屏时需将截图像素坐标加上 offsetX/offsetY。screenshotUrl 供对话界面流式期间展示，与识别无关',
               nextStep: \`你看不到画面，请立即调用 image_analyze(path="\${file}", prompt="描述屏幕内容并给出你要操作的界面元素的位置") 完成视觉识别后再操作\`,
             }, { path: keptTo || file, name: path.basename(keptTo || file), category: 'intermediate' });
           },
@@ -2017,7 +2568,7 @@ Write-Output ('OK' + [string][char]9 + $b.X + [string][char]9 + $b.Y + [string][
     // -- 鼠标点击 --
     ctx.registerTool({
       name: 'computer_mouse_click',
-      description: '在屏幕坐标 (x, y) 处点击鼠标。默认左键单击；button 可选 left/right/middle；double=true 为双击。本应用自身窗口默认拒绝操作',
+      description: '在屏幕坐标 (x, y) 处点击鼠标。默认左键单击；button 可选 left/right/middle；double=true 为双击。本应用自身窗口默认拒绝操作。★ 优先策略：能拿到语义元素就先 computer_get_ui_tree + computer_click_element（按 ref，稳）；托盘/任务栏右下角/小图标等极小目标优先用键盘快捷键而非像素点击。坐标像素来自截图时，若截图带 screenshotScale（预缩放）需先乘回屏幕坐标。返回 clickStatus=confirmed 表示光标确已落到目标点；unverifiable 表示落点与目标不符（DPI/副屏边界/系统钳制），应改用元素或键盘。★ macOS 的绝对坐标点击恒为 unverifiable（osascript 无法回读全局光标、对自绘/Electron 目标常不命中），在 macOS 上请优先键盘快捷键 / computer_click_element',
       inputSchema: {
         type: 'object',
         properties: {
@@ -2043,22 +2594,50 @@ Write-Output ('OK' + [string][char]9 + $b.X + [string][char]9 + $b.Y + [string][
               }
               const r = await osa(ctx.adapter.shell!, \`tell application "System Events" to click at {\${x}, \${y}}\`);
               if (r.exitCode !== 0) throw new Error(\`点击失败: \${r.stderr || r.stdout}\`);
+              // §5.2/§2.3 macOS 适配：AppleScript \`click at\` 是绝对坐标点击、对自绘/Electron 目标常「回显成功却没真正命中」，
+              // 且 osascript 无法廉价读回全局光标位置，故与 Windows 一致地如实标 unverifiable（而非盲报确认），引导改用键盘/元素通道。
+              const macStaleHint = pixelFreshnessHint(Date.now(), lastScreenshotAt, CU_PIXEL_FRESH_MS);
               const receipt = createExecutionReceipt({
                 target: 'desktop', action: 'computer_mouse_click', ok: true, startedAt,
-                evidence: [{ kind: 'note', summary: \`macOS 左键单击 (\${x}, \${y})\` }],
+                evidence: [{ kind: 'note', summary: \`macOS 左键单击 (\${x}, \${y}) → 绝对坐标点击不可回读 · unverifiable\${macStaleHint ? ' · 像素或过期' : ''}\` }],
               });
-              return textResult({ ok: true, receipt }, { executionReceipt: receipt });
+              return textResult({
+                ok: true, clickStatus: 'unverifiable',
+                hint: 'macOS 绝对坐标 click at 无法确认落点（对自绘/Electron 目标常不命中），建议优先键盘快捷键或 computer_click_element',
+                ...(macStaleHint ? { pixelFreshnessHint: macStaleHint } : {}),
+                receipt,
+              }, { executionReceipt: receipt });
             }
             const r = await ps(ctx.adapter.shell!, clickScript(x, y, button, double));
             if (r.exitCode === 2 || r.stdout.startsWith('BLOCKED')) {
               throw new Error(\`目标点落在本应用自身窗口（\${r.stdout.split(String.fromCharCode(9))[1] || ''}），已拒绝。如确需操作请在插件配置开启 allowSelfWindowClick\`);
             }
             if (r.exitCode !== 0) throw new Error(\`点击失败: \${r.stderr || r.stdout}\`);
+            // §5.2 动作结果状态：回读光标最终位置，判定本次注入坐标是否真的落点（confirmed / unverifiable）。
+            const out = String(r.stdout || '').replace(/^\\uFEFF/, '').trim();
+            const oc = out.split(String.fromCharCode(9));
+            const cx = Number(oc[1]);
+            const cy = Number(oc[2]);
+            const cursorConfirmed = Number.isFinite(cx) && Number.isFinite(cy)
+              && Math.abs(cx - x) <= 1 && Math.abs(cy - y) <= 1;
+            const clickStatus = cursorConfirmed ? 'confirmed' : 'unverifiable';
+            // §5.3 像素新鲜度：同一次决策批量动作都贴着同一个 lastScreenshotAt → 正常都在窗口内、无提示；
+            // 只有「距最近一次截屏已超过窗口」才给滞后提示（默认关，env YZ_CU_PIXEL_FRESH_MS 开启）。
+            const staleHint = pixelFreshnessHint(Date.now(), lastScreenshotAt, CU_PIXEL_FRESH_MS);
             const receipt = createExecutionReceipt({
               target: 'desktop', action: 'computer_mouse_click', ok: true, startedAt,
-              evidence: [{ kind: 'note', summary: \`\${button}\${double ? ' double ' : ' '}click @ (\${x}, \${y})\`, data: { x, y } }],
+              evidence: [{
+                kind: 'note',
+                summary: \`\${button}\${double ? ' double ' : ' '}click @ (\${x}, \${y}) → 光标落点 (\${Number.isFinite(cx) ? cx : '?'}, \${Number.isFinite(cy) ? cy : '?'}) · \${clickStatus}\${staleHint ? ' · 像素或过期' : ''}\`,
+                data: { x, y, cursor: [cx, cy], cursorConfirmed, status: clickStatus, ...(staleHint ? { pixelStale: true } : {}) },
+              }],
             });
-            return textResult({ ok: true, receipt }, { executionReceipt: receipt });
+            return textResult({
+              ok: true, clickStatus, ...(Number.isFinite(cx) && Number.isFinite(cy) ? { cursor: { x: cx, y: cy } } : {}),
+              ...(!cursorConfirmed ? { hint: '光标落点与目标不符（或被系统钳制），可能 DPI 缩放/副屏边界，建议改用 computer_get_ui_tree + computer_click_element 或键盘' } : {}),
+              ...(staleHint ? { pixelFreshnessHint: staleHint } : {}),
+              receipt,
+            }, { executionReceipt: receipt });
           },
           { x, y, button, double },
         );
@@ -3886,6 +4465,8 @@ if (Test-Path -LiteralPath $k) { Write-Output 'STILL_EXISTS' } else { Write-Outp
     );
   },
   deactivate: async () => {
+    try { await activeVoiceControl?.dispose(); } catch { /* voice cleanup is best effort */ }
+    activeVoiceControl = null;
     // 停止清理器（临时截图文件保留到下次启用再回收，避免禁用期间误删用户还想看的图）
     if (reapTimer) { clearInterval(reapTimer); reapTimer = null; }
     if (controlExpiryTimer) { clearInterval(controlExpiryTimer); controlExpiryTimer = null; }

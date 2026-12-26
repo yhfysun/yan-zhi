@@ -1,6 +1,7 @@
 import type { McpCallResult } from '@yan-zhi/core';
 import {
   CodeDiagnosticsTool,
+  CodeDebtScanTool,
   CodeGraphTool,
   CodeOutlineTool,
   CodeRefsTool,
@@ -42,6 +43,7 @@ const REMOTE_SUPPORTED_TOOLS = new Set([
   'code_refs',
   'code_graph',
   'code_verify',
+  'code_debt_scan',
   'code_diagnostics',
   'git_worktree',
   'job_status',
@@ -718,6 +720,7 @@ export async function executeRemoteWorkspaceToolWithBackend(
       case 'code_refs': return await runCoreToolWithRemoteAdapters(backend, new CodeRefsTool(), args, opts);
       case 'code_graph': return await runCoreToolWithRemoteAdapters(backend, new CodeGraphTool(), args, opts);
       case 'code_verify': return await runCoreToolWithRemoteAdapters(backend, new CodeVerifyTool(), args, opts);
+      case 'code_debt_scan': return await runCoreToolWithRemoteAdapters(backend, new CodeDebtScanTool(), args, opts);
       case 'code_diagnostics': return await runCoreToolWithRemoteAdapters(backend, new CodeDiagnosticsTool(), args, opts);
       case 'git_worktree': return await runCoreToolWithRemoteAdapters(backend, new GitWorktreeTool(), args, opts);
       case 'sandbox_exec': return await runCoreToolWithRemoteAdapters(backend, new SandboxExecTool(), args, opts);

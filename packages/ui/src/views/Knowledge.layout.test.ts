@@ -5,6 +5,8 @@ import path from 'node:path';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SRC = readFileSync(path.resolve(here, 'Knowledge.vue'), 'utf8');
+const PAGES = readFileSync(path.resolve(here, '../components/knowledge/workbench/KbPagesPanel.vue'), 'utf8');
+const HEALTH = readFileSync(path.resolve(here, '../components/knowledge/workbench/KbHealthPanel.vue'), 'utf8');
 
 describe('Knowledge layout', () => {
   it('uses independent scrolling regions instead of scrolling the whole page', () => {
@@ -30,6 +32,9 @@ describe('知识工作台四工作区（2026-12-05 · 三栏改造）', () => {
     expect(SRC).toContain('KbCaptureInbox');
     expect(SRC).toContain('KbPagesPanel');
     expect(SRC).toContain('KbHealthPanel');
+    expect(SRC).toContain(':can-manage="canManageSelected"');
+    expect(PAGES).toContain('if (!props.baseId || readOnly.value)');
+    expect(HEALTH).toContain('if (!props.baseId || props.canManage === false)');
     // 工作区切换时刷新对应面板（切 tab 数据不更新 = 「功能不存在」的典型表象）
     expect(SRC).toMatch(/kbInboxRef\.value\?\.reload/);
     expect(SRC).toMatch(/kbPagesRef\.value\?\.reload/);

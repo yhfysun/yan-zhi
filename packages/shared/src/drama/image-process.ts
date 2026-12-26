@@ -1,5 +1,5 @@
-export type DramaImageOperation = 'remove-background' | 'erase-region' | 'layer-separation';
-export type DramaImageDerivedRole = 'foreground' | 'background' | 'mask' | 'cleaned';
+export type DramaImageOperation = 'remove-background' | 'erase-region' | 'layer-separation' | 'ai-region-edit';
+export type DramaImageDerivedRole = 'foreground' | 'background' | 'mask' | 'cleaned' | 'edited';
 
 export interface DramaImageDerivedFile {
   id: string;
@@ -15,7 +15,7 @@ export interface DramaImageDerivation {
   sourceFile: string;
   sourceReferenceId?: string;
   operation: DramaImageOperation;
-  provider: 'local-model';
+  provider: 'local-model' | 'ai-model';
   modelKey?: string;
   parameters: Record<string, unknown>;
   derivedFiles: DramaImageDerivedFile[];
@@ -35,16 +35,18 @@ export const DRAMA_IMAGE_OPERATION_LABEL: Record<DramaImageOperation, string> = 
   'remove-background': '去背景',
   'erase-region': '局部修复',
   'layer-separation': '图层分离',
+  'ai-region-edit': 'AI 局部重绘',
 };
 
 export function normalizeDramaImageDerivation(input: unknown): DramaImageDerivation | undefined {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
   const raw = input as Partial<DramaImageDerivation>;
-  const operation = raw.operation === 'erase-region' || raw.operation === 'layer-separation'
+  const operation = raw.operation === 'erase-region'
+    || raw.operation === 'layer-separation'
+    || raw.operation === 'ai-region-edit'
+    || raw.operation === 'remove-background'
     ? raw.operation
-    : raw.operation === 'remove-background'
-      ? raw.operation
-      : null;
+    : null;
   if (!operation || !raw.sourceFile) return undefined;
   const derivedFiles = Array.isArray(raw.derivedFiles)
     ? raw.derivedFiles
@@ -64,7 +66,7 @@ export function normalizeDramaImageDerivation(input: unknown): DramaImageDerivat
     sourceFile: String(raw.sourceFile),
     ...(raw.sourceReferenceId ? { sourceReferenceId: String(raw.sourceReferenceId) } : {}),
     operation,
-    provider: 'local-model',
+    provider: raw.provider === 'ai-model' ? 'ai-model' : 'local-model',
     ...(raw.modelKey ? { modelKey: String(raw.modelKey) } : {}),
     parameters: raw.parameters && typeof raw.parameters === 'object' && !Array.isArray(raw.parameters)
       ? raw.parameters as Record<string, unknown>

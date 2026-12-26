@@ -40,6 +40,7 @@ export const DEVICE_BRIDGE_TOOLS: Record<string, DeviceCapability[]> = {
   code_outline: ['filesystem'],
   code_refs: ['filesystem'],
   code_graph: ['filesystem'],
+  code_debt_scan: ['filesystem'],
   diff_paths: ['filesystem'],
   code_diagnostics: ['filesystem', 'shell'],
   code_verify: ['filesystem', 'shell'],

@@ -35,11 +35,12 @@ function insertModel(input: {
   capabilities: string[];
   alias?: string;
   default?: boolean;
+  priority?: number;
   created?: number;
 }): void {
   db.prepare(
-    `INSERT INTO model (id, platform_id, user_id, model_id, alias, type, context_window, capabilities_json, pricing_json, description, enabled, visible, is_default, is_builtin, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, NULL, ?, '{}', NULL, 1, 1, ?, 0, ?)`,
+    `INSERT INTO model (id, platform_id, user_id, model_id, alias, type, context_window, capabilities_json, pricing_json, description, enabled, visible, is_default, priority, is_builtin, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, NULL, ?, '{}', NULL, 1, 1, ?, ?, 0, ?)`,
   ).run(
     input.id,
     input.platformId,
@@ -49,6 +50,7 @@ function insertModel(input: {
     input.type,
     JSON.stringify(input.capabilities),
     input.default ? 1 : 0,
+    input.priority ?? 0,
     input.created ?? Date.now(),
   );
 }
@@ -115,6 +117,64 @@ describe('智造设计模型角色配置', () => {
     saveDesignStudioModelConfig({ textToImageModelId: 'm-banana', imageToImageModelId: 'm-banana-pro' });
     expect(listPromptImageOptions(USER, 'text-to-image').models[0].modelId).toBe('nano-banana');
     expect(listPromptImageOptions(USER, 'image-to-image').models[0].modelId).toBe('nano-banana-pro');
+  });
+
+  it('可用的高优先级图生图模型自动排第一，显式设计配置仍是最高覆盖', () => {
+    insertPlatform('p-local', '本机模型（llm）', 'openai', 'https://vigorduovex.xyz/local-llm/v1');
+    insertModel({
+      id: 'm-local-sdxl',
+      platformId: 'p-local',
+      modelId: 'sdxl-3080ti',
+      alias: '本机 SDXL 3080Ti',
+      type: 'image',
+      capabilities: ['image', 'text-to-image', 'image-to-image'],
+      default: true,
+      priority: 100,
+      created: 100,
+    });
+
+    expect(listPromptImageOptions(USER, 'text-to-image').models[0]).toMatchObject({
+      modelId: 'sdxl-3080ti',
+      supportsReferenceImage: true,
+      available: true,
+    });
+    expect(listPromptImageOptions(USER, 'image-to-image').models[0]).toMatchObject({
+      modelId: 'sdxl-3080ti',
+      supportsReferenceImage: true,
+      available: true,
+    });
+
+    saveDesignStudioModelConfig({ imageToImageModelId: 'm-banana-pro' });
+    expect(listPromptImageOptions(USER, 'image-to-image').models[0].modelId).toBe('nano-banana-pro');
+  });
+
+  it('分析与识图自动候选同样服从模型平台优先级，显式设计配置仍是最高覆盖', () => {
+    insertPlatform('p-local-ai', '本机模型（llm）', 'openai', 'https://vigorduovex.xyz/local-llm/v1');
+    insertModel({
+      id: 'm-local-llm',
+      platformId: 'p-local-ai',
+      modelId: 'local-chat',
+      type: 'llm',
+      capabilities: ['reasoning'],
+      priority: 100,
+      created: 101,
+    });
+    insertModel({
+      id: 'm-local-vision',
+      platformId: 'p-local-ai',
+      modelId: 'local-vision',
+      type: 'llm',
+      capabilities: ['reasoning', 'vision'],
+      priority: 90,
+      created: 102,
+    });
+
+    expect(resolveDesignAnalysisCandidates(USER)[0].modelId).toBe('local-chat');
+    expect(resolveDesignVisionCandidates(USER)[0].modelId).toBe('local-vision');
+
+    saveDesignStudioModelConfig({ analysisModelId: 'm-agnes', visionModelId: 'm-xf-vision' });
+    expect(resolveDesignAnalysisCandidates(USER)[0].modelId).toBe('agnes-3.0-flash');
+    expect(resolveDesignVisionCandidates(USER)[0].modelId).toBe('spark-x2.6-1.7b');
   });
 
   it('内置天材对普通成员共享，成员图生图默认也能拿到 nano-banana', () => {

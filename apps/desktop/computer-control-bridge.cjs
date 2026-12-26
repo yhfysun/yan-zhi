@@ -83,6 +83,21 @@ function createComputerControlBridge(options = {}) {
           if (!sessionId) return json(res, 400, { error: 'missing sessionId' });
 
           try {
+            const rawAnnotation = body?.annotation && typeof body.annotation === 'object' ? body.annotation : null;
+            const annotation = rawAnnotation
+              && [rawAnnotation.x, rawAnnotation.y, rawAnnotation.width, rawAnnotation.height]
+                .every((value) => Number.isFinite(Number(value)))
+              && Number(rawAnnotation.width) >= 4
+              && Number(rawAnnotation.height) >= 4
+              ? {
+                  x: Number(rawAnnotation.x),
+                  y: Number(rawAnnotation.y),
+                  width: Number(rawAnnotation.width),
+                  height: Number(rawAnnotation.height),
+                  ...(rawAnnotation.label ? { label: String(rawAnnotation.label).slice(0, 64) } : {}),
+                  ...(rawAnnotation.ref ? { ref: String(rawAnnotation.ref).slice(0, 120) } : {}),
+                }
+              : undefined;
             const result = op === 'pulse'
               ? await controller.pulse({
                 sessionId,
@@ -94,6 +109,10 @@ function createComputerControlBridge(options = {}) {
                   ? { cursor: { x: Number(body.cursor.x), y: Number(body.cursor.y) } }
                   : {}),
                 ...(body?.click === true ? { click: true } : {}),
+                ...(Number.isFinite(Number(body?.ttlMs))
+                  ? { ttlMs: Math.max(500, Math.min(15_000, Number(body.ttlMs))) }
+                  : {}),
+                ...(annotation ? { annotation } : {}),
               })
               : controller.stop(sessionId);
             return json(res, 200, result || { ok: true });

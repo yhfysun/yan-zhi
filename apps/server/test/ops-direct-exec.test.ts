@@ -55,9 +55,9 @@ describe('ops-shell · 直接执行接线契约', () => {
 
   it('WS 控制帧 exec：先判护栏，再写 PTY，并回执 token', () => {
     expect(SRC).toMatch(/msg\.type === 'exec'/);
-    expect(SRC).toMatch(/terminalExecProblem\(conn, command, msg\.confirmed === true\)/);
-    expect(SRC).toContain('recorder?.input(`${command}\\r`)');
-    expect(SRC).toContain('stream.write(`${command}\\r`)');
+    expect(SRC).toMatch(/terminalExecProblem\(rt\.conn, command, msg\.confirmed === true\)/);
+    expect(SRC).toContain('rt.recorder?.input(`${command}\\r`)');
+    expect(SRC).toContain('rt.stream.write(`${command}\\r`)');
     expect(SRC).toMatch(/type: 'exec-accepted', token/);
     expect(SRC).toMatch(/type: 'exec-rejected', token/);
     expect(SRC).toMatch(/audit\('term\.exec',/);

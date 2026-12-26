@@ -258,6 +258,26 @@ test('paused state is rendered without removing the frame', async () => {
   assert.equal(h.windows[0].destroyed, false);
 });
 
+test('voice guide annotation converts physical pixels to DIP and supports a longer lease', async () => {
+  const h = createHarness();
+  const result = await h.controller.pulse({
+    sessionId: 'voice-session',
+    toolName: 'voice_guide',
+    ttlMs: 6_000,
+    annotation: { x: 300, y: 200, width: 100, height: 60, label: '更多' },
+  });
+  assert.equal(result.ok, true);
+  const scripts = h.windows[0].webContents.scripts.join('\n');
+  assert.match(scripts, /__setGuideAnnotation/);
+  assert.match(scripts, /"x":100,"y":60,"width":50,"height":30,"label":"更多"/);
+  assert.equal(result.expiresAt, 16_000);
+
+  h.advance(5_000);
+  assert.equal(h.windows[0].destroyed, false, 'guide annotation remains visible for its custom lease');
+  h.advance(1_000);
+  assert.equal(h.windows[0].destroyed, true);
+});
+
 test('missing foreground target does not leave an old frame alive', async () => {
   const h = createHarness();
   await h.controller.pulse({ sessionId: 'conv-1' });

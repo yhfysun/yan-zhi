@@ -74,11 +74,20 @@ describe('★★ 阻断项有效性：没有位置的不算阻断项', () => {
   it('有 file 的阻断项被保留', () => {
     const r = parseReviewResult(JSON.stringify({
       status: 'changes_requested',
-      blockingFindings: [{ title: '空指针', file: 'src/a.ts', line: 10, reason: '可能为 undefined' }],
+      blockingFindings: [{
+        title: '空指针',
+        file: 'src/a.ts',
+        line: 10,
+        reason: '可能为 undefined',
+        impact: '筛选后首屏会崩溃',
+        fix: '在访问字段前保留空值分支并补边界测试',
+      }],
     }));
     expect(r.blockingFindings.length).toBe(1);
     expect(r.blockingFindings[0].file).toBe('src/a.ts');
     expect(r.blockingFindings[0].line).toBe(10);
+    expect(r.blockingFindings[0].impact).toContain('崩溃');
+    expect(r.blockingFindings[0].fix).toContain('空值分支');
   });
 
   it('★ 没有 file 也没有 evidenceGap 的条目被丢弃（不是阻断项）', () => {

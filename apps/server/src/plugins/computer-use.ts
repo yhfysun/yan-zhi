@@ -22,7 +22,7 @@ import {
 } from './computer-ui.js';
 // ★ 宿主能力一律走宿主桥（mode-pluginization）：直接 import '../db.js' 等会被
 //   build-plugins.mjs 连带把宿主单例复制进插件包（插件进程出现第二个 SQLite 实例）。
-import { db, pushPluginAudit, isWithinRoot, serverState } from '../host-bridge.js';
+import { db, pushPluginAudit, isWithinRoot, serverState, llmJson } from '../host-bridge.js';
 import { isHostedNetworkProfile } from '../execution-profile.js';
 import {
   OS_SETTINGS,
@@ -76,6 +76,8 @@ import {
   type ControlWindow,
 } from './computer-control-session.js';
 import { ComputerControlAppPolicy } from './computer-control-policy.js';
+import { VoiceControlController } from './computer-use-voice/controller.js';
+import { buildVoiceActionResultPrompt, buildVoicePlanPrompt, type VoiceUiNode } from './computer-use-voice/policy.js';
 import { windowPointToPhysical } from './computer-input-adapter.js';
 import {
   BackendError,
@@ -179,6 +181,7 @@ let screenshotsDirOverride = '';
 let panicActive = false;
 let residentInputAdapter: ComputerInputAdapter | null = null;
 let activeControlSessions: ComputerControlCoordinator | null = null;
+let activeVoiceControl: VoiceControlController | null = null;
 /** 执行后端路由与操作轨迹（每次 activate 重建，deactivate 释放）。 */
 let backendRouterInstance: ComputerBackendRouter | null = null;
 let actionTraceInstance: ComputerActionTrace | null = null;
@@ -633,6 +636,7 @@ export const computerUseModule: PluginModule = {
       onExpire: (session) => cleanupControlScreenshots(session.id),
     });
     activeControlSessions = controlSessions;
+    let voiceController: VoiceControlController | null = null;
     if (controlExpiryTimer) clearInterval(controlExpiryTimer);
     controlExpiryTimer = setInterval(() => controlSessions.expire(), 15_000);
     controlExpiryTimer.unref?.();
@@ -801,6 +805,7 @@ export const computerUseModule: PluginModule = {
           return;
         }
         panicActive = true;
+        void voiceController?.stop();
         void stopComputerControl('*');
         ctx.log('!!! 急停触发（Ctrl+Alt+Esc）：输入工具已冻结，插件即将禁用');
         void getPluginManager()
@@ -845,6 +850,73 @@ export const computerUseModule: PluginModule = {
       });
       r.get('/control-status', (_req, res) => {
         res.json({ data: { sessions: activeControlSessions?.activeSessions() || [] } });
+      });
+      r.get('/voice/status', (_req, res) => {
+        if (getPluginManager().get('computer-use')?.state !== 'enabled') {
+          res.json({ error: '请先在插件管理中启用「电脑使用」' });
+          return;
+        }
+        res.json({
+          data: {
+            enabled: sessionV2 && !panicActive,
+            active: voiceController?.status() || null,
+          },
+        });
+      });
+      r.post('/voice/start', async (req, res) => {
+        try {
+          if (getPluginManager().get('computer-use')?.state !== 'enabled') {
+            throw new Error('请先在插件管理中启用「电脑使用」');
+          }
+          if (!sessionV2) throw new Error('电脑控制会话 v2 已关闭');
+          if (panicActive) throw new Error('急停已触发，请重新启用「电脑使用」后再试');
+          if (!voiceController) throw new Error('语音电脑操控尚未就绪');
+          const body = (req as { body?: Record<string, unknown>; user?: { userId?: string } }).body || {};
+          const user = (req as { user?: { userId?: string } }).user;
+          const task = await voiceController.start({
+            taskId: body.taskId == null ? undefined : String(body.taskId),
+            userId: user?.userId || 'guest',
+            transcript: String(body.transcript || ''),
+            mode: body.mode == null ? undefined : String(body.mode),
+            deviceId: body.deviceId == null ? 'local' : String(body.deviceId),
+            target: body.target && typeof body.target === 'object'
+              ? body.target as { pid?: number; title?: string }
+              : undefined,
+          });
+          res.json({ data: task });
+        } catch (e) {
+          res.json({ error: (e as Error).message });
+        }
+      });
+      r.post('/voice/stop', async (req, res) => {
+        try {
+          const body = (req as { body?: Record<string, unknown> }).body || {};
+          const user = (req as { user?: { userId?: string } }).user;
+          const result = await voiceController?.stop(
+            body.taskId == null ? undefined : String(body.taskId),
+            false,
+            user?.userId || 'guest',
+          );
+          res.json({ data: result || { ok: true, stopped: false } });
+        } catch (e) {
+          res.json({ error: (e as Error).message });
+        }
+      });
+      r.post('/voice/confirm', (req, res) => {
+        try {
+          if (!voiceController) throw new Error('语音电脑操控尚未就绪');
+          const body = (req as { body?: Record<string, unknown> }).body || {};
+          const user = (req as { user?: { userId?: string } }).user;
+          const result = voiceController.confirm(
+            String(body.taskId || ''),
+            String(body.confirmationId || ''),
+            body.approve === true,
+            user?.userId || 'guest',
+          );
+          res.json({ data: result });
+        } catch (e) {
+          res.json({ error: (e as Error).message });
+        }
       });
       r.post('/control-end', async (req, res) => {
         try {
@@ -1328,6 +1400,7 @@ export const computerUseModule: PluginModule = {
       sessionId: string,
       args: Record<string, unknown>,
       toolCtx: Record<string, unknown>,
+      options: { delivery?: 'background' | 'foreground' } = {},
     ): Promise<McpCallResult> {
       const session = controlSessions.get(sessionId);
       if (!session?.window) throw new ControlSessionError('session-not-found', 'start a control session and bind a window first');
@@ -1368,7 +1441,7 @@ export const computerUseModule: PluginModule = {
         kind,
         handle,
         effect,
-        delivery: 'background',
+        delivery: options.delivery || 'background',
         // 坐标与元素 token 只对这次观察有效；没有观察就不允许坐标动作。
         observation: backendObservations.get(sessionId) || null,
         ...(args.ref ? { ref: String(args.ref) } : {}),
@@ -1487,6 +1560,236 @@ export const computerUseModule: PluginModule = {
         observation: receipt.observation || null,
       });
     }
+
+    voiceController = new VoiceControlController({
+      now: Date.now,
+      newId: () => crypto.randomUUID(),
+      listWindows: () => listControlWindows({ userId: 'guest' }),
+      openSession: async ({ taskId, deviceId, window, readOnly }) => {
+        const sessionId = `voice-${taskId}`.slice(0, 120);
+        controlSessions.start({
+          sessionId,
+          deviceId,
+          conversationId: `voice:${taskId}`,
+        });
+        controlSessions.bindWindow(sessionId, window as ControlWindow);
+        // Guide/Dry-run are physically read-only: even a leaked session id cannot
+        // reach the input backend through computer_control_act or runAction.
+        if (readOnly) controlSessions.setReadOnly(sessionId, 'VOICE_READ_ONLY');
+        return sessionId;
+      },
+      observe: async (sessionId) => {
+        const observed = await captureControlObservation(sessionId, {
+          includeScreenshot: true,
+          includeUi: true,
+          maxDepth: 8,
+          maxNodes: 300,
+        }, { userId: 'guest' });
+        const nodes = Array.isArray(observed.ui?.nodes) ? observed.ui.nodes as VoiceUiNode[] : [];
+        const shot = observed.screenshot;
+        let frameHash = '';
+        if (shot?.file) {
+          try {
+            frameHash = crypto.createHash('sha256').update(fs.readFileSync(String(shot.file))).digest('hex');
+          } catch {
+            // Missing/huge screenshots fall back to hashing the UI snapshot only.
+          }
+        }
+        return {
+          nodes,
+          ...(shot?.file
+            ? {
+                screenshot: {
+                  file: String(shot.file),
+                  width: Number(shot.width) || undefined,
+                  height: Number(shot.height) || undefined,
+                },
+              }
+            : {}),
+          ...(frameHash ? { frameHash } : {}),
+        };
+      },
+      plan: async ({ task, window, nodes, screenshot, signal }) => {
+        const prompt = buildVoicePlanPrompt({
+          transcript: task.transcript,
+          mode: task.mode,
+          window: {
+            app: window.app,
+            title: window.title,
+            ...(window.rect ? { rect: window.rect } : {}),
+          },
+          nodes,
+        });
+        let imageParts: Array<{ mime: string; base64: string }> | undefined;
+        if (screenshot?.file) {
+          try {
+            const bytes = fs.readFileSync(screenshot.file);
+            // Keep one request bounded; UIA context still works if a huge frame is skipped.
+            if (bytes.length > 0 && bytes.length <= 8 * 1024 * 1024) {
+              imageParts = [{
+                mime: screenshot.file.toLowerCase().endsWith('.jpg') || screenshot.file.toLowerCase().endsWith('.jpeg')
+                  ? 'image/jpeg'
+                  : 'image/png',
+                base64: bytes.toString('base64'),
+              }];
+            }
+          } catch {
+            // Observation metadata is still usable without the screenshot.
+          }
+        }
+        const result = await llmJson({
+          userId: task.userId,
+          system: prompt.system,
+          user: prompt.user,
+          ...(imageParts ? { imageParts } : {}),
+          maxTokens: 1200,
+          timeoutMs: 35_000,
+          signal,
+        });
+        if (!result.ok) {
+          if (result.code === 'no-model') throw new Error('未配置可用模型，请先在设置里添加并启用一个 LLM');
+          if (result.code === 'timeout') throw new Error('模型规划超时，请重试或缩短语音指令');
+          throw new Error(`语音规划失败：${result.error}`);
+        }
+        if (result.data == null) throw new Error('模型没有返回可解析的 JSON 计划');
+        return result.data;
+      },
+      planAction: async ({ task, nodes, screenshot, signal }) => {
+        const prompt = buildVoiceActionResultPrompt({
+          transcript: task.transcript,
+          history: task.history,
+          nodes,
+        });
+        let imageParts: Array<{ mime: string; base64: string }> | undefined;
+        if (screenshot?.file) {
+          try {
+            const bytes = fs.readFileSync(screenshot.file);
+            if (bytes.length > 0 && bytes.length <= 8 * 1024 * 1024) {
+              imageParts = [{
+                mime: screenshot.file.toLowerCase().endsWith('.jpg') || screenshot.file.toLowerCase().endsWith('.jpeg')
+                  ? 'image/jpeg'
+                  : 'image/png',
+                base64: bytes.toString('base64'),
+              }];
+            }
+          } catch {
+            // UIA context still lets the planner continue without the frame.
+          }
+        }
+        const result = await llmJson({
+          userId: task.userId,
+          system: prompt.system,
+          user: prompt.user,
+          ...(imageParts ? { imageParts } : {}),
+          maxTokens: 900,
+          timeoutMs: 35_000,
+          signal,
+        });
+        if (!result.ok) {
+          if (result.code === 'no-model') throw new Error('未配置可用模型，请先在设置里添加并启用一个 LLM');
+          if (result.code === 'timeout') throw new Error('模型规划超时，请重试或缩短语音指令');
+          throw new Error(`语音执行规划失败：${result.error}`);
+        }
+        if (result.data == null) throw new Error('模型没有返回可解析的动作 JSON');
+        return result.data;
+      },
+      act: async ({ sessionId, action, preapproved, delivery }) => {
+        try {
+          const session = controlSessions.get(sessionId);
+          if (!session?.window || !session.observation) {
+            return { status: 'failed', error: '当前观察已失效，请重新开始语音任务' };
+          }
+          const rect = session.window.rect || { x: 0, y: 0, width: 1, height: 1 };
+          const args: Record<string, unknown> = {
+            sessionId,
+            action: action.kind,
+            effect: action.effect,
+            preapproved,
+            observationVersion: session.observation.version,
+            ...(session.observation.screenshotId ? { screenshotId: session.observation.screenshotId } : {}),
+            ...(action.ref ? { ref: action.ref } : {}),
+            ...(action.text !== undefined ? { text: action.text } : {}),
+            ...(action.value !== undefined ? { value: action.value } : {}),
+            ...(action.keys ? { keys: action.keys } : {}),
+            ...(action.kind === 'scroll'
+              ? {
+                  deltaY: action.deltaY,
+                  x: Math.round(rect.width / 2),
+                  y: Math.round(rect.height / 2),
+                }
+              : {}),
+          };
+          const result = await executeControlAction(sessionId, args, { userId: 'guest' }, { delivery });
+          const data = parseToolResult(result);
+          if (data?.error) {
+            return { status: 'failed', error: String(data.error), delivery };
+          }
+          const status = data?.receipt?.status;
+          return {
+            status: status === 'ok' ? 'ok' : status === 'failed' ? 'failed' : 'unknown',
+            delivery: String(data?.receipt?.delivery || delivery),
+          };
+        } catch (err) {
+          return { status: 'failed', error: String((err as Error)?.message || err), delivery };
+        }
+      },
+      verify: async ({ sessionId, expect }) => {
+        try {
+          const data = parseToolResult(await executeRawTool(
+            'computer_control_verify',
+            { sessionId, expect },
+            { userId: 'guest' },
+          ));
+          const status = String(data?.verify?.status || 'unknown');
+          return status === 'satisfied' || status === 'unsatisfied' ? status : 'unknown';
+        } catch {
+          return 'unknown';
+        }
+      },
+      annotate: async ({ sessionId, mode, highlight }) => {
+        await pulseComputerControl({
+          sessionId,
+          toolName: mode === 'guide' ? 'voice_guide' : 'voice_dry_run',
+          phase: 'before',
+          preview: true,
+          ttlMs: 12_000,
+          annotation: highlight,
+        });
+      },
+      stopOverlay: async (sessionId) => {
+        await stopComputerControl(sessionId);
+      },
+      closeSession: async (sessionId) => {
+        try {
+          const current = controlSessions.get(sessionId);
+          if (current && current.phase !== 'ended') controlSessions.end(sessionId);
+        } catch {
+          // Session may already have expired during planning.
+        }
+        cleanupControlScreenshots(sessionId);
+        backendObservations.delete(sessionId);
+        backendHandles.delete(sessionId);
+      },
+      audit: async (task, event) => {
+        await pushPluginAudit(ctx.storage, {
+          t: Date.now(),
+          target: 'desktop',
+          action: `voice_control:${event}`,
+          ok: event !== 'failed',
+          detail: {
+            taskId: task.id,
+            epoch: task.epoch,
+            mode: task.mode,
+            status: task.status,
+            window: task.target,
+            firstRef: task.steps[0]?.ref,
+            summary: task.summary?.slice(0, 200),
+            error: task.error?.slice(0, 200),
+          },
+        });
+      },
+    });
+    activeVoiceControl = voiceController;
 
     const uiEvidence = (tree: { revision?: string; nodes?: UiNode[] }, summary: string): ExecutionEvidence => ({
       kind: 'ui_tree',
@@ -3955,6 +4258,8 @@ if (Test-Path -LiteralPath $k) { Write-Output 'STILL_EXISTS' } else { Write-Outp
     );
   },
   deactivate: async () => {
+    try { await activeVoiceControl?.dispose(); } catch { /* voice cleanup is best effort */ }
+    activeVoiceControl = null;
     // 停止清理器（临时截图文件保留到下次启用再回收，避免禁用期间误删用户还想看的图）
     if (reapTimer) { clearInterval(reapTimer); reapTimer = null; }
     if (controlExpiryTimer) { clearInterval(controlExpiryTimer); controlExpiryTimer = null; }

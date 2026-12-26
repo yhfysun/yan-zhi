@@ -11,6 +11,21 @@ import {
   type PlanRoom,
   type PlanWall,
 } from './designStudioGeometry';
+import {
+  DESIGN_GEOMETRY_SCHEMA,
+  DESIGN_GEOMETRY_SCHEMA_VERSION,
+  type DesignGeometryConditions,
+  type DesignGeometryFurnitureCondition,
+  type DesignGeometryOpeningCondition,
+  type DesignGeometryRoomCondition,
+} from '@yan-zhi/shared';
+
+export type {
+  DesignGeometryConditions,
+  DesignGeometryFurnitureCondition,
+  DesignGeometryOpeningCondition,
+  DesignGeometryRoomCondition,
+} from '@yan-zhi/shared';
 
 /** 房间 mask 的唯一颜色表；每个颜色只对应一个房间。 */
 export const PLAN_GEOMETRY_ROOM_COLORS = [
@@ -83,59 +98,11 @@ function roomShapeLabel(room: DesignGeometryRoomCondition): string {
   return '非矩形/L形连通空间（整体是一个房间，内部不得新增墙体）';
 }
 
-export interface DesignGeometryRoomCondition {
-  id: string;
-  roomId: string;
-  name: string;
-  areaM2: number;
-  polygon: Array<[number, number]>;
-  center: [number, number];
-  maskColor: string;
-}
-
-export interface DesignGeometryOpeningCondition {
-  id: string;
-  code: string;
-  kind: PlanOpening['kind'];
-  wallId: string;
-  center: number;
-  width: number;
-  double: boolean;
-  swing?: 1 | -1;
-  span: { a: [number, number]; b: [number, number] };
-}
-
-export interface DesignGeometryFurnitureCondition {
-  id: string;
-  name: string;
-  kind: PlanFurniture['kind'];
-  shape: PlanFurniture['shape'];
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  height: number;
-  rotation: number;
-  roomId: string;
-  center: [number, number];
-}
-
-export interface DesignGeometryConditions {
-  schema: 'yanzhi.design.geometry';
-  schemaVersion: 1;
-  floor: string;
-  floorLabel: string;
-  storey_count: number;
-  width_mm: number;
-  depth_mm: number;
-  rooms: DesignGeometryRoomCondition[];
-  openings: DesignGeometryOpeningCondition[];
-  furniture: DesignGeometryFurnitureCondition[];
-}
-
 export interface PlanGeometryAssets {
-  /** 去标注后的几何 SVG（保留房间底色与几何线条；仅作几何数据源，不再作为模型参考图）。 */
-  cleanSvg: string;
+  /** 纯墙线/门窗结构 SVG（无文字、无家具、无房间底色），供网关直接栅格化。 */
+  lineworkSvg: string;
+  /** 干净户型线稿 SVG：保留房间名、房间底色、家具与墙门窗，去掉轴号/尺寸/门窗编号/面积/图签。 */
+  cleanPlanSvg: string;
   /** 仅墙/门窗/家具等线条的透明叠加 SVG，用于最终合成。 */
   overlaySvg: string;
   wallMaskSvg: string;
@@ -224,12 +191,12 @@ export function buildDesignGeometryConditions(input: DesignGeometryConditionsInp
       height: item.height,
       rotation: item.rotation ?? 0,
       roomId: roomIdForPoint(input.rooms, cx, cy),
-      center: [cx, cy],
+      center: [cx, cy] as [number, number],
     };
   });
   return {
-    schema: 'yanzhi.design.geometry',
-    schemaVersion: 1,
+    schema: DESIGN_GEOMETRY_SCHEMA,
+    schemaVersion: DESIGN_GEOMETRY_SCHEMA_VERSION,
     floor: input.floor,
     floorLabel: input.floorLabel,
     storey_count: Math.max(1, Math.round(Number(input.storeyCount) || 1)),
@@ -241,6 +208,7 @@ export function buildDesignGeometryConditions(input: DesignGeometryConditionsInp
   };
 }
 
+/** 平面效果图提示词：整段必须是一个合法 JSON 字符串，包含几何条件、材质、镜头与门扇规则。 */
 export function buildDesignRenderPromptJson(conditions: DesignGeometryConditions): string {
   const roomIndexById = new Map(conditions.rooms.map((room, index) => [room.roomId, index + 1]));
   const furnitureCounts = conditions.furniture.reduce<Record<string, number>>((counts, item) => {
@@ -389,43 +357,4 @@ export function buildDesignRenderPromptJson(conditions: DesignGeometryConditions
       '所有家具按 position_in_room 与 distance_to_room_edges_mm 原样摆放；圆桌必须保持圆形并留在所属房间，不得移动到厨房、卧室或过道',
     ],
   });
-}
-
-/** 短提示词用的房间功能与图面方位，避免去标注后模型把厨房/卧室互换。 */
-export function compactRoomLayoutPrompt(roomLines: string[]): string {
-  return roomLines
-    .map((line) => line
-      .replace(/：.*?，位于/, '位于')
-      .replace(/[（(]图面[^）)]*[）)]/g, '')
-      .trim())
-    .filter(Boolean)
-    .join('；');
-}
-
-/**
- * 把应用直接导出的平面 SVG 适配到与几何 mask 相同的方形画布（只补白边，不改任何图形/标注）。
- * 模型参考图必须用导出的 PNG，而不是另一套 cleanSvg 重新栅格化的结果。
- */
-export function squareDesignPlanSvg(sourceSvg: string): string {
-  const match = /viewBox=["']([^"']+)["']/i.exec(sourceSvg);
-  const parts = (match?.[1] || '0 0 1600 1000').trim().split(/\s+/).map(Number);
-  const [rawX, rawY, rawW, rawH] = parts;
-  const x = Number.isFinite(rawX) ? rawX : 0;
-  const y = Number.isFinite(rawY) ? rawY : 0;
-  const width = Number.isFinite(rawW) && rawW > 0 ? rawW : 1600;
-  const height = Number.isFinite(rawH) && rawH > 0 ? rawH : 1000;
-  const side = Math.max(width, height, 1);
-  const minX = x - (side - width) / 2;
-  const minY = y - (side - height) / 2;
-  const viewBox = `${minX} ${minY} ${side} ${side}`;
-  let out = sourceSvg;
-  if (match) {
-    out = out.replace(match[0], `viewBox="${viewBox}"`);
-  } else {
-    out = out.replace(/<svg\b/i, `<svg viewBox="${viewBox}"`);
-  }
-  return out
-    .replace(/\bwidth=["'][^"']*["']/i, 'width="1024"')
-    .replace(/\bheight=["'][^"']*["']/i, 'height="1024"')
-    .replace(/\bpreserveAspectRatio=["'][^"']*["']/i, 'preserveAspectRatio="xMidYMid meet"');
 }

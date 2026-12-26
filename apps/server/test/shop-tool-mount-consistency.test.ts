@@ -14,11 +14,18 @@ const BUILTIN_INDEX_SRC = fs.readFileSync(
   'utf8',
 );
 const registered = new Set(
-  [...SHOP_OPS_SRC.matchAll(/name:\s*'((?:shop|conn)_[a-z0-9_]+)'/g)].map((match) => match[1]),
+  [...SHOP_OPS_SRC.matchAll(/name:\s*'((?:(?:shop|conn|brand)_[a-z0-9_]+))'/g)].map((match) => match[1]),
 );
 
 /** 从零开店到持续经营必须由主智能体直接看到的工具。 */
 const REQUIRED_WORKFLOW_TOOLS = [
+  'brand_kit_get',
+  'brand_kit_save',
+  'brand_content_task_create',
+  'brand_content_asset_add',
+  'brand_performance_record',
+  'brand_performance_import_csv',
+  'brand_experiment_review_record',
   'conn_create',
   'conn_update',
   'shop_sp_api_check',
@@ -93,7 +100,7 @@ describe('店铺助手工具面一致性', () => {
 
   it('挂载的店铺工具必须真实注册', () => {
     const shopTools = SHOP_AGENT_BUILTIN_TOOLS.filter((name) =>
-      name.startsWith('shop_') || name.startsWith('conn_'));
+      name.startsWith('shop_') || name.startsWith('conn_') || name.startsWith('brand_'));
     const unknown = shopTools.filter((name) => !registered.has(name));
     expect(unknown, `挂载了未实现工具：${unknown.join(', ')}`).toEqual([]);
   });

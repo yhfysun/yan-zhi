@@ -56,6 +56,8 @@ const { installStoreFetch } = require('./proxy-fetch.cjs');
 const { listWhitelist, isAllowedStoreExtension } = require('./extension-whitelist.cjs');
 const { createComputerControlOverlay } = require('./computer-control-overlay.cjs');
 const { createComputerControlBridge } = require('./computer-control-bridge.cjs');
+const { createVoiceCompanion } = require('./voice-companion.cjs');
+const { startVoicePttListener } = require('./voice-ptt-listener.cjs');
 // 收藏夹：只读解析本机 Chrome/Edge 书签文件（纯函数模块，有单测）
 const { discoverChromeBookmarks } = require('./bookmarks-import.cjs');
 // 插件前端包装载协议（mode-pluginization P0）：yz://shared/**（共享依赖 shim）与
@@ -425,6 +427,286 @@ ipcMain.on('computer-control:cancel', (event) => {
   if (!state.active) return;
   computerControlOverlay.stop(sessionId);
   triggerPanicHotkey();
+});
+
+// ============================================================
+// 语音电脑操控（computer-use 的桌面入口层）
+// 录音只在语音胶囊内发生；主进程只做本机回环 API 转发、授权文件与窗口管理。
+// ============================================================
+const VOICE_CONTROL_FLAG = String(process.env.YZ_VOICE_CONTROL || 'off').trim().toLowerCase();
+const VOICE_CONTROL_ENABLED = VOICE_CONTROL_FLAG === 'on' || VOICE_CONTROL_FLAG === 'shadow';
+const VOICE_CONTROL_DEFAULT_MODE = VOICE_CONTROL_FLAG === 'shadow' ? 'dry-run' : 'guide';
+const voiceControlHotkeyHolder = { current: null };
+let voiceControlCompanion = null;
+let voiceControlTarget = null;
+let voicePttHandle = null;
+
+function voiceConsentFile() {
+  return path.join(app.getPath('userData'), 'voice-control-consent.json');
+}
+
+function readVoiceControlConsent() {
+  try {
+    const data = JSON.parse(fs.readFileSync(voiceConsentFile(), 'utf8'));
+    return data && data.accepted === true;
+  } catch {
+    return false;
+  }
+}
+
+function writeVoiceControlConsent(accepted) {
+  try {
+    const file = voiceConsentFile();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({
+      accepted: accepted === true,
+      updatedAt: new Date().toISOString(),
+    }, null, 2), 'utf8');
+    return true;
+  } catch (err) {
+    console.warn('[voice-control] 保存授权状态失败:', err && err.message ? err.message : err);
+    return false;
+  }
+}
+
+async function desktopAuthTokenForLocalApi() {
+  try {
+    if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.webContents) return '';
+    if (typeof mainWindow.webContents.isLoading === 'function' && mainWindow.webContents.isLoading()) return '';
+    const token = await mainWindow.webContents.executeJavaScript(
+      "localStorage.getItem('auth_token') || ''",
+      true,
+    );
+    return typeof token === 'string' ? token : '';
+  } catch {
+    return '';
+  }
+}
+
+async function voiceControlApi(method, pathname, body, timeoutMs = 20_000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(1_000, timeoutMs));
+  try {
+    const token = await desktopAuthTokenForLocalApi();
+    const headers = {};
+    if (token) headers.Authorization = 'Bearer ' + token;
+    let payload;
+    if (body != null) {
+      headers['Content-Type'] = 'application/json';
+      payload = JSON.stringify(body);
+    }
+    const response = await fetch(API_ORIGIN + pathname, {
+      method,
+      headers,
+      ...(payload != null ? { body: payload } : {}),
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    let parsed = null;
+    try { parsed = text ? JSON.parse(text) : null; } catch { /* keep status fallback */ }
+    if (!response.ok) {
+      return { error: (parsed && parsed.error) || `HTTP ${response.status}` };
+    }
+    return parsed && typeof parsed === 'object' ? parsed : { error: '响应解析失败' };
+  } catch (err) {
+    const aborted = err && err.name === 'AbortError';
+    return { error: aborted ? '请求超时' : String(err && err.message || err) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function getVoiceControlCompanion() {
+  if (voiceControlCompanion) return voiceControlCompanion;
+  voiceControlCompanion = createVoiceCompanion({
+    BrowserWindow,
+    screen: electronScreen,
+    htmlFile: path.join(__dirname, 'voice-companion.html'),
+    preloadFile: path.join(__dirname, 'voice-companion-preload.cjs'),
+    log: (...args) => console.log(...args),
+  });
+  return voiceControlCompanion;
+}
+
+async function captureVoiceControlTarget() {
+  if (process.platform !== 'win32') return null;
+  const result = await runDesktopHelper(['--foreground']);
+  const data = result && result.ok ? result.data : null;
+  const pid = Number(data && data.pid);
+  const title = String(data && data.title || '').trim();
+  if (!Number.isFinite(pid) || pid <= 0 || !title) return null;
+  return { pid: Math.floor(pid), title: title.slice(0, 300) };
+}
+
+async function toggleVoiceControlCompanion() {
+  if (!VOICE_CONTROL_ENABLED) return;
+  const companion = getVoiceControlCompanion();
+  // Capture before the inactive companion appears; then update asynchronously so
+  // the first press is not delayed by the helper's one-time compilation.
+  const targetPromise = captureVoiceControlTarget().catch(() => null);
+  companion.toggle();
+  const target = await targetPromise;
+  if (target) voiceControlTarget = target;
+}
+
+async function handleVoicePttDown() {
+  if (!VOICE_CONTROL_ENABLED) return;
+  const companion = getVoiceControlCompanion();
+  const targetPromise = captureVoiceControlTarget().catch(() => null);
+  companion.pttDown();
+  const target = await targetPromise;
+  if (target) voiceControlTarget = target;
+}
+
+function handleVoicePttUp() {
+  if (!voiceControlCompanion) return;
+  voiceControlCompanion.pttUp();
+}
+
+function registerVoiceControlToggleHotkey() {
+  try {
+    const voiceHotkey = setGlobalHotkey(
+      voiceControlHotkeyHolder,
+      'Control+Alt+G',
+      () => { void toggleVoiceControlCompanion(); },
+      '语音电脑操控',
+    );
+    if (!voiceHotkey.ok) console.warn('[voice-control] 语音快捷键不可用:', voiceHotkey.error);
+    return voiceHotkey;
+  } catch (e) {
+    console.warn('[voice-control] 语音快捷键注册失败:', e);
+    return { ok: false, error: String(e && e.message || e) };
+  }
+}
+
+function startVoiceControlShortcutRuntime() {
+  const ptt = startVoicePttListener({
+    onDown: () => { void handleVoicePttDown(); },
+    onUp: () => { handleVoicePttUp(); },
+    onExit: (reason) => {
+      console.warn('[voice-control] 按住说话监听退出，回退切换式快捷键:', reason);
+      voicePttHandle = null;
+      if (!isQuitting) registerVoiceControlToggleHotkey();
+    },
+    logger: console,
+  });
+  if (ptt) {
+    voicePttHandle = ptt;
+    console.log('[voice-control] 已启用按住说话监听 Control+Alt+G');
+    return;
+  }
+  const result = registerVoiceControlToggleHotkey();
+  if (result.ok) console.log('[voice-control] 已回退切换式全局快捷键');
+}
+
+function voiceCompanionSenderAllowed(event) {
+  return !!voiceControlCompanion?.ownsWebContents?.(event.sender);
+}
+
+ipcMain.handle('voice-control:bootstrap', async (event) => {
+  if (!voiceCompanionSenderAllowed(event)) return { ok: false, error: 'forbidden' };
+  const status = await voiceControlApi('GET', '/api/plugin/computer-use/voice/status', null, 4_000);
+  if (!status || status.error) {
+    const raw = status?.error || '';
+    return {
+      ok: false,
+      error: raw === 'HTTP 404'
+        ? '请先在插件管理中启用「电脑使用」'
+        : (raw || '请先在插件管理中启用「电脑使用」'),
+    };
+  }
+  return {
+    ok: true,
+    data: {
+      enabled: status.data?.enabled !== false,
+      consent: readVoiceControlConsent(),
+      defaultMode: VOICE_CONTROL_DEFAULT_MODE,
+      hotkey: 'Ctrl+Alt+G',
+      active: status.data?.active || null,
+    },
+  };
+});
+
+ipcMain.handle('voice-control:set-consent', async (event, accepted) => {
+  if (!voiceCompanionSenderAllowed(event)) return { ok: false, error: 'forbidden' };
+  const ok = writeVoiceControlConsent(accepted === true);
+  return ok ? { ok: true } : { ok: false, error: '无法保存授权状态' };
+});
+
+ipcMain.handle('voice-control:transcribe', async (event, payload) => {
+  if (!voiceCompanionSenderAllowed(event)) return { ok: false, error: 'forbidden' };
+  const body = payload && typeof payload === 'object' ? payload : {};
+  const audioBase64 = String(body.audioBase64 || '');
+  if (!audioBase64) return { ok: false, error: '录音数据为空' };
+  if (audioBase64.length > 21 * 1024 * 1024) return { ok: false, error: '录音过大' };
+  const response = await voiceControlApi('POST', '/api/voice/transcribe', {
+    audioBase64,
+    mime: String(body.mime || 'audio/webm').slice(0, 80),
+    duration: Math.min(120, Math.max(1, Number(body.duration) || 120)),
+  }, 120_000);
+  if (!response || response.error) return { ok: false, error: response?.error || '语音转写失败' };
+  return { ok: true, data: response.data || {} };
+});
+
+ipcMain.handle('voice-control:start', async (event, payload) => {
+  if (!voiceCompanionSenderAllowed(event)) return { ok: false, error: 'forbidden' };
+  const body = payload && typeof payload === 'object' ? payload : {};
+  const taskId = String(body.taskId || '').trim();
+  if (!/^[a-zA-Z0-9_-]{8,96}$/.test(taskId)) return { ok: false, error: '任务标识无效' };
+  if (!voiceControlTarget) return { ok: false, error: '没有捕获到目标窗口，请在要查看的应用中按 Ctrl+Alt+G' };
+  const response = await voiceControlApi('POST', '/api/plugin/computer-use/voice/start', {
+    taskId,
+    transcript: String(body.transcript || '').slice(0, 1000),
+    mode: String(body.mode || VOICE_CONTROL_DEFAULT_MODE),
+    deviceId: 'local',
+    target: voiceControlTarget,
+  }, 55_000);
+  if (!response || response.error) return { ok: false, error: response?.error || '语音任务启动失败' };
+  return { ok: true, data: response.data || {} };
+});
+
+ipcMain.handle('voice-control:stop', async (event, payload) => {
+  if (!voiceCompanionSenderAllowed(event)) return { ok: false, error: 'forbidden' };
+  const body = payload && typeof payload === 'object' ? payload : {};
+  const taskId = String(body.taskId || '').trim();
+  const response = await voiceControlApi('POST', '/api/plugin/computer-use/voice/stop', {
+    ...(taskId ? { taskId } : {}),
+  }, 5_000);
+  if (!response || response.error) return { ok: false, error: response?.error || '停止失败' };
+  return { ok: true, data: response.data || {} };
+});
+
+ipcMain.handle('voice-control:status', async (event) => {
+  if (!voiceCompanionSenderAllowed(event)) return { ok: false, error: 'forbidden' };
+  const response = await voiceControlApi('GET', '/api/plugin/computer-use/voice/status', null, 5_000);
+  if (!response || response.error) return { ok: false, error: response?.error || '状态读取失败' };
+  return { ok: true, data: response.data || {} };
+});
+
+ipcMain.handle('voice-control:confirm', async (event, payload) => {
+  if (!voiceCompanionSenderAllowed(event)) return { ok: false, error: 'forbidden' };
+  const body = payload && typeof payload === 'object' ? payload : {};
+  const response = await voiceControlApi('POST', '/api/plugin/computer-use/voice/confirm', {
+    taskId: String(body.taskId || ''),
+    confirmationId: String(body.confirmationId || ''),
+    approve: body.approve === true,
+  }, 5_000);
+  if (!response || response.error) return { ok: false, error: response?.error || '确认失败' };
+  return { ok: true, data: response.data || {} };
+});
+
+ipcMain.handle('voice-control:set-height', (event, height) => {
+  if (!voiceCompanionSenderAllowed(event)) return { ok: false, error: 'forbidden' };
+  return voiceControlCompanion.setHeight(height);
+});
+
+ipcMain.handle('voice-control:hide', (event) => {
+  if (!voiceCompanionSenderAllowed(event)) return { ok: false, error: 'forbidden' };
+  return voiceControlCompanion.hide();
+});
+
+ipcMain.on('voice-control:ready', (event) => {
+  if (!voiceCompanionSenderAllowed(event)) return;
 });
 
 async function startLocalCapabilitiesRuntime() {
@@ -19365,7 +19647,8 @@ app.whenReady().then(async () => {
   // ============================================================
   // Content-Security-Policy：注入到主窗口所在 session 的响应头
   // BrowserView 使用独立 partition（'browser-view'），不受此 CSP 影响，可正常加载第三方网页
-  // 不含 'unsafe-eval'/'unsafe-inline'(script)：消除 Electron Insecure CSP 安全警告
+  // 不含 JS 'unsafe-eval'/'unsafe-inline'(script)：消除 Electron Insecure CSP 安全警告。
+  // 仅放行 'wasm-unsafe-eval'，供 Three.js 的 Meshopt/3D 模型解码使用，不开放 JS eval。
   // ============================================================
   const forceDev = process.argv.includes('--dev');
   const isDev = forceDev && !app.isPackaged;
@@ -19383,7 +19666,7 @@ app.whenReady().then(async () => {
     ? "default-src 'self'; " +
       // 插件前端从主窗口动态 import('yz://plugin/...')，脚本源必须放行自定义 yz: 协议。
       // 只放行 yz:（protocol.handle 限定在 builtin/installed 插件根目录），不放开远端脚本或 eval。
-      `script-src 'self' yz: ${API_ORIGIN} http://localhost:${API_PORT}; ` +
+      `script-src 'self' yz: ${API_ORIGIN} http://localhost:${API_PORT} 'wasm-unsafe-eval'; ` +
       "style-src 'self' 'unsafe-inline'; " +
       "img-src 'self' data: blob: https: http:; " +
       "media-src 'self' blob: data: https: http:; " +
@@ -19404,7 +19687,7 @@ app.whenReady().then(async () => {
       //   只放行回环源，不引入外网框架面。
       `frame-src 'self' ${API_ORIGIN} http://localhost:${API_PORT} http://127.0.0.1:* http://localhost:*;`
     : "default-src 'self'; " +
-      `script-src 'self' yz: ${API_ORIGIN} http://localhost:${API_PORT}; ` +
+      `script-src 'self' yz: ${API_ORIGIN} http://localhost:${API_PORT} 'wasm-unsafe-eval'; ` +
       "style-src 'self' 'unsafe-inline'; " +
       "img-src 'self' data: blob: https: http:; " +
       "media-src 'self' blob: data: https: http:; " +
@@ -19510,6 +19793,18 @@ app.whenReady().then(async () => {
   // AI 试玩员第二急停键（Ctrl+F12）：与主急停键同动作，失败只记日志
   try { registerGamePilotPanicHotkey(); } catch (e) {
     console.warn('[panic] AI 试玩员急停键注册失败:', e);
+  }
+  // 语音电脑操控：显式环境开关 YZ_VOICE_CONTROL=on|shadow 才启用。
+  // Windows 优先使用真正的 key-down/key-up 监听；失败才回退到 globalShortcut 切换式。
+  if (VOICE_CONTROL_ENABLED) {
+    try {
+      startVoiceControlShortcutRuntime();
+      // 预先编译 Win32 前景窗助手，避免第一次按快捷键出现数秒空窗。
+      void ensureDesktopHelper().catch(() => undefined);
+    } catch (e) {
+      console.warn('[voice-control] 语音快捷键运行时启动失败，回退切换式:', e);
+      registerVoiceControlToggleHotkey();
+    }
   }
 
   // 截图热键：先按内置默认值占坑；渲染层读到本地设置后会用保存过的组合重注册一次
@@ -19720,6 +20015,8 @@ app.on('before-quit', () => {
   try { browserBridge.close(); } catch { /* 端口自动分配，异常退出也无需处理残留 */ }
   try { computerControlOverlay?.dispose(); } catch { /* overlay may already be gone */ }
   try { void computerControlBridge?.close(); } catch { /* loopback port is released with process */ }
+  try { voicePttHandle?.stop(); } catch { /* helper may already be gone */ }
+  try { voiceControlCompanion?.dispose(); } catch { /* companion may already be gone */ }
   try { void desktopCapabilityRelay?.stop(); } catch { /* ignore */ }
   try { void localCapabilityRuntime?.close(); } catch { /* 进程退出时端口会随进程释放 */ }
   if (serverProcess) { try { serverProcess.kill('SIGTERM'); } catch {} serverProcess = null; }

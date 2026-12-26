@@ -163,5 +163,7 @@ describe('drama_project 外部渲染 op', () => {
     expect(String(result.raw || '')).toContain('external_render_submit');
     expect(String(result.raw || '')).toContain('external_render_dispatch');
     expect(String(result.raw || '')).toContain('engine_status');
+    expect(String(result.raw || '')).toContain('video_generate');
+    expect(String(result.raw || '')).toContain('canvas_build');
   });
 });

@@ -26,6 +26,7 @@ import { isDashscopePlatform } from '../mcp/api-tool-executor.js';
 import { generateDashscopeImageUrl } from '../services/dashscope-image.js';
 import { quotaGuardMessage } from '../enterprise/quota.js';
 import { fetchOutbound } from '../services/outbound-url.js';
+import { modelPriorityOrderSql } from '../services/model-ranking.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -579,7 +580,7 @@ router.get('/models', async (req: Request, res: ExpressResponse) => {
   if (!p) { res.status(404).json({ error: '平台不存在' }); return; }
   if (p.protocol === 'web-session') {
     const rows = db.prepare(
-      'SELECT model_id, type FROM model WHERE platform_id = ? ORDER BY is_default DESC, created_at ASC',
+      `SELECT model_id, type FROM model WHERE platform_id = ? ORDER BY ${modelPriorityOrderSql()}, is_default DESC, created_at ASC`,
     ).all(platformId) as Array<{ model_id: string; type?: string }>;
     res.json({ data: rows.map((row) => ({ id: row.model_id, type: row.type || 'llm' })) });
     return;

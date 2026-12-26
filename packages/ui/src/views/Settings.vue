@@ -213,7 +213,7 @@
           </SettingRow>
           <SettingRow
             label="智造设计模型"
-            tip="分别指定文生图、图生图、文生视频、图生视频、分析、识图模型；留空自动选择（生图默认天材 nano-banana，分析默认天材 GPT / 免费问答）"
+            tip="分别指定文生图、图生图、文生视频、图生视频、分析、识图模型；留空时生图优先使用模型平台里优先级最高的可用模型，分析默认天材 GPT / 免费问答"
             tip-after
           >
             <DesignStudioModelSettings />
@@ -553,6 +553,44 @@
       >
         <div class="settings-feature-pane is-feature-tools">
           <ToolMarketPanel />
+        </div>
+      </el-tab-pane>
+      <el-tab-pane
+        v-if="isPaneMode || (pageShell && !!mobileGroup)"
+        label="功能入口"
+        name="features"
+        lazy
+      >
+        <div class="mobile-feature-pane">
+          <div v-if="mobileFeatureEntries.length" class="mobile-feature-list">
+            <button
+              v-for="entry in mobileFeatureEntries"
+              :key="entry.route"
+              type="button"
+              class="mobile-feature-row"
+              @click="openMobileFeature(entry.route)"
+            >
+              <span class="mobile-feature-icon">
+                <el-icon :size="18"><component :is="resolvePluginIcon(entry.icon)" /></el-icon>
+              </span>
+              <span class="mobile-feature-copy">
+                <strong>{{ entry.label }}</strong>
+                <small>{{ entry.desc || '已启用的扩展工作台' }}</small>
+              </span>
+              <el-icon :size="14" class="mobile-feature-arrow"><ArrowRight /></el-icon>
+            </button>
+          </div>
+          <div v-else class="mobile-feature-empty">暂无可用的扩展工作台</div>
+          <button type="button" class="mobile-feature-manage" @click="router.push('/plugins')">
+            <span class="mobile-feature-icon is-manage">
+              <el-icon :size="18"><Grid /></el-icon>
+            </span>
+            <span class="mobile-feature-copy">
+              <strong>插件管理</strong>
+              <small>查看、启用或停用已安装插件</small>
+            </span>
+            <el-icon :size="14" class="mobile-feature-arrow"><ArrowRight /></el-icon>
+          </button>
         </div>
       </el-tab-pane>
       <el-tab-pane label="皮肤" name="skin" lazy>
@@ -1290,7 +1328,7 @@ async function pickPetVrm() {
   if (r?.ok && r.path) setPet({ vrmMode: 'custom', vrmPath: r.path });
   else if (r && !r.canceled) ElMessage.error(r.msg || '选择失败');
 }
-import { Download, Delete, Upload, Sunny, Moon, ArrowRight, Setting, Brush, DataLine, MagicStick, Link, InfoFilled, Monitor, Cpu, Iphone } from '@element-plus/icons-vue';
+import { Download, Delete, Upload, Sunny, Moon, ArrowRight, Setting, Brush, DataLine, MagicStick, Link, InfoFilled, Monitor, Cpu, Iphone, Grid } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useAuthStore } from '../stores/auth';
 import { getEffectiveServerBase, getBakedServerBase, getServerBase, setServerBase, isShellMode } from '../api/client';
@@ -1308,6 +1346,8 @@ import PetPackPicker from '../components/pet/PetPackPicker.vue';
 import PetImportDialog from '../components/pet/PetImportDialog.vue';
 import { PET_PACKS, PET_VRM_MODELS, HAS_PET_ASSETS } from '../components/pet/pet-assets';
 import { usePluginStore } from '../stores/plugin';
+import { allModeDefs } from '../stores/mode';
+import { resolvePluginIcon } from '../plugin-icons';
 import { useToolsStore } from '../stores/tools';
 import { useVerificationStore } from '../stores/verification';
 import MobilePageShell from '../components/common/MobilePageShell.vue';
@@ -1507,6 +1547,43 @@ const vcode = useVerificationStore();
 const authStore = useAuthStore();
 const licenseStore = useLicenseStore();
 const wellbeingStore = useWellbeingStore();
+
+interface MobileFeatureEntry {
+  route: string;
+  label: string;
+  desc: string;
+  icon: string;
+  order: number;
+}
+
+const mobileFeatureEntries = computed<MobileFeatureEntry[]>(() => {
+  const modeRoutes = new Set([
+    ...allModeDefs.value.map((def) => def.route),
+    '/chat',
+    '/office',
+    '/remote',
+    '/plugins',
+  ]);
+  const seen = new Set<string>();
+  const entries: MobileFeatureEntry[] = [];
+  for (const plugin of pluginStore.enabledPlugins) {
+    for (const item of plugin.manifest.contributes?.sidebar || []) {
+      const route = String(item.route || '').trim();
+      const when = String(item.when || 'all');
+      if (!route || route === '/' || route.startsWith('/admin/') || seen.has(route) || modeRoutes.has(route)) continue;
+      if (when !== 'all' && when !== 'mobile') continue;
+      seen.add(route);
+      entries.push({
+        route,
+        label: String(item.label || plugin.manifest.name || route),
+        desc: String(item.desc || plugin.manifest.description || ''),
+        icon: String(item.icon || ''),
+        order: Number(item.order) || 100,
+      });
+    }
+  }
+  return entries.sort((a, b) => a.order - b.order);
+});
 const breakReminderSaving = ref(false);
 async function updateBreakReminderEnabled(value: string | number | boolean): Promise<void> {
   if (breakReminderSaving.value) return;
@@ -1675,6 +1752,13 @@ const MOBILE_GROUPS_BASE: SettingsGroup[] = [
     ],
   },
   {
+    key: 'features',
+    label: '功能与扩展',
+    desc: '已启用的扩展工作台与插件管理',
+    icon: Grid,
+    tabs: [{ name: 'features', label: '功能入口' }],
+  },
+  {
     key: 'data',
     label: '数据、记忆与卡包',
     desc: '备份恢复 · 调用日志 · 五维记忆 · M1 卡包',
@@ -1722,6 +1806,9 @@ const mobileGroups = computed<SettingsGroup[]>(() => {
     .filter((g) => g.key !== 'remote' || canViewSystemSettings.value)
     .map((g) => ({
       ...g,
+      desc: g.key === 'features' && mobileFeatureEntries.value.length
+        ? `${mobileFeatureEntries.value.length} 个扩展工作台 · 插件管理`
+        : g.desc,
       tabs: g.tabs.filter((t) =>
         (extensionsMode.value === 'on' || t.name !== 'extensions')
         && (!SYSTEM_SETTINGS_TABS.has(t.name) || canViewSystemSettings.value),
@@ -1742,6 +1829,10 @@ function enterMobileGroup(g: SettingsGroup) {
   mobileGroup.value = g;
   if (g.tabs[0]) tab.value = g.tabs[0].name;
 }
+function openMobileFeature(route: string) {
+  mobileGroup.value = null;
+  void router.push({ path: route, query: { group: 'features' } });
+}
 function exitMobileGroup() {
   mobileGroup.value = null;
   tab.value = 'general';
@@ -1754,8 +1845,13 @@ function applyMobileGroupQuery() {
   if (!pageShell.value) return;
   const key = route?.query?.group;
   if (typeof key !== 'string') return;
-  const group = MOBILE_GROUPS_BASE.find((g) => g.key === key && g.tabs.length > 1);
-  if (group) mobileGroup.value = group;
+  const group = MOBILE_GROUPS_BASE.find((g) =>
+    g.key === key && (g.tabs.length > 1 || g.key === 'features'),
+  );
+  if (group) {
+    mobileGroup.value = group;
+    tab.value = group.tabs[0]?.name || 'general';
+  }
 }
 watch(() => route?.query?.group, applyMobileGroupQuery);
 onMounted(applyMobileGroupQuery);
@@ -3441,6 +3537,97 @@ onMounted(async () => {
   border-color: var(--color-primary);
   color: var(--color-primary);
   background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+}
+
+.mobile-feature-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 12px;
+}
+
+.mobile-feature-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mobile-feature-row,
+.mobile-feature-manage {
+  display: grid;
+  width: 100%;
+  min-height: 62px;
+  grid-template-columns: 40px minmax(0, 1fr) 18px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--glass-border);
+  border-radius: 13px;
+  background: var(--glass-bg);
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+}
+
+.mobile-feature-row:active,
+.mobile-feature-manage:active {
+  background: var(--glass-bg-hover);
+}
+
+.mobile-feature-icon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--color-primary) 11%, transparent);
+  color: var(--color-primary);
+}
+
+.mobile-feature-icon.is-manage {
+  background: color-mix(in srgb, #0f9f83 11%, transparent);
+  color: #0f9f83;
+}
+
+.mobile-feature-copy {
+  min-width: 0;
+}
+
+.mobile-feature-copy strong,
+.mobile-feature-copy small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-feature-copy strong {
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.mobile-feature-copy small {
+  margin-top: 2px;
+  color: var(--color-text-secondary);
+  font-size: 11.5px;
+}
+
+.mobile-feature-arrow {
+  color: var(--color-text-tertiary);
+}
+
+.mobile-feature-manage {
+  margin-top: 2px;
+  border-style: dashed;
+}
+
+.mobile-feature-empty {
+  padding: 26px 12px;
+  border: 1px dashed var(--glass-border);
+  border-radius: 13px;
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  text-align: center;
 }
 
 @media (max-width: 767px) {

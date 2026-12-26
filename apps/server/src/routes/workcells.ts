@@ -18,6 +18,13 @@ import {
   sendAgentWorkcellReviewBatch,
   verifyAgentWorkcell,
 } from '../services/agent-workcells.js';
+import {
+  WorkcellFeedbackError,
+  cancelWorkcellFeedbackLoop,
+  continueWorkcellFeedbackLoop,
+  getLatestWorkcellFeedbackLoop,
+  startWorkcellFeedbackLoop,
+} from '../services/run-feedback-loop.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -31,7 +38,7 @@ function workspaceIdOf(req: Request): string | null {
 }
 
 function fail(res: Response, error: unknown): void {
-  if (error instanceof AgentWorkcellError) {
+  if (error instanceof AgentWorkcellError || error instanceof WorkcellFeedbackError) {
     res.status(error.status).json({ error: error.message });
     return;
   }
@@ -139,6 +146,68 @@ router.post('/:id/verify', async (req, res) => {
   try {
     res.json({
       data: await verifyAgentWorkcell(userIdOf(req), req.params.id, workspaceIdOf(req)),
+    });
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.get('/:id/feedback-loops/latest', (req, res) => {
+  try {
+    res.json({
+      data: getLatestWorkcellFeedbackLoop(
+        userIdOf(req),
+        req.params.id,
+        workspaceIdOf(req),
+      ),
+    });
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/:id/feedback-loops', async (req, res) => {
+  try {
+    res.json({
+      data: await startWorkcellFeedbackLoop(
+        userIdOf(req),
+        req.params.id,
+        {
+          mode: req.body?.mode,
+          maxRounds: req.body?.maxRounds,
+        },
+        workspaceIdOf(req),
+      ),
+    });
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/:id/feedback-loops/:loopId/cancel', (req, res) => {
+  try {
+    res.json({
+      data: cancelWorkcellFeedbackLoop(
+        userIdOf(req),
+        req.params.id,
+        req.params.loopId,
+        workspaceIdOf(req),
+      ),
+    });
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/:id/feedback-loops/:loopId/continue', async (req, res) => {
+  try {
+    res.json({
+      data: await continueWorkcellFeedbackLoop(
+        userIdOf(req),
+        req.params.id,
+        req.params.loopId,
+        workspaceIdOf(req),
+      ),
     });
   } catch (error) {
     fail(res, error);

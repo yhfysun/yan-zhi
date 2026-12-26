@@ -188,6 +188,88 @@ export interface EvidencePack {
   manualApprovals: unknown[];
 }
 
+export interface WorkcellEvidenceMetrics {
+  changedFiles: number;
+  addedLines: number;
+  removedLines: number;
+  newFiles: number;
+  existingFilesChanged: number;
+  shortcutDebts: number;
+  evidenceCount: number;
+  passedEvidence: number;
+  failedEvidence: number;
+  unknownEvidence: number;
+  staleEvidence: number;
+  reviewCount: number;
+  latestReviewStatus: string;
+  latestReviewBlockers: number;
+}
+
+function evidenceLooksStale(row: EvidenceRow): boolean {
+  if (/\bstale\b|已过期|过期/i.test(row.label)) return true;
+  try {
+    const payload = JSON.parse(row.payload_json || '{}') as Record<string, unknown>;
+    return payload.stale === true || String(payload.status || '').toLowerCase() === 'stale';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 汇总差异与证据指标。只统计可审计事实，不制造“复用率”百分比。
+ */
+export function summarizeWorkcellEvidence(
+  diff: string,
+  changedFiles: string[],
+  evidence: EvidenceRow[],
+  reviews: Array<{ status?: string; findings_json?: string }> = [],
+): WorkcellEvidenceMetrics {
+  let addedLines = 0;
+  let removedLines = 0;
+  let newFiles = 0;
+  let shortcutDebts = 0;
+  for (const line of String(diff || '').split(/\r?\n/)) {
+    if (line.startsWith('+++ ') || line.startsWith('--- ')) {
+      if (line === '--- /dev/null') newFiles += 1;
+      continue;
+    }
+    if (line.startsWith('+')) {
+      addedLines += 1;
+      if (/shortcut:/i.test(line)) shortcutDebts += 1;
+    } else if (line.startsWith('-')) {
+      removedLines += 1;
+    } else if (/shortcut:/i.test(line)) {
+      shortcutDebts += 1;
+    }
+  }
+  const latestReview = reviews.length ? reviews[reviews.length - 1] : null;
+  let latestReviewBlockers = 0;
+  if (latestReview?.findings_json) {
+    try {
+      const parsed = JSON.parse(latestReview.findings_json) as { blockingFindings?: unknown[] };
+      latestReviewBlockers = Array.isArray(parsed.blockingFindings) ? parsed.blockingFindings.length : 0;
+    } catch {
+      latestReviewBlockers = 0;
+    }
+  }
+  return {
+    changedFiles: changedFiles.length,
+    addedLines,
+    removedLines,
+    newFiles,
+    existingFilesChanged: Math.max(0, changedFiles.length - newFiles),
+    shortcutDebts,
+    evidenceCount: evidence.length,
+    passedEvidence: evidence.filter((item) => item.status === 'passed').length,
+    failedEvidence: evidence.filter((item) => item.status === 'failed').length,
+    unknownEvidence: evidence.filter((item) => item.status === 'unknown').length,
+    staleEvidence: evidence.filter(evidenceLooksStale).length,
+    reviewCount: reviews.length,
+    latestReviewStatus: String(latestReview?.status || 'pending'),
+    latestReviewBlockers,
+  };
+}
+
 export function buildEvidencePack(taskId: string, requirement = ''): EvidencePack {
   ensureWorkcellSchema();
   const evidence = listTaskEvidence(taskId);

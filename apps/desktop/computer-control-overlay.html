@@ -88,6 +88,60 @@
       display: none;
     }
 
+    html[data-voice-guide="1"] .computer-control-frame {
+      border-color: #35c2a1;
+      box-shadow:
+        inset 0 0 0 1px rgba(7, 73, 62, 0.35),
+        inset 0 0 18px rgba(53, 194, 161, 0.1);
+    }
+
+    html[data-voice-guide="1"] .control-status {
+      border-color: rgba(53, 194, 161, 0.72);
+      color: #e7fff9;
+    }
+
+    html[data-voice-guide="1"] .control-status::before {
+      background: #35c2a1;
+    }
+
+    .guide-highlight {
+      position: fixed;
+      display: none;
+      box-sizing: border-box;
+      border: 3px solid #35c2a1;
+      border-radius: 7px;
+      background: rgba(53, 194, 161, 0.14);
+      box-shadow:
+        0 0 0 2px rgba(5, 28, 24, 0.5),
+        0 0 18px rgba(53, 194, 161, 0.34);
+      pointer-events: none;
+    }
+
+    .guide-highlight.is-visible {
+      display: block;
+    }
+
+    .guide-label {
+      position: absolute;
+      left: -3px;
+      bottom: calc(100% + 5px);
+      max-width: 260px;
+      overflow: hidden;
+      padding: 3px 8px;
+      border-radius: 5px;
+      background: #0b4f43;
+      color: #f1fffb;
+      font: 600 12px/18px "Microsoft YaHei UI", sans-serif;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+    }
+
+    .guide-highlight.label-below .guide-label {
+      bottom: auto;
+      top: calc(100% + 5px);
+    }
+
     .ai-cursor {
       position: fixed;
       left: 0;
@@ -130,6 +184,7 @@
     <kbd>Esc</kbd>
   </div>
   <div class="ai-cursor" aria-hidden="true"></div>
+  <div class="guide-highlight" aria-hidden="true"><span class="guide-label"></span></div>
   <script>
     document.documentElement.dataset.preview =
       new URLSearchParams(location.search).get('preview') === '0' ? '0' : '1';
@@ -144,8 +199,7 @@
     };
     window.__setControlPaused = (paused) => {
       document.documentElement.dataset.paused = paused ? '1' : '0';
-      document.querySelector('.control-status-label').textContent =
-        paused ? '已由用户接管' : 'AI 正在控制';
+      updateControlStatus(paused === true);
     };
     const actionLabels = {
       computer_screenshot: '截屏',
@@ -158,9 +212,43 @@
       computer_press_key: '按键',
       computer_control_observe: '观察',
       computer_control_act: '执行动作',
+      voice_guide: '指南 · 只标不点',
+      voice_dry_run: '预演 · 不会执行',
     };
+    let currentAction = '';
+    let pausedState = false;
+    function updateControlStatus(paused = pausedState) {
+      pausedState = paused;
+      const label = paused
+        ? '已由用户接管'
+        : currentAction.startsWith('voice_')
+          ? actionLabels[currentAction]
+          : 'AI 正在控制';
+      document.querySelector('.control-status-label').textContent = label;
+    }
     window.__setControlAction = (toolName) => {
-      document.querySelector('.control-action').textContent = actionLabels[toolName] || '';
+      currentAction = String(toolName || '');
+      document.querySelector('.control-action').textContent = actionLabels[currentAction] || '';
+      document.documentElement.dataset.voiceGuide = currentAction.startsWith('voice_') ? '1' : '0';
+      updateControlStatus();
+    };
+    const guide = document.querySelector('.guide-highlight');
+    const guideLabel = guide.querySelector('.guide-label');
+    window.__setGuideAnnotation = (annotation) => {
+      if (!annotation
+        || ![annotation.x, annotation.y, annotation.width, annotation.height].every(Number.isFinite)
+        || annotation.width < 4 || annotation.height < 4) {
+        guide.classList.remove('is-visible');
+        guideLabel.textContent = '';
+        return;
+      }
+      guide.style.left = `${annotation.x}px`;
+      guide.style.top = `${annotation.y}px`;
+      guide.style.width = `${annotation.width}px`;
+      guide.style.height = `${annotation.height}px`;
+      guideLabel.textContent = String(annotation.label || '目标控件').slice(0, 64);
+      guide.classList.toggle('label-below', annotation.y < 26);
+      guide.classList.add('is-visible');
     };
     document.querySelector('[data-action="pause"]').addEventListener('click', () => {
       window.computerControl?.pause();

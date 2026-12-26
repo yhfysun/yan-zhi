@@ -32,6 +32,15 @@ files:
   - snip-snap.cjs
   - snip-overlay.html
   - snip-overlay.js
+  - computer-control-overlay.cjs
+  - computer-control-overlay.html
+  - computer-control-preload.cjs
+  - computer-control-bridge.cjs
+  - voice-companion.cjs
+  - voice-companion.html
+  - voice-companion.js
+  - voice-companion-preload.cjs
+  - voice-ptt-listener.cjs
   - splash.html
   - splash-preload.cjs
   - splash-progress.cjs
@@ -69,9 +78,13 @@ files:
   - '!**/*.mjs.map'
   - '!**/*.cjs.map'
   - '!**/*.css.map'
+  - '!**/node_modules/better-sqlite3/deps/**'
   - '!**/*.d.ts'
   - '!**/*.d.ts.map'
-# 语言包：同 full（2026-10-17 批量删除会触发沙箱守卫，故不裁剪）
+# 语言包与完整包保持一致，避免壳包携带 Electron 全部 locale。
+electronLanguages:
+  - zh-CN
+  - en-US
 win:
   target: nsis
   icon: ../../assets/icons/icon.ico

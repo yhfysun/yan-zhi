@@ -22,6 +22,19 @@ describe('移动设置 · 模型与智能管理入口', () => {
     expect(SOURCE).toContain("{ name: 'skills', label: '技能' }");
   });
 
+  it('移动首层提供已启用插件工作台入口，并可从功能页返回该分组', () => {
+    expect(SOURCE).toContain("key: 'features'");
+    expect(SOURCE).toContain("label: '功能与扩展'");
+    expect(SOURCE).toContain("{ name: 'features', label: '功能入口' }");
+    expect(SOURCE).toContain('mobileFeatureEntries');
+    expect(SOURCE).toContain('pluginStore.enabledPlugins');
+    expect(SOURCE).toContain('openMobileFeature(entry.route)');
+    expect(SOURCE).toContain("query: { group: 'features' }");
+    expect(SOURCE).toContain("g.key === 'features'");
+    expect(SOURCE).toContain("tab.value = group.tabs[0]?.name || 'general'");
+    expect(SOURCE).toContain("<strong>插件管理</strong>");
+  });
+
   it('入口在设置壳内切换子分页，不离开设置路由', () => {
     expect(SOURCE).toContain('class="mobile-sub-tabs"');
     expect(SOURCE).toContain('@click="tab = t.name"');

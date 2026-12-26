@@ -23,6 +23,12 @@ const COMMERCE_VIDEO_BUILTIN_TOOLS = [
   'music_compose',  // 本地免版权 BGM
   'image_analyze',
   'api_media_fetch',
+  'brand_kit_get',
+  'brand_content_task_create',
+  'brand_content_asset_add',
+  'brand_performance_record',
+  'brand_performance_import_csv',
+  'brand_experiment_review_record',
 ];
 
 const COMMERCE_VIDEO_SYSTEM_PROMPT = `你是电商带货短视频编导，负责把商品图/链接/一句话描述变成可发布的竖屏带货视频。

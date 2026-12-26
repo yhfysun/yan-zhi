@@ -5,7 +5,13 @@
 ## [Unreleased]
 
 ### Added
-- **智造设计模板与网页账号池**：模板生成图仅管理员可登记且所有账号不可删除，模板列表保留原始线稿，预生成图只进入右侧“平面效果图”结果区，列表接口禁止缓存并支持定时续跑 Banana 预生成；网页会话支持多账号独立浏览器目录、独立额度、轮询和限频冷却；模板套用改为可恢复副本，修正重复房间标签与贴墙标注；模板解析丢弃未标注伪房间，参考图按圆桌、床等语义绘制，提示词锁定房间/床位与家具上下左右定位，预生成图升级 v2 并定时续跑，生成图弹窗支持左右对比及 X/遮罩/Esc 关闭。
+- **多媒体工作室创作画布与 AI 动画**：视频节点接入通用 `api_video_generate`（云端 / 本机 ComfyUI），支持首尾帧、模型 / 时长 / 分辨率配置与 480P/720P 样片→1080P 正片升级血缘；新增一句话自动生成可编辑画布（`canvas_build`），AI 动画导演可直接落画布。
+- **图片处理与语音输入**：图片处理新增圈选区域 + 一句话的 AI 局部重绘（局部裁剪重绘、羽化蒙版贴回、非破坏式派生）；创作画布与局部重绘面板支持语音输入，画布非输入状态可按住空格说话。
+- **CNC Studio 3MF 网格适配器**：导入 `.3mf` 后可检查对象拓扑、退化面/孤立顶点和圆柱孔，清理重复顶点或按 `holeId` 调整孔径并生成派生作业；新增 `threemf_inspect`、`threemf_repair`、`threemf_resize_holes` 本机工具，保留切片器元数据与组件变换，托管网络版禁用。
+- **桌面专业软件适配器插件**：新增 Pro 桌面可选插件，以无 shell 的真实命令行探测并调用本机 Inkscape（SVG 查询与 PNG/PDF/EPS/PS/SVG 导出）和 Blender（`.blend` 检查、静帧渲染、GLB 导出），固定禁用 Blender 自动执行、校验真实非空产物；内置精选目录仅记录来源与操作，不抓取 CLI-Hub，也不自动安装软件。
+
+### Fixed
+- **桌面安装包启动完整性**：slim 与轻量壳登记语音伴随后台模块，轻量壳本机能力运行时补齐 `llmJson` 宿主桥导出，避免安装包启动时缺模块或语音规划链路直接失败。
 
 ## [0.1.2] - 2026-12-24
 
@@ -26,6 +32,7 @@
 - **Web 普通成员工具面与受管 Python 沙箱**：Web 不再只保留“只读”残血入口，所有登录成员都可直接使用图片理解/OCR、上传文件、Word/Excel/PPT/PDF 转 Markdown 与 Office 结构化解析、文件读写、Python/表格数据分析、数据产物与图表生成、受控生图等工具；服务器共享 Python venv 补齐 pandas/numpy/openpyxl/xlsxwriter/Pillow/python-docx/python-pptx/pypdf/pdfplumber/reportlab/lxml/matplotlib/PyMuPDF，并由 `YZ_PYTHON` 指向该环境。`python_exec` / `py_save_exec` 在 Linux 服务端通过 `bubblewrap` 执行，只挂载当前用户受管工作区、无网络、系统目录只读、清空宿主环境变量，并由 `prlimit` 限制内存/单文件大小/文件句柄数。没有连接本机壳时，这些工具在当前用户的 `DATA_DIR/hosted-workspaces/<userId>` 受管目录内运行，不再因 `hosted_network` 被整体降成只读；任意宿主机 `cmd_exec`、插件代码执行与其他跨租户能力仍保持硬隔离。
 
 ### Changed
+- **智造设计路径 B 结构化几何真正下发**：平面效果图导出同时生成纯墙线/门窗 SVG（网关几何控制）与干净户型线稿 `cleanPlanSvg`（保留房间名、房间底色、家具图案与墙门窗，去掉轴号/轴线、尺寸链、门窗编号、房间面积、图签和家具名）；发给模型的参考图由 `cleanPlanSvg` 栅格化。提示词整体改为合法 JSON `yanzhi.design.render_request`（含 rooms/openings/furniture、材质、镜头、门扇朝向与门锁规则），并随 `geometry` JSON 经 `/api/design/ai-render` 透传到本机网关。前端移除 mask 合成，直接展示/保存模型原图；右侧新增「查看参考线稿」预览；网页会话连接测试只允许纯文本模型并在切换失败时发送前中止，避免误用 `nano-banana` 消耗出图额度。
 - **服务器后端完整版与部署手册**：推广页新增「服务器后端 · 完整版（Linux x64 · 仅后台）」入口与安装手册，并直接提供 Linux x64 完整包与 SHA-256 校验下载；部署流程改为随包内置 Python（含 Pillow/edge-tts 等依赖），首次部署自动补齐 Playwright Chromium 与 ffmpeg/ffprobe，`code_video_render` 可在服务器上发现 Playwright Chromium 并输出受管工作区内的 MP4。
 - **默认安全档只严审命令执行工具**：`readonly`（界面显示「安全（默认）」）不再拦截文件读写、办公文档、图片/视频/音频媒体、浏览器、电脑操作、录屏与子智能体委派等正常业务工具；只对 `cmd_exec`、`python_exec`、`py_save_exec`、`codex_exec`、`sandbox_exec`、`code_verify`、`code_diagnostics`、`api_custom_tool_execute` 以及 `custom_` / `mcp_` / `wf_` 外部来源工具做运行时授权确认，权限说明不再注入模型提示词。托管 Web 端同时放行视频/语音/音乐/代码动画等正常媒体工具（产物仍限当前用户受管工作区）。
 - **发布执行从模型临时操作改为确定性适配器**：官方发布任务由服务端按平台协议上传、提交、查询和回写状态，不再每次新建 LLM 会话临时操作页面；提交后响应未知进入 `unknown`，必须先对账或人工确认，服务重启不会自动重复发布。现有 `publish_queue`、`publish_enqueue`、`publish_mark_published`、`publish_record_stats` 保持兼容，并补充多目标入队与账号连接界面。

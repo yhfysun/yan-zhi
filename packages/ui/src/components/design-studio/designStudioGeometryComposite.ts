@@ -1,12 +1,21 @@
 // 智造设计 · 路径 B 合成：把模型生成的材质图按原始房间区域裁切，再叠回原始墙/门窗/家具几何线。
 // 所有输入图（模型输出、房间 mask、几何叠加层）必须为同一方形导出尺寸。
 
+import {
+  DESIGN_GEOMETRY_SCHEMA,
+  DESIGN_GEOMETRY_SCHEMA_VERSION,
+  type DesignGeometryPayload,
+} from '@yan-zhi/shared';
 import type { DesignGeometryConditions } from './designStudioGeometryExport';
 
 export const DESIGN_GEOMETRY_RASTER_SIZE = 1024;
 
 export interface RasterizedPlanGeometryAssets {
-  /** 发给模型的参考图：应用直接导出的平面 PNG 的方形适配版（不是重新栅格化的 cleanSvg）。 */
+  /** 无文字标注的纯墙线/门窗 SVG（同一 1024×1024 方形坐标系）。 */
+  lineworkSvg: string;
+  /** 干净户型线稿 SVG：保留房间名、房间底色、家具与墙门窗，去掉轴号/尺寸/门窗编号/面积/图签。 */
+  cleanPlanSvg: string;
+  /** 发给模型的参考图：由干净户型线稿 SVG 栅格化的 PNG。 */
   cleanLineArtDataUrl: string;
   overlayDataUrl: string;
   roomMaskDataUrl: string;
@@ -16,6 +25,29 @@ export interface RasterizedPlanGeometryAssets {
   furnitureMaskDataUrl: string;
   roomMaskPalette: Record<string, string>;
   conditions: DesignGeometryConditions;
+}
+
+/**
+ * 组装发给网关的结构化几何资产：纯墙线/门窗 SVG + 类别 mask PNG + 确定性条件 JSON。
+ * 网关不再需要从参考位图颜色阈值里猜房间/墙体/门窗。
+ */
+export function buildDesignGeometryPayload(assets: RasterizedPlanGeometryAssets): DesignGeometryPayload {
+  return {
+    schema: DESIGN_GEOMETRY_SCHEMA,
+    schemaVersion: DESIGN_GEOMETRY_SCHEMA_VERSION,
+    conditions: assets.conditions,
+    assets: {
+      linework_svg: assets.lineworkSvg,
+      plan_svg: assets.cleanPlanSvg,
+      wall_mask_png: assets.wallMaskDataUrl,
+      opening_mask_png: assets.openingMaskDataUrl,
+      room_mask_png: assets.roomMaskDataUrl,
+      contour_mask_png: assets.contourMaskDataUrl,
+      furniture_mask_png: assets.furnitureMaskDataUrl,
+      overlay_png: assets.overlayDataUrl,
+      room_mask_palette: assets.roomMaskPalette,
+    },
+  };
 }
 
 export interface GeometryLockMetrics {
@@ -54,11 +86,12 @@ export function maskGeneratedPlanPixels(
   for (let index = 0; index < pixelCount; index += 1) {
     const offset = index * 4;
     const maskOffset = offset;
-    const maskValue = (
-      (roomMask[maskOffset] || 0)
-      + (roomMask[maskOffset + 1] || 0)
-      + (roomMask[maskOffset + 2] || 0)
-    ) / (3 * 255);
+    // 房间 mask 使用红/绿/蓝等独立彩色；按最大通道判定，避免彩色房间被当成半透明而整体发白。
+    const maskValue = Math.max(
+      roomMask[maskOffset] || 0,
+      roomMask[maskOffset + 1] || 0,
+      roomMask[maskOffset + 2] || 0,
+    ) / 255;
     const keep = Math.max(0, Math.min(1, maskValue));
     out[offset] = Math.round(generated[offset] * keep + 255 * (1 - keep));
     out[offset + 1] = Math.round(generated[offset + 1] * keep + 255 * (1 - keep));

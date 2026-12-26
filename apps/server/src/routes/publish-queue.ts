@@ -8,6 +8,7 @@ import { db } from '../db.js';
 import { buildSystemPromptForBackend, buildToolsForBackend, createTask } from '../llm-task-manager.js';
 import { resolveFirstModel } from '../services/model-pools.js';
 import { TOKEN_DEAD_PLATFORM_IDS_SQL } from '../services/token-pool.js';
+import { modelPriorityOrderSql } from '../services/model-ranking.js';
 import {
   deleteLegacyPublishingRecord,
   ensurePublishingForLegacyQueueRow,
@@ -174,7 +175,7 @@ router.post('/:id/dispatch', (req: Request, res: Response) => {
       `SELECT m.id, m.platform_id FROM model m JOIN platform p ON p.id = m.platform_id
        WHERE m.user_id = ? AND m.enabled = 1 AND m.type = 'llm' AND m.visible = 1 AND p.llm_enabled = 1
          AND p.id NOT IN (${TOKEN_DEAD_PLATFORM_IDS_SQL})
-       ORDER BY CASE WHEN m.is_default = 1 AND p.is_builtin = 0 THEN 0 WHEN m.is_default = 1 THEN 1 ELSE 2 END, m.created_at ASC
+        ORDER BY ${modelPriorityOrderSql('m')}, CASE WHEN m.is_default = 1 AND p.is_builtin = 0 THEN 0 WHEN m.is_default = 1 THEN 1 ELSE 2 END, m.created_at ASC
        LIMIT 1`,
     ).get(userId) as any;
     if (fallback) { platformId = fallback.platform_id; modelId = fallback.id; }

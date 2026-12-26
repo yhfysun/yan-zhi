@@ -196,6 +196,18 @@ describe('AI 执行台 · 企业空间共享运行节点', () => {
       });
     }
   });
+
+  it('工作单可显式保存运行反馈环自动修复策略', () => {
+    const created = createAgentJob(USER, {
+      title: '自动验证修复策略',
+      instruction: '实现后自动运行验证并修复',
+      agentId: AGENT,
+      feedbackLoop: { mode: 'auto_on_failure', maxRounds: 3 },
+    });
+    expect(created.job.input.feedbackLoopMode).toBe('auto_on_failure');
+    expect(created.job.input.feedbackLoopMaxRounds).toBe(3);
+    cancelAgentJob(USER, created.job.id);
+  });
 });
 
 function claimedIssue(title: string) {

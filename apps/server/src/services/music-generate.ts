@@ -15,6 +15,7 @@ import path from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { db } from '../db.js';
 import { runCmd } from './exec-cmd.js';
+import { modelPriorityOrderSql } from './model-ranking.js';
 
 const SUNO_SUBMIT = '/suno/submit/music';
 const SUNO_FETCH = '/suno/fetch/';
@@ -100,7 +101,7 @@ export function resolveMusicProvider(userId: string): MusicProvider | null {
               ORDER BY k.created_at LIMIT 1) AS api_key
        FROM model m JOIN platform p ON p.id = m.platform_id
       WHERE m.user_id = ? AND m.enabled = 1 AND m.type IN ('audio', 'tts')
-      ORDER BY m.is_default DESC, m.created_at DESC
+      ORDER BY ${modelPriorityOrderSql('m')}, m.is_default DESC, m.created_at DESC
       LIMIT 1`,
   ).get(userId) as ProviderRow | undefined;
   if (audioRow?.api_key) {

@@ -248,6 +248,20 @@
       "frontendBundle": true,
       "notes": "阶段 A 评审工作台：空间/机械双专业域、PBR/HDRI/GLTF、AI 提案审阅与真实导出；不宣称已接 BIM/B-Rep 几何内核。"
     },
+    "ui-design-workbench": {
+      "kind": "feature",
+      "label": "UI 设计工作台",
+      "desc": "灵感素材 · 设计令牌 · 组件清单 · AI 方案 · 代码与预览交接",
+      "icon": "Brush",
+      "backendEntry": "apps/server/src/plugins/ui-design-workbench.ts",
+      "manifestExport": "uiDesignWorkbenchManifest",
+      "frontendViews": [
+        "views/plugin/UiDesignWorkbench.vue"
+      ],
+      "defaultEnabled": true,
+      "frontendBundle": true,
+      "notes": "桌面与移动共用 feature 插件，不新增授权模式；与住宅/室内智造设计数据隔离，代码修改复用开发工作台。"
+    },
     "cnc-studio": {
       "kind": "mode",
       "modeKey": "cnc-studio",
@@ -462,6 +476,17 @@
       "frontendBundle": true,
       "notes": "2026-11-02 补登记（历史遗漏）：此前不参与选择集裁剪，AndroidMirror.vue 恒在主包。现按档位显式纳入，未选档位可真正裁掉视图与后端注册。"
     },
+    "desktop-app-adapters": {
+      "kind": "feature",
+      "label": "桌面专业软件适配器",
+      "desc": "真实 Inkscape / Blender 无头检查、导出与渲染",
+      "desktopOnly": true,
+      "backendEntry": "apps/server/src/plugins/desktop-app-adapters.ts",
+      "manifestExport": "desktopAppAdaptersManifest",
+      "frontendViews": [],
+      "defaultEnabled": true,
+      "notes": "Pro 桌面可选功能插件。只探测并调用本机已安装的 Inkscape/Blender，不自动安装、不接 CLI-Hub 安装器；缺失后端时返回真实原因。"
+    },
     "skins": {
       "kind": "resource",
       "label": "皮肤库",
@@ -502,6 +527,7 @@
       "computer-use",
       "remote-control",
       "android-mirror",
+      "desktop-app-adapters",
       "dev-mode",
       "embedded-mode",
       "wf-mode",
@@ -513,6 +539,7 @@
       "clip-mode",
       "director-mode",
       "design-studio",
+      "ui-design-workbench",
       "cnc-studio",
       "electronics-studio",
       "novel-studio",

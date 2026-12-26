@@ -87,10 +87,25 @@ def save_foreground(cv2, np, image, mask_u8, out_file):
         fail(f"写入透明前景失败：{out_file}")
 
 
+def region_box(image, raw: str):
+    region = parse_float_list(raw, 4, "--region")
+    h, w = image.shape[:2]
+    x = int(max(0.0, min(1.0, region[0])) * w)
+    y = int(max(0.0, min(1.0, region[1])) * h)
+    rw = int(max(1.0 / w, min(1.0, region[2])) * w)
+    rh = int(max(1.0 / h, min(1.0, region[3])) * h)
+    rw = max(1, min(rw, w - x))
+    rh = max(1, min(rh, h - y))
+    return x, y, rw, rh
+
+
 def run(args):
     cv2 = import_cv2()
     np = import_numpy()
-    if args.op not in ("remove-background", "erase-region", "layer-separation"):
+    if args.op not in (
+        "remove-background", "erase-region", "layer-separation",
+        "crop-region", "paste-region",
+    ):
         fail("未知 --op")
     if not os.path.isfile(args.input):
         fail(f"输入图片不存在：{args.input}")
@@ -100,7 +115,49 @@ def run(args):
         fail("无法读取输入图片")
     outputs = []
 
-    if args.op in ("remove-background", "layer-separation"):
+    if args.op == "crop-region":
+        x, y, rw, rh = region_box(image, args.region)
+        crop = image[y:y + rh, x:x + rw]
+        crop_file = os.path.join(args.out_dir, "crop.png")
+        if not cv2.imwrite(crop_file, crop):
+            fail(f"写入局部裁剪失败：{crop_file}")
+        outputs.append({
+            "role": "crop", "label": "局部裁剪", "file": crop_file,
+            "width": rw, "height": rh,
+        })
+    elif args.op == "paste-region":
+        if not args.patch or not os.path.isfile(args.patch):
+            fail("paste-region 需要可读取的 --patch 图片")
+        patch = cv2.imread(args.patch, cv2.IMREAD_COLOR)
+        if patch is None:
+            fail("无法读取重绘图")
+        x, y, rw, rh = region_box(image, args.region)
+        patch = cv2.resize(patch, (rw, rh), interpolation=cv2.INTER_LINEAR)
+        feather = max(0, min(40, int(args.feather or 0)))
+        fx = min(feather, rw // 2)
+        fy = min(feather, rh // 2)
+        ramp_x = np.ones((rw,), dtype=np.float32)
+        ramp_y = np.ones((rh,), dtype=np.float32)
+        if fx > 0:
+            ramp_x[:fx] = np.linspace(0.0, 1.0, fx, dtype=np.float32)
+            ramp_x[-fx:] = np.linspace(1.0, 0.0, fx, dtype=np.float32)
+        if fy > 0:
+            ramp_y[:fy] = np.linspace(0.0, 1.0, fy, dtype=np.float32)
+            ramp_y[-fy:] = np.linspace(1.0, 0.0, fy, dtype=np.float32)
+        alpha = np.outer(ramp_y, ramp_x)[:, :, None]
+        base = image[y:y + rh, x:x + rw].astype(np.float32)
+        comp = (patch.astype(np.float32) * alpha + base * (1.0 - alpha)).astype(np.uint8)
+        edited = image.copy()
+        edited[y:y + rh, x:x + rw] = comp
+        edited_file = os.path.join(args.out_dir, "edited.png")
+        mask_file = os.path.join(args.out_dir, "region-mask.png")
+        if not cv2.imwrite(edited_file, edited):
+            fail(f"写入 AI 局部重绘图失败：{edited_file}")
+        mask_u8 = (alpha[:, :, 0] * 255.0).astype(np.uint8)
+        cv2.imwrite(mask_file, mask_u8)
+        outputs.append({"role": "edited", "label": "AI 局部重绘图", "file": edited_file})
+        outputs.append({"role": "mask", "label": "重绘区域蒙版", "file": mask_file})
+    elif args.op in ("remove-background", "layer-separation"):
         mask_u8 = segmentation_mask(args, image)
         mask_file = os.path.join(args.out_dir, "mask.png")
         fg_file = os.path.join(args.out_dir, "foreground.png")
@@ -119,12 +176,8 @@ def run(args):
                 fail(f"写入背景层失败：{bg_file}")
             outputs.append({"role": "background", "label": "背景层", "file": bg_file})
     else:
-        region = parse_float_list(args.region, 4, "--region")
+        x, y, rw, rh = region_box(image, args.region)
         h, w = image.shape[:2]
-        x = int(max(0.0, min(1.0, region[0])) * w)
-        y = int(max(0.0, min(1.0, region[1])) * h)
-        rw = int(max(1.0 / w, min(1.0, region[2])) * w)
-        rh = int(max(1.0 / h, min(1.0, region[3])) * h)
         mask = np.zeros((h, w), dtype=np.uint8)
         cv2.rectangle(mask, (x, y), (min(w - 1, x + rw), min(h - 1, y + rh)), 255, -1)
         cleaned = cv2.inpaint(image, mask, 4, cv2.INPAINT_TELEA)
@@ -150,6 +203,8 @@ def main():
     parser.add_argument("--std", default="0.229,0.224,0.225")
     parser.add_argument("--channel-order", default="RGB")
     parser.add_argument("--region", default="0.35,0.35,0.3,0.3")
+    parser.add_argument("--patch", default="")
+    parser.add_argument("--feather", type=int, default=0)
     run(parser.parse_args())
 
 

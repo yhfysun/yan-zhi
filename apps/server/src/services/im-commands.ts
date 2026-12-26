@@ -7,6 +7,7 @@ import {
 import type { ImAccessPolicy } from './im-access.js';
 import { abortTask, findRunningTaskId, injectUserMessage } from '../llm-task-manager.js';
 import type { ImPlatform } from './im/types.js';
+import { modelPriorityOrderSql } from './model-ranking.js';
 
 export const IM_COMMAND_NAMES = [
   'menu',
@@ -132,7 +133,7 @@ function accessibleModels(userId: string, limit = 20): AccessibleModel[] {
        AND COALESCE(p.llm_enabled, 1) = 1
        AND (m.user_id = ? OR m.is_public = 1 OR p.user_id = ? OR p.is_public = 1
          OR ${aclExistsSql('model', 'm.id')})
-     ORDER BY m.is_default DESC, m.created_at ASC
+     ORDER BY ${modelPriorityOrderSql('m')}, m.is_default DESC, m.created_at ASC
      LIMIT ?`,
   ).all(userId, userId, userId, userId, userId, Math.min(Math.max(limit, 1), 50)) as any[];
   return rows.map((row) => ({

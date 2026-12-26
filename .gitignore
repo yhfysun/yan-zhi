@@ -22,6 +22,8 @@ apps/desktop/apps/
 !eslint.config.*
 !apps/desktop/ext-bridge/*.js
 !apps/desktop/external-chrome-adapter.cjs
+# 语音胶囊渲染层脚本（同 snip-overlay.js，直接随桌面包加载，不是构建产物）
+!apps/desktop/voice-companion.js
 # 推广静态页的交互脚本直接随网页发布，不是构建产物。
 !apps/web/public/promo/app.js
 !apps/web/public/promo/contact.js

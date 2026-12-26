@@ -11,7 +11,7 @@
 //   （pauseIfNeeded 限速停顿不在 keyring 职责内，由调用方自行决定是否执行）。
 
 import { LlmClient } from '@yan-zhi/core';
-import type { Platform, Model, Message } from '@yan-zhi/shared';
+import type { Platform, Model, Message, TokenUsageDetail } from '@yan-zhi/shared';
 
 /** DB 联查行（platform ⋈ model）的最小字段面：两处调用方的 SELECT 口径略有差异，字段都可选 */
 export interface PlatformModelRow {
@@ -76,7 +76,7 @@ export async function chatViaRow(
   row: PlatformModelRow,
   messages: Array<ChatViaRowMessage>,
   options?: ChatViaRowOptions,
-): Promise<{ content: string; tokens: number }> {
+): Promise<{ content: string; tokens: number; usageDetail?: TokenUsageDetail }> {
   if (!String(row.api_url || '').trim()) throw new Error('平台未配置 API URL');
   const client = buildClientFromRow(row);
   const chunk = await client.chat(
@@ -92,5 +92,9 @@ export async function chatViaRow(
   );
   const content = chunk.delta?.content || '';
   const tokens = (chunk.usage?.promptTokens || 0) + (chunk.usage?.completionTokens || 0);
-  return { content, tokens };
+  return {
+    content,
+    tokens,
+    ...(chunk.usage?.detail ? { usageDetail: chunk.usage.detail } : {}),
+  };
 }

@@ -1,6 +1,12 @@
 import type { BuiltInTool, ToolContext } from '../types';
 import type { McpCallResult } from '../../mcp/client';
-import { createExecutionReceipt, checkVerifyLedger, computePropertyHash, type VerifyLedger } from '@yan-zhi/shared';
+import {
+  buildFailureBrief,
+  createExecutionReceipt,
+  checkVerifyLedger,
+  computePropertyHash,
+  type VerifyLedger,
+} from '@yan-zhi/shared';
 import { getPlatformAdapter } from '../../platform/types';
 import { resolveToolPath } from './fs-walk';
 import { capToolOutput } from './output-cap';
@@ -199,6 +205,21 @@ export class CodeVerifyTool implements BuiltInTool {
       })),
       error: failed ? '项目验证未通过' : undefined,
     });
+    const firstFailed = failed
+      ? runs.find((run) => run.ok === false) as Record<string, any> | undefined
+      : undefined;
+    const failureBrief = firstFailed
+      ? buildFailureBrief({
+          recipeId: `code_verify:${mode}`,
+          command: [String(firstFailed.command || firstFailed.label || 'code_verify')],
+          exitCode: Number(firstFailed.exitCode) || 1,
+          stdout: String(firstFailed.stdout || ''),
+          stderr: String(firstFailed.stderr || ''),
+          workspaceRoot: root,
+          attempt: 1,
+          maxAttempts: 2,
+        })
+      : undefined;
     const lines = [
       `${failed ? '❌' : '✅'} code_verify ${failed ? '未通过' : '通过'}（${mode}，${packageManager}，${runs.length}/${plan.length} 条命令）`,
       ...runs.map((run) => `- ${run.label}: ${run.ok ? 'ok' : 'failed'} exit=${run.exitCode} ${run.durationMs}ms`),
@@ -208,6 +229,7 @@ export class CodeVerifyTool implements BuiltInTool {
       content: [{ type: 'text', text: lines.join('\n') }],
       _meta: {
         executionReceipt: receipt,
+        ...(failureBrief ? { failureBrief } : {}),
         ...(ledgerCheck ? { verifyLedger: { decision: ledgerCheck.decision, issues: ledgerCheck.issues } } : {}),
       },
       ...(failed ? { isError: true } : {}),

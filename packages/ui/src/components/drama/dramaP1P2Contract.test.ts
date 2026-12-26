@@ -44,4 +44,39 @@ describe('AI 导演 P1/P2 接线契约', () => {
     expect(read('DramaImageTools.vue')).toContain('/drama/image?path=');
     expect(read('DramaImageTools.vue')).not.toContain('/plugin/clip-mode/drama-image');
   });
+
+  it('CreativeCanvas video node can run through api_video_generate with explicit first/last frame sources', () => {
+    const source = read('DramaCreativeCanvas.vue');
+    expect(source).toContain("op: 'video_generate'");
+    expect(source).toContain('videoEngine');
+    expect(source).toContain('firstFrameSource');
+    expect(source).toContain('lastFrameSource');
+    expect(source).toContain('通用视频模型 / 本机 ComfyUI');
+    expect(source).toContain('未发现已配置的视频模型，将走默认 agnes 视频通道');
+    expect(source).toContain('上游图片处理节点还没有产出图片');
+  });
+
+  it('CreativeCanvas supports one-sentence canvas building and same-shot draft→final lineage', () => {
+    const source = read('DramaCreativeCanvas.vue');
+    expect(source).toContain("op: 'canvas_build'");
+    expect(source).toContain('AI 搭画布');
+    expect(source).toContain('upgradeFromOutputId');
+    expect(source).toContain('upgradeFromNodeId');
+    expect(source).toContain('480P（样片）');
+    expect(source).toContain('正片会追加为新产物，不覆盖样片');
+  });
+
+  it('CreativeCanvas and image tools expose voice input + region-based AI redraw', () => {
+    const canvas = read('DramaCreativeCanvas.vue');
+    const imageTools = read('DramaImageTools.vue');
+    const picker = read('DramaRegionPicker.vue');
+    expect(canvas).toContain('hold-key="Space"');
+    expect(canvas).toContain('AI 局部重绘');
+    expect(canvas).toContain('DramaRegionPicker');
+    expect(imageTools).toContain('ai-region-edit');
+    expect(imageTools).toContain('VoiceInputButton');
+    expect(imageTools).toContain('DramaRegionPicker');
+    expect(picker).toContain('pointerdown');
+    expect(picker).toContain('update:modelValue');
+  });
 });

@@ -14,6 +14,8 @@
 //   侧栏 refreshAll 收尾会 persist() → writeRepoCache。若缓存写也 bump，
 //   就成 refresh → persist → bump → refresh 的死循环（CPU 空转 + 请求风暴）。
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
 
 // ────────────────────────────────────────────────────────────
@@ -143,6 +145,15 @@ describe('git 状态版本号：读接口绝不 bump（否则 refresh 自激成�
     await s.api.fetchStatus('C:/repo');
     await s.api.fetchStatus('C:/repo');
     expect(s.version).toBe(1);
+  });
+});
+
+describe('git 面板缓存 · 空工作目录短路', () => {
+  it('没有仓库目录时不发起必然 400 的 /git/cache 请求', () => {
+    const source = readFileSync(resolve(__dirname, 'git.ts'), 'utf8');
+    expect(source).toContain("if (!repo.trim()) return null;");
+    expect((source.match(/if \(!repo\.trim\(\)\) return \{ data: \{ ok: true \} \};/g) || []).length)
+      .toBe(2);
   });
 });
 

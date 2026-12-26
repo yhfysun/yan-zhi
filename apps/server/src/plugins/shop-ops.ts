@@ -34,6 +34,25 @@ import { platformApiOf, platformCapabilitiesOf, platformCredentialFieldsOf } fro
 import { readbackPlatformAction, runPlatformAction } from '../services/platform-api/dispatch.js';
 import type { PlatformApiCapability } from '../services/platform-api/types.js';
 import type { ShopContext, ShopType, SupplyMode } from '../shop/types.js';
+import {
+  addBrandAsset,
+  addBrandContentAsset,
+  addBrandContentTask,
+  addBrandExperimentReview,
+  addBrandPattern,
+  addBrandPerformanceSnapshot,
+  buildBrandKitPrompt,
+  getBrandKit,
+  getBrandKitByWorkspace,
+  importBrandPerformanceCsv,
+  removeBrandAsset,
+  removeBrandContentAsset,
+  removeBrandContentTask,
+  removeBrandExperimentReview,
+  removeBrandPattern,
+  removeBrandPerformanceSnapshot,
+  upsertBrandKit,
+} from '../services/brand-kit.js';
 
 const logger = createLogger('shop-ops');
 
@@ -693,6 +712,283 @@ function checkConnection(conn: StoredConnection): { ok: boolean; issues: string[
 
 /** 导出以便测试直接驱动工具（生产由 activate 逐条 registerTool）。 */
 export function makeShopTools(): BuiltInTool[] {
+  const brandContextOf = async (
+    args: Record<string, unknown>,
+    ctx?: { conversationId?: string; userId?: string; workspaceDir?: string },
+  ): Promise<{ userId: string; projectId: string; workspaceDir: string }> => {
+    const userId = String(ctx?.userId || 'guest');
+    const workspaceDir = String(args.workspaceDir || ctx?.workspaceDir || '').trim();
+    const explicitProject = String(args.projectId || '').trim();
+    if (explicitProject) return { userId, projectId: explicitProject, workspaceDir };
+    const shopName = String(args.shopName || '').trim();
+    if (shopName) {
+      const conn = (await loadConnections()).find((item) => item.shopName === shopName);
+      if (conn?.projectId) return { userId, projectId: conn.projectId, workspaceDir };
+    }
+    if (ctx?.conversationId) {
+      const row = db.prepare('SELECT id, source_meta_json FROM conversation WHERE id = ? AND user_id = ?')
+        .get(ctx.conversationId, userId) as { id?: string; source_meta_json?: string | null } | undefined;
+      if (row?.id) {
+        let projectId = row.id;
+        try {
+          const meta = JSON.parse(row.source_meta_json || '{}') as Record<string, unknown>;
+          projectId = String(meta.shopProjectId || row.id).trim() || row.id;
+        } catch { /* 旧会话无 source meta 时按会话本身作为项目 */ }
+        return { userId, projectId, workspaceDir };
+      }
+    }
+    return { userId, projectId: '', workspaceDir };
+  };
+
+  const brandKitGet: BuiltInTool = {
+    name: 'brand_kit_get',
+    description:
+      '读取当前店铺项目的品牌素材包（品牌事实、禁用宣称、授权素材、内容规律卡）。'
+      + '优先按 projectId/shopName/当前会话项目读取，也可按 workspaceDir 找到共享品牌包。只读。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string', description: '店铺项目 id（可选，默认当前会话所属项目）' },
+        shopName: { type: 'string', description: '店铺连接名（可选，用于反查所属项目）' },
+        workspaceDir: { type: 'string', description: '项目素材目录（可选，按工作区读取同一品牌包）' },
+      },
+    },
+    execute: async (args, ctx) => {
+      const context = await brandContextOf(args, ctx);
+      const kit = (context.projectId ? getBrandKit(context.userId, context.projectId) : null)
+        || (context.workspaceDir ? getBrandKitByWorkspace(context.userId, context.workspaceDir) : null);
+      if (!kit) return textResult('当前项目还没有品牌素材包。先在控制台「品牌素材」登记品牌事实和授权素材。');
+      return textResult(buildBrandKitPrompt(kit));
+    },
+  };
+
+  const brandKitSave: BuiltInTool = {
+    name: 'brand_kit_save',
+    description:
+      '保存当前店铺项目的品牌事实。仅在用户明确要求修改品牌定位、口吻、客群、禁用宣称或品牌规范时调用；'
+      + '素材授权和内容规律卡请由控制台登记。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string', description: '店铺项目 id（可选，默认当前会话所属项目）' },
+        shopName: { type: 'string', description: '店铺连接名（可选）' },
+        workspaceDir: { type: 'string', description: '项目素材目录（可选）' },
+        name: { type: 'string' },
+        brandName: { type: 'string' },
+        positioning: { type: 'string' },
+        voice: { type: 'string' },
+        values: { type: 'array', items: { type: 'string' } },
+        forbiddenClaims: { type: 'array', items: { type: 'string' } },
+        colors: { type: 'array', items: { type: 'string' } },
+        typography: { type: 'array', items: { type: 'string' } },
+        audience: { type: 'array', items: { type: 'string' } },
+      },
+    },
+    execute: async (args, ctx) => {
+      const context = await brandContextOf(args, ctx);
+      if (!context.projectId) {
+        return textResult('无法确定当前店铺项目。请从店铺项目内发起任务，或显式提供 projectId / shopName。');
+      }
+      const kit = upsertBrandKit(context.userId, context.projectId, {
+        ...args,
+        workspaceDir: context.workspaceDir || args.workspaceDir,
+      });
+      return textResult(`品牌素材包已保存：${kit.name}（v${kit.revision}）。`);
+    },
+  };
+
+  const brandContentTaskCreate: BuiltInTool = {
+    name: 'brand_content_task_create',
+    description:
+      '在当前店铺项目创建一条内容任务，绑定 BrandKit 版本、平台、目标、形式、规律卡和本次唯一实验变量。'
+      + '只在用户明确要求策划/排期内容时调用；它只创建计划，不自动发布。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string', description: '店铺项目 id（可选，默认当前会话所属项目）' },
+        shopName: { type: 'string', description: '店铺连接名（可选）' },
+        workspaceDir: { type: 'string', description: '项目素材目录（可选）' },
+        title: { type: 'string' },
+        platform: { type: 'string' },
+        goal: { type: 'string', enum: ['traffic', 'engagement', 'conversion'] },
+        format: { type: 'string', enum: ['image_text', 'short_video', 'live'] },
+        patternId: { type: 'string' },
+        audience: { type: 'string' },
+        experimentVariable: { type: 'string' },
+        brief: { type: 'string' },
+      },
+      required: ['title'],
+    },
+    execute: async (args, ctx) => {
+      const context = await brandContextOf(args, ctx);
+      if (!context.projectId) {
+        return textResult('无法确定当前店铺项目。请从店铺项目内发起任务，或显式提供 projectId / shopName。');
+      }
+      try {
+        const kit = addBrandContentTask(context.userId, context.projectId, {
+          ...args,
+          patternId: args.patternId,
+        });
+        const task = kit.contentTasks[0];
+        return textResult(`内容任务已创建：${task.title}（${task.platform}/${task.goal}/${task.format}，BrandKit v${task.brandRevision}）。`);
+      } catch (error) {
+        return textResult(`内容任务创建失败：${(error as Error).message}`);
+      }
+    },
+  };
+
+  const brandPerformanceRecord: BuiltInTool = {
+    name: 'brand_performance_record',
+    description:
+      '记录一条来自用户提供报表、截图或授权后台页面的内容表现快照，并可关联内容任务。'
+      + '只在数字有真实来源时调用；不得估算后伪装成实测，未知字段留 0 并在 note 说明。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        shopName: { type: 'string' },
+        workspaceDir: { type: 'string' },
+        taskId: { type: 'string' },
+        platform: { type: 'string' },
+        capturedAt: { type: 'number', description: '采集时间毫秒时间戳；不传则当前时间' },
+        views: { type: 'number' },
+        completions: { type: 'number' },
+        clicks: { type: 'number' },
+        orders: { type: 'number' },
+        gmvCents: { type: 'number' },
+        adSpendCents: { type: 'number' },
+        refundCents: { type: 'number' },
+        source: { type: 'string', enum: ['manual', 'csv', 'screenshot', 'api'] },
+        note: { type: 'string' },
+      },
+      required: ['platform'],
+    },
+    execute: async (args, ctx) => {
+      const context = await brandContextOf(args, ctx);
+      if (!context.projectId) {
+        return textResult('无法确定当前店铺项目。请从店铺项目内发起任务，或显式提供 projectId / shopName。');
+      }
+      try {
+        const kit = addBrandPerformanceSnapshot(context.userId, context.projectId, args);
+        const snapshot = kit.performance[0];
+        return textResult(
+          `表现快照已记录：${snapshot.platform} · 播放 ${snapshot.views} / 点击 ${snapshot.clicks} / 订单 ${snapshot.orders}（来源 ${snapshot.source}）。`,
+        );
+      } catch (error) {
+        return textResult(`表现快照记录失败：${(error as Error).message}`);
+      }
+    },
+  };
+
+  const brandContentAssetAdd: BuiltInTool = {
+    name: 'brand_content_asset_add',
+    description:
+      '登记一条已发布或待发布的内容资产（平台作品 ID、链接、文件、关联内容任务）。'
+      + '用于把内容表现与具体作品稳定关联；不会自动发布。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        shopName: { type: 'string' },
+        workspaceDir: { type: 'string' },
+        taskId: { type: 'string' },
+        title: { type: 'string' },
+        platform: { type: 'string' },
+        format: { type: 'string', enum: ['image_text', 'short_video', 'live'] },
+        platformContentId: { type: 'string' },
+        contentUrl: { type: 'string' },
+        filePath: { type: 'string' },
+        status: { type: 'string', enum: ['draft', 'scheduled', 'published', 'failed', 'archived'] },
+        publishedAt: { type: 'number' },
+        notes: { type: 'string' },
+      },
+      required: ['title'],
+    },
+    execute: async (args, ctx) => {
+      const context = await brandContextOf(args, ctx);
+      if (!context.projectId) {
+        return textResult('无法确定当前店铺项目。请从店铺项目内发起任务，或显式提供 projectId / shopName。');
+      }
+      try {
+        const kit = addBrandContentAsset(context.userId, context.projectId, args);
+        const asset = kit.contentAssets[0];
+        return textResult(`内容资产已登记：${asset.title}（${asset.platform}/${asset.status}）。`);
+      } catch (error) {
+        return textResult(`内容资产登记失败：${(error as Error).message}`);
+      }
+    },
+  };
+
+  const brandPerformanceImportCsv: BuiltInTool = {
+    name: 'brand_performance_import_csv',
+    description:
+      '导入用户提供的真实经营 CSV，按内容资产/作品 ID、内容任务、时间窗依次关联并计算点击率、成交率、ROAS。'
+      + '缺少可确认关联的行会保留为 unlinked，不得伪造归因。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        shopName: { type: 'string' },
+        workspaceDir: { type: 'string' },
+        csv: { type: 'string' },
+        platform: { type: 'string' },
+        defaultTaskId: { type: 'string' },
+        timeWindowHours: { type: 'number' },
+      },
+      required: ['csv'],
+    },
+    execute: async (args, ctx) => {
+      const context = await brandContextOf(args, ctx);
+      if (!context.projectId) {
+        return textResult('无法确定当前店铺项目。请从店铺项目内发起任务，或显式提供 projectId / shopName。');
+      }
+      try {
+        const result = importBrandPerformanceCsv(context.userId, context.projectId, args);
+        return textResult(
+          `CSV 导入完成：成功 ${result.imported} 行，跳过 ${result.skipped} 行，警告 ${result.warnings.length} 条。`
+          + (result.errors.length ? `错误：${result.errors.slice(0, 5).join('；')}` : ''),
+        );
+      } catch (error) {
+        return textResult(`CSV 导入失败：${(error as Error).message}`);
+      }
+    },
+  };
+
+  const brandExperimentReviewRecord: BuiltInTool = {
+    name: 'brand_experiment_review_record',
+    description:
+      '把一次经营复盘沉淀为新版本：记录已验证规律、已证伪假设和下一次只改一个变量的实验。'
+      + '只依据真实数据与用户判断，不覆盖历史版本。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        shopName: { type: 'string' },
+        workspaceDir: { type: 'string' },
+        taskId: { type: 'string' },
+        snapshotIds: { type: 'array', items: { type: 'string' } },
+        verdict: { type: 'string', enum: ['validated', 'falsified', 'inconclusive'] },
+        validatedRule: { type: 'string' },
+        falsifiedHypothesis: { type: 'string' },
+        nextExperiment: { type: 'string' },
+      },
+      required: ['verdict'],
+    },
+    execute: async (args, ctx) => {
+      const context = await brandContextOf(args, ctx);
+      if (!context.projectId) {
+        return textResult('无法确定当前店铺项目。请从店铺项目内发起任务，或显式提供 projectId / shopName。');
+      }
+      try {
+        const kit = addBrandExperimentReview(context.userId, context.projectId, args);
+        const review = kit.experimentReviews[0];
+        return textResult(`经营复盘已写入 BrandKit v${kit.revision}（${review.verdict}）。`);
+      } catch (error) {
+        return textResult(`经营复盘写入失败：${(error as Error).message}`);
+      }
+    },
+  };
+
   const connList: BuiltInTool = {
     name: 'conn_list',
     description:
@@ -2162,6 +2458,8 @@ export function makeShopTools(): BuiltInTool[] {
   };
 
   return [
+    brandKitGet, brandKitSave, brandContentTaskCreate, brandContentAssetAdd,
+    brandPerformanceRecord, brandPerformanceImportCsv, brandExperimentReviewRecord,
     connList, connCreate, connUpdate, connDelete, connCheck,
     spApiCheckTool, shopTrackQuery, shopApiCheckTool, platformApiTool, platformSyncTool,
     shopDashboard, shopProductList, shopOrderList,
@@ -2179,7 +2477,7 @@ export const shopOpsManifest: PluginManifest = {
   version: '0.1.0',
   category: '操作',
   description:
-    '店铺运营工作台：登记亚马逊 / 淘宝 / 拼多多 / 1688 / TikTok Shop / 独立站 / 跨境中转仓的店铺与仓库，按目录归类并审计留痕；「更多 → 店铺运营」打开 /shop 控制台（项目 + 店铺本地业务：商品/订单/发货/库存/物流 + 口径速查）。数据以本地业务库为准，演示店铺带合成种子；写操作（改价/改库存/上下架/新建商品/发货）必须经变更单 + 二次确认（生产店铺额外批准、禁止批量）后执行并全程审计。平台侧动作没有 API 时返回跳转计划，由你在浏览器面板登录后台完成。默认开启，可在插件管理页停用。',
+    '店铺运营工作台：登记亚马逊 / 淘宝 / 拼多多 / 1688 / TikTok Shop / 独立站 / 跨境中转仓的店铺与仓库，按目录归类并审计留痕；「更多 → 店铺运营」打开 /shop 控制台（项目 + 品牌素材包/授权素材/内容规律卡/内容任务 + 商品/订单/发货/库存/物流 + 口径速查）。数据以本地业务库为准，演示店铺带合成种子；写操作（改价/改库存/上下架/新建商品/发货）必须经变更单 + 二次确认（生产店铺额外批准、禁止批量）后执行并全程审计。平台侧动作没有 API 时返回跳转计划，由你在浏览器面板登录后台完成。默认开启，可在插件管理页停用。',
   // ★ P0/P1 只声明 network（抓数走 pageAgent）。P2 加入 'shop-write'：
   //   权限声明是给用户与插件管理页看的**告知面**，真正的拦截在 shop_price_update 的闸门里
   //   （未确认 / 生产未额外批准一律拒绝执行），不依赖调用方自觉。
@@ -2191,6 +2489,8 @@ export const shopOpsManifest: PluginManifest = {
       desktopOnly: true, fallbackAgent: 'a_builtin_shop_agent',
     },
     tools: [
+      'brand_kit_get', 'brand_kit_save', 'brand_content_task_create', 'brand_content_asset_add',
+      'brand_performance_record', 'brand_performance_import_csv', 'brand_experiment_review_record',
       'conn_list', 'conn_create', 'conn_update', 'conn_delete', 'conn_check',
       'shop_sp_api_check',
       // 只读物流轨迹（顺丰丰桥 / 云途，需要用户先在控制台填凭据）
@@ -2568,6 +2868,7 @@ const shopOpsModule: PluginModule = {
         jsonRes(res).json({ data: list });
       });
       registerShopBusinessRoutes(r);
+      registerBrandKitRoutes(r);
     });
 
     logger.info('[shop-ops] 已激活（P0：店铺本地业务闭环 —— 商品/订单/发货/库存 + 演示种子）');
@@ -2738,6 +3039,149 @@ function shopContextOf(c: StoredConnection): ShopContext {
     supplyMode: c.supplyMode ?? 'stocked',
     hasSecret: !!c.secretEnc,
   };
+}
+
+/** 项目级品牌素材包：店铺、内容、视频、直播任务共享同一份品牌事实。 */
+function registerBrandKitRoutes(r: Record<string, (path: string, handler: (req: unknown, res: unknown) => void) => void>): void {
+  const jsonRes = (res: unknown) => res as { json: (d: unknown) => void };
+  const failRes = (res: unknown, code: number, msg: string) =>
+    (res as { status: (n: number) => { json: (d: unknown) => void } }).status(code).json({ error: msg });
+  const userIdOf = (req: unknown) => String((req as { user?: { userId?: string } })?.user?.userId || 'guest');
+  const projectOf = (req: unknown) => String((req as { params?: { projectId?: string } })?.params?.projectId || '').trim();
+
+  r.get('/brand-kits/:projectId', (req, res) => {
+    try {
+      jsonRes(res).json({ data: getBrandKit(userIdOf(req), projectOf(req)) });
+    } catch (error) {
+      failRes(res, 400, (error as Error).message);
+    }
+  });
+
+  r.put('/brand-kits/:projectId', (req, res) => {
+    try {
+      const body = (req as { body?: Record<string, unknown> }).body || {};
+      jsonRes(res).json({ data: upsertBrandKit(userIdOf(req), projectOf(req), body) });
+    } catch (error) {
+      failRes(res, 400, (error as Error).message);
+    }
+  });
+
+  r.post('/brand-kits/:projectId/assets', (req, res) => {
+    try {
+      const body = (req as { body?: Record<string, unknown> }).body || {};
+      jsonRes(res).json({ data: addBrandAsset(userIdOf(req), projectOf(req), body) });
+    } catch (error) {
+      failRes(res, 400, (error as Error).message);
+    }
+  });
+
+  r.delete('/brand-kits/:projectId/assets/:assetId', (req, res) => {
+    try {
+      const assetId = String((req as { params?: { assetId?: string } })?.params?.assetId || '').trim();
+      jsonRes(res).json({ data: removeBrandAsset(userIdOf(req), projectOf(req), assetId) });
+    } catch (error) {
+      failRes(res, 400, (error as Error).message);
+    }
+  });
+
+  r.post('/brand-kits/:projectId/patterns', (req, res) => {
+    try {
+      const body = (req as { body?: Record<string, unknown> }).body || {};
+      jsonRes(res).json({ data: addBrandPattern(userIdOf(req), projectOf(req), body) });
+    } catch (error) {
+      failRes(res, 400, (error as Error).message);
+    }
+  });
+
+  r.delete('/brand-kits/:projectId/patterns/:patternId', (req, res) => {
+    try {
+      const patternId = String((req as { params?: { patternId?: string } })?.params?.patternId || '').trim();
+      jsonRes(res).json({ data: removeBrandPattern(userIdOf(req), projectOf(req), patternId) });
+    } catch (error) {
+      failRes(res, 400, (error as Error).message);
+    }
+  });
+
+  r.post('/brand-kits/:projectId/tasks', (req, res) => {
+    try {
+      const body = (req as { body?: Record<string, unknown> }).body || {};
+      jsonRes(res).json({ data: addBrandContentTask(userIdOf(req), projectOf(req), body) });
+    } catch (error) {
+      failRes(res, 400, (error as Error).message);
+    }
+  });
+
+  r.delete('/brand-kits/:projectId/tasks/:taskId', (req, res) => {
+    try {
+      const taskId = String((req as { params?: { taskId?: string } })?.params?.taskId || '').trim();
+      jsonRes(res).json({ data: removeBrandContentTask(userIdOf(req), projectOf(req), taskId) });
+    } catch (error) {
+      failRes(res, 400, (error as Error).message);
+    }
+  });
+
+  r.post('/brand-kits/:projectId/content-assets', (req, res) => {
+    try {
+      const body = (req as { body?: Record<string, unknown> }).body || {};
+      jsonRes(res).json({ data: addBrandContentAsset(userIdOf(req), projectOf(req), body) });
+    } catch (error) {
+      failRes(res, 400, (error as Error).message);
+    }
+  });
+
+  r.delete('/brand-kits/:projectId/content-assets/:assetId', (req, res) => {
+    try {
+      const assetId = String((req as { params?: { assetId?: string } })?.params?.assetId || '').trim();
+      jsonRes(res).json({ data: removeBrandContentAsset(userIdOf(req), projectOf(req), assetId) });
+    } catch (error) {
+      failRes(res, 400, (error as Error).message);
+    }
+  });
+
+  r.post('/brand-kits/:projectId/performance', (req, res) => {
+    try {
+      const body = (req as { body?: Record<string, unknown> }).body || {};
+      jsonRes(res).json({ data: addBrandPerformanceSnapshot(userIdOf(req), projectOf(req), body) });
+    } catch (error) {
+      failRes(res, 400, (error as Error).message);
+    }
+  });
+
+  r.post('/brand-kits/:projectId/performance/import', (req, res) => {
+    try {
+      const body = (req as { body?: Record<string, unknown> }).body || {};
+      jsonRes(res).json({ data: importBrandPerformanceCsv(userIdOf(req), projectOf(req), body) });
+    } catch (error) {
+      failRes(res, 400, (error as Error).message);
+    }
+  });
+
+  r.delete('/brand-kits/:projectId/performance/:snapshotId', (req, res) => {
+    try {
+      const snapshotId = String((req as { params?: { snapshotId?: string } })?.params?.snapshotId || '').trim();
+      jsonRes(res).json({ data: removeBrandPerformanceSnapshot(userIdOf(req), projectOf(req), snapshotId) });
+    } catch (error) {
+      failRes(res, 400, (error as Error).message);
+    }
+  });
+
+  r.post('/brand-kits/:projectId/experiment-reviews', (req, res) => {
+    try {
+      const body = (req as { body?: Record<string, unknown> }).body || {};
+      jsonRes(res).json({ data: addBrandExperimentReview(userIdOf(req), projectOf(req), body) });
+    } catch (error) {
+      failRes(res, 400, (error as Error).message);
+    }
+  });
+
+  r.delete('/brand-kits/:projectId/experiment-reviews/:reviewId', (req, res) => {
+    try {
+      const reviewId = String((req as { params?: { reviewId?: string } })?.params?.reviewId || '').trim();
+      jsonRes(res).json({ data: removeBrandExperimentReview(userIdOf(req), projectOf(req), reviewId) });
+    } catch (error) {
+      failRes(res, 400, (error as Error).message);
+    }
+  });
 }
 
 /** 2026-10-22 重构：业务路由（dashboard/products/orders/shipments/stock/mode/open）——全部经 runShopAction */

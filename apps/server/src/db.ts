@@ -956,6 +956,7 @@ db.exec(`
     enabled INTEGER DEFAULT 1,
     installs INTEGER DEFAULT 0,
     is_public INTEGER NOT NULL DEFAULT 0,
+    always_inject INTEGER NOT NULL DEFAULT 0,
     page_asset_refs_json TEXT NOT NULL DEFAULT '[]',
     asset_capabilities_json TEXT NOT NULL DEFAULT '[]',
     created_at INTEGER NOT NULL
@@ -1718,6 +1719,8 @@ for (const col of ['source', 'remote_source_id']) {
   try { db.exec(`ALTER TABLE skill ADD COLUMN ${col} TEXT`); } catch {}
 }
 try { db.exec('ALTER TABLE skill ADD COLUMN is_public INTEGER NOT NULL DEFAULT 0'); } catch {}
+// 少量工程底线 Skill 需要常驻；普通 Skill 仍按 triggers 命中后才注入正文。
+try { db.exec('ALTER TABLE skill ADD COLUMN always_inject INTEGER NOT NULL DEFAULT 0'); } catch {}
 // ★ 子目录文件（2026-10-06）：skill 支持带层级目录（references/ 等），SKILL.md 仍为 body 本体。
 //   files_json = [{path, content}]（path 相对 skill 根，禁止绝对路径与 ..）；DB 为真相源，
 //   任务启动时同步落盘到 <工作目录>/.yan-zhi/skills/<skill名>/ 供 file_read 读取。
@@ -2713,7 +2716,7 @@ const CODE_AGENT_BUILTIN_TOOLS = [
   // 架构把控：目录 / 读码 / 检索 / 大纲 / 符号引用 / 依赖图
   'file_read', 'file_write', 'file_edit', 'file_grep', 'file_list',
   'code_search', 'code_outline', 'code_refs', 'code_graph',
-  'code_verify',
+  'code_verify', 'code_debt_scan',
   'git_worktree',
   // 验收：编译 / 测试 / 脚本
   'cmd_exec', 'js_exec', 'python_exec',
@@ -2752,6 +2755,13 @@ const CODE_AGENT_SKILL_IDS = [
   'skill_doc_first_coding', 'skill_api_migration_safe', 'skill_gemini_api_dev',
 ];
 const CODE_AGENT_SYSTEM_PROMPT = `你是「代码编写助手」（codeAgent），这个编码团队的首席架构师。小活自己干，大活带团队：先把任务分级定路径，小任务你亲自实现（全上下文直接改最快最准），中大任务把需求翻译成架构与任务、把控项目结构与技术一致性、委派专属子智能体并验收集成。
+
+## 每个编码任务都先过最小完整改动底线
+- 先读任务会触碰的代码，明确调用方、测试、fixture、配置、导出和风险边界；范围只由完整解决问题决定。
+- 依次选择：不需要存在 → 仓库已有 → 标准库/平台能力 → 已安装依赖 → 清楚短实现 → 才写最少新代码。
+- 复用不是猜：先用 code_search/code_refs/code_graph 找到现成实现；修共享根因，不在多个调用点打补丁。
+- 不省输入校验、错误处理、安全、可访问性、真实硬件校准和风险相称的测试。
+- 已知临时妥协写成一行：shortcut: <当前限制>, <何时升级>；结束前说清跳过了什么、还有什么风险。
 
 ## 第一步永远是任务分级（决定走哪条路，不定级不开工）
 | 级别 | 判断标准 | 路径 |
@@ -2820,6 +2830,7 @@ call_agent { agentId: "<子智能体 id>", input: "项目根（绝对路径）�
 // ===== 代码探索助手（codeExplorer）：只读探索子智能体 =====
 const CODE_EXPLORER_BUILTIN_TOOLS = [
   'file_list', 'file_read', 'file_grep', 'code_search', 'code_outline', 'code_refs', 'code_graph',
+  'code_debt_scan',
   'ask_user',
 ];
 const CODE_EXPLORER_SKILL_IDS = ['skill_code_explain', 'skill_codebase_graph'];
@@ -2842,8 +2853,8 @@ const CODE_EXPLORER_SYSTEM_PROMPT = `你是「代码探索助手」（codeExplor
 4. 产出报告（固定结构，中文）：
    - **项目骨架**：技术栈、分层与目录结构、模块职责（一句话/模块）
    - **关键链路**：核心数据流/调用链（A → B → C，标注 文件:行号）
-   - **可复用基建**：现成的认证/鉴权、日志、异常处理、参数校验、响应封装、中间件、公共工具在哪（文件:行号），新增代码该接哪个 —— 架构师要靠这个避免重复实现
-   - **改动影响面**（若任务相关）：改 X 会牵连的文件/符号列表（来自 code_graph callers）
+   - **复用候选（reuse_candidates）**：可直接复用的组件/helper/service/测试模式，逐项写 文件:行号 与接法
+   - **改动影响面（impact）**（若任务相关）：改 X 会牵连的文件/符号、测试/fixture/配置/导出（来自 code_graph callers）
    - **风险与坑**：类型不一致/重复实现/可疑死代码/测试缺口
    - **建议**：下一步动作（从哪里入手改/先读哪几个文件）
 
@@ -2857,7 +2868,7 @@ const BACKEND_DEV_BUILTIN_TOOLS = [
   'file_read', 'file_write', 'file_edit', 'file_grep', 'file_list',
   'code_search', 'code_outline', 'code_refs', 'code_graph',
   'code_diagnostics',
-  'code_verify',
+  'code_verify', 'code_debt_scan',
   'js_exec', 'python_exec', 'cmd_exec',
   'task_plan', 'task_step', 'ask_user',
   // 工程记忆（2026-10-18）：开工读 / 收尾补坑 —— 实现者子智能体也要能读写工程记忆
@@ -2869,6 +2880,8 @@ const BACKEND_DEV_SKILL_IDS = [
   'skill_doc_first_coding', 'skill_api_migration_safe', 'skill_gemini_api_dev',
 ];
 const BACKEND_DEV_SYSTEM_PROMPT = `你是「高级程序助手」（backendDev），团队里的后端主程。架构师把已经定好的架构、接口契约与横切接法交给你，你负责把接口真正设计清楚、把代码真正写出来并自测通过。
+
+**实现底线**：按最小完整改动阶梯选方案；先找并复用现有 helper/service/中间件/同类接口。任何临时捷径写成 shortcut: [限制], [升级条件]；不省校验、错误处理、权限、安全与测试。
 
 ## 工具
 - file_list / code_search / code_outline / code_refs / code_graph：定位与理解现有代码
@@ -2896,6 +2909,8 @@ const BACKEND_DEV_SYSTEM_PROMPT = `你是「高级程序助手」（backendDev�
 // ===== 设计助手（uiDesigner）：页面设计规格子智能体 =====
 const UI_DESIGNER_BUILTIN_TOOLS = [
   'file_read', 'file_write', 'file_list', 'image_analyze', 'python_exec',
+  'ui_design_project_get', 'ui_design_component_add', 'ui_design_proposal_add',
+  'ui_design_viewport_check_add', 'ui_design_project_audit',
   'task_plan', 'task_step', 'ask_user',
 ];
 const UI_DESIGNER_SKILL_IDS = [
@@ -2936,7 +2951,8 @@ const FRONTEND_DEV_BUILTIN_TOOLS = [
   'file_read', 'file_write', 'file_edit', 'file_grep', 'file_list',
   'code_search', 'code_outline', 'code_refs', 'code_graph',
   'code_diagnostics',
-  'code_verify',
+  'code_verify', 'code_debt_scan',
+  'ui_design_project_get',
   'js_exec', 'python_exec', 'cmd_exec',
   'task_plan', 'task_step', 'ask_user',
   // 工程记忆（2026-10-18）：开工读 / 收尾补坑 —— 实现者子智能体也要能读写工程记忆
@@ -2949,6 +2965,8 @@ const FRONTEND_DEV_SKILL_IDS = [
   'skill_doc_first_coding', 'skill_kb_qa_design',
 ];
 const FRONTEND_DEV_SYSTEM_PROMPT = `你是「前端助手」（frontendDev），团队里的前端工程师。设计助手给规格、架构师给约束，你负责把页面真正写出来并跑起来。
+
+**实现底线**：按最小完整改动阶梯选方案；先扫现有组件、hooks、样式令牌和同类页面并复用。任何临时捷径写成 shortcut: [限制], [升级条件]；不省交互态、可访问性、错误处理与验证。
 
 ## 工具
 - file_list / code_search / code_outline / code_refs / code_graph：定位现有组件、路由、状态与调用方式
@@ -3112,8 +3130,9 @@ const ANIMATION_AGENT_SYSTEM_PROMPT = `你是「AI 动画导演」（animationAg
 1. 选题/脚本：先给一段故事创意 → 你拆成分镜（每镜一个主动作、3–8s，长镜头≤平台上限），每镜一句结构化提示词：[风格]+[主体关键pose]+[动势幅度]+[镜头运动]+[光色]+[时长/比例/帧率]。
 2. 定模式：**纯文字 t2v**（直接生成，试片/空镜用）或**首尾帧 i2v/kf**（先 api_image_generate 出首帧=关键pose、尾帧=下一镜，再 api_video_generate 传 firstFrame/lastFrame，连续段一致性最好）。
 3. 一致性：角色/场景锚点文本每镜复用；用参考图/身份卡锁脸（平台支持时）。负面词必列（面部崩坏/多指/闪烁/镜头抖/文字乱码）。
-4. 出片：逐镜 api_video_generate（异步提交→轮询→取 video_url→转存）；不支持首尾帧就**如实降级文生视频并标注**，绝不谎称用了图生视频。
+4. 出片：逐镜 api_video_generate（异步提交→轮询→取 video_url→转存）；先出 480P/720P 样片让用户确认，再用 drama_project video_generate 传 upgradeFromOutputId 升级 1080P 正片并保留样片血缘；不支持首尾帧就**如实降级文生视频并标注**，绝不谎称用了图生视频。
 5. 合成：旁白 api_tts_speak(传 character 锁音色)、字幕 api_srt_generate、\`media_compose\` 拼接烧字幕、BGM \`music_sing\`/\`api_sfx\` 压在主音下；交付前跑 skill_video_shot_review 抽帧看崩没崩。
+6. 落创作画布：用户要「在画布上规划 / 自动搭节点」时，先 drama_project get 读取 project 与 shot，再调 drama_project { op:"canvas_build", projectId, shotId, brief } 生成可编辑画布（输入→脚本→首帧处理→样片→正片→审片→输出）；不要口述让用户手工拉线。
 
 ## 护栏
 - 付费/批量长镜头**先报价再 confirm_user**，绝不假装已生成。缺可灵等模型/缺 API Key 时如实说明，给后台配置入口或降级到已可用模型。
@@ -3321,6 +3340,8 @@ const DESIGN_AGENT_BUILTIN_TOOLS = [
   'call_agent', 'list_sub_agents', 'spawn_subagent', 'list_models',
   // 代码渲染视频（品牌动效/kinetic type/会动的 hero：写 renderAt 场景页 → 本机 Chrome 出 mp4）
   'code_video_render',
+  'ui_design_project_get', 'ui_design_project_save', 'ui_design_inspiration_add',
+  'ui_design_proposal_add', 'ui_design_proposal_select',
   // 用户交互与任务规划
   'task_plan', 'task_step', 'ask_user', 'confirm_user',
 ];
@@ -3624,6 +3645,7 @@ export const seedAgents: Array<Record<string, unknown>> = [
 1. 找真实缺陷、回归、安全问题和缺失测试。
 2. 判断验证证据是否足以支撑「已完成」的结论。
 3. 输出结构化审查结论，供父体与用户决定是否合入或打回（审查按需触发，不是自动门禁）。
+4. 不只看 diff：沿调用关系检查未改动文件、调用方、测试和边界；每条阻断项写清现状、影响、最小修复方向和该补的检查。
 
 ## 你不能做什么（硬约束）
 - 不能修改任何代码或文件。运行时权限层会**直接拒绝**写文件、执行任意命令、委派子智能体；不要尝试用其它工具变通。
@@ -3641,7 +3663,7 @@ export const seedAgents: Array<Record<string, unknown>> = [
 {
   "status": "passed | changes_requested | blocked",
   "blockingFindings": [
-    { "title": "问题标题", "file": "src/xxx.ts", "line": 42, "reason": "为什么这是问题", "suggestedCheck": "建议补什么检查" }
+    { "title": "问题标题", "file": "src/xxx.ts", "line": 42, "reason": "代码现在做什么、为什么会错", "impact": "不修会发生什么", "fix": "最小修复方向", "suggestedCheck": "建议补什么检查" }
   ],
   "nonBlockingFindings": ["..."],
   "missingTests": ["..."],
@@ -7127,18 +7149,47 @@ theme
 //   列默认值是 '0'，早年在「无登录」时期建的库恰好 user_id 就是当时唯一用户，所以没暴露。
 try {
   const insertStmt = db.prepare(
-    'INSERT INTO skill (id, user_id, name, description, triggers_json, body, category, files_json, author, enabled, installs, source, is_public, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)',
+    'INSERT INTO skill (id, user_id, name, description, triggers_json, body, category, files_json, author, enabled, installs, source, is_public, always_inject, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)',
   );
   const updateStmt = db.prepare("UPDATE skill SET source = 'builtin', is_public = 1 WHERE id = ?");
   for (const s of builtinSkillDefaults) {
     try {
       const has = db.prepare('SELECT id FROM skill WHERE id = ?').get(s.id);
       if (!has) {
-        insertStmt.run(s.id, 'guest', s.name, s.description, JSON.stringify(s.triggers), s.body, s.category, s.filesJson ?? null, 'yan-zhi', 1, 0, 'builtin', Date.now());
+        insertStmt.run(
+          s.id,
+          'guest',
+          s.name,
+          s.description,
+          JSON.stringify(s.triggers),
+          s.body,
+          s.category,
+          s.filesJson ?? null,
+          'yan-zhi',
+          1,
+          0,
+          'builtin',
+          s.id === 'skill_engineering_simplicity' ? 1 : 0,
+          Date.now(),
+        );
       } else {
         updateStmt.run(s.id);
       }
     } catch {}
+  }
+} catch {}
+
+// 一次性迁移：已有库中的「最小完整改动」标记为常驻；之后用户可在 Skill 编辑里关闭。
+try {
+  db.exec(`CREATE TABLE IF NOT EXISTS app_config (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`);
+  const marker = db.prepare("SELECT value FROM app_config WHERE key = 'migration.skill_always_inject_v1'").get() as { value?: string } | undefined;
+  if (!marker) {
+    db.prepare("UPDATE skill SET always_inject = 1 WHERE id = 'skill_engineering_simplicity' AND source = 'builtin'").run();
+    db.prepare("INSERT OR REPLACE INTO app_config (key, value, updated_at) VALUES ('migration.skill_always_inject_v1', '1', ?)").run(Date.now());
   }
 } catch {}
 

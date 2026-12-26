@@ -14,7 +14,7 @@ export interface CncJob {
   extension: string;
   size: number;
   sha256: string;
-  source: 'upload' | 'sliced';
+  source: 'upload' | 'sliced' | 'processed';
   createdAt: number;
   filePath: string;
   metaPath: string;

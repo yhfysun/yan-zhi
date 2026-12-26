@@ -1,6 +1,7 @@
 import { db } from '../db.js';
 import { TOKEN_DEAD_PLATFORM_IDS_SQL } from './token-pool.js';
 import type { PlatformModelRow } from './llm-call.js';
+import { modelPriorityOrderSql } from './model-ranking.js';
 
 // 「按 (userId, platformId?, modelId?) 取一行可调用模型」的唯一实现（2026-10-31）。
 //
@@ -27,7 +28,7 @@ export function loadModelRow(userId: string, platformId?: string, modelId?: stri
        FROM model m JOIN platform p ON p.id = m.platform_id
        WHERE m.user_id = ? AND m.enabled = 1 AND m.type = 'llm' AND m.visible = 1 AND p.llm_enabled = 1
          AND p.id NOT IN (${TOKEN_DEAD_PLATFORM_IDS_SQL})
-       ORDER BY CASE
+       ORDER BY ${modelPriorityOrderSql('m')}, CASE
          WHEN m.is_default = 1 AND p.is_builtin = 0 THEN 0
          WHEN m.is_default = 1 THEN 1
          ELSE 2
@@ -57,7 +58,7 @@ export function loadVisionModelRows(userId: string): PlatformModelRow[] {
      WHERE m.user_id = ? AND m.enabled = 1 AND m.type = 'llm' AND m.visible = 1 AND p.llm_enabled = 1
        AND p.id NOT IN (${TOKEN_DEAD_PLATFORM_IDS_SQL})
        AND lower(coalesce(m.capabilities_json, '')) LIKE '%"vision"%'
-     ORDER BY CASE
+     ORDER BY ${modelPriorityOrderSql('m')}, CASE
        WHEN m.is_default = 1 AND p.is_builtin = 0 THEN 0
        WHEN m.is_default = 1 THEN 1
        ELSE 2

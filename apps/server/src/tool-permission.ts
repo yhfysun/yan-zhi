@@ -35,6 +35,18 @@ export function normalizePermissionMode(
 
 /** 明确有副作用的工具（readonly 模式拒绝执行） */
 const WRITE_TOOLS = new Set([
+  'brand_kit_save',
+  'brand_content_task_create',
+  'brand_content_asset_add',
+  'brand_performance_record',
+  'brand_performance_import_csv',
+  'brand_experiment_review_record',
+  'ui_design_project_save',
+  'ui_design_inspiration_add',
+  'ui_design_component_add',
+  'ui_design_proposal_add',
+  'ui_design_proposal_select',
+  'ui_design_viewport_check_add',
   // —— 剪映剪辑：把工程写成剪映草稿（落在剪映草稿目录，工作目录之外）——
   // ★ 按实现判：它会 mkdir + 写 draft_content.json / draft_meta_info.json 到用户剪映草稿根目录，
   //   与只写会话产物目录的 clip_project 不同，属于真正的「界外写」，只读会话必须走授权。

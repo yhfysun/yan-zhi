@@ -15,6 +15,7 @@ import { listCodexAccounts } from './subscription-store.js';
 import { generateCodexSubscriptionImage } from './subscription-codex-tools.js';
 import { generateImageForUser, mediaTarget } from '../mcp/api-tool-executor.js';
 import {
+  type DesignGeometryPayload,
   findTiancaiWebSessionModel,
   isTiancaiGptImageModel,
   TIANCAI_GPT_IMAGE_MODEL_IDS,
@@ -34,6 +35,7 @@ import {
   isKeylessLocalMediaUrl,
   LOCAL_MEDIA_GENERATION_TIMEOUT_MS,
 } from './media-endpoints.js';
+import { comparePriorityValues } from './model-ranking.js';
 
 export interface PromptImageModelOption {
   id: string;
@@ -87,6 +89,7 @@ interface ImageModelRow {
   platform_id: string;
   model_id: string;
   alias: string | null;
+  priority: number | null;
   platform_name: string;
   protocol: string;
   api_url: string;
@@ -124,7 +127,13 @@ export function listPromptImageOptions(
 ): PromptImageOptionsResult {
   const actorUserId = resolveDesignModelOwnerId(userId);
   const models: PromptImageModelOption[] = [];
-  const scored: Array<{ option: PromptImageModelOption; score: number; order: number }> = [];
+  const scored: Array<{
+    option: PromptImageModelOption;
+    configured: boolean;
+    priority: number;
+    policyScore: number;
+    order: number;
+  }> = [];
   const quotaByPlatform = new Map<string, { available: boolean; reason?: string; quota?: PromptImageModelOption['quota'] }>();
   const webSessionAvailability = (
     row: ImageModelRow,
@@ -183,7 +192,7 @@ export function listPromptImageOptions(
       };
       models.push(option);
       // GPT Image 2 原生支持参考图编辑；只要已连接 Codex 订阅账号，就优先于网页会话模型。
-      scored.push({ option, score: -2_000, order: order++ });
+      scored.push({ option, configured: false, priority: 0, policyScore: -2_000, order: order++ });
     }
   } catch { /* 订阅表不可用时只走普通平台 */ }
 
@@ -192,6 +201,7 @@ export function listPromptImageOptions(
     rows = db.prepare(
       `SELECT
          m.id AS model_row_id, m.user_id, m.platform_id, m.model_id, m.alias,
+         m.priority,
          p.name AS platform_name, p.protocol, p.api_url, p.api_key_enc,
          p.is_builtin, p.is_public, p.preset_key, p.user_id AS user_id_platform,
            p.headers_json, m.capabilities_json
@@ -263,15 +273,19 @@ export function listPromptImageOptions(
       ...(availability?.reason ? { unavailableReason: availability.reason } : {}),
       ...(availability?.quota ? { quota: availability.quota } : {}),
     });
-    let score = 0;
-    if (configuredImageId && row.model_row_id === configuredImageId) score = -10_000;
-    else if (row.protocol === 'web-session' && row.preset_key === 'tiancai-web') {
-      if (row.model_id === 'nano-banana') score = -1_000;
-      else if (row.model_id === 'nano-banana-pro') score = -990;
-      else score = -900;
+    let policyScore = 0;
+    if (row.protocol === 'web-session' && row.preset_key === 'tiancai-web') {
+      if (row.model_id === 'nano-banana') policyScore = -1_000;
+      else if (row.model_id === 'nano-banana-pro') policyScore = -990;
+      else policyScore = -900;
     }
-    if (availability && !availability.available) score += 25_000;
-    scored.push({ option: models[models.length - 1], score, order: order++ });
+    scored.push({
+      option: models[models.length - 1],
+      configured: Boolean(configuredImageId && row.model_row_id === configuredImageId),
+      priority: Number(row.priority) || 0,
+      policyScore,
+      order: order++,
+    });
   }
 
   // 天材 GPT 本体是 llm 行，但同样具备出图能力；作为虚拟生图候选项进入降级队列，
@@ -306,8 +320,9 @@ export function listPromptImageOptions(
       models.push(option);
       scored.push({
         option,
-        score: (configuredModelId === modelId ? -10_000 : -900)
-          + (availability && !availability.available ? 25_000 : 0),
+        configured: configuredModelId === modelId,
+        priority: 0,
+        policyScore: configuredModelId === modelId ? -10_000 : -900,
         order: order++,
       });
     }
@@ -320,7 +335,16 @@ export function listPromptImageOptions(
       reason: '当前账号没有可用的生图模型。请在「模型平台」添加生图模型并填写 API Token，或登录 Codex 订阅账号后再试。',
     };
   }
-  scored.sort((a, b) => a.score - b.score || a.order - b.order);
+  scored.sort((a, b) => {
+    const aUnavailable = a.option.available === false ? 1 : 0;
+    const bUnavailable = b.option.available === false ? 1 : 0;
+    if (aUnavailable !== bUnavailable) return aUnavailable - bUnavailable;
+    if (a.configured !== b.configured) return a.configured ? -1 : 1;
+    const priority = comparePriorityValues(a.priority, b.priority);
+    if (priority !== 0) return priority;
+    if (a.policyScore !== b.policyScore) return a.policyScore - b.policyScore;
+    return a.order - b.order;
+  });
   const sortedModels = scored.map((item) => item.option);
   const firstUnavailable = sortedModels.find((item) => item.available === false);
   return {
@@ -474,6 +498,7 @@ export async function generatePromptImage(input: {
   size?: string;
   strength?: number;
   referenceImageDataUrl?: string;
+  geometry?: DesignGeometryPayload;
 }): Promise<PromptImageGenerateResult> {
   const actorUserId = resolveDesignModelOwnerId(input.userId);
   const prompt = cleanPrompt(input.prompt);
@@ -586,6 +611,7 @@ export async function generatePromptImage(input: {
       size,
       ...(strength ? { strength } : {}),
       ...(referenceImage ? { images: [referenceImage] } : {}),
+      ...(input.geometry ? { geometry: input.geometry } : {}),
     });
   } catch (error) {
     // 路由是 async handler；若底层模型/落盘抛异常必须转成结构化失败，

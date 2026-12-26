@@ -25,12 +25,12 @@ const SEC_ITEMS = [
 const secSaving = ref(false);
 
 async function loadSecurity() {
-  const r = await api.get('/api/admin/enterprise/security');
+  const r = await api.get('/admin/enterprise/security');
   if (!('error' in r)) security.value = { ...security.value, ...(r as any).data };
 }
 async function saveSecurity() {
   secSaving.value = true;
-  await api.put('/api/admin/enterprise/security', security.value);
+  await api.put('/admin/enterprise/security', security.value);
   secSaving.value = false;
 }
 
@@ -40,18 +40,18 @@ const showAdd = ref(false);
 const af = ref({ label: '', prompt: '', icon: '✨', mode: '', visibleScope: 'owner' });
 
 async function loadActions() {
-  const r = await api.get('/api/admin/enterprise/quick-actions');
+  const r = await api.get('/admin/enterprise/quick-actions');
   if (!('error' in r)) actions.value = (r as any).data || [];
 }
 async function add() {
   if (!af.value.label.trim() || !af.value.prompt.trim()) return;
-  await api.post('/api/admin/enterprise/quick-actions', af.value);
+  await api.post('/admin/enterprise/quick-actions', af.value);
   af.value = { label: '', prompt: '', icon: '✨', mode: '', visibleScope: 'owner' };
   showAdd.value = false;
   await loadActions();
 }
-async function remove(a: any) { await api.delete(`/api/admin/enterprise/quick-actions/${a.id}`); await loadActions(); }
-async function toggle(a: any) { await api.patch(`/api/admin/enterprise/quick-actions/${a.id}`, { enabled: !a.enabled }); await loadActions(); }
+async function remove(a: any) { await api.delete(`/admin/enterprise/quick-actions/${a.id}`); await loadActions(); }
+async function toggle(a: any) { await api.patch(`/admin/enterprise/quick-actions/${a.id}`, { enabled: !a.enabled }); await loadActions(); }
 
 onMounted(() => { loadSecurity(); loadActions(); });
 </script>

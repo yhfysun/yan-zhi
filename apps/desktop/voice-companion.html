@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; media-src blob:">
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: transparent;
+      color: #17211f;
+      font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+    }
+    body { padding: 6px; }
+    .shell {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      border: 1px solid rgba(36, 76, 69, 0.22);
+      border-radius: 8px;
+      background: #f8fbfa;
+      box-shadow: 0 10px 28px rgba(8, 28, 24, 0.26);
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      height: 42px;
+      padding: 0 11px 0 13px;
+      border-bottom: 1px solid #dfe9e6;
+      background: #eef5f3;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      color: #24564d;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0;
+      white-space: nowrap;
+    }
+    .brand-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #1c9b84;
+      box-shadow: 0 0 0 3px rgba(28, 155, 132, 0.14);
+    }
+    .spacer { flex: 1; }
+    .mode-btn, .icon-btn {
+      height: 28px;
+      border: 1px solid #c8d8d4;
+      border-radius: 6px;
+      background: #fff;
+      color: #315a53;
+      font: 600 11px/26px "Microsoft YaHei UI", sans-serif;
+      cursor: pointer;
+    }
+    .mode-btn { padding: 0 9px; white-space: nowrap; }
+    .mode-btn:hover, .icon-btn:hover { border-color: #1c9b84; color: #14715f; }
+    .mode-btn:disabled { cursor: default; opacity: 0.58; }
+    .icon-btn { width: 28px; padding: 0; font-size: 16px; line-height: 24px; }
+    .content { padding: 15px 16px 14px; }
+    .headline-row { display: flex; align-items: flex-start; gap: 10px; }
+    .state-mark {
+      flex: 0 0 auto;
+      width: 11px;
+      height: 11px;
+      margin-top: 5px;
+      border-radius: 50%;
+      background: #6f837f;
+    }
+    body[data-state="listening"] .state-mark {
+      background: #e24a3b;
+      box-shadow: 0 0 0 5px rgba(226, 74, 59, 0.14);
+      animation: pulse 1.25s ease-in-out infinite;
+    }
+    body[data-state="transcribing"] .state-mark,
+    body[data-state="planning"] .state-mark { background: #cc8a18; }
+    body[data-state="result"] .state-mark { background: #1c9b84; }
+    body[data-state="error"] .state-mark { background: #c43e38; }
+    @keyframes pulse {
+      50% { box-shadow: 0 0 0 8px rgba(226, 74, 59, 0.05); }
+    }
+    .headline { min-width: 0; flex: 1; }
+    .title {
+      color: #172d29;
+      font-size: 17px;
+      font-weight: 700;
+      line-height: 24px;
+      overflow-wrap: anywhere;
+    }
+    .subtitle {
+      margin-top: 2px;
+      color: #637773;
+      font-size: 12px;
+      line-height: 18px;
+      overflow-wrap: anywhere;
+    }
+    .transcript {
+      display: none;
+      margin-top: 10px;
+      padding: 7px 9px;
+      border-left: 3px solid #1c9b84;
+      border-radius: 0 5px 5px 0;
+      background: #edf5f3;
+      color: #36534e;
+      font-size: 12px;
+      line-height: 18px;
+      overflow-wrap: anywhere;
+    }
+    .transcript.visible { display: block; }
+    .panel {
+      margin-top: 12px;
+      padding: 10px 11px;
+      border: 1px solid #d8e4e1;
+      border-radius: 7px;
+      background: #fff;
+      color: #445a56;
+      font-size: 12px;
+      line-height: 19px;
+    }
+    .panel[hidden] { display: none; }
+    .consent-copy strong { color: #254d46; }
+    .result-summary {
+      color: #203b36;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 20px;
+      overflow-wrap: anywhere;
+    }
+    .target-meta {
+      margin-top: 3px;
+      color: #78908b;
+      font-size: 11px;
+      line-height: 16px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .steps {
+      list-style: none;
+      margin: 9px 0 0;
+      padding: 0;
+    }
+    .steps li {
+      display: grid;
+      grid-template-columns: 20px minmax(0, 1fr);
+      gap: 7px;
+      padding: 7px 0;
+      border-top: 1px solid #edf2f0;
+    }
+    .step-index {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #e2f3ef;
+      color: #157865;
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 20px;
+      text-align: center;
+    }
+    .step-title { color: #213d38; font-size: 12px; font-weight: 700; line-height: 20px; overflow-wrap: anywhere; }
+    .step-detail { margin-top: 1px; color: #607672; font-size: 11px; line-height: 17px; overflow-wrap: anywhere; }
+    .highlight-hint { margin-top: 8px; color: #147865; font-size: 11px; line-height: 17px; overflow-wrap: anywhere; }
+    .error-copy { color: #8d322e; overflow-wrap: anywhere; }
+    .confirm-copy {
+      border-color: #e4bd74;
+      background: #fff8e9;
+      color: #6d4a12;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+    .actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .btn {
+      height: 32px;
+      padding: 0 14px;
+      border-radius: 6px;
+      font: 700 12px/30px "Microsoft YaHei UI", sans-serif;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-primary { border: 1px solid #177c69; background: #177c69; color: #fff; }
+    .btn-primary:hover { background: #126a5a; }
+    .btn-secondary { border: 1px solid #cddbd8; background: #fff; color: #4e6661; }
+    .btn-secondary:hover { border-color: #8ea9a3; color: #274d46; }
+    .kbd {
+      margin-right: auto;
+      color: #708681;
+      font-size: 10px;
+      line-height: 16px;
+      white-space: nowrap;
+    }
+    .kbd b { color: #3f625b; font-weight: 700; }
+  </style>
+</head>
+<body data-state="idle">
+  <div class="shell">
+    <div class="topbar">
+      <span class="brand"><span class="brand-dot"></span>言智语音</span>
+      <span class="spacer"></span>
+      <button id="modeBtn" class="mode-btn" type="button">指南 · 只标不点</button>
+      <button id="closeBtn" class="icon-btn" type="button" title="关闭语音窗口">×</button>
+    </div>
+    <div class="content">
+      <div class="headline-row">
+        <span class="state-mark"></span>
+        <div class="headline">
+          <div id="title" class="title">语音电脑操控</div>
+          <div id="subtitle" class="subtitle">按 Ctrl+Alt+G 开始</div>
+        </div>
+      </div>
+      <div id="transcript" class="transcript"></div>
+
+      <div id="consentPanel" class="panel consent-copy" hidden>
+        <strong>开启前请确认</strong><br>
+        语音会优先在本机转写。目标窗口的截图和控件结构（不含输入值）会发送给你在言智中选择的模型，用于生成只读指南或预演。
+        指南和预演不会点击、输入或修改目标应用；你可以随时按快捷键、点停止或使用全局急停。
+      </div>
+
+      <div id="resultPanel" class="panel" hidden>
+        <div id="resultSummary" class="result-summary"></div>
+        <div id="targetMeta" class="target-meta"></div>
+        <ol id="steps" class="steps"></ol>
+        <div id="highlightHint" class="highlight-hint"></div>
+      </div>
+
+      <div id="errorPanel" class="panel error-copy" hidden></div>
+      <div id="confirmPanel" class="panel confirm-copy" hidden></div>
+
+      <div class="actions">
+        <span class="kbd"><b>Ctrl+Alt+G</b> 随时开始 / 结束</span>
+        <button id="secondaryBtn" class="btn btn-secondary" type="button">关闭</button>
+        <button id="primaryBtn" class="btn btn-primary" type="button">开始</button>
+      </div>
+    </div>
+  </div>
+  <script src="./voice-companion.js"></script>
+</body>
+</html>

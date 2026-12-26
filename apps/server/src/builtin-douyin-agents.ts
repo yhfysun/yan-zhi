@@ -39,6 +39,8 @@ export const DOUYIN_AGENT_BUILTIN_TOOLS = [
   // 委派 pageAgent 查平台规则/热点/竞品；list_models 用于挑选图片生成模型
   'call_agent', 'list_sub_agents', 'spawn_subagent', 'list_models',
   // 交互与规划
+  'brand_kit_get', 'brand_content_task_create', 'brand_content_asset_add',
+  'brand_performance_record', 'brand_performance_import_csv', 'brand_experiment_review_record',
   'task_plan', 'task_step', 'ask_user', 'confirm_user',
 ];
 

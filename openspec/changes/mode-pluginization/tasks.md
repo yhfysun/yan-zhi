@@ -102,6 +102,7 @@
 - [ ] lite/basic/pro 三档产物内容断言 + 冒烟（本机未跑真实 electron-builder；命令：`node scripts/package.cjs desktop:lite --plugins=... --dry-run` 先看计划）。
 - [ ] 设计 §7 尾项：server tsc 仍编译全部插件源码（`apps/server/dist/.../plugins/*.js`），目前靠 `YZ_BUILD_PLUGINS_EXCLUDED` 运行时不注册兜底；主产物真正变薄待做。
 - [x] `android-mirror` 插件登记进 `build/plugins.catalog.json`（2026-11-02 补历史遗漏）：`kind=feature`、desktopOnly、backendEntry + manifestExport + AndroidMirror.vue，三档预设均纳入（保持现行为）；已用 `build-plugins --id=android-mirror` 实跑验证可打包。
+- [x] `desktop-app-adapters` 登记为 Pro 桌面的可选功能插件：只探测并调用本机真实 Inkscape / Blender；无前端视图、无 Python 运行时、无自动安装或 CLI-Hub 安装器。后端入口 `apps/server/src/plugins/desktop-app-adapters.ts`，manifest 导出 `desktopAppAdaptersManifest`，已纳入 `pro` 预设。
 
 ## P6 单独打包（2026-10-26 完成主体）
 

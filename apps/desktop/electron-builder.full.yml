@@ -45,6 +45,12 @@ files:
   - computer-control-overlay.html
   - computer-control-preload.cjs
   - computer-control-bridge.cjs
+  # 语音电脑操控胶囊：全局快捷键呼出，只负责录音/展示/Stop；控制权仍在服务端 computer-use。
+  - voice-companion.cjs
+  - voice-companion.html
+  - voice-companion.js
+  - voice-companion-preload.cjs
+  - voice-ptt-listener.cjs
   # ★★ 启动加载壳（2026-10-12）：健康检查期间显示，漏登记 = 打包版 splash 加载失败（白屏壳）
   - splash.html
   - splash-preload.cjs

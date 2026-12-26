@@ -34,7 +34,8 @@ describe('移动端统一导航与返回路径', () => {
   it('模式选择抽屉停在 TabBar 上方，最后一个模式也完整可点', () => {
     expect(MODE_SWITCH).not.toContain('mode-pill-caret');
     expect(MODE_SWITCH).not.toContain('<ArrowDown');
-    expect(MODE_SWITCH).toContain('EditPen');
+    expect(MODE_SWITCH).toContain('resolveModeIcon');
+    expect(MODE_SWITCH).toContain('groupModeDefs');
     expect(MODE_SWITCH).toMatch(
       /\.mode-sheet-mask\s*\{[^}]*padding-bottom:\s*calc\(56px \+ env\(safe-area-inset-bottom/,
     );
@@ -88,7 +89,7 @@ describe('移动端统一导航与返回路径', () => {
     expect(MOBILE_NAV_DRAWER).not.toContain("setMode('shop')");
     expect(MOBILE_NAV_DRAWER).not.toContain('modeRoute(\'shop\')');
     expect(MODE_SWITCH).toContain('visibleModeDefs');
-    expect(MODE_SWITCH).toContain('onPick(d.key)');
+    expect(MODE_SWITCH).toContain('onPick(option.def.key)');
   });
 
   it('效率与资讯/舆情是独立完整页面，工具页只留标题，不再重复显示工作模式切换', () => {

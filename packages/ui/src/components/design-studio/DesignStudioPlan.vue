@@ -2342,9 +2342,14 @@ const PLAN_ANNOTATION_SELECTORS = [
   '.plan-underlay',
 ].join(',');
 
-function stripPlanAnnotations(clone: SVGSVGElement): void {
-  clone.querySelectorAll(PLAN_ANNOTATION_SELECTORS).forEach((node) => node.remove());
-  clone.querySelectorAll('text').forEach((node) => node.remove());
+function stripPlanAnnotations(clone: SVGSVGElement, options: { keepRoomNames?: boolean } = {}): void {
+  const keepNode = (node: Element) => !!options.keepRoomNames && node.classList.contains('plan-room-name');
+  clone.querySelectorAll(PLAN_ANNOTATION_SELECTORS).forEach((node) => {
+    if (!keepNode(node)) node.remove();
+  });
+  clone.querySelectorAll('text').forEach((node) => {
+    if (!keepNode(node)) node.remove();
+  });
 }
 
 function squareGeometryViewBox(source: SVGSVGElement): { value: string; x: number; y: number; side: number } {
@@ -2436,10 +2441,18 @@ function captureGeometryAssets(): PlanGeometryAssets | null {
   if (!source) return null;
   const square = squareGeometryViewBox(source);
 
-  const clean = styledSvgClone(source);
-  stripPlanAnnotations(clean);
-  // 标题栏/图签已移除；保留房间底色与几何线条，去掉纸张白底以外的一切 UI。
-  const cleanSvg = finalizeGeometrySvg(clean, square);
+  const cleanPlan = styledSvgClone(source);
+  // 模型参考图保留房间名、房间底色、家具与墙门窗；只去掉轴号/轴线、尺寸链、门窗编号、房间面积、图签和家具名。
+  stripPlanAnnotations(cleanPlan, { keepRoomNames: true });
+  const cleanPlanSvg = finalizeGeometrySvg(cleanPlan, square, { background: '#ffffff' });
+
+  const linework = styledSvgClone(source);
+  stripPlanAnnotations(linework);
+  keepOnlyPlanGroups(linework, ['.plan-walls', '.plan-jambs', '.plan-windows', '.plan-doors']);
+  linework.querySelectorAll('*').forEach((node) => {
+    (node as SVGElement).style.setProperty('fill', 'none', 'important');
+  });
+  const lineworkSvg = finalizeGeometrySvg(linework, square, { background: '#ffffff' });
 
   const overlay = styledSvgClone(source);
   stripPlanAnnotations(overlay);
@@ -2507,7 +2520,8 @@ function captureGeometryAssets(): PlanGeometryAssets | null {
   const contourMaskSvg = finalizeGeometrySvg(contourMask, square, { background: '#000000' });
 
   return {
-    cleanSvg,
+    lineworkSvg,
+    cleanPlanSvg,
     overlaySvg,
     wallMaskSvg,
     openingMaskSvg,

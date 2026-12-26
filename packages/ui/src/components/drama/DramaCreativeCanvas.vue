@@ -2,6 +2,7 @@
 import {
   computed,
   markRaw,
+  nextTick,
   onMounted,
   ref,
   shallowRef,
@@ -54,8 +55,12 @@ import {
   type DramaShot,
 } from '@yan-zhi/shared';
 import { useSkillStore } from '../../stores/skill';
+import { usePlatformStore } from '../../stores/platform';
+import { API_BASE, withMediaAuthQuery } from '../../api/client';
 import DramaCanvasNodeCard from './DramaCanvasNode.vue';
 import DramaCameraControl from './DramaCameraControl.vue';
+import DramaRegionPicker from './DramaRegionPicker.vue';
+import VoiceInputButton from '../common/VoiceInputButton.vue';
 import { recipeContract } from './dramaLibtvUi';
 import type { DramaLibtvChannel } from './useDramaLibtvChannel';
 
@@ -83,6 +88,7 @@ const nodeTypes = Object.fromEntries(
 ) as unknown as NodeTypesObject;
 const { zoomIn, zoomOut, fitView } = useVueFlow();
 const skillStore = useSkillStore();
+const platformStore = usePlatformStore();
 
 const projectShots = computed(() => props.project.episodes.flatMap((episode) => episode.shots));
 const currentShot = computed<DramaShot | undefined>(() => (
@@ -110,6 +116,8 @@ const vfEdges = shallowRef<Edge[]>([]);
 const selectedNodeId = ref('');
 const busy = ref(false);
 const imageModels = ref<DramaImageProcessModel[]>([]);
+const canvasBrief = ref('');
+const buildingCanvas = ref(false);
 
 const selectedNode = computed(() => canvas.value.nodes.find((node) => node.id === selectedNodeId.value));
 const selectedConfig = computed<Record<string, unknown>>(() => selectedNode.value?.config || {});
@@ -130,6 +138,15 @@ const inputCandidates = computed(() => [
     .filter((reference) => reference.file)
     .map((reference) => ({ id: `shot:${reference.id}`, label: reference.label, file: reference.file || '' })),
 ]);
+const videoModels = computed(() => platformStore.models
+  .filter((model) => model.enabled && model.visible !== false && model.type === 'video')
+  .filter((model) => !!platformStore.platforms.find((platform) => platform.id === model.platformId)));
+const selectedImagePreviewUrl = computed(() => {
+  const node = selectedNode.value;
+  if (!node || node.type !== 'image-process') return '';
+  const file = sourceFileForNode(node);
+  return file ? withMediaAuthQuery(`${API_BASE}/drama/image?path=${encodeURIComponent(file)}`) : '';
+});
 
 function selectedTypeIcon(type: DramaCanvasNodeType) {
   return {
@@ -308,6 +325,91 @@ function sourceFileForNode(node: DramaCanvasNode): string {
   return currentShot.value?.references?.find((item) => item.file)?.file || '';
 }
 
+function platformLabel(platformId: string): string {
+  return platformStore.platforms.find((item) => item.id === platformId)?.name || platformId;
+}
+
+function candidateFile(key: string): string {
+  const hit = inputCandidates.value.find((item) => item.id === key);
+  if (hit?.file) return hit.file;
+  const node = canvas.value.nodes.find((item) => item.id === key);
+  return node ? resolveNodeFile(node) : '';
+}
+
+function effectiveVideoProvider(node: DramaCanvasNode): 'api' | 'external' {
+  const explicit = String(node.config.provider || '').trim();
+  if (explicit === 'api' || explicit === 'external') return explicit;
+  const proposal = props.project.proposals.find((item) => item.id === props.project.selectedProposalId)
+    || props.project.proposals[0];
+  const engine = resolveDramaEngine(proposal?.recipe).engine;
+  return engine === 'libtv' || engine === 'happywan' ? 'external' : 'api';
+}
+
+function selectedVideoModelKey(): string {
+  const platformId = configText('platformId');
+  const model = configText('model');
+  return platformId && model ? `${platformId}::${model}` : '';
+}
+
+function setSelectedVideoModelKey(value: string): void {
+  if (!selectedNode.value) return;
+  if (!value) {
+    updateConfig(selectedNode.value.id, { platformId: '', model: '' });
+    return;
+  }
+  const splitAt = value.indexOf('::');
+  if (splitAt <= 0) return;
+  updateConfig(selectedNode.value.id, {
+    platformId: value.slice(0, splitAt),
+    model: value.slice(splitAt + 2),
+  });
+}
+
+function frameSourceFile(
+  node: DramaCanvasNode,
+  shot: DramaShot,
+  upstream: DramaCanvasNode[],
+  key: 'firstFrameSource' | 'lastFrameSource',
+  role: 'first-frame' | 'last-frame',
+): string {
+  const explicit = String(node.config[key] || '').trim();
+  if (explicit === '__none__') return '';
+  if (explicit) return candidateFile(explicit);
+  const typed = upstream.find((item) => (
+    item.type === 'image-process'
+    && String(item.config.referenceRole || '') === role
+    && !!resolveNodeFile(item)
+  ));
+  if (typed) return resolveNodeFile(typed);
+  if (role === 'first-frame') {
+    const imageNode = upstream.find((item) => item.type === 'image-process' && !!resolveNodeFile(item));
+    if (imageNode) return resolveNodeFile(imageNode);
+    const inputNode = upstream.find((item) => item.type === 'input' && !!resolveNodeFile(item));
+    if (inputNode) return resolveNodeFile(inputNode);
+  }
+  return shot.references?.find((item) => item.role === role)?.file || '';
+}
+
+function upgradeSourceOutputId(nodeId: string): string {
+  const id = String(nodeId || '').trim();
+  if (!id) return '';
+  const source = canvas.value.nodes.find((item) => item.id === id);
+  const outputId = source?.output?.outputId;
+  return typeof outputId === 'string' ? outputId : '';
+}
+
+function configNumber(key: string, fallback: number): number {
+  const value = Number(selectedConfig.value[key]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function setNumberField(key: string, raw: string): void {
+  if (!selectedNode.value) return;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) return;
+  updateConfig(selectedNode.value.id, { [key]: value });
+}
+
 async function runImageNode(node: DramaCanvasNode): Promise<boolean> {
   if (!currentShot.value) {
     updateNode(node.id, { status: 'error', error: '没有当前镜头' });
@@ -321,8 +423,12 @@ async function runImageNode(node: DramaCanvasNode): Promise<boolean> {
   updateNode(node.id, { status: 'running', error: undefined });
   try {
     const operation = String(node.config.operation || 'remove-background') as DramaImageOperation;
-    if (operation === 'erase-region' && node.config.rightsConfirmed !== true) {
-      updateNode(node.id, { status: 'error', error: '局部修复前请确认你拥有处理该素材的权利' });
+    if ((operation === 'erase-region' || operation === 'ai-region-edit') && node.config.rightsConfirmed !== true) {
+      updateNode(node.id, { status: 'error', error: '局部修复 / AI 重绘前请确认你拥有处理该素材的权利' });
+      return false;
+    }
+    if (operation === 'ai-region-edit' && !String(node.config.prompt || '').trim()) {
+      updateNode(node.id, { status: 'error', error: 'AI 局部重绘需要填写修改要求，可直接圈选后按住空格说话' });
       return false;
     }
     const result = await props.libtv.callDramaProject<{
@@ -338,7 +444,8 @@ async function runImageNode(node: DramaCanvasNode): Promise<boolean> {
         : {}),
       operation,
       ...(node.config.modelId ? { modelId: String(node.config.modelId) } : {}),
-      ...(operation === 'erase-region' ? { region: node.config.region } : {}),
+      ...(operation === 'erase-region' || operation === 'ai-region-edit' ? { region: node.config.region } : {}),
+      ...(operation === 'ai-region-edit' ? { prompt: String(node.config.prompt || '').trim() } : {}),
       rightsConfirmed: node.config.rightsConfirmed === true,
       ...(node.config.referenceRole ? { referenceRole: String(node.config.referenceRole) } : {}),
     });
@@ -366,6 +473,115 @@ async function runImageNode(node: DramaCanvasNode): Promise<boolean> {
   }
 }
 
+async function runApiVideoNode(
+  node: DramaCanvasNode,
+  shot: DramaShot,
+  prompt: string,
+  upstream: DramaCanvasNode[],
+): Promise<boolean> {
+  const videoEngine = String(node.config.videoEngine || 'cloud').trim().toLowerCase() === 'comfyui'
+    ? 'comfyui'
+    : 'cloud';
+  const firstFrame = frameSourceFile(node, shot, upstream, 'firstFrameSource', 'first-frame');
+  const lastFrame = frameSourceFile(node, shot, upstream, 'lastFrameSource', 'last-frame');
+  const firstFrameChoice = String(node.config.firstFrameSource || '').trim();
+  if (!firstFrame && firstFrameChoice !== '__none__' && upstream.some((item) => item.type === 'image-process')) {
+    updateNode(node.id, {
+      status: 'error',
+      error: '上游图片处理节点还没有产出图片：请先运行准备步骤；不需要首帧时请把「首帧来源」改为不使用首帧',
+    });
+    return false;
+  }
+  if (videoEngine === 'comfyui' && !firstFrame) {
+    updateNode(node.id, {
+      status: 'error',
+      error: '本机 ComfyUI 图生视频需要首帧：请在上游接图片节点，或在节点属性里选择首帧来源',
+    });
+    return false;
+  }
+  const upgradeFromNodeId = String(node.config.upgradeFromNodeId || '').trim();
+  const upgradeFromOutputId = upgradeSourceOutputId(upgradeFromNodeId);
+  if (upgradeFromNodeId && !upgradeFromOutputId) {
+    const source = canvas.value.nodes.find((item) => item.id === upgradeFromNodeId);
+    updateNode(node.id, {
+      status: 'error',
+      error: `升级来源节点「${source?.label || upgradeFromNodeId}」还没有可继承的样片：请先运行该样片节点`,
+    });
+    return false;
+  }
+  const model = String(node.config.model || '').trim();
+  const platformId = String(node.config.platformId || '').trim();
+  const videoModel = String(node.config.videoModel || '').trim();
+  const secondsNum = Number(node.config.seconds);
+  const seconds = Number.isFinite(secondsNum) && secondsNum > 0 ? String(Math.round(secondsNum)) : '5';
+  const size = String(node.config.size || '720P').trim() || '720P';
+  updateNode(node.id, { status: 'running', error: undefined });
+  try {
+    const result = await props.libtv.callDramaProject<{
+      video?: Record<string, unknown>;
+      project?: DramaProject;
+      recorded?: boolean;
+      note?: string;
+      outputId?: string;
+    }>({
+      op: 'video_generate',
+      projectId: props.project.id,
+      shotId: shot.id,
+      prompt,
+      videoEngine,
+      ...(model ? { model } : {}),
+      ...(platformId ? { platformId } : {}),
+      seconds,
+      size,
+      ...(firstFrame ? { firstFrame } : {}),
+      ...(lastFrame ? { lastFrame } : {}),
+      ...(upgradeFromOutputId ? { upgradeFromOutputId } : {}),
+      ...(videoEngine === 'comfyui' && videoModel && videoModel !== 'auto' ? { videoModel } : {}),
+    });
+    const video = result.video || {};
+    const file = typeof video.file === 'string' ? video.file : '';
+    const url = typeof video.url === 'string' ? video.url : '';
+    const taskId = typeof video.taskId === 'string' ? video.taskId : '';
+    const recorded = result.recorded !== false;
+    updateNode(node.id, {
+      status: recorded ? 'done' : 'error',
+      ...(recorded ? { error: undefined } : { error: result.note || '视频已生成但未落盘，未写入镜头产物' }),
+      output: {
+        ...(file ? { file } : {}),
+        ...(url ? { url } : {}),
+        ...(video.model ? { model: String(video.model) } : {}),
+        ...(taskId ? { taskId } : {}),
+        ...(result.outputId ? { outputId: result.outputId } : {}),
+        status: String(video.status || 'done'),
+        recorded,
+      },
+    });
+    if (result.project) {
+      const remoteProject = normalizeDramaProject(result.project as unknown as DramaProject);
+      const remoteShot = remoteProject?.episodes
+        .flatMap((episode) => episode.shots)
+        .find((item) => item.id === shot.id);
+      if (remoteShot) {
+        emit('patch-shot', {
+          shotId: shot.id,
+          patch: {
+            ...(remoteShot.outputs ? { outputs: remoteShot.outputs } : {}),
+            ...(remoteShot.evidence ? { evidence: remoteShot.evidence } : {}),
+            status: remoteShot.status,
+          },
+        });
+      }
+    }
+    return recorded;
+  } catch (error) {
+    updateNode(node.id, {
+      status: 'error',
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+}
+
 async function runVideoNode(node: DramaCanvasNode): Promise<boolean> {
   const shot = projectShots.value.find((item) => item.id === node.config.shotId)
     || currentShot.value;
@@ -376,8 +592,9 @@ async function runVideoNode(node: DramaCanvasNode): Promise<boolean> {
   const proposal = props.project.proposals.find((item) => item.id === props.project.selectedProposalId)
     || props.project.proposals[0];
   const engine = resolveDramaEngine(proposal?.recipe).engine;
-  if (engine === 'native') {
-    updateNode(node.id, { status: 'error', error: '请先在提案阶段选择 LibTV 或 HappyWan' });
+  const provider = effectiveVideoProvider(node);
+  if (provider === 'external' && engine === 'native') {
+    updateNode(node.id, { status: 'error', error: '外部引擎需要先在提案阶段选择 LibTV 或 HappyWan；也可把执行通道切到「通用视频模型」' });
     return false;
   }
   const upstream = upstreamNodes(node.id);
@@ -388,12 +605,15 @@ async function runVideoNode(node: DramaCanvasNode): Promise<boolean> {
   const cameraParts = upstream
     .filter((item) => item.type === 'camera')
     .map((item) => describeDramaCameraSpec(item.config.camera));
-  const prompt = promptParts.join('\n')
-    || String(node.config.prompt || '').trim()
+  const prompt = String(node.config.prompt || '').trim()
+    || promptParts.join('\n')
     || [
       buildDramaShotPrompt(props.project, shot),
       ...(cameraParts.length ? [`画布机位：${cameraParts.join('；')}`] : []),
     ].join('\n');
+  if (provider === 'api') {
+    return await runApiVideoNode(node, shot, prompt, upstream);
+  }
   const references: DramaMediaReference[] = [];
   for (const item of upstream) {
     if (item.type !== 'input' && item.type !== 'image-process') continue;
@@ -548,6 +768,35 @@ async function runPreparatory(): Promise<void> {
   }
 }
 
+async function buildCanvasWithAgent(): Promise<void> {
+  if (buildingCanvas.value || busy.value) return;
+  const brief = canvasBrief.value.trim();
+  if (!brief) return;
+  buildingCanvas.value = true;
+  try {
+    const result = await props.libtv.callDramaProject<{ canvas?: DramaCreativeCanvasState }>({
+      op: 'canvas_build',
+      projectId: props.project.id,
+      shotId: currentShot.value?.id || '',
+      brief,
+    });
+    const next = normalizeDramaCreativeCanvas(result.canvas);
+    if (!next) throw new Error('画布结果为空或格式无效');
+    canvas.value = next;
+    applyCanvasToFlow();
+    emit('patch-canvas', next);
+    selectedNodeId.value = next.nodes.find((node) => node.id === 'video-draft-1')?.id || '';
+    canvasBrief.value = '';
+    emit('notify', '已按一句话生成可编辑画布：样片 → 正片 → 审片 → 输出');
+    await nextTick();
+    await fitView({ padding: 0.18, maxZoom: 1.05 }).catch(() => {});
+  } catch (error) {
+    emit('notify', `自动搭画布失败：${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    buildingCanvas.value = false;
+  }
+}
+
 async function executeSelected(): Promise<void> {
   const node = selectedNode.value;
   if (!node || busy.value) return;
@@ -603,6 +852,33 @@ function setRegionField(key: 'x' | 'y' | 'width' | 'height', raw: string): void 
   });
 }
 
+function selectedRegionValue() {
+  return {
+    x: regionValue('x'),
+    y: regionValue('y'),
+    width: regionValue('width'),
+    height: regionValue('height'),
+  };
+}
+
+function setSelectedRegion(value: { x: number; y: number; width: number; height: number }): void {
+  setSelectedField('region', value);
+}
+
+function appendSelectedPrompt(text: string): void {
+  if (!selectedNode.value) return;
+  const next = String(text || '').trim();
+  if (!next) return;
+  const current = configText('prompt').trim();
+  setSelectedField('prompt', current ? `${current} ${next}` : next);
+}
+
+function onCanvasVoiceText(text: string): void {
+  const next = String(text || '').trim();
+  if (!next) return;
+  canvasBrief.value = canvasBrief.value.trim() ? `${canvasBrief.value.trim()} ${next}` : next;
+}
+
 function selectedSkillIds(): string[] {
   const value = selectedConfig.value.skillIds;
   return Array.isArray(value) ? value.map(String) : [];
@@ -633,6 +909,8 @@ onMounted(() => {
   applyCanvasToFlow();
   if (!props.project.creativeCanvas) emit('patch-canvas', canvas.value);
   if (!skillStore.skills.length) void skillStore.loadSkills();
+  void platformStore.ensurePlatforms().catch(() => {});
+  void platformStore.loadModels().catch(() => {});
   void props.libtv.callDramaProject<{ models?: DramaImageProcessModel[] }>({
     op: 'image_process_models',
   }).then((result) => {
@@ -653,10 +931,32 @@ onMounted(() => {
       </div>
       <span class="dccv-spacer" />
       <span class="dccv-state">{{ canvas.nodes.length }} 节点 · {{ canvas.edges.length }} 连线</span>
-      <button type="button" class="dccv-run" :disabled="busy" @click="runPreparatory">
+      <button type="button" class="dccv-run" :disabled="busy || buildingCanvas" @click="runPreparatory">
         <Sparkles :size="13" />{{ busy ? '执行中…' : '运行准备步骤' }}
       </button>
     </header>
+
+    <div class="dccv-briefbar">
+      <Sparkles :size="13" />
+      <input
+        v-model="canvasBrief"
+        aria-label="一句话生成创作画布"
+        placeholder="一句话描述创意，自动创建并串起样片、正片、审片节点…"
+        :disabled="buildingCanvas"
+        @keyup.enter="buildCanvasWithAgent"
+      />
+      <VoiceInputButton
+        :hold-key="selectedNode?.type === 'image-process' && configText('operation') === 'ai-region-edit' ? '' : 'Space'"
+        @text="onCanvasVoiceText"
+      />
+      <button
+        type="button"
+        :disabled="buildingCanvas || busy || !canvasBrief.trim()"
+        @click="buildCanvasWithAgent"
+      >
+        {{ buildingCanvas ? '搭画布中…' : 'AI 搭画布' }}
+      </button>
+    </div>
 
     <div class="dccv-body">
       <aside class="dccv-palette" aria-label="节点库">
@@ -759,15 +1059,38 @@ onMounted(() => {
                 <option value="remove-background">去背景</option>
                 <option value="erase-region">局部修复</option>
                 <option value="layer-separation">图层分离</option>
+                <option value="ai-region-edit">AI 局部重绘</option>
               </select>
             </label>
-            <div v-if="configText('operation') === 'erase-region'" class="dccv-region">
+            <DramaRegionPicker
+              v-if="(configText('operation') === 'erase-region' || configText('operation') === 'ai-region-edit') && selectedImagePreviewUrl"
+              :src="selectedImagePreviewUrl"
+              :model-value="selectedRegionValue()"
+              @update:model-value="setSelectedRegion"
+            />
+            <div v-if="configText('operation') === 'erase-region' || configText('operation') === 'ai-region-edit'" class="dccv-region">
               <label><span>X</span><input type="number" min="0" max="1" step="0.01" :value="regionValue('x')" @change="setRegionField('x', ($event.target as HTMLInputElement).value)" /></label>
               <label><span>Y</span><input type="number" min="0" max="1" step="0.01" :value="regionValue('y')" @change="setRegionField('y', ($event.target as HTMLInputElement).value)" /></label>
               <label><span>宽</span><input type="number" min="0.01" max="1" step="0.01" :value="regionValue('width')" @change="setRegionField('width', ($event.target as HTMLInputElement).value)" /></label>
               <label><span>高</span><input type="number" min="0.01" max="1" step="0.01" :value="regionValue('height')" @change="setRegionField('height', ($event.target as HTMLInputElement).value)" /></label>
             </div>
-            <label v-if="configText('operation') !== 'erase-region'" class="dccv-field">
+            <template v-if="configText('operation') === 'ai-region-edit'">
+              <div class="dccv-prompt-head">
+                <span>修改要求</span>
+                <VoiceInputButton hold-key="Space" @text="appendSelectedPrompt" />
+              </div>
+              <textarea
+                class="dccv-textarea"
+                :value="configText('prompt')"
+                rows="3"
+                placeholder="例：把头发换成锡纸烫，其他区域保持不变"
+                @change="setSelectedField('prompt', ($event.target as HTMLTextAreaElement).value)"
+              />
+              <p class="dccv-help">
+                只把圈选区域交给生图模型重绘，再按羽化蒙版贴回原图；效果取决于后台生图模型。
+              </p>
+            </template>
+            <label v-if="configText('operation') !== 'erase-region' && configText('operation') !== 'ai-region-edit'" class="dccv-field">
               <span>模型</span>
               <select :value="configText('modelId')" @change="setSelectedField('modelId', ($event.target as HTMLSelectElement).value)">
                 <option value="">自动选择已安装模型</option>
@@ -790,6 +1113,137 @@ onMounted(() => {
           </template>
 
           <template v-else-if="selectedNode.type === 'video-generate'">
+            <label class="dccv-field">
+              <span>执行通道</span>
+              <select
+                :value="effectiveVideoProvider(selectedNode)"
+                @change="setSelectedField('provider', ($event.target as HTMLSelectElement).value)"
+              >
+                <option value="api">通用视频模型 / 本机 ComfyUI</option>
+                <option value="external">外部引擎（LibTV / HappyWan）</option>
+              </select>
+            </label>
+            <template v-if="effectiveVideoProvider(selectedNode) === 'api'">
+              <label class="dccv-field">
+                <span>视频通道</span>
+                <select
+                  :value="configText('videoEngine') || 'cloud'"
+                  @change="setSelectedField('videoEngine', ($event.target as HTMLSelectElement).value)"
+                >
+                  <option value="cloud">云端视频模型（后台已配置平台）</option>
+                  <option value="comfyui">本机 ComfyUI（离线图生视频）</option>
+                </select>
+              </label>
+              <template v-if="(configText('videoEngine') || 'cloud') === 'cloud'">
+                <label class="dccv-field">
+                  <span>视频模型</span>
+                  <select
+                    :value="selectedVideoModelKey()"
+                    @change="setSelectedVideoModelKey(($event.target as HTMLSelectElement).value)"
+                  >
+                    <option value="">自动选择（视频模型池 / 默认 agnes）</option>
+                    <option
+                      v-for="model in videoModels"
+                      :key="model.id"
+                      :value="`${model.platformId}::${model.modelId}`"
+                    >
+                      {{ platformLabel(model.platformId) }} · {{ model.alias || model.modelId }}
+                    </option>
+                  </select>
+                </label>
+                <p v-if="!videoModels.length" class="dccv-help">
+                  未发现已配置的视频模型，将走默认 agnes 视频通道。
+                </p>
+              </template>
+              <template v-else>
+                <label class="dccv-field">
+                  <span>本地视频模型</span>
+                  <select
+                    :value="configText('videoModel') || 'auto'"
+                    @change="setSelectedField('videoModel', ($event.target as HTMLSelectElement).value)"
+                  >
+                    <option value="auto">自动按显存 / 已装模型选择</option>
+                    <option value="ltx2b">LTX-Video 2B（更快）</option>
+                    <option value="wan1.3b">Wan2.1-I2V-1.3B（效果更好）</option>
+                  </select>
+                </label>
+                <p class="dccv-help">本机 ComfyUI 图生视频必须提供首帧。</p>
+              </template>
+              <label class="dccv-field">
+                <span>首帧来源</span>
+                <select
+                  :value="configText('firstFrameSource') || ''"
+                  @change="setSelectedField('firstFrameSource', ($event.target as HTMLSelectElement).value)"
+                >
+                  <option value="">自动（上游首帧 / 图片节点）</option>
+                  <option value="__none__">不使用首帧</option>
+                  <option v-for="item in inputCandidates" :key="`ff-${item.id}`" :value="item.id">
+                    {{ item.label }}
+                  </option>
+                </select>
+              </label>
+              <label class="dccv-field">
+                <span>尾帧来源（可选）</span>
+                <select
+                  :value="configText('lastFrameSource') || ''"
+                  @change="setSelectedField('lastFrameSource', ($event.target as HTMLSelectElement).value)"
+                >
+                  <option value="">不使用尾帧（或取镜头尾帧参考）</option>
+                  <option v-for="item in inputCandidates" :key="`lf-${item.id}`" :value="item.id">
+                    {{ item.label }}
+                  </option>
+                </select>
+              </label>
+              <label class="dccv-field">
+                <span>升级来源（同镜正片可选）</span>
+                <select
+                  :value="configText('upgradeFromNodeId')"
+                  @change="setSelectedField('upgradeFromNodeId', ($event.target as HTMLSelectElement).value)"
+                >
+                  <option value="">独立生成，不继承样片血缘</option>
+                  <option
+                    v-for="item in canvas.nodes.filter((entry) => entry.type === 'video-generate' && entry.id !== selectedNode?.id)"
+                    :key="item.id"
+                    :value="item.id"
+                  >
+                    {{ item.label }}（{{ String(item.config.size || '720P') }}）
+                  </option>
+                </select>
+              </label>
+              <p v-if="configText('upgradeFromNodeId')" class="dccv-help">
+                同镜升级：先运行来源样片节点，再运行本节点；正片会追加为新产物，不覆盖样片。
+              </p>
+              <div class="dccv-row">
+                <label class="dccv-field">
+                  <span>时长（秒）</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="45"
+                    step="1"
+                    :value="configNumber('seconds', 5)"
+                    @change="setNumberField('seconds', ($event.target as HTMLInputElement).value)"
+                  />
+                </label>
+                <label class="dccv-field">
+                  <span>分辨率</span>
+                  <select
+                    :value="configText('size') || '720P'"
+                    @change="setSelectedField('size', ($event.target as HTMLSelectElement).value)"
+                  >
+                    <option value="480P">480P（样片）</option>
+                    <option value="720P">720P</option>
+                    <option value="1080P">1080P（正片）</option>
+                  </select>
+                </label>
+              </div>
+              <p class="dccv-help">
+                直接调用通用视频模型，成片自动落盘并写入当前镜头产物；首尾帧 / 参考能力由平台决定，不支持时后端会明确报错。
+              </p>
+            </template>
+            <p v-else class="dccv-help">
+              按提案阶段选定的 LibTV / HappyWan 引擎提交外部任务；需先连接并锁定制作配方。
+            </p>
             <label class="dccv-field">
               <span>目标镜头</span>
               <select :value="configText('shotId')" @change="setSelectedField('shotId', ($event.target as HTMLSelectElement).value)">
@@ -842,6 +1296,11 @@ onMounted(() => {
 <style scoped>
 .dccv { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--surface-canvas); color: var(--color-text); }
 .dccv-top { min-height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-bottom: 1px solid var(--color-border); background: var(--color-surface); }
+.dccv-briefbar { display: flex; align-items: center; gap: 7px; padding: 7px 12px; border-bottom: 1px solid var(--color-border); background: var(--color-surface); }
+.dccv-briefbar > svg { flex: 0 0 auto; color: var(--color-primary); }
+.dccv-briefbar input { flex: 1; min-width: 0; height: 30px; padding: 0 9px; border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-bg); color: var(--color-text); font: inherit; font-size: 10.5px; }
+.dccv-briefbar button { flex: 0 0 auto; min-height: 30px; padding: 0 11px; border: 1px solid var(--color-primary); border-radius: 6px; background: var(--color-primary); color: var(--viz-on-solid); font: inherit; font-size: 10.5px; cursor: pointer; }
+.dccv-briefbar button:disabled { opacity: .5; cursor: wait; }
 .dccv-back { display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; color: var(--color-text-secondary); font: inherit; font-size: 11px; cursor: pointer; }
 .dccv-title { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
 .dccv-title strong { font-size: 13px; white-space: nowrap; }
@@ -872,6 +1331,10 @@ onMounted(() => {
 .dccv-field { display: grid; gap: 3px; }
 .dccv-field > span { color: var(--color-text-tertiary); font-size: 9px; }
 .dccv-field input, .dccv-field select, .dccv-field textarea { width: 100%; min-width: 0; padding: 5px 6px; border: 1px solid var(--color-border); border-radius: 5px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 10px; resize: vertical; }
+.dccv-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.dccv-help { margin: 0; color: var(--color-text-tertiary); font-size: 9px; line-height: 1.45; }
+.dccv-prompt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--color-text-tertiary); font-size: 9px; }
+.dccv-textarea { width: 100%; min-width: 0; min-height: 58px; padding: 6px; border: 1px solid var(--color-border); border-radius: 5px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 10px; resize: vertical; }
 .dccv-region { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
 .dccv-region label { display: grid; gap: 2px; min-width: 0; }
 .dccv-region span { color: var(--color-text-tertiary); font-size: 9px; }

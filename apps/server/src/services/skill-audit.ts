@@ -1,9 +1,15 @@
 import { PROJECT_SKILL_BODY_MAX_CHARS } from './project-skills.js';
+import {
+  parseSkillManifest,
+  runDeclarativeSkillEvals,
+  type SkillEvalResult,
+  type SkillPackageManifest,
+} from './skill-eval.js';
 
 export type SkillAuditStatus = 'pass' | 'warn' | 'fail';
 
 export interface SkillAuditCheck {
-  id: 'identity' | 'triggers' | 'budget' | 'safety' | 'package';
+  id: 'identity' | 'triggers' | 'budget' | 'safety' | 'package' | 'manifest' | 'provenance' | 'evals' | 'retrieval';
   label: string;
   status: SkillAuditStatus;
   detail: string;
@@ -17,6 +23,8 @@ export interface SkillAuditResult {
   fileCount: number;
   totalFileChars: number;
   checks: SkillAuditCheck[];
+  manifest?: SkillPackageManifest;
+  evals?: SkillEvalResult;
 }
 
 export interface SkillAuditInput {
@@ -159,12 +167,62 @@ export function auditSkill(input: SkillAuditInput): SkillAuditResult {
     ? packageNotes.join('；')
     : files.length ? `${files.length} 个子文件，未发现脚本或缺失引用。` : '没有子文件，也没有缺失引用。';
 
+  const manifestResult = parseSkillManifest(files);
+  const manifestChecks: SkillAuditCheck[] = [];
+  let evalResult: SkillEvalResult | undefined;
+  if (manifestResult.found) {
+    const manifestProblems = manifestResult.errors;
+    manifestChecks.push({
+      id: 'manifest',
+      label: 'Skill 清单',
+      status: manifestProblems.length ? 'fail' : 'pass',
+      detail: manifestProblems.length
+        ? manifestProblems.join('；')
+        : `已读取 ${manifestResult.path}，schemaVersion=${manifestResult.manifest?.schemaVersion}。`,
+    });
+    if (manifestResult.manifest) {
+      const manifest = manifestResult.manifest;
+      const provenanceStatus: SkillAuditStatus = manifest.evidencePolicy === 'required' && manifest.sources.length === 0
+        ? 'fail'
+        : manifest.sources.length > 0 || manifest.evidencePolicy === 'none'
+          ? 'pass'
+          : 'warn';
+      manifestChecks.push({
+        id: 'provenance',
+        label: '来源与覆盖',
+        status: provenanceStatus,
+        detail: manifest.sources.length
+          ? `${manifest.sources.length} 条来源；证据策略 ${manifest.evidencePolicy}；覆盖 ${manifest.coverage.length} 项，明确不覆盖 ${manifest.notCovered.length} 项。`
+          : `未声明来源；证据策略 ${manifest.evidencePolicy}；未覆盖时回答「${manifest.unknownResponse}」。`,
+      });
+      const retrievalStatus: SkillAuditStatus = manifest.retrieval.mode === 'indexed-jsonl'
+        ? manifest.retrieval.corpus ? 'pass' : 'fail'
+        : 'pass';
+      manifestChecks.push({
+        id: 'retrieval',
+        label: '确定性检索',
+        status: retrievalStatus,
+        detail: manifest.retrieval.mode === 'indexed-jsonl'
+          ? `indexed-jsonl · ${manifest.retrieval.corpus || '未声明语料'} · topK=${manifest.retrieval.topK}（不执行 Skill 包内任意脚本）。`
+          : '未声明本地检索；只使用列表文件和来源约束。',
+      });
+      evalResult = runDeclarativeSkillEvals(files, manifest);
+      manifestChecks.push({
+        id: 'evals',
+        label: '声明式回归',
+        status: evalResult.status === 'skipped' ? 'warn' : evalResult.status === 'warn' ? 'warn' : evalResult.status,
+        detail: evalResult.detail,
+      });
+    }
+  }
+
   const checks: SkillAuditCheck[] = [
     { id: 'identity', label: '基本信息', status: identityStatus, detail: identityDetail },
     { id: 'triggers', label: '触发词', status: triggerStatus, detail: triggerDetail },
     { id: 'budget', label: '上下文预算', status: budgetStatus, detail: budgetDetail },
     { id: 'safety', label: '危险指令', status: safetyStatus, detail: safetyDetail },
     { id: 'package', label: '子文件与脚本', status: packageStatus, detail: packageDetail },
+    ...manifestChecks,
   ];
   const status = worst(checks.map((check) => check.status));
   const failCount = checks.filter((check) => check.status === 'fail').length;
@@ -183,5 +241,7 @@ export function auditSkill(input: SkillAuditInput): SkillAuditResult {
     fileCount: files.length,
     totalFileChars,
     checks,
+    ...(manifestResult.manifest ? { manifest: manifestResult.manifest } : {}),
+    ...(evalResult ? { evals: evalResult } : {}),
   };
 }

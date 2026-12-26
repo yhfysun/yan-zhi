@@ -13,6 +13,8 @@ import {
 } from '@yan-zhi/shared';
 import { API_BASE, withMediaAuthQuery } from '../../api/client';
 import type { DramaLibtvChannel } from './useDramaLibtvChannel';
+import DramaRegionPicker from './DramaRegionPicker.vue';
+import VoiceInputButton from '../common/VoiceInputButton.vue';
 
 const props = defineProps<{
   project: DramaProject;
@@ -33,6 +35,7 @@ const referenceRole = ref<DramaReferenceRole>('scene');
 const addReference = ref(true);
 const rightsConfirmed = ref(false);
 const region = ref({ x: 0.35, y: 0.35, width: 0.3, height: 0.3 });
+const prompt = ref('');
 const busy = ref(false);
 
 const sourceOptions = computed(() => {
@@ -52,7 +55,8 @@ const sourceFile = computed(() => {
   }
   return manualSourceFile.value.trim();
 });
-const needsModel = computed(() => operation.value !== 'erase-region');
+const needsModel = computed(() => operation.value !== 'erase-region' && operation.value !== 'ai-region-edit');
+const sourcePreviewUrl = computed(() => (sourceFile.value ? previewUrl(sourceFile.value) : ''));
 const recent = computed(() => (props.project.imageDerivations || [])
   .filter((item) => !item.shotId || item.shotId === props.shot.id)
   .slice(-4)
@@ -79,14 +83,24 @@ function previewUrl(file: string): string {
   return withMediaAuthQuery(`${API_BASE}/drama/image?path=${encodeURIComponent(file)}`);
 }
 
+function appendPrompt(text: string): void {
+  const next = String(text || '').trim();
+  if (!next) return;
+  prompt.value = prompt.value.trim() ? `${prompt.value.trim()} ${next}` : next;
+}
+
 async function process(): Promise<void> {
   if (busy.value) return;
   if (!sourceFile.value) {
     emit('notify', '先选择一张镜头参考图或演播帧');
     return;
   }
-  if (operation.value === 'erase-region' && !rightsConfirmed.value) {
-    emit('notify', '局部修复前请确认你拥有处理该素材的权利');
+  if ((operation.value === 'erase-region' || operation.value === 'ai-region-edit') && !rightsConfirmed.value) {
+    emit('notify', '局部修复 / AI 重绘前请确认你拥有处理该素材的权利');
+    return;
+  }
+  if (operation.value === 'ai-region-edit' && !prompt.value.trim()) {
+    emit('notify', 'AI 局部重绘需要填写修改要求，可直接按住空格说话');
     return;
   }
   busy.value = true;
@@ -106,6 +120,7 @@ async function process(): Promise<void> {
       operation: operation.value,
       ...(needsModel.value && modelId.value ? { modelId: modelId.value } : {}),
       ...(operation.value === 'erase-region' ? { region: region.value } : {}),
+      ...(operation.value === 'ai-region-edit' ? { region: region.value, prompt: prompt.value.trim() } : {}),
       rightsConfirmed: rightsConfirmed.value,
       ...(addReference.value ? { referenceRole: referenceRole.value } : {}),
     });
@@ -143,6 +158,7 @@ onMounted(() => {
           <option value="remove-background">去背景</option>
           <option value="erase-region">局部修复</option>
           <option value="layer-separation">图层分离</option>
+          <option value="ai-region-edit">AI 局部重绘</option>
         </select>
       </label>
       <label v-if="needsModel">
@@ -154,11 +170,29 @@ onMounted(() => {
         </select>
       </label>
     </div>
-    <div v-if="operation === 'erase-region'" class="dit-region">
+    <DramaRegionPicker
+      v-if="(operation === 'erase-region' || operation === 'ai-region-edit') && sourcePreviewUrl"
+      :src="sourcePreviewUrl"
+      :model-value="region"
+      @update:model-value="region = $event"
+    />
+    <div v-if="operation === 'erase-region' || operation === 'ai-region-edit'" class="dit-region">
       <label><span>X</span><input v-model.number="region.x" type="number" min="0" max="1" step="0.01" /></label>
       <label><span>Y</span><input v-model.number="region.y" type="number" min="0" max="1" step="0.01" /></label>
       <label><span>宽</span><input v-model.number="region.width" type="number" min="0.01" max="1" step="0.01" /></label>
       <label><span>高</span><input v-model.number="region.height" type="number" min="0.01" max="1" step="0.01" /></label>
+    </div>
+    <div v-if="operation === 'ai-region-edit'" class="dit-prompt">
+      <div class="dit-prompt-head">
+        <span>修改要求</span>
+        <VoiceInputButton :hold-key="operation === 'ai-region-edit' ? 'Space' : ''" @text="appendPrompt" />
+      </div>
+      <textarea
+        v-model="prompt"
+        rows="2"
+        placeholder="例：把头发换成锡纸烫，其他区域保持不变"
+      />
+      <small>只把圈选区域交给生图模型重绘，再按羽化蒙版贴回原图；效果取决于后台生图模型。</small>
     </div>
     <div class="dit-options">
       <label><input v-model="addReference" type="checkbox" />加入镜头参考</label>
@@ -207,6 +241,16 @@ onMounted(() => {
   background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 10px;
 }
 .dit-region { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+.dit-prompt { display: grid; gap: 4px; }
+.dit-prompt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dit-prompt-head > span { color: var(--color-text-tertiary); font-size: 9px; }
+.dit-prompt textarea {
+  width: 100%; min-width: 0; min-height: 52px; padding: 6px;
+  border: 1px solid var(--color-border); border-radius: 5px;
+  background: var(--color-surface); color: var(--color-text);
+  font: inherit; font-size: 10px; resize: vertical;
+}
+.dit-prompt small { color: var(--color-text-tertiary); font-size: 9px; line-height: 1.4; }
 .dit-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--color-text-secondary); font-size: 10px; }
 .dit-options label { display: inline-flex; align-items: center; gap: 4px; }
 .dit-options select { width: 90px; }

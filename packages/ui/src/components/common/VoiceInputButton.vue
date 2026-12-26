@@ -15,11 +15,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onBeforeUnmount } from 'vue';
+import { ref, computed, onBeforeUnmount, onMounted } from 'vue';
 import { ElMessage } from 'element-plus';
 import { Microphone } from '@element-plus/icons-vue';
 import { apiFetch } from '../../api/client';
 
+const props = defineProps<{ holdKey?: string }>();
 const emit = defineEmits<{ (e: 'text', t: string): void }>();
 
 const recording = ref(false);
@@ -27,6 +28,7 @@ const busy = ref(false);
 let stream: MediaStream | null = null;
 let rec: MediaRecorder | null = null;
 let chunks: BlobPart[] = [];
+let keyPressed = false;
 
 const label = computed(() => (busy.value ? '识别中' : recording.value ? '停止' : '语音'));
 const tip = computed(() => (busy.value ? '转写中…' : recording.value ? '点击停止并转写' : '语音输入（说完自动填入）'));
@@ -34,11 +36,17 @@ const tip = computed(() => (busy.value ? '转写中…' : recording.value ? '点
 const pickMime = (is: (c: string) => boolean) =>
   ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(is) || '';
 
-async function start() {
+async function start(hold = false) {
+  if (busy.value || recording.value) return;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch (e) {
     ElMessage.error('无法访问麦克风：' + (e instanceof Error ? e.message : String(e)));
+    return;
+  }
+  if (hold && !keyPressed) {
+    stream.getTracks().forEach((t) => t.stop());
+    stream = null;
     return;
   }
   chunks = [];
@@ -83,9 +91,41 @@ async function onStopped() {
   }
 }
 
-function toggle() { if (busy.value) return; recording.value ? stop() : start(); }
+function toggle() { if (busy.value) return; recording.value ? stop() : void start(false); }
 
-onBeforeUnmount(() => { try { if (rec?.state === 'recording') rec.stop(); } catch { /* noop */ } stream?.getTracks().forEach((t) => t.stop()); });
+function isEditableTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable;
+}
+
+function onKeyDown(event: KeyboardEvent): void {
+  if (!props.holdKey || event.code !== props.holdKey || event.repeat) return;
+  if (isEditableTarget(event.target) || busy.value || recording.value) return;
+  event.preventDefault();
+  keyPressed = true;
+  void start(true);
+}
+
+function onKeyUp(event: KeyboardEvent): void {
+  if (!props.holdKey || event.code !== props.holdKey || !keyPressed) return;
+  event.preventDefault();
+  keyPressed = false;
+  if (recording.value) stop();
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+});
+
+onBeforeUnmount(() => {
+  keyPressed = false;
+  window.removeEventListener('keydown', onKeyDown);
+  window.removeEventListener('keyup', onKeyUp);
+  try { if (rec?.state === 'recording') rec.stop(); } catch { /* noop */ }
+  stream?.getTracks().forEach((t) => t.stop());
+});
 </script>
 
 <style scoped>

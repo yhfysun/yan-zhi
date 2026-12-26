@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import http from 'node:http';
 import { once } from 'node:events';
+import AdmZip from 'adm-zip';
 import { createCncStudioRouter } from '../src/plugins/cnc-studio/routes.js';
 import {
   probeCncDevice,
@@ -68,12 +69,124 @@ function mockDevice(adapter: CncDeviceInternal['adapter'], endpoint: string, sec
   };
 }
 
+function makeWasher3mf(): Buffer {
+  const inner = 4;
+  const outer = 10;
+  const halfHeight = 3;
+  const segments = 36;
+  const vertices: number[][] = [];
+  // Ring order: bottom outer, bottom inner, top outer, top inner.
+  for (let index = 0; index < segments; index++) {
+    const angle = index / segments * Math.PI * 2;
+    vertices.push([Math.cos(angle) * outer, Math.sin(angle) * outer, -halfHeight]);
+  }
+  for (let index = 0; index < segments; index++) {
+    const angle = index / segments * Math.PI * 2;
+    vertices.push([Math.cos(angle) * inner, Math.sin(angle) * inner, -halfHeight]);
+  }
+  for (let index = 0; index < segments; index++) {
+    const angle = index / segments * Math.PI * 2;
+    vertices.push([Math.cos(angle) * outer, Math.sin(angle) * outer, halfHeight]);
+  }
+  for (let index = 0; index < segments; index++) {
+    const angle = index / segments * Math.PI * 2;
+    vertices.push([Math.cos(angle) * inner, Math.sin(angle) * inner, halfHeight]);
+  }
+  const triangles: number[][] = [];
+  const addQuad = (a: number, b: number, c: number, d: number) => triangles.push([a, b, c], [a, c, d]);
+  for (let index = 0; index < segments; index++) {
+    const next = (index + 1) % segments;
+    const boI = index;
+    const boJ = next;
+    const biI = segments + index;
+    const biJ = segments + next;
+    const toI = segments * 2 + index;
+    const toJ = segments * 2 + next;
+    const tiI = segments * 3 + index;
+    const tiJ = segments * 3 + next;
+    addQuad(toI, toJ, tiJ, tiI);
+    addQuad(boI, biI, biJ, boJ);
+    addQuad(boI, boJ, toJ, toI);
+    addQuad(biI, tiI, tiJ, biJ);
+  }
+  const vertexXml = vertices.map(([x, y, z]) => `<vertex x="${x}" y="${y}" z="${z}"/>`).join('');
+  const triangleXml = triangles.map(([a, b, c]) => `<triangle v1="${a}" v2="${b}" v3="${c}"/>`).join('');
+  const model = `<?xml version="1.0" encoding="UTF-8"?>
+<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+  <resources><object id="1" name="washer" type="model"><mesh>
+    <vertices>${vertexXml}</vertices><triangles>${triangleXml}</triangles>
+  </mesh></object></resources>
+  <build><item objectid="1"/></build>
+</model>`;
+  const zip = new AdmZip();
+  zip.addFile('3D/3dmodel.model', Buffer.from(model, 'utf8'));
+  return zip.toBuffer();
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe('数控工作室设备中心路由', () => {
+  it('3MF 作业可检查、改孔并生成派生副本，坏文件返回真实错误', async () => {
+    const api = await startApi();
+    try {
+      const uploaded = await jsonApi(api.base, 'POST', '/jobs', {
+        filename: 'washer.3mf',
+        contentBase64: makeWasher3mf().toString('base64'),
+      });
+      expect(uploaded.status).toBe(201);
+      const jobId = uploaded.json.job.id as string;
+
+      const inspected = await jsonApi(api.base, 'POST', '/threemf/inspect', {
+        jobId,
+        axis: 2,
+        planes: 16,
+        minConfidence: 0.7,
+      });
+      expect(inspected.status).toBe(200);
+      expect(inspected.json.inspection.objects[0].watertight).toBe(true);
+      expect(inspected.json.holeInspection.holes).toHaveLength(1);
+      expect(inspected.json.holeInspection.holes[0].diameterMm).toBeGreaterThan(7.9);
+
+      const resized = await jsonApi(api.base, 'POST', '/threemf/resize-holes', {
+        jobId,
+        holeIds: [0],
+        targetDiameterMm: 6,
+        axis: 2,
+        planes: 16,
+        minConfidence: 0.7,
+      });
+      expect(resized.status).toBe(201);
+      expect(resized.json.job.source).toBe('processed');
+      expect(resized.json.job.filename).toBe('washer.holes-6mm.3mf');
+      expect(resized.json.changes[0].newDiameterMm).toBe(6);
+
+      const after = await jsonApi(api.base, 'POST', '/threemf/inspect', {
+        jobId: resized.json.job.id,
+        axis: 2,
+        planes: 16,
+        minConfidence: 0.7,
+      });
+      expect(after.json.holeInspection.holes[0].diameterMm).toBeGreaterThan(5.97);
+      expect(after.json.holeInspection.holes[0].diameterMm).toBeLessThan(6.03);
+
+      const broken = await jsonApi(api.base, 'POST', '/jobs', {
+        filename: 'broken.3mf',
+        contentBase64: Buffer.from('not-a-zip').toString('base64'),
+      });
+      const failedInspect = await jsonApi(api.base, 'POST', '/threemf/inspect', {
+        jobId: broken.json.job.id,
+      });
+      expect(failedInspect.status).toBe(400);
+      expect(failedInspect.json.error.code).toBe('THREEMF_INVALID');
+      expect(failedInspect.json.error.message).toContain('3MF');
+    } finally {
+      await api.close();
+    }
+  });
+
   it('设备配置加密保存、提供测试、制造包作业可创建并发送', async () => {
     const api = await startApi();
     try {

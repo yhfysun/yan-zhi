@@ -1,7 +1,7 @@
 // 智造设计 · 模型角色配置（生图 / 分析 / 识图）。
 //
 // 后台可显式指定三类模型；留空时走默认策略：
-//   · 生图：天材 nano-banana 优先（在 design-prompt-image 中排序）
+//   · 生图：显式配置 > 模型平台优先级 > 天材 nano-banana 等默认策略
 //   · 分析：天材 GPT / 免费问答模型优先（web-session 一问一答），再到通用默认模型
 //   · 识图：支持 vision 能力的模型（含讯飞等多模态），非讯飞兼容端点优先，显式配置优先
 
@@ -15,6 +15,7 @@ import {
   isKnownTextOnlyImageModel,
   isKeylessLocalMediaUrl,
 } from './media-endpoints.js';
+import { compareModelPriority } from './model-ranking.js';
 
 export const DESIGN_MODEL_CONFIG_KEY = 'design_studio_model_config';
 
@@ -39,6 +40,7 @@ interface ModelRow {
   type: string;
   capabilities_json: string | null;
   is_default: number;
+  priority: number | null;
   is_public: number;
   created_at: number;
   platform_name: string;
@@ -116,7 +118,7 @@ function listReadableModelRows(userId: string): ModelRow[] {
     return db.prepare(
       `SELECT
          m.id AS model_row_id, m.user_id, m.platform_id, m.model_id, m.alias, m.type,
-         m.capabilities_json, m.is_default, m.is_public, m.created_at,
+         m.capabilities_json, m.is_default, m.priority, m.is_public, m.created_at,
          p.name AS platform_name, p.protocol, p.api_url, p.api_key_enc, p.headers_json,
          p.is_builtin, p.preset_key
        FROM model m
@@ -187,7 +189,7 @@ function toCandidate(row: ModelRow, score: number): DesignModelCandidate {
 }
 
 /**
- * 分析类问答模型候选：显式配置 > 天材 GPT/免费问答 > 其他 web-session > 默认 LLM > 其余。
+ * 分析类问答模型候选：显式配置 > 模型优先级 > 天材 GPT/免费问答 > 其他 web-session > 默认 LLM > 其余。
  */
 export function resolveDesignAnalysisCandidates(userId: string): DesignModelCandidate[] {
   const config = getDesignStudioModelConfig();
@@ -195,20 +197,25 @@ export function resolveDesignAnalysisCandidates(userId: string): DesignModelCand
   const rows = listReadableModelRows(userId).filter((row) => row.type === 'llm');
   return rows
     .map((row) => {
+      const configured = Boolean(config.analysisModelId && row.model_row_id === config.analysisModelId);
       let score = 100;
-      if (config.analysisModelId && row.model_row_id === config.analysisModelId) score = -10_000;
-      else if (isTiancaiWeb(row)) {
+      if (!configured && isTiancaiWeb(row)) {
         const index = tiancaiPreferred.indexOf(row.model_id);
         score = index >= 0 ? -1_000 + index * 10 : -500;
-      } else if (row.protocol === 'web-session') score = -100;
-      else if (row.is_default) score = 0;
-      return toCandidate(row, score);
+      } else if (!configured && row.protocol === 'web-session') score = -100;
+      else if (!configured && row.is_default) score = 0;
+      return { row, configured, score };
     })
-    .sort((a, b) => a.score - b.score);
+    .sort((a, b) => {
+      if (a.configured !== b.configured) return a.configured ? -1 : 1;
+      const priority = compareModelPriority(a.row, b.row);
+      return priority || a.score - b.score;
+    })
+    .map(({ row, configured, score }) => toCandidate(row, configured ? -10_000 : score));
 }
 
 /**
- * 识图模型候选：显式配置 > 非讯飞文本兼容端点的视觉模型 > 讯飞等视觉模型。
+ * 识图模型候选：显式配置 > 模型优先级 > 非讯飞文本兼容端点的视觉模型 > 讯飞等视觉模型。
  */
 export function resolveDesignVisionCandidates(userId: string): DesignModelCandidate[] {
   const config = getDesignStudioModelConfig();
@@ -218,13 +225,15 @@ export function resolveDesignVisionCandidates(userId: string): DesignModelCandid
     : undefined;
   // 讯飞 /v2 文本兼容端点会吞掉图片输入，自动模式不尝试；只有后台显式指定时才试。
   const usable = rows.filter((row) => !isXunfeiCompat(row));
-  const ordered = [
+  const rest = usable
+    .filter((row) => row.model_row_id !== configured?.model_row_id)
+    .map((row) => ({ row, score: row.is_default ? -10 : 0 }))
+    .sort((a, b) => compareModelPriority(a.row, b.row) || a.score - b.score)
+    .map(({ row, score }) => toCandidate(row, score));
+  return [
     ...(configured ? [toCandidate(configured, -10_000)] : []),
-    ...usable
-      .filter((row) => row.model_row_id !== configured?.model_row_id)
-      .map((row) => toCandidate(row, row.is_default ? -10 : 0)),
+    ...rest,
   ];
-  return ordered.sort((a, b) => a.score - b.score);
 }
 
 export function validateDesignModelConfigInput(userId: string, raw: unknown): {

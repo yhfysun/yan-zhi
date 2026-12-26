@@ -1055,6 +1055,16 @@ interface PoolEntry {
 }
 const sshPool = new Map<string, PoolEntry>();
 const IDLE_TIMEOUT_MS = 600000;
+let sshIdleTimeoutMs = IDLE_TIMEOUT_MS;
+let termDetachTtlMs = IDLE_TIMEOUT_MS;
+
+export interface SshLease {
+  client: Client;
+  /** 标记连接仍在使用，避免服务端空闲回收误杀长连接。 */
+  touch(): void;
+  /** 释放租约；重复调用安全。 */
+  release(): void;
+}
 
 /**
  * 建立一条 SSH 连接；传了 sock 表示这条连接是从跳板机隧道里穿出去的。
@@ -1088,6 +1098,8 @@ async function connectClient(conn: StoredConnection, sock?: ClientChannel): Prom
       username: conn.username,
       readyTimeout: 15000,
       keepaliveInterval: 30000,
+      // 默认 3 次（90s）对移动网络切换/短暂休眠太敏感，放宽到 3 分钟再判定失联。
+      keepaliveCountMax: 6,
     };
     if (sock) cfg.sock = sock;
     if (hostKeyMode !== 'off') {
@@ -1216,11 +1228,49 @@ export async function getSsh(conn: StoredConnection): Promise<Client> {
   return client;
 }
 
+/**
+ * 借出一条带租约的 SSH 连接。交互终端、长连接期间直接使用它：
+ *   - 活跃期间增加 refs，空闲回收器不会把正在用的连接掐掉；
+ *   - touch() 刷新最后活动时间；
+ *   - release() 后若长时间无其他操作，才回到普通连接池的 10 分钟空闲回收。
+ */
+export async function acquireSsh(conn: StoredConnection): Promise<SshLease> {
+  const client = await getSsh(conn);
+  const entry = sshPool.get(conn.id);
+  if (!entry || entry.client !== client) throw new Error('SSH 连接已失效，请重试');
+  entry.refs += 1;
+  entry.lastUsed = Date.now();
+  let active = true;
+  return {
+    client,
+    touch() {
+      if (!active) return;
+      const cur = sshPool.get(conn.id);
+      if (cur?.client === client) cur.lastUsed = Date.now();
+    },
+    release() {
+      if (!active) return;
+      active = false;
+      const cur = sshPool.get(conn.id);
+      if (cur?.client === client && cur.refs > 0) cur.refs -= 1;
+    },
+  };
+}
+
 function disconnect(connId: string): void {
   const e = sshPool.get(connId);
   if (e) {
     try { e.client.end(); } catch {}
     sshPool.delete(connId);
+  }
+}
+
+/** 回收超过空闲阈值的连接；导出供生命周期测试直接驱动。 */
+export function sweepIdleSshConnections(now = Date.now()): void {
+  for (const [id, e] of sshPool) {
+    // 有下游连接或活跃终端持有租约时不能回收：掐掉会连带掐断下游/交互会话
+    if (e.refs > 0) continue;
+    if (now - e.lastUsed > sshIdleTimeoutMs) disconnect(id);
   }
 }
 
@@ -1997,12 +2047,7 @@ export function buildUploadPlan(
 
 // 定时回收空闲连接
 const idleTimer = setInterval(() => {
-  const now = Date.now();
-  for (const [id, e] of sshPool) {
-    // 有下游连接正在借用这条隧道时不能回收：掐掉会连带掐断下游
-    if (e.refs > 0) continue;
-    if (now - e.lastUsed > IDLE_TIMEOUT_MS) disconnect(id);
-  }
+  sweepIdleSshConnections();
 }, 60000);
 // 防止阻止进程退出
 if (typeof idleTimer.unref === 'function') idleTimer.unref();
@@ -2076,7 +2121,8 @@ async function loadRecordings(): Promise<StoredRecordingMeta[]> {
  *   既占空间又再也看不到（用户视角就是「磁盘莫名变小」）。
  */
 async function persistRecording(meta: RecordingMeta): Promise<void> {
-  if (!pluginStorage) return;
+  const storage = pluginStorage;
+  if (!storage) return;
   const actor = currentOpsActor();
   const all = await loadAllRecordings();
   const owned: StoredRecordingMeta = {
@@ -2086,7 +2132,7 @@ async function persistRecording(meta: RecordingMeta): Promise<void> {
   const list = [owned, ...all.filter((r) => r.id !== meta.id)];
   for (const evicted of list.slice(MAX_RECORDINGS)) removeRecordingFile(evicted.id);
   try {
-    await pluginStorage.set('recordings', list.slice(0, MAX_RECORDINGS));
+    await storage.set('recordings', list.slice(0, MAX_RECORDINGS));
   } catch (e) {
     logger.warn('[ops-shell] 录像索引落库失败（.cast 文件仍在磁盘上，下次启动会当孤儿清掉）:', (e as Error).message);
   }
@@ -3408,6 +3454,100 @@ export function broadcastProblem(
   return null;
 }
 
+interface TermOutputChunk {
+  offset: number;
+  data: Buffer;
+}
+
+interface TermRuntime {
+  id: string;
+  ownerUserId: string;
+  conn: StoredConnection;
+  stream: ClientChannel;
+  lease: SshLease;
+  recorder: TermRecorder | null;
+  socket: PluginWebSocket | null;
+  detachTimer: ReturnType<typeof setTimeout> | null;
+  cols: number;
+  rows: number;
+  initialCwd: string;
+  lastActive: number;
+  outputTotalBytes: number;
+  outputRing: TermOutputChunk[];
+  outputRingBytes: number;
+  outputRingStart: number;
+  closed: boolean;
+}
+
+const TERM_OUTPUT_RING_MAX = 512 * 1024;
+const termRuntimes = new Map<string, TermRuntime>();
+
+function canAccessTermRuntime(rt: TermRuntime): boolean {
+  const actor = currentOpsActor();
+  return !actor || actor.internal || actor.bypassAcl || rt.ownerUserId === actor.userId;
+}
+
+function appendTermOutput(rt: TermRuntime, data: Buffer): void {
+  const chunk = { offset: rt.outputTotalBytes, data };
+  rt.outputTotalBytes += data.length;
+  rt.outputRing.push(chunk);
+  rt.outputRingBytes += data.length;
+  while (rt.outputRingBytes > TERM_OUTPUT_RING_MAX && rt.outputRing.length > 1) {
+    const dropped = rt.outputRing.shift()!;
+    rt.outputRingBytes -= dropped.data.length;
+    rt.outputRingStart = dropped.offset + dropped.data.length;
+  }
+}
+
+function replayTermOutput(rt: TermRuntime, receivedBytes: number): {
+  from: number;
+  truncated: boolean;
+  chunks: Buffer[];
+} {
+  const requested = Number.isFinite(receivedBytes) && receivedBytes > 0 ? Math.floor(receivedBytes) : 0;
+  const from = Math.min(requested, rt.outputTotalBytes);
+  const effective = from < rt.outputRingStart ? rt.outputRingStart : from;
+  const chunks: Buffer[] = [];
+  for (const chunk of rt.outputRing) {
+    const end = chunk.offset + chunk.data.length;
+    if (end <= effective) continue;
+    const offset = Math.max(0, effective - chunk.offset);
+    chunks.push(offset ? chunk.data.subarray(offset) : chunk.data);
+  }
+  return { from: effective, truncated: effective !== from, chunks };
+}
+
+function finalizeTermRuntime(rt: TermRuntime, notifySocket: boolean): void {
+  if (rt.closed) return;
+  rt.closed = true;
+  if (rt.detachTimer) { clearTimeout(rt.detachTimer); rt.detachTimer = null; }
+  if (termRuntimes.get(rt.id) === rt) termRuntimes.delete(rt.id);
+  if (rt.recorder) {
+    const meta = rt.recorder.stop();
+    rt.recorder = null;
+    void runWithOpsActor(rt.ownerUserId, () => persistRecording(meta));
+  }
+  const sock = rt.socket;
+  rt.socket = null;
+  try { rt.stream.close(); } catch { /* 已关 */ }
+  rt.lease.release();
+  if (notifySocket && sock) {
+    sendWsJson(sock, { type: 'exit', sessionId: rt.id });
+    try { sock.close(); } catch { /* ignore */ }
+  }
+}
+
+function closeAllTermRuntimes(): void {
+  for (const rt of [...termRuntimes.values()]) finalizeTermRuntime(rt, true);
+}
+
+export function closeTermRuntimeForUser(sessionId: string): boolean {
+  const rt = termRuntimes.get(sessionId);
+  if (!rt || !canAccessTermRuntime(rt)) return false;
+  finalizeTermRuntime(rt, true);
+  return true;
+}
+
 /**
  * WebSocket 版交互式终端。帧约定（与市面 Web SSH 实现同构）：
  *   服务端 → 客户端：二进制帧 = PTY 原始输出；文本帧 = JSON 控制消息（ready / exit / error）
@@ -3425,109 +3565,196 @@ async function handleTerminalWsAs(ws: PluginWebSocket, req: PluginWsRequest): Pr
   try {
     query = new URL(req.url, 'http://localhost').searchParams;
   } catch {
-    sendWsJson(ws, { type: 'error', message: '请求地址无法解析' });
+    sendWsJson(ws, { type: 'error', code: 'BAD_REQUEST', message: '请求地址无法解析' });
     ws.close();
     return;
   }
-  const fail = (message: string) => { sendWsJson(ws, { type: 'error', message }); ws.close(); };
+  const fail = (message: string, code = 'TERM_ERROR') => {
+    sendWsJson(ws, { type: 'error', code, message });
+    ws.close();
+  };
 
   const cols = Number(query.get('cols')) || 120;
   const rows = Number(query.get('rows')) || 32;
-  const list = await loadConnections();
-  const conn = list.find((c) => c.id === (query.get('connectionId') || ''));
-  if (!conn) { fail('连接不存在'); return; }
-  if (conn.type === 'database') { fail('数据库连接不支持交互终端'); return; }
-
-  let stream: ClientChannel;
-  let client: Client;
-  try {
-    client = await getSsh(conn);
-    stream = await new Promise<ClientChannel>((resolve, reject) => {
-      client.shell({ cols, rows }, (err, s) => (err ? reject(err) : resolve(s)));
-    });
-  } catch (e) {
-    fail(`打开终端失败：${(e as Error).message}`);
-    return;
+  const requestedSessionId = query.get('sessionId') || '';
+  const requestedReceivedBytes = Number(query.get('receivedBytes') || 0);
+  let runtime: TermRuntime | undefined;
+  if (requestedSessionId) {
+    runtime = termRuntimes.get(requestedSessionId);
+    if (!runtime || runtime.closed) { fail('终端会话不存在或已过期', 'SESSION_NOT_FOUND'); return; }
+    if (!canAccessTermRuntime(runtime)) { fail('无权访问该终端会话', 'SESSION_DENIED'); return; }
+    const wantedConn = query.get('connectionId') || '';
+    if (wantedConn && wantedConn !== runtime.conn.id) { fail('终端会话与连接不匹配', 'SESSION_MISMATCH'); return; }
   }
 
-  // 会话录制：默认开（插件配置可关）。录制本身出问题不该影响终端，所以整体包 try/catch。
-  let recorder: TermRecorder | null = null;
-  if (recordSessions) {
+  const resumed = !!runtime;
+  if (!runtime) {
+    const list = await loadConnections();
+    const conn = list.find((c) => c.id === (query.get('connectionId') || ''));
+    if (!conn) { fail('连接不存在', 'CONNECTION_NOT_FOUND'); return; }
+    if (conn.type === 'database') { fail('数据库连接不支持交互终端', 'CONNECTION_UNSUPPORTED'); return; }
+
+    let lease: SshLease | null = null;
+    let stream: ClientChannel;
     try {
-      recorder = new TermRecorder({
-        connectionId: conn.id, connectionName: conn.name, transport: 'websocket', cols, rows,
+      lease = await acquireSsh(conn);
+      const client = lease.client;
+      stream = await new Promise<ClientChannel>((resolve, reject) => {
+        client.shell({ cols, rows }, (err, s) => (err ? reject(err) : resolve(s)));
       });
     } catch (e) {
-      logger.warn('[ops-shell] 启动会话录制失败（终端不受影响）:', (e as Error).message);
+      lease?.release();
+      fail(`打开终端失败：${(e as Error).message}`);
+      return;
     }
+    if (ws.readyState !== 1) {
+      try { stream.close(); } catch { /* ignore */ }
+      lease.release();
+      return;
+    }
+
+    // 会话录制：默认开（插件配置可关）。录制本身出问题不该影响终端，所以整体包 try/catch。
+    let recorder: TermRecorder | null = null;
+    if (recordSessions) {
+      try {
+        recorder = new TermRecorder({
+          connectionId: conn.id, connectionName: conn.name, transport: 'websocket', cols, rows,
+        });
+      } catch (e) {
+        logger.warn('[ops-shell] 启动会话录制失败（终端不受影响）:', (e as Error).message);
+      }
+    }
+
+    // 初始工作目录：单独走一次 exec 拿 `pwd`（不写进 PTY）。拿去给前端做当前目录基准值。
+    const initialCwd = await new Promise<string>((resolve) => {
+      try {
+        lease.client.exec('pwd', (err, s) => {
+          if (err || !s) { resolve(''); return; }
+          let out = '';
+          s.on('data', (d: Buffer) => { out += d.toString('utf8'); });
+          s.on('close', () => resolve(out.split('\n').map((l) => l.trim()).filter(Boolean).pop() || ''));
+          s.on('error', () => resolve(''));
+        });
+      } catch { resolve(''); }
+    });
+
+    const id = `term-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    runtime = {
+      id,
+      ownerUserId: currentOpsActor()?.userId || 'guest',
+      conn,
+      stream,
+      lease,
+      recorder,
+      socket: null,
+      detachTimer: null,
+      cols,
+      rows,
+      initialCwd,
+      lastActive: Date.now(),
+      outputTotalBytes: 0,
+      outputRing: [],
+      outputRingBytes: 0,
+      outputRingStart: 0,
+      closed: false,
+    };
+    termRuntimes.set(id, runtime);
+    const rt = runtime;
+    rt.stream.on('data', (d: Buffer) => {
+      rt.lastActive = Date.now();
+      rt.lease.touch();
+      rt.recorder?.output(d);
+      appendTermOutput(rt, d);
+      const sock = rt.socket;
+      if (!sock || sock.readyState !== 1) return;
+      try { sock.send(d); } catch { /* 对端已断，重连后按输出偏移补齐 */ }
+    });
+    rt.stream.on('close', () => finalizeTermRuntime(rt, true));
+    rt.stream.on('error', () => finalizeTermRuntime(rt, true));
   }
 
-  let closed = false;
+  // 同一会话只保留一个当前观察者；新连接顶替旧连接时旧 socket 关闭但 PTY 继续运行。
+  const rt = runtime;
+  if (rt.detachTimer) { clearTimeout(rt.detachTimer); rt.detachTimer = null; }
+  if (rt.socket && rt.socket !== ws) {
+    const previous = rt.socket;
+    sendWsJson(previous, { type: 'replaced', sessionId: rt.id });
+    try { previous.close(); } catch { /* ignore */ }
+  }
+  rt.socket = ws;
+  rt.lastActive = Date.now();
+  rt.lease.touch();
+  if (cols > 0 && rows > 0 && (cols !== rt.cols || rows !== rt.rows)) {
+    rt.cols = cols;
+    rt.rows = rows;
+    rt.recorder?.resize(cols, rows);
+    try { rt.stream.setWindow(rows, cols, 0, 0); } catch { /* ignore */ }
+  }
+
   let pingTimer: ReturnType<typeof setInterval> | null = null;
-  const cleanup = () => {
-    if (closed) return;
-    closed = true;
+  let alive = true;
+  const detach = () => {
     if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
-    if (recorder) {
-      // 先收尾录像再关流：stop() 会 flush 缓冲，掉线也能留下最后一段
-      const meta = recorder.stop();
-      recorder = null;
-      void persistRecording(meta);
-    }
-    try { stream.close(); } catch { /* 已关 */ }
+    if (rt.socket !== ws) return;
+    rt.socket = null;
+    if (rt.detachTimer) clearTimeout(rt.detachTimer);
+    rt.detachTimer = setTimeout(() => {
+      if (!rt.closed && rt.socket === null) finalizeTermRuntime(rt, false);
+    }, termDetachTtlMs);
+    if (typeof rt.detachTimer.unref === 'function') rt.detachTimer.unref();
   };
 
-  // 心跳：网络被硬断（拔网线 / 休眠）时 'close' 未必及时到达，靠 ping/pong 兜底回收 ——
-  // 否则 SSH 会话会一直挂着，还占着连接池的引用计数，让跳板客户端永远不被回收。
-  // 浏览器对协议级 ping 自动回 pong，前端不需要写任何代码。
-  let alive = true;
+  // 协议级 ping 判断浏览器是否还在；active 终端由连接池租约保活，不参与空闲回收。
   const heartbeat = setInterval(() => {
-    if (!alive) { try { ws.close(); } catch { /* ignore */ } cleanup(); return; }
+    if (rt.socket !== ws) { clearInterval(heartbeat); return; }
+    if (!alive) {
+      try { ws.close(); } catch { /* ignore */ }
+      detach();
+      return;
+    }
     alive = false;
     try { ws.ping(); } catch { /* ignore */ }
   }, TERM_PING_INTERVAL_MS);
   pingTimer = heartbeat;
   if (typeof heartbeat.unref === 'function') heartbeat.unref();
 
-  stream.on('data', (d: Buffer) => {
-    // 录制与 ws 状态无关：客户端已经断了，会话尾部的输出同样值得留下
-    recorder?.output(d);
-    if (ws.readyState !== 1) return;
-    try { ws.send(d); } catch { /* 对端已断，close 事件会收尾 */ }
-  });
-  stream.on('close', () => {
-    // 幂等：ws 先断开时 cleanup 会关流，流再回弹一次 close 就会重复发 exit 帧
-    if (closed) return;
-    sendWsJson(ws, { type: 'exit' });
-    cleanup();
-    try { ws.close(); } catch { /* ignore */ }
-  });
-
   ws.on('pong', () => { alive = true; });
   ws.on('message', (raw: Buffer, isBinary: boolean) => {
+    if (rt.socket !== ws) return;
     alive = true;
+    rt.lastActive = Date.now();
+    rt.lease.touch();
     if (isBinary) {
       // 按键按原始字节写进 PTY：控制字符（Ctrl-C 等）不能走文本解码
-      recorder?.input(raw.toString('utf8'));
-      try { stream.write(raw); } catch { /* ignore */ }
+      rt.recorder?.input(raw.toString('utf8'));
+      try { rt.stream.write(raw); } catch { /* ignore */ }
       return;
     }
-    let msg: { type?: string; cols?: number; rows?: number; command?: string; confirmed?: boolean; token?: string };
+    let msg: {
+      type?: string; cols?: number; rows?: number; command?: string;
+      confirmed?: boolean; token?: string;
+    };
     try { msg = JSON.parse(raw.toString('utf8')); } catch { return; }
-    if (msg.type === 'resize') {
+    if (msg.type === 'ping') {
+      sendWsJson(ws, { type: 'pong', ts: Date.now() });
+    } else if (msg.type === 'close') {
+      finalizeTermRuntime(rt, true);
+    } else if (msg.type === 'resize') {
       const c = Number(msg.cols);
       const rw = Number(msg.rows);
       if (c > 0 && rw > 0) {
-        recorder?.resize(c, rw);
-        try { stream.setWindow(rw, c, 0, 0); } catch { /* ignore */ }
+        rt.cols = c;
+        rt.rows = rw;
+        rt.recorder?.resize(c, rw);
+        try { rt.stream.setWindow(rw, c, 0, 0); } catch { /* ignore */ }
       }
     } else if (msg.type === 'exec') {
       // P1 直接执行：写进 PTY，不经过模型。黑名单 / 生产确认在写入前判定。
       const command = String(msg.command || '').trim();
       const token = typeof msg.token === 'string' ? msg.token : undefined;
-      const problem = terminalExecProblem(conn, command, msg.confirmed === true);
+      const problem = terminalExecProblem(rt.conn, command, msg.confirmed === true);
       if (problem) {
-        void audit('term.exec.rejected', { connection: conn.name, detail: command.slice(0, 200), ok: false });
+        void audit('term.exec.rejected', { connection: rt.conn.name, detail: command.slice(0, 200), ok: false });
         sendWsJson(ws, {
           type: 'exec-rejected', token,
           code: isDangerous(command) ? 'BLOCKED' : 'NEED_CONFIRM',
@@ -3535,46 +3762,51 @@ async function handleTerminalWsAs(ws: PluginWebSocket, req: PluginWsRequest): Pr
         });
         return;
       }
-      recorder?.input(`${command}\r`);
-      try { stream.write(`${command}\r`); } catch { /* ignore */ }
-      void audit('term.exec', { connection: conn.name, detail: command.slice(0, 200), ok: true });
+      rt.recorder?.input(`${command}\r`);
+      try { rt.stream.write(`${command}\r`); } catch { /* ignore */ }
+      void audit('term.exec', { connection: rt.conn.name, detail: command.slice(0, 200), ok: true });
       sendWsJson(ws, { type: 'exec-accepted', token });
     }
   });
-  ws.on('close', cleanup);
-  ws.on('error', cleanup);
+  ws.on('close', detach);
+  ws.on('error', detach);
 
-  // 默认命令先算出来：ready 帧要带上它，前端据此提示「已自动执行默认命令」
-  const defaultCommand = String(query.get('defaultCommand') ?? conn.defaultCommand ?? '').trim();
-  const autoRun = query.get('autoRun') !== 'false' && !!defaultCommand;
-
-  // 初始工作目录：单独走一次 exec 拿 `pwd`（**不写进 PTY** —— 否则用户会看到一条
-  // 自己没敲过的命令和一行输出）。拿去给前端做「当前目录」的基准值：
-  // 有些发行版（CentOS 默认 `\W`）提示符只有末级目录名 `[app@host opt]$`，
-  // 没有绝对基准就拼不出 /opt，显示成 "opt" 反而误导。
-  const initialCwd = await new Promise<string>((resolve) => {
-    try {
-      client.exec('pwd', (err, s) => {
-        if (err || !s) { resolve(''); return; }
-        let out = '';
-        s.on('data', (d: Buffer) => { out += d.toString('utf8'); });
-        s.on('close', () => resolve(out.split('\n').map((l) => l.trim()).filter(Boolean).pop() || ''));
-        s.on('error', () => resolve(''));
-      });
-    } catch { resolve(''); }
+  const defaultCommand = String(query.get('defaultCommand') ?? rt.conn.defaultCommand ?? '').trim();
+  const autoRun = !resumed && query.get('autoRun') !== 'false' && !!defaultCommand;
+  const replay = replayTermOutput(rt, requestedReceivedBytes);
+  const replayedBytes = replay.chunks.reduce((n, chunk) => n + chunk.length, 0);
+  sendWsJson(ws, {
+    type: 'ready',
+    sessionId: rt.id,
+    resumed,
+    defaultCommand: resumed ? null : (defaultCommand || null),
+    autoRun,
+    recording: !!rt.recorder,
+    cwd: rt.initialCwd || null,
+    replayFrom: replay.from,
+    replayedBytes,
+    outputTotal: rt.outputTotalBytes,
+    truncated: replay.truncated,
   });
-
-  sendWsJson(ws, { type: 'ready', defaultCommand: defaultCommand || null, autoRun, recording: !!recorder, cwd: initialCwd || null });
-
-  // 默认命令：shell 起来后自动执行一次（与 SSE 版同样的「等登录 banner」处理）
-  if (autoRun) {
-    setTimeout(() => {
-      if (closed) return;
-      try { stream.write(`${defaultCommand}\n`); } catch { /* 会话已关 */ }
-    }, 600);
-    await audit('term.default_command', { connection: conn.name, detail: defaultCommand.slice(0, 200), ok: true });
+  for (const chunk of replay.chunks) {
+    if (ws.readyState !== 1) break;
+    try { ws.send(chunk); } catch { break; }
   }
-  await audit('term.open', { connection: conn.name, detail: 'websocket', ok: true });
+
+  // 默认命令只在首次建会话时执行一次；重连绝不重复执行。
+  if (autoRun) {
+    const timer = setTimeout(() => {
+      if (rt.closed) return;
+      try { rt.stream.write(`${defaultCommand}\n`); } catch { /* 会话已关 */ }
+    }, 600);
+    if (typeof timer.unref === 'function') timer.unref();
+    await audit('term.default_command', { connection: rt.conn.name, detail: defaultCommand.slice(0, 200), ok: true });
+  }
+  await audit(resumed ? 'term.resume' : 'term.open', {
+    connection: rt.conn.name,
+    detail: resumed ? `websocket (${replayedBytes} bytes replayed)` : 'websocket',
+    ok: true,
+  });
 }
 
 export async function handleTerminalWs(ws: PluginWebSocket, req: PluginWsRequest): Promise<void> {
@@ -3593,6 +3825,13 @@ const opsShellModule: PluginModule = {
     recordSessions = (ctx.config as { recordSessions?: boolean } | undefined)?.recordSessions !== false;
     // 同时上传的文件数上限（其余排队候补）：配置可能被手改坏，统一收进 1–32
     uploadConcurrency = normalizeConcurrency((ctx.config as { uploadConcurrency?: unknown } | undefined)?.uploadConcurrency);
+    // 空闲回收配置此前只在 manifest 里声明、运行时未读取。交互终端断开后按同一时长保留
+    // PTY，给浏览器自动重连留出窗口；仍打开着的终端由租约保护，不受该阈值影响。
+    const idleConfigured = Number((ctx.config as { idleTimeoutMs?: unknown } | undefined)?.idleTimeoutMs);
+    sshIdleTimeoutMs = Number.isFinite(idleConfigured) && idleConfigured >= 60000
+      ? Math.min(idleConfigured, 24 * 60 * 60 * 1000)
+      : IDLE_TIMEOUT_MS;
+    termDetachTtlMs = sshIdleTimeoutMs;
     // 主机密钥校验策略：默认 tofu（首次记录、之后必须一致）。见 ops-known-hosts.ts
     const hk = (ctx.config as { knownHostMode?: string } | undefined)?.knownHostMode;
     hostKeyMode = hk === 'strict' || hk === 'off' ? hk : 'tofu';
@@ -5361,6 +5600,7 @@ const opsShellModule: PluginModule = {
       // 终端会话（命令模式）：open 返回 sessionId，SSE 读输出，POST 写输入
       const termSessions = new Map<string, {
         stream: ClientChannel;
+        lease: SshLease;
         lastActive: number;
         recorder: TermRecorder | null;
         connectionName: string;
@@ -5381,10 +5621,11 @@ const opsShellModule: PluginModule = {
       const termTimer = setInterval(() => {
         const now = Date.now();
         for (const [id, s] of termSessions) {
-          if (now - s.lastActive > IDLE_TIMEOUT_MS) {
+          if (now - s.lastActive > termDetachTtlMs) {
             stopTermRecording(s);
             try { s.stream.close(); } catch {}
             termSessions.delete(id);
+            s.lease.release();
           }
         }
       }, 60000);
@@ -5395,8 +5636,11 @@ const opsShellModule: PluginModule = {
         const list = await loadConnections();
         const conn = list.find((c) => c.id === String(body.connectionId || ''));
         if (!conn) { (res as { status: (n: number) => { json: (d: unknown) => void } }).status(404).json({ error: '连接不存在' }); return; }
+        let lease: SshLease | null = null;
+        let stored = false;
         try {
-          const client = await getSsh(conn);
+          lease = await acquireSsh(conn);
+          const client = lease.client;
           const stream = await new Promise<ClientChannel>((resolve, reject) => {
             client.shell({ cols: Number(body.cols) || 120, rows: Number(body.rows) || 32 }, (err, s) => (err ? reject(err) : resolve(s!)));
           });
@@ -5415,12 +5659,14 @@ const opsShellModule: PluginModule = {
           }
           termSessions.set(sessionId, {
             stream,
+            lease,
             lastActive: Date.now(),
             recorder,
             connectionName: conn.name,
             tag: conn.tag,
             ownerUserId: requestUserId(req),
           });
+          stored = true;
           // 默认命令：前端明确要求时（autoRun !== false）在 shell 就绪后自动执行一次
           const defaultCommand = String(body.defaultCommand ?? conn.defaultCommand ?? '').trim();
           const autoRun = body.autoRun !== false && !!defaultCommand && conn.type !== 'database';
@@ -5436,6 +5682,7 @@ const opsShellModule: PluginModule = {
             data: { sessionId, defaultCommand: defaultCommand || null, autoRun: !!autoRun },
           });
         } catch (e) {
+          if (!stored) lease?.release();
           (res as { json: (d: unknown) => void }).json({ error: (e as Error).message });
         }
       });
@@ -5446,6 +5693,7 @@ const opsShellModule: PluginModule = {
         const s = termSessions.get(id);
         if (!s || !canUseTermSession(s, req)) { (res as { status: (n: number) => { json: (d: unknown) => void } }).status(404).json({ error: '会话已关闭' }); return; }
         s.lastActive = Date.now();
+        s.lease.touch();
         s.recorder?.input(data);
         s.stream.write(data);
         (res as { json: (d: unknown) => void }).json({ data: { ok: true } });
@@ -5466,6 +5714,7 @@ const opsShellModule: PluginModule = {
           return;
         }
         s.lastActive = Date.now();
+        s.lease.touch();
         s.recorder?.input(`${command}\r`);
         s.stream.write(`${command}\r`);
         await audit('term.exec', { connection: s.connectionName, detail: command.slice(0, 200), ok: true });
@@ -5478,6 +5727,7 @@ const opsShellModule: PluginModule = {
         const s = termSessions.get(id);
         if (!s || !canUseTermSession(s, req)) { (res as { status: (n: number) => { json: (d: unknown) => void } }).status(404).json({ error: '会话已关闭' }); return; }
         s.lastActive = Date.now();
+        s.lease.touch();
         s.recorder?.resize(Number(body.cols) || 120, Number(body.rows) || 32);
         s.stream.setWindow(Number(body.rows) || 32, Number(body.cols) || 120, 0, 0);
         (res as { json: (d: unknown) => void }).json({ data: { ok: true } });
@@ -5500,18 +5750,26 @@ const opsShellModule: PluginModule = {
         rr.setHeader('Connection', 'keep-alive');
         rr.setHeader('X-Accel-Buffering', 'no');
         rr.write(':connected\n\n');
+        let aliveTimer: ReturnType<typeof setInterval> | null = null;
         const onData = (d: Buffer) => {
           s.recorder?.output(d);
           try { rr.write(`data:${d.toString('base64')}\n\n`); } catch { cleanup(); }
         };
         const onClose = () => { try { rr.end(); } catch {} cleanup(); };
         const cleanup = () => {
+          if (aliveTimer) { clearInterval(aliveTimer); aliveTimer = null; }
           s.stream.removeListener('data', onData);
           s.stream.removeListener('close', onClose);
         };
         s.stream.on('data', onData);
         s.stream.on('close', onClose);
         (req as unknown as { on: (ev: string, cb: (...a: unknown[]) => void) => void }).on('close', cleanup);
+        aliveTimer = setInterval(() => {
+          s.lastActive = Date.now();
+          s.lease.touch();
+          try { rr.write(': ping\n\n'); } catch { cleanup(); }
+        }, 15000);
+        if (typeof aliveTimer.unref === 'function') aliveTimer.unref();
       });
 
       r.post('/term/:id/close', async (req: unknown, res: unknown) => {
@@ -5521,6 +5779,9 @@ const opsShellModule: PluginModule = {
           stopTermRecording(s);
           try { s.stream.close(); } catch {}
           termSessions.delete(id);
+          s.lease.release();
+        } else if (!s) {
+          closeTermRuntimeForUser(id);
         }
         (res as { json: (d: unknown) => void }).json({ data: { ok: true } });
       });
@@ -5663,6 +5924,7 @@ const opsShellModule: PluginModule = {
     if (monitorTimer) clearInterval(monitorTimer);
     monitorTimer = null;
     monitorLastRun.clear();
+    closeAllTermRuntimes();
     for (const [id] of sshPool) disconnect(id);
     pluginStorage = null;
   },

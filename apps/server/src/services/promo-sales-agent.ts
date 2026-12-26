@@ -1,6 +1,7 @@
 import { db } from '../db.js';
 import { chatViaRow, type ChatViaRowMessage } from './llm-call.js';
 import { loadModelRow } from './model-row.js';
+import { modelPriorityOrderSql } from './model-ranking.js';
 import {
   promoSupportAgentMeta,
   YANZHI_SALES_AGENT_NAME,
@@ -309,7 +310,7 @@ function modelCandidates(agentType: PromoAgentType) {
      WHERE u.platform_role = 'super_admin'
        AND m.enabled = 1 AND m.visible = 1 AND m.type = 'llm'
        AND p.llm_enabled = 1
-     ORDER BY CASE WHEN m.is_default = 1 THEN 0 ELSE 1 END, m.created_at DESC
+     ORDER BY ${modelPriorityOrderSql('m')}, CASE WHEN m.is_default = 1 THEN 0 ELSE 1 END, m.created_at DESC
      LIMIT 6`,
   ).all() as Array<{ user_id: string; platform_id: string; model_id: string }>;
   const seenPlatforms = new Set<string>();

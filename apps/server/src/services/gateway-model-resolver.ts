@@ -1,6 +1,7 @@
 import type { Model, Platform } from '@yan-zhi/shared';
 import type { YzSqliteDb } from './sqlite-driver.js';
 import { resolvePool } from './model-pools.js';
+import { modelPriorityOrderSql } from './model-ranking.js';
 
 export interface ResolvedGatewayModel {
   platform: Platform;
@@ -123,7 +124,7 @@ export function resolveGatewayCandidates(
        WHERE m.type = ? AND m.enabled = 1 AND m.visible = 1 AND p.llm_enabled = 1
          AND p.protocol <> 'web-session'
          AND (m.user_id = ? OR p.is_public = 1 OR m.is_public = 1)
-       ORDER BY m.is_default DESC, m.created_at DESC
+       ORDER BY ${modelPriorityOrderSql('m')}, m.is_default DESC, m.created_at DESC
        LIMIT 1
     `).get(mediaType, userId) as any : null;
     if (!media) {
@@ -146,7 +147,7 @@ export function resolveGatewayCandidates(
        AND m.enabled = 1 AND m.visible = 1 AND p.llm_enabled = 1
        AND p.protocol <> 'web-session'
        AND (m.user_id = ? OR p.is_public = 1 OR m.is_public = 1)
-     ORDER BY m.is_default DESC, m.created_at DESC
+     ORDER BY ${modelPriorityOrderSql('m')}, m.is_default DESC, m.created_at DESC
      LIMIT 1
   `).get(modelName, modelName, modelName, userId) as any;
   if (!row) return { error: `模型不存在或不可用: ${modelName}`, code: 'model_not_found' };
@@ -205,7 +206,7 @@ export function listGatewayModels(
           GROUP BY k.platform_id
          HAVING COUNT(*) > 0 AND SUM(CASE WHEN k.enabled = 1 THEN 1 ELSE 0 END) = 0
        )
-     ORDER BY p.name, m.is_default DESC, m.created_at DESC
+     ORDER BY p.name, ${modelPriorityOrderSql('m')}, m.is_default DESC, m.created_at DESC
   `).all(userId) as any[];
   const seen = new Set(out.map((item) => item.id));
   for (const row of rows) {

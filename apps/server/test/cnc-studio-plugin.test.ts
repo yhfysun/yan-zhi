@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cncStudioManifest } from '../src/plugins/cnc-studio.js';
+import { THREEMF_TOOLS } from '../src/plugins/cnc-studio/threemf-tools.js';
 
 describe('cnc-studio plugin', () => {
   it('贡献 /cnc-studio 模式与工作台路由', () => {
@@ -15,5 +16,11 @@ describe('cnc-studio plugin', () => {
       name: 'cnc-studio',
       component: 'views/CncStudioWorkbench.vue',
     });
+    expect(cncStudioManifest.description).toContain('3MF 网格检查/修复/孔径调整');
+    expect(THREEMF_TOOLS.map((tool) => tool.name)).toEqual([
+      'threemf_inspect',
+      'threemf_repair',
+      'threemf_resize_holes',
+    ]);
   });
 });

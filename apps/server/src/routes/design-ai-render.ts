@@ -14,11 +14,13 @@ import path from 'node:path';
 import { authMiddleware } from '../auth.js';
 import { generatePromptImage, listPromptImageOptions } from '../services/design-prompt-image.js';
 import { recordDesignImageRequest } from '../services/design-image-request-log.js';
+import { parseDesignGeometryPayload, summarizeDesignGeometryPayload } from '../services/design-geometry-payload.js';
 import { mediaTarget } from '../mcp/api-tool-executor.js';
 import {
   buildDesignPromptPack,
   buildDesignRenderPrompt,
   getDesignPromptPreset,
+  type DesignGeometryPayload,
   type DesignPromptConfig,
 } from '@yan-zhi/shared';
 
@@ -40,6 +42,7 @@ router.post('/', async (req: Request, res: Response) => {
   let errorCode = '';
   let errorMessage = '';
   let loggedPrompt = '';
+  let geometryPayload: DesignGeometryPayload | undefined;
   const imageDataUrl = typeof body.imageDataUrl === 'string' ? body.imageDataUrl.trim() : '';
   const presetId = typeof body.stylePreset === 'string' ? body.stylePreset.trim() : '';
   const extraPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
@@ -55,6 +58,16 @@ router.post('/', async (req: Request, res: Response) => {
     ? body.promptConfig as Partial<DesignPromptConfig>
     : null;
   const promptOverride = typeof body.promptOverride === 'string' ? body.promptOverride.trim() : '';
+  if (body.geometry !== undefined && body.geometry !== null) {
+    const parsedGeometry = parseDesignGeometryPayload(body.geometry);
+    if (!parsedGeometry.ok) {
+      errorCode = 'AI_RENDER_GEOMETRY_INVALID';
+      errorMessage = parsedGeometry.error;
+      res.status(400).json({ error: parsedGeometry.error, code: 'AI_RENDER_GEOMETRY_INVALID' });
+      return;
+    }
+    geometryPayload = parsedGeometry.value;
+  }
   res.on('finish', () => {
     const ok = res.statusCode < 400;
     const base64Bytes = imageDataUrl.includes(',')
@@ -82,6 +95,7 @@ router.post('/', async (req: Request, res: Response) => {
         strength: genStrength,
         expressionKind: expressionKind || undefined,
         presetId: (rawPromptConfig?.presetId || presetId) || undefined,
+        geometry: geometryPayload ? summarizeDesignGeometryPayload(geometryPayload) : undefined,
       },
       durationMs: Date.now() - startedAt,
       resultUrl,
@@ -213,6 +227,7 @@ router.post('/', async (req: Request, res: Response) => {
         ...(genSize ? { size: genSize } : {}),
         ...(genStrength ? { strength: genStrength } : {}),
         referenceImageDataUrl: imageDataUrl,
+        ...(geometryPayload ? { geometry: geometryPayload } : {}),
       });
     } catch (error) {
       gen = {

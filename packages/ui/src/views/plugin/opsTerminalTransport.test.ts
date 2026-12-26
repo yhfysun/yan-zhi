@@ -91,17 +91,18 @@ describe('OpsConsole · 通道选择与回退', () => {
   });
 
   it('WS 端点路径正确，且带上连接与初始行列', () => {
-    expect(CONSOLE).toMatch(/wsUrl\(`\/plugin\/ops-shell\/term\/ws\?connectionId=/);
-    expect(CONSOLE).toMatch(/&cols=\$\{cols\}&rows=\$\{rows\}/);
+    expect(CONSOLE).toMatch(/wsUrl\(\s*`\/plugin\/ops-shell\/term\/ws\?connectionId=/);
+    expect(CONSOLE).toMatch(/&cols=\$\{desiredCols\}&rows=\$\{desiredRows\}/);
   });
 
   it('★ 按键以二进制帧发出、连接以 arraybuffer 接收', () => {
     const body = wsTransportFn();
     const fn = body ? [body] : null;
     expect(fn, '找不到 openWsTermTransport').toBeTruthy();
-    expect(fn![0]).toMatch(/sock\.binaryType = 'arraybuffer'/);
+    expect(fn![0]).toMatch(/\w+\.binaryType = 'arraybuffer'/);
     // send(string) 是文本帧，服务端会当 JSON 丢掉；必须编码成字节
-    expect(fn![0]).toMatch(/sock\.send\(encoder\.encode\(data\)\)/);
+    expect(fn![0]).toMatch(/encoder\.encode\(data\)/);
+    expect(fn![0]).toMatch(/sock\.send\(bytes\)/);
   });
 
   it('★ UTF-8 用流式解码器（逐帧新建 decoder 会把跨帧的多字节字符解成乱码）', () => {
@@ -109,36 +110,67 @@ describe('OpsConsole · 通道选择与回退', () => {
   });
 
   it('resize 走文本控制帧，且是 { type: "resize" } 约定', () => {
-    expect(CONSOLE).toMatch(/JSON\.stringify\(\{ type: 'resize', cols: c2, rows: r2 \}\)/);
+    expect(CONSOLE).toMatch(/desiredCols = c2/);
+    expect(CONSOLE).toMatch(/JSON\.stringify\(\{ type: 'resize', cols: desiredCols, rows: desiredRows \}\)/);
   });
 
   it('握手阶段的错误要触发回退，就绪后的错误只提示', () => {
     const body = wsTransportFn();
     const fn = body ? [body] : null;
-    expect(fn![0]).toMatch(/if \(settled\) ElMessage\.error[\s\S]{0,90}else fail\(/);
+    expect(fn![0]).toMatch(/if \(!initialDone\) \{[\s\S]{0,90}failInitial\(/);
+    expect(fn![0]).toMatch(/finalExit = true;[\s\S]{0,80}ElMessage\.error/);
   });
 
   it('握手有超时兜底（否则反代吞掉 upgrade 时会一直转圈）', () => {
-    expect(CONSOLE).toMatch(/setTimeout\(\(\) => fail\(new Error\('WebSocket 握手超时'\)\), \d+\)/);
+    expect(CONSOLE).toMatch(/setTimeout\(\(\) => \{[\s\S]{0,180}failInitial\(new Error\('WebSocket 握手超时'\)\)/);
   });
 
-  it('★ 已就绪后连接断开 → 走统一收尾（释放句柄 + 提示可重连）', () => {
+  it('★★ 已就绪后连接断开 → 自动重连；只有最终退出/致命错误才收尾', () => {
     const body = wsTransportFn();
     expect(body, '找不到 openWsTermTransport').toBeTruthy();
-    // 语义断言：onclose 里必须区分「握手未完成 → fail（回退 SSE）」与「已就绪 → markTermDisconnected」。
-    // ★ 不绑死 `else ...` 写法（实现改成早返回 `if (!settled) { fail(...); return; }` 同样正确，
-    //   此前按字面匹配 else，实现一调整就误报）。
-    const onclose = body.slice(body.indexOf('sock.onclose'));
-    expect(onclose, '断开未走统一收尾').toMatch(/markTermDisconnected\(w\)/);
-    expect(onclose, '握手中途关闭必须走 fail（回退到 SSE）').toMatch(/fail\(new Error\('WebSocket 已关闭'\)\)/);
-    const failIdx = onclose.indexOf("fail(new Error('WebSocket 已关闭'))");
-    const discIdx = onclose.indexOf('markTermDisconnected(w)');
-    expect(failIdx, '★ 必须先判「未就绪」再判「已就绪」（顺序反了会把握手失败当断开）').toBeLessThan(discIdx);
+    const onclose = body.slice(body.indexOf('next.onclose'));
+    expect(onclose, '握手中途关闭必须走初始失败（回退到 SSE）').toMatch(/failInitial\(new Error\('WebSocket 已关闭'\)\)/);
+    expect(onclose, '最终退出才提示断开').toMatch(/if \(finalExit\) \{[\s\S]{0,60}markTermDisconnected\(w\)/);
+    expect(onclose, '普通断线必须进入自动重连').toMatch(/scheduleReconnect\(\)/);
+    expect(onclose, '普通断线不能直接销毁 xterm').toMatch(/if \(finalExit\) \{[\s\S]{0,80}return;[\s\S]{0,120}scheduleReconnect\(\)/);
+    const initialFailIdx = onclose.indexOf('failInitial(');
+    const finalExitIdx = onclose.indexOf('if (finalExit)');
+    expect(initialFailIdx, '必须先判「初始握手是否完成」').toBeLessThan(finalExitIdx);
+    expect(finalExitIdx, '致命退出分支应在自动重连之前').toBeLessThan(onclose.indexOf('scheduleReconnect()'));
     // 清掉连接与录制状态：断开后还显示「录制中」，用户以为还在录
     const dis = CONSOLE.match(/function disposeTerminal\(w: OpsWin\)[\s\S]*?\n\}/)?.[0] ?? '';
     expect(dis, '找不到 disposeTerminal').not.toBe('');
     expect(dis).toMatch(/w\.termOpen = false/);
     expect(dis).toMatch(/w\.termRecording = false/);
+  });
+
+  it('★ 重连携带同一 sessionId 与已收字节偏移，服务端据此续接同一 PTY 并补齐输出', () => {
+    const body = wsTransportFn();
+    expect(body).toMatch(/sessionId=\$\{encodeURIComponent\(sessionId\)\}&receivedBytes=\$\{receivedBytes\}/);
+    expect(body).toMatch(/typeof msg\.replayFrom === 'number'/);
+    expect(body).toMatch(/receivedBytes \+= bytes\.byteLength/);
+    expect(body).toMatch(/msg\.code === 'SESSION_NOT_FOUND'[\s\S]{0,120}sessionId = ''/);
+  });
+
+  it('★ 客户端应用层心跳：15s ping，35s 无入站判定半开并交给自动重连', () => {
+    const body = wsTransportFn();
+    expect(body).toMatch(/setInterval\(\(\) => \{[\s\S]{0,220}Date\.now\(\) - lastInboundAt > 35000/);
+    expect(body).toMatch(/JSON\.stringify\(\{ type: 'ping' \}\)/);
+    expect(body).toMatch(/reconnectDelay = Math\.min\(reconnectDelay \* 2, 15000\)/);
+  });
+
+  it('★ 重连期间键入不丢：输入进入有界队列，ready 后按顺序补发', () => {
+    const body = wsTransportFn();
+    expect(body).toMatch(/queuedInput\.push\(bytes\)/);
+    expect(body).toMatch(/MAX_QUEUED_INPUT_BYTES/);
+    expect(body).toMatch(/if \(msg\.type === 'ready'\)[\s\S]{0,900}flushQueuedInput\(\)/);
+  });
+
+  it('显式关闭会发 close 控制帧，并在 socket 已离线时走 REST 释放服务端保留会话', () => {
+    const body = wsTransportFn();
+    expect(body).toMatch(/JSON\.stringify\(\{ type: 'close' \}\)/);
+    expect(body).toMatch(/api\.post\(`\/plugin\/ops-shell\/term\/\$\{id\}\/close`, \{\}\)/);
+    expect(body).toMatch(/manualClosed = true;[\s\S]{0,160}stopReconnect\(\)/);
   });
 
   it('★★ 断开的死句柄不许走进「接回已有终端」分支（否则点「连接终端」毫无反应）', () => {

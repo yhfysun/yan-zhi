@@ -518,6 +518,7 @@ CREATE TABLE IF NOT EXISTS conversation (
   agent_id TEXT,
   platform_id TEXT,
   model_id TEXT,
+  mode TEXT DEFAULT 'office',
   space_id TEXT,
   mcp_servers_json TEXT,
   skill_ids_json TEXT,
@@ -1145,6 +1146,8 @@ export async function initSchema(execFn: (sql: string) => Promise<void>): Promis
   try { await execFn(`ALTER TABLE space ADD COLUMN modes_json TEXT;`); } catch { /* 列已存在 */ }
   try { await execFn(`ALTER TABLE space ADD COLUMN dirs_json TEXT;`); } catch { /* 列已存在 */ }
   try { await execFn(`ALTER TABLE space ADD COLUMN remote_json TEXT;`); } catch { /* 列已存在 */ }
+  try { await execFn(`ALTER TABLE conversation ADD COLUMN mode TEXT DEFAULT 'office';`); } catch { /* 列已存在 */ }
+  try { await execFn(`UPDATE conversation SET mode = 'office' WHERE mode IS NULL OR mode = '';`); } catch { /* 旧库无列时跳过 */ }
   try { await execFn(`ALTER TABLE conversation ADD COLUMN modes_json TEXT;`); } catch { /* 列已存在 */ }
   // 存量目录归属回填（幂等：只动 modes_json IS NULL 的行）——取该目录下会话 mode 去重并集，
   //   无会话 → ["office"]。用 JSON1 的 json_group_array（better-sqlite3 默认编译进）；

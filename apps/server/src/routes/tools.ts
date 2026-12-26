@@ -5,6 +5,7 @@ import { authMiddleware, getAuthMode } from '../auth.js';
 import { aclExistsSql } from '../services/resource-acl.js';
 import { db } from '../db.js';
 import { getToolRegistry, getApiToolRegistry } from '@yan-zhi/core';
+import { toolExecutionSide } from '@yan-zhi/shared';
 import { createLogger } from '../services/logger.js';
 import { normalizePermissionMode, checkToolPermission, filterToolsByPermission } from '../tool-permission.js';
 import { ensureHostedWorkspaceRoot, isHostedNetworkProfile } from '../execution-profile.js';
@@ -399,6 +400,8 @@ router.get('/builtin', (req: Request, res: Response) => {
     description: tool.description,
     inputSchema: tool.inputSchema,
     outputSchema: tool.outputSchema || textOut,
+    source: 'builtin' as const,
+    executionSide: toolExecutionSide(tool.name),
   }));
   // 合并「数据查询」类 API 工具（api_ontology_* / api_data_*）：走 api 通道后端执行，
   // 挂载/展示与内置工具一致（agent.builtin_tool_ids 挂载，后端按挂载范围暴露给大模型）。
@@ -407,6 +410,8 @@ router.get('/builtin', (req: Request, res: Response) => {
     description: tool.description,
     inputSchema: tool.inputSchema,
     outputSchema: tool.outputSchema || textOut,
+    source: 'api' as const,
+    executionSide: 'backend' as const,
   }));
   res.json({ data: [...tools, ...dataTools] });
 });

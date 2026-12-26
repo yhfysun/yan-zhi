@@ -146,6 +146,7 @@ import memoryRoutes from './routes/memory.js';
 // ★ 刻意**不**进 gate：ChatInputArea.vue 的语音输入调 /api/learning/voice（基座组件，
 //   chat 与 design-studio 的 AI 助手都用它），裁掉会打断未选模式之外的功能。
 import learningRoutes from './routes/learning.js';
+import voiceRoutes from './routes/voice.js';
 // 传统文化 / 音乐 / 周易：仅学习模式内消费，已改为选择集 gate + 动态 import。
 // 笔记（docs/笔记功能方案-2026-11-14.md）：笔记/计划/收藏/到期提醒
 import noteRoutes from './routes/notes.js';
@@ -223,6 +224,7 @@ import ontologyGroupRoutes from './routes/ontology-groups.js';
 import { startScheduledTaskScheduler } from './services/scheduled-tasks.js';
 import { startApprovalTimeoutScheduler, startTaskBoardAutoClaimScheduler } from './services/task-board-automation.js';
 import { reconcileAgentJobsOnStartup } from './services/agent-jobs.js';
+import { resumeWorkcellFeedbackLoops } from './services/run-feedback-loop.js';
 import { startMemoryDreamingScheduler } from './services/memory-dreaming.js';
 import { startMemorySyncScheduler } from './services/memory-sync-scheduler.js';
 import { startSentimentScheduler } from './services/sentiment-service.js';
@@ -602,6 +604,8 @@ app.use('/api/background-jobs', backgroundJobRoutes);
 app.use('/api/drama', authMiddleware, dramaMediaRoutes);
 // 剪辑接口已随 clip-mode 插件挂载：/api/plugin/clip-mode/*（mode-pluginization P4）
 app.use('/api/conversations', fileRoutes);
+// 语音操控录音可到 120 秒，base64 后需要高于全局 10MB；路由内仍按原始字节严格限 15MB。
+app.use('/api/voice', authMiddleware, express.json({ limit: '20mb' }));
 app.use('/api/workspace', authMiddleware, requireLocalOrDeviceSurface(['filesystem']));
 app.use('/api/workspace', workspaceFileRoutes);
 app.use('/api/diff', diffRoutes);
@@ -721,6 +725,7 @@ app.use('/api/mcp', mcpBridgeRoutes);
 app.use('/api/workspace', workspaceRoutes);
 app.use('/api/memory', memoryRoutes);
 app.use('/api/learning', learningRoutes);
+app.use('/api/voice', voiceRoutes);
 await mountOptionalRoute('learning-culture', '/api/learning/culture');
 await mountOptionalRoute('learning-music', '/api/learning/music');
 await mountOptionalRoute('learning-zhouyi', '/api/learning/zhouyi');
@@ -1365,10 +1370,12 @@ if (startupPeerNodes.length > 0) {
     const orphanRuns = markOrphanWorkflowRunsInterrupted();
     const orphanPlans = markOrphanPlanItemsInterrupted();
     const aiRuns = reconcileAgentJobsOnStartup();
-    if (orphanTasks || orphanRuns || orphanPlans || aiRuns.relaunched || aiRuns.interrupted || aiRuns.syncedCompleted || aiRuns.syncedFailed) {
+    const feedbackLoops = resumeWorkcellFeedbackLoops();
+    if (orphanTasks || orphanRuns || orphanPlans || aiRuns.relaunched || aiRuns.interrupted || aiRuns.syncedCompleted || aiRuns.syncedFailed || feedbackLoops.resumed || feedbackLoops.interrupted) {
       logger.info(
         `[cleanup] 已回收遗留任务 ${orphanTasks} 条、遗留工作流运行 ${orphanRuns} 条、遗留计划项 ${orphanPlans} 条、`
-        + `AI 排队续拉 ${aiRuns.relaunched} 条、AI 中断 ${aiRuns.interrupted} 条、AI 终态补同步 ${aiRuns.syncedCompleted + aiRuns.syncedFailed} 条`,
+        + `AI 排队续拉 ${aiRuns.relaunched} 条、AI 中断 ${aiRuns.interrupted} 条、AI 终态补同步 ${aiRuns.syncedCompleted + aiRuns.syncedFailed} 条、`
+        + `运行反馈环恢复 ${feedbackLoops.resumed} 条、中断转人工 ${feedbackLoops.interrupted} 条`,
       );
     }
     resumeWorkflowDeliveries();
@@ -1806,11 +1813,23 @@ try {
       const { designStudioManifest, designStudioModule } = await import('./plugins/design-studio.js');
       await mgr.registerBuiltin(designStudioManifest, designStudioModule);
     });
+    // 通用 UI 设计工作台（桌面与移动共用）：灵感、令牌、组件、方案与预览。
+    await registerPkgOrSource('ui-design-workbench', async () => {
+      const { uiDesignWorkbenchManifest, uiDesignWorkbenchModule } = await import('./plugins/ui-design-workbench.js');
+      await mgr.registerBuiltin(uiDesignWorkbenchManifest, uiDesignWorkbenchModule, true);
+    });
     // 数控工作室（Pro / 桌面与 Web）：3D 打印建模、打印前检查与 STL 导出原型。
     await registerPkgOrSource('cnc-studio', async () => {
       const { cncStudioManifest, cncStudioModule } = await import('./plugins/cnc-studio.js');
       await mgr.registerBuiltin(cncStudioManifest, cncStudioModule);
     });
+    // 桌面专业软件适配器：只探测/调用本机真实 Inkscape 与 Blender，不自动安装。
+    if (!process.env.MOBILE_MODE) {
+      await registerPkgOrSource('desktop-app-adapters', async () => {
+        const { desktopAppAdaptersManifest, desktopAppAdaptersModule } = await import('./plugins/desktop-app-adapters.js');
+        await mgr.registerBuiltin(desktopAppAdaptersManifest, desktopAppAdaptersModule, true);
+      });
+    }
     // 电子工坊（Pro / 桌面）：打板、机器人、懒人开关与跨工作室创客项目。
     await registerPkgOrSource('electronics-studio', async () => {
       const { electronicsStudioManifest, electronicsStudioModule } = await import('./plugins/electronics-studio.js');

@@ -83,6 +83,7 @@
               <el-tooltip content="导出（.zip，含子目录）" placement="top"><el-button size="small" circle @click="exportSkill(s)"><el-icon :size="14"><Download /></el-icon></el-button></el-tooltip>
               <el-tooltip v-if="s.source === 'local' && !s.shared" content="推送到企业商城" placement="top"><el-button size="small" circle @click="openPush(s)"><el-icon :size="14"><Upload /></el-icon></el-button></el-tooltip>
               <el-tooltip content="体检：检查预算、触发词与危险指令" placement="top"><el-button size="small" circle @click="runAudit(s)"><el-icon :size="14"><CircleCheck /></el-icon></el-button></el-tooltip>
+              <el-tooltip content="模型端到端评测：显式调用真实模型并受费用上限约束" placement="top"><el-button size="small" circle aria-label="模型端到端评测" title="模型端到端评测" @click="openModelEval(s)"><el-icon :size="14"><DataAnalysis /></el-icon></el-button></el-tooltip>
               <el-tooltip v-if="s.source === 'local'" content="编辑" placement="top"><el-button size="small" circle @click="openEdit(s)"><el-icon :size="14"><Edit /></el-icon></el-button></el-tooltip>
               <el-tooltip :content="s.source === 'local' ? '删除' : '卸载'" placement="top"><el-button size="small" circle type="danger" @click="removeSkill(s.id)"><el-icon :size="14"><Delete /></el-icon></el-button></el-tooltip>
             </template>
@@ -109,6 +110,10 @@
                 <el-form-item label="描述"><el-input v-model="editor.description" type="textarea" :rows="2" /></el-form-item>
                 <el-form-item label="触发词">
                   <el-input v-model="triggersText" placeholder="逗号分隔，如：excel,xlsx,数据分析" />
+                </el-form-item>
+                <el-form-item label="注入方式">
+                  <el-checkbox v-model="alwaysInject">每次会话常驻正文</el-checkbox>
+                  <span class="skill-inject-hint">仅给少量工程底线使用；普通 Skill 仍按触发词注入。</span>
                 </el-form-item>
                 <el-form-item label="内容">
                   <el-input v-model="editor.bodyMd" type="textarea" :rows="10" placeholder="Skill Markdown 内容（SKILL.md 本体）" />
@@ -155,6 +160,10 @@
             <el-form-item label="描述"><el-input v-model="editor.description" type="textarea" :rows="2" /></el-form-item>
             <el-form-item label="触发词">
               <el-input v-model="triggersText" placeholder="逗号分隔，如：excel,xlsx,数据分析" />
+            </el-form-item>
+            <el-form-item label="注入方式">
+              <el-checkbox v-model="alwaysInject">每次会话常驻正文</el-checkbox>
+              <span class="skill-inject-hint">仅给少量工程底线使用；普通 Skill 仍按触发词注入。</span>
             </el-form-item>
             <el-form-item label="内容">
               <el-input v-model="editor.bodyMd" type="textarea" :rows="14" placeholder="Skill Markdown 内容（SKILL.md 本体）" />
@@ -231,6 +240,10 @@
           <span>正文 {{ auditResult.bodyChars }} / {{ auditResult.bodyBudget }} 字</span>
           <span>子文件 {{ auditResult.fileCount }} 个</span>
           <span>子文件合计 {{ auditResult.totalFileChars }} 字</span>
+          <span v-if="auditResult.manifest">来源 {{ auditResult.manifest.sources.length }} 条</span>
+          <span v-if="auditResult.evals">
+            回归 {{ auditResult.evals.passed }}/{{ auditResult.evals.total }}
+          </span>
         </div>
         <div class="skill-audit-checks">
           <div v-for="check in auditResult.checks" :key="check.id" class="skill-audit-check" :class="`is-${check.status}`">
@@ -241,10 +254,145 @@
             </div>
           </div>
         </div>
-        <p class="skill-audit-note">体检是只读静态检查，不会执行 Skill、子文件或其中的命令，也不能替代来源与许可证复核。</p>
+        <p class="skill-audit-note">体检不会执行 Skill、子文件或其中的命令；声明式回归只读取清单和 JSONL 语料。来源与许可证仍需人工复核。</p>
       </template>
       <template #footer>
         <el-button @click="showAudit = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="showModelEval"
+      :title="`模型端到端评测 · ${modelEvalTargetName}`"
+      width="min(860px, 94vw)"
+      class="skill-model-eval-dialog"
+    >
+      <div class="model-eval-intro">
+        <div>
+          <strong>受控真实模型评测</strong>
+          <span>只在你点击后调用模型；题数、输出 token 与费用都有硬上限。模型必须配置可计算定价。</span>
+        </div>
+        <el-tag size="small" type="success" effect="plain">后端评测</el-tag>
+      </div>
+
+      <div class="model-eval-controls">
+        <label>
+          <span>评测模型</span>
+          <el-select v-model="modelEvalModelKey" clearable placeholder="自动选择默认可用模型">
+            <el-option
+              v-for="option in modelEvalModelOptions"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </el-select>
+        </label>
+        <label>
+          <span>最多题数</span>
+          <el-input-number v-model="modelEvalMaxCases" :min="1" :max="20" controls-position="right" />
+        </label>
+        <label>
+          <span>费用上限（元）</span>
+          <el-input-number v-model="modelEvalCostLimit" :min="0.01" :max="100" :step="0.1" :precision="2" controls-position="right" />
+        </label>
+        <label>
+          <span>输出上限（token）</span>
+          <el-input-number v-model="modelEvalMaxTokens" :min="64" :max="2048" :step="64" controls-position="right" />
+        </label>
+        <el-button
+          type="primary"
+          :icon="DataAnalysis"
+          :loading="modelEvalRunning"
+          :disabled="modelEvalLoading"
+          @click="runModelEvaluation"
+        >开始评测</el-button>
+      </div>
+
+      <div v-if="modelEvalError" class="skill-audit-error">{{ modelEvalError }}</div>
+      <div v-else-if="modelEvalLoading" class="skill-audit-loading">正在读取历史评测记录…</div>
+      <template v-else>
+        <div v-if="modelEvalRuns.length" class="model-eval-history">
+          <span>历史记录</span>
+          <button
+            v-for="run in modelEvalRuns"
+            :key="run.id"
+            type="button"
+            :class="{ active: run.id === selectedModelEvalId }"
+            @click="selectedModelEvalId = run.id"
+          >
+            <b>{{ modelEvalStatusText(run.status) }}</b>
+            <small>{{ modelEvalModelName(run) }} · {{ formatModelEvalTime(run.createdAt) }}</small>
+            <em v-if="run.stale">已过期</em>
+          </button>
+        </div>
+
+        <template v-if="selectedModelEval">
+          <div class="model-eval-metrics">
+            <div>
+              <span>结论</span>
+              <strong :class="`is-${selectedModelEval.status}`">{{ modelEvalStatusText(selectedModelEval.status) }}</strong>
+            </div>
+            <div>
+              <span>通过</span>
+              <strong>{{ selectedModelEval.result.passed }}/{{ selectedModelEval.result.attempted }}</strong>
+            </div>
+            <div>
+              <span>费用</span>
+              <strong>¥{{ selectedModelEval.costCny.toFixed(4) }}</strong>
+              <small>上限 ¥{{ selectedModelEval.result.costLimitCny.toFixed(2) }}</small>
+            </div>
+            <div>
+              <span>Tokens</span>
+              <strong>{{ selectedModelEval.tokens }}</strong>
+            </div>
+          </div>
+
+          <div v-if="selectedModelEval.stale" class="model-eval-stale">
+            该结果对应旧版 Skill 包；正文或子文件已变化，请重新评测。
+          </div>
+          <p class="model-eval-detail">{{ selectedModelEval.result.detail }}</p>
+
+          <div v-if="selectedModelEval.result.cases.length" class="model-eval-cases">
+            <article
+              v-for="item in selectedModelEval.result.cases"
+              :key="item.id"
+              class="model-eval-case"
+              :class="`is-${item.passed ? 'pass' : 'fail'}`"
+            >
+              <header>
+                <div>
+                  <strong>{{ item.id }}</strong>
+                  <span>{{ item.input }}</span>
+                </div>
+                <div class="model-eval-case-tags">
+                  <el-tag v-if="item.critical" size="small" type="warning" effect="plain">关键题</el-tag>
+                  <el-tag v-if="item.failureStage" size="small" type="danger" effect="plain">
+                    {{ modelEvalFailureStage(item.failureStage) }}
+                  </el-tag>
+                  <el-tag size="small" :type="item.passed ? 'success' : 'danger'" effect="plain">
+                    {{ item.passed ? '通过' : '失败' }}
+                  </el-tag>
+                </div>
+              </header>
+              <div v-if="item.issues.length" class="model-eval-issues">
+                <span v-for="issue in item.issues" :key="issue">{{ issue }}</span>
+              </div>
+              <pre>{{ item.output || '（无输出）' }}</pre>
+              <footer>
+                <span>{{ item.tokens }} tokens</span>
+                <span>¥{{ item.costCny.toFixed(4) }}</span>
+                <span v-if="item.retrievedIds.length">检索命中 {{ item.retrievedIds.join('、') }}</span>
+              </footer>
+            </article>
+          </div>
+        </template>
+        <div v-else class="model-eval-empty">
+          还没有模型评测记录。设置题目数和费用上限后点击“开始评测”。
+        </div>
+      </template>
+
+      <template #footer>
+        <el-button @click="showModelEval = false">关闭</el-button>
       </template>
     </el-dialog>
 
@@ -321,11 +469,16 @@ import ResourceAclDialog from '../../components/common/ResourceAclDialog.vue';
 import PageFrame from '../../components/common/PageFrame.vue';
 import { useResizable } from '../../composables/useResizable';
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue';
-import { Plus, Files, ArrowLeft, Edit, Delete, FolderOpened, Folder, UploadFilled, Upload, Box, Document, Download, CaretRight, CaretBottom, Close, CircleCheck, Warning, CircleClose, MagicStick } from '@element-plus/icons-vue';
+import { Plus, Files, ArrowLeft, Edit, Delete, FolderOpened, Folder, UploadFilled, Upload, Box, Document, Download, CaretRight, CaretBottom, Close, CircleCheck, Warning, CircleClose, MagicStick, DataAnalysis } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { useSkillStore, useAuthStore } from '../../stores';
+import { useSkillStore, useAuthStore, usePlatformStore } from '../../stores';
 import { getPlatformAdapter } from '@yan-zhi/core';
-import type { Skill, SkillAuditResult, SkillRecommendation } from '../../stores/skill';
+import type {
+  Skill,
+  SkillAuditResult,
+  SkillModelEvalRun,
+  SkillRecommendation,
+} from '../../stores/skill';
 import SearchToolbar from '../../components/common/SearchToolbar.vue';
 import { useMobileShell } from '../../composables/useMobileShell';
 import GlassCard from '../../components/common/GlassCard.vue';
@@ -339,6 +492,7 @@ import {
 } from '../../utils/agentPluginBundle';
 
 const store = useSkillStore();
+const platformStore = usePlatformStore();
 const isMobileShell = useMobileShell();
 const authStore = useAuthStore();
 const marketChannels = ref<MarketChannel[]>([]);
@@ -392,12 +546,42 @@ const auditLoading = ref(false);
 const auditError = ref('');
 const auditTargetName = ref('');
 const auditResult = ref<SkillAuditResult | null>(null);
+const showModelEval = ref(false);
+const modelEvalLoading = ref(false);
+const modelEvalRunning = ref(false);
+const modelEvalError = ref('');
+const modelEvalTarget = ref<Skill | null>(null);
+const modelEvalTargetName = ref('');
+const modelEvalRuns = ref<SkillModelEvalRun[]>([]);
+const selectedModelEvalId = ref('');
+const modelEvalModelKey = ref('');
+const modelEvalMaxCases = ref(5);
+const modelEvalCostLimit = ref(1);
+const modelEvalMaxTokens = ref(512);
 const showRecommend = ref(false);
 const recommendGoal = ref('');
 const recommendLoading = ref(false);
 const recommendError = ref('');
 const recommendSearched = ref(false);
 const recommendations = ref<SkillRecommendation[]>([]);
+
+const selectedModelEval = computed(() =>
+  modelEvalRuns.value.find((run) => run.id === selectedModelEvalId.value) || modelEvalRuns.value[0] || null
+);
+
+const modelEvalModelOptions = computed(() => {
+  const platforms = new Map(platformStore.platforms.map((item: any) => [item.id, item.name]));
+  return platformStore.models
+    .filter((model: any) =>
+      model.type === 'llm'
+      && model.enabled
+      && model.visible !== false
+    )
+    .map((model: any) => ({
+      value: `${model.platformId}::${model.id}`,
+      label: `${platforms.get(model.platformId) || model.platformId} · ${model.alias || model.modelId}`,
+    }));
+});
 
 // ===== 右侧编辑详情（P1-2，2026-11-02）：宽屏容器编辑，窄屏弹窗 =====
 const wide = ref(typeof window !== 'undefined' ? window.innerWidth >= 1100 : true);
@@ -413,6 +597,7 @@ const editing = ref<Skill | null>(null);
 const previewContent = ref('');
 const editor = ref({ name: '', description: '', bodyMd: '' });
 const triggersText = ref('');
+const alwaysInject = ref(false);
 const importText = ref('');
 // 子目录文件（2026-10-06）：预览文件树 + 编辑器子文件管理
 interface SkillFile { path: string; content: string }
@@ -531,6 +716,7 @@ function openNew() {
   editorFiles.value = [];
   editingFile.value = null;
   triggersText.value = '';
+  alwaysInject.value = false;
   showEditor.value = true;
 }
 
@@ -544,6 +730,7 @@ function openEdit(s: Skill) {
   editorFiles.value = (s.files || []).map(f => ({ ...f }));
   editingFile.value = null;
   triggersText.value = (s.frontmatter?.triggers || []).join(', ');
+  alwaysInject.value = s.alwaysInject === true;
   if (wide.value) { detailSkillId.value = s.id; showEditor.value = false; }
   else { showEditor.value = true; }
 }
@@ -560,10 +747,11 @@ async function saveSkill() {
       bodyMd: editor.value.bodyMd,
       triggers,
       files,
+      alwaysInject: alwaysInject.value,
     });
     ElMessage.success('已保存');
   } else {
-    await store.createCustom(editor.value.name, editor.value.description, editor.value.bodyMd, triggers, files);
+    await store.createCustom(editor.value.name, editor.value.description, editor.value.bodyMd, triggers, files, alwaysInject.value);
     ElMessage.success('已创建');
   }
   showEditor.value = false;
@@ -608,6 +796,80 @@ async function runAudit(skill: Skill) {
     auditError.value = e?.message || 'Skill 体检失败';
   } finally {
     auditLoading.value = false;
+  }
+}
+
+function modelEvalStatusText(status: SkillModelEvalRun['status']): string {
+  if (status === 'pass') return '通过';
+  if (status === 'warn') return '提醒';
+  if (status === 'skipped') return '跳过';
+  return '需修正';
+}
+
+function modelEvalFailureStage(stage: NonNullable<SkillModelEvalRun['result']['cases'][number]['failureStage']>): string {
+  return {
+    data: '数据问题',
+    retrieval: '检索问题',
+    model: '模型问题',
+    environment: '环境问题',
+  }[stage] || stage;
+}
+
+function formatModelEvalTime(value: number): string {
+  return value
+    ? new Date(value).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+    : '';
+}
+
+function modelEvalModelName(run: SkillModelEvalRun): string {
+  const platform = platformStore.platforms.find((item: any) => item.id === run.platformId) as any;
+  const model = platformStore.models.find((item: any) =>
+    item.id === run.modelId || item.modelId === run.modelId
+  ) as any;
+  return `${platform?.name || run.platformId || '模型平台'} · ${model?.alias || run.modelId || '未知模型'}`;
+}
+
+async function openModelEval(skill: Skill) {
+  modelEvalTarget.value = skill;
+  modelEvalTargetName.value = skill.name;
+  showModelEval.value = true;
+  modelEvalError.value = '';
+  modelEvalRuns.value = [];
+  selectedModelEvalId.value = '';
+  modelEvalLoading.value = true;
+  try {
+    const [, history] = await Promise.all([
+      platformStore.modelsLoaded ? Promise.resolve() : platformStore.loadModels(),
+      store.loadModelEvalRuns(skill.id),
+    ]);
+    modelEvalRuns.value = history.runs || [];
+    selectedModelEvalId.value = modelEvalRuns.value[0]?.id || '';
+  } catch (e: any) {
+    modelEvalError.value = e?.message || '模型评测记录读取失败';
+  } finally {
+    modelEvalLoading.value = false;
+  }
+}
+
+async function runModelEvaluation() {
+  if (!modelEvalTarget.value || modelEvalRunning.value) return;
+  modelEvalRunning.value = true;
+  modelEvalError.value = '';
+  try {
+    const [platformId, modelId] = modelEvalModelKey.value.split('::');
+    const run = await store.runModelEval(modelEvalTarget.value.id, {
+      ...(platformId && modelId ? { platformId, modelId } : {}),
+      maxCases: Math.max(1, Math.min(20, Number(modelEvalMaxCases.value) || 1)),
+      costLimitCny: Math.max(0.01, Math.min(100, Number(modelEvalCostLimit.value) || 1)),
+      maxTokens: Math.max(64, Math.min(2048, Number(modelEvalMaxTokens.value) || 512)),
+    });
+    modelEvalRuns.value = [run, ...modelEvalRuns.value.filter((item) => item.id !== run.id)];
+    selectedModelEvalId.value = run.id;
+    ElMessage.success(`模型评测完成：${run.result.passed}/${run.result.attempted} 通过`);
+  } catch (e: any) {
+    modelEvalError.value = e?.message || '模型端到端评测失败';
+  } finally {
+    modelEvalRunning.value = false;
   }
 }
 
@@ -1009,6 +1271,7 @@ function parseSkillMd(md: string): { frontmatter: any; bodyMd: string; body: str
 .card-icon.off { opacity: 0.35; }
 
 .editor-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.skill-inject-hint { margin-left: 8px; color: var(--color-text-secondary); font-size: 12px; }
 .editor-preview { display: flex; flex-direction: column; }
 .preview-title { font-size: 13px; color: var(--color-text-secondary); margin-bottom: 8px; font-weight: 600; }
 .preview-md {
@@ -1056,6 +1319,136 @@ function parseSkillMd(md: string): { frontmatter: any; bodyMd: string; body: str
 .skill-audit-check strong { display: block; margin-bottom: 3px; font-size: 13px; }
 .skill-audit-check span { font-size: 12px; line-height: 1.55; color: var(--color-text-secondary); }
 .skill-audit-note { margin: 12px 2px 0; font-size: 11.5px; line-height: 1.5; color: var(--color-text-secondary); }
+.model-eval-intro {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--el-color-primary) 18%, var(--el-border-color-lighter));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--el-color-primary) 5%, var(--el-bg-color));
+}
+.model-eval-intro > div { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.model-eval-intro strong { font-size: 13px; }
+.model-eval-intro span { color: var(--el-text-color-secondary); font-size: 11px; line-height: 1.55; }
+.model-eval-controls {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.6fr) repeat(3, minmax(110px, .7fr)) auto;
+  align-items: end;
+  gap: 8px;
+  margin-top: 12px;
+}
+.model-eval-controls label { display: flex; min-width: 0; flex-direction: column; gap: 5px; }
+.model-eval-controls label > span { color: var(--el-text-color-secondary); font-size: 10px; }
+.model-eval-controls :deep(.el-select),
+.model-eval-controls :deep(.el-input-number) { width: 100%; }
+.model-eval-history {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+.model-eval-history > span { flex: 0 0 auto; color: var(--el-text-color-secondary); font-size: 10px; }
+.model-eval-history button {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  min-width: 128px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 9px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  background: var(--el-bg-color);
+  color: var(--el-text-color-primary);
+  cursor: pointer;
+  text-align: left;
+}
+.model-eval-history button.active { border-color: var(--el-color-primary); background: color-mix(in srgb, var(--el-color-primary) 6%, var(--el-bg-color)); }
+.model-eval-history b { font-size: 11px; }
+.model-eval-history small { max-width: 150px; overflow: hidden; color: var(--el-text-color-secondary); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.model-eval-history em {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning);
+  font-size: 8px;
+  font-style: normal;
+}
+.model-eval-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+.model-eval-metrics > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 11px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 7px;
+  background: var(--el-fill-color-blank);
+}
+.model-eval-metrics span, .model-eval-metrics small { color: var(--el-text-color-secondary); font-size: 9px; }
+.model-eval-metrics strong { overflow: hidden; font-size: 15px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.model-eval-metrics strong.is-pass { color: var(--el-color-success); }
+.model-eval-metrics strong.is-warn { color: var(--el-color-warning); }
+.model-eval-metrics strong.is-fail { color: var(--el-color-danger); }
+.model-eval-stale {
+  margin-top: 9px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning-dark-2);
+  font-size: 11px;
+}
+.model-eval-detail { margin: 9px 0 0; color: var(--el-text-color-secondary); font-size: 11px; line-height: 1.55; }
+.model-eval-cases { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.model-eval-case {
+  padding: 10px 11px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-left: 3px solid var(--el-color-success);
+  border-radius: 7px;
+  background: var(--el-bg-color);
+}
+.model-eval-case.is-fail { border-left-color: var(--el-color-danger); }
+.model-eval-case header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.model-eval-case header > div:first-child { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
+.model-eval-case header strong { font-size: 11px; }
+.model-eval-case header span { color: var(--el-text-color-secondary); font-size: 10px; line-height: 1.45; }
+.model-eval-case-tags { display: flex; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.model-eval-issues { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+.model-eval-issues span {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--el-color-danger-light-9);
+  color: var(--el-color-danger);
+  font-size: 9px;
+}
+.model-eval-case pre {
+  max-height: 180px;
+  margin: 8px 0 0;
+  overflow: auto;
+  padding: 8px 9px;
+  border-radius: 6px;
+  background: var(--el-fill-color-light);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.model-eval-case footer { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; color: var(--el-text-color-secondary); font-size: 9px; }
+.model-eval-empty { padding: 30px 12px; color: var(--el-text-color-secondary); font-size: 11px; text-align: center; }
 .skill-recommend-intro { margin-bottom: 10px; font-size: 12px; line-height: 1.55; color: var(--color-text-secondary); }
 .skill-recommend-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
 .skill-recommend-list { margin-top: 14px; border-top: 1px solid var(--color-border); }
@@ -1084,6 +1477,12 @@ function parseSkillMd(md: string): { frontmatter: any; bodyMd: string; body: str
   .preview-tree { max-height: 220px; }
   .subfile-row { flex-wrap: wrap; }
   .subfile-path { flex: 1 1 100%; min-width: 0; }
+  .model-eval-controls { grid-template-columns: 1fr 1fr; }
+  .model-eval-controls label:first-child { grid-column: 1 / -1; }
+  .model-eval-controls > .el-button { min-height: 40px; grid-column: 1 / -1; }
+  .model-eval-metrics { grid-template-columns: 1fr 1fr; }
+  .model-eval-case header { flex-direction: column; }
+  .model-eval-case-tags { justify-content: flex-start; }
 }
 .push-empty { margin-top: 8px; color: var(--color-text-secondary); font-size: 12px; }
 </style>

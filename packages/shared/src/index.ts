@@ -5,6 +5,7 @@ export * from './app-guide';
 export * from './utils/index';
 export * from './execution';
 export * from './verify-ledger';
+export * from './run-feedback';
 export * from './video-review';
 export * from './code-video';
 export * from './page-assets/types';
@@ -101,6 +102,8 @@ export * from './design-ontology/design-render-presets';
 export * from './design-ontology/design-prompt-compiler';
 export * from './design-ontology/design-expression';
 export * from './design-ontology/design-asset-manifest';
+// 智造设计 · 路径 B：应用侧结构化几何条件与掩膜资产传输契约。
+export * from './design-ontology/design-geometry-contract';
 
 // 自研无头参数化几何内核（ygeo）：Agent 写 DSL → 几何事实 + GLB/SVG/OBJ/STL 产物。
 // ★ 用命名空间导出：内核的 box / pipe / section / Model 等短名与既有模块重名风险高，

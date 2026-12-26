@@ -5,6 +5,7 @@
 import { db } from '../db.js';
 import { chatViaRow } from './llm-call.js';
 import { TOKEN_DEAD_PLATFORM_IDS_SQL } from './token-pool.js';
+import { modelPriorityOrderSql } from './model-ranking.js';
 
 /** 记忆整理/摘要/经验卡共用的默认模型：只认「可见」的模型与平台。 */
 export function findDefaultModel(userId: string): any | null {
@@ -14,7 +15,7 @@ export function findDefaultModel(userId: string): any | null {
        FROM model m JOIN platform p ON p.id = m.platform_id
        WHERE m.user_id = ? AND m.enabled = 1 AND m.type = 'llm' AND m.visible = 1 AND p.llm_enabled = 1
          AND p.id NOT IN (${TOKEN_DEAD_PLATFORM_IDS_SQL})
-       ORDER BY CASE
+       ORDER BY ${modelPriorityOrderSql('m')}, CASE
          WHEN m.is_default = 1 AND p.is_builtin = 0 THEN 0
          WHEN m.is_default = 1 THEN 1
          ELSE 2

@@ -928,19 +928,55 @@ export async function stopAllWorkcellServices(id: string): Promise<void> {
   await Promise.all(names.map((name) => stopWorkcellService(id, name).catch(() => ({ stopped: false }))));
 }
 
+export interface WorkcellVerificationResult {
+  ran: number;
+  passed: number;
+  failed: number;
+  results: Array<{
+    command: string[];
+    passed: boolean;
+    exitCode: number;
+    output: string;
+    evidenceId: string;
+  }>;
+  evidenceIds: string[];
+  recipeDigest: string;
+  headRevision: string | null;
+  snapshotCommit: string | null;
+}
+
 export async function runWorkcellVerification(
   id: string,
   userId?: string | null,
-): Promise<{ ran: number; passed: number; failed: number; results: Array<{ command: string[]; passed: boolean; exitCode: number; output: string }> }> {
+  opts: {
+    snapshotCommit?: string | null;
+    loopId?: string | null;
+    roundNo?: number | null;
+  } = {},
+): Promise<WorkcellVerificationResult> {
   const cell = getWorkcell(id);
   if (!cell) throw new Error(`Workcell 不存在：${id}`);
   if (cell.execution_scope === 'remote') throw new Error('远程验证由执行节点运行');
   if (!cell.worktree_path || !existsSync(cell.worktree_path)) throw new Error('任务工作区尚未准备完成');
   const commands = readWorktreeProjectConfig(cell.worktree_path).verify;
-  if (!commands.length) return { ran: 0, passed: 0, failed: 0, results: [] };
+  const recipeDigest = createHash('sha256').update(JSON.stringify(commands)).digest('hex');
+  const head = await runGit(cell.worktree_path, ['rev-parse', 'HEAD'], 10_000);
+  const headRevision = head.ok && head.stdout.trim() ? head.stdout.trim() : cell.head_revision;
+  if (!commands.length) {
+    return {
+      ran: 0,
+      passed: 0,
+      failed: 0,
+      results: [],
+      evidenceIds: [],
+      recipeDigest,
+      headRevision,
+      snapshotCommit: opts.snapshotCommit || null,
+    };
+  }
   const runtime = allocateWorkcellRuntimeEnv(id);
   const env = cleanRuntimeProcessEnv(runtime.env);
-  const results: Array<{ command: string[]; passed: boolean; exitCode: number; output: string }> = [];
+  const results: WorkcellVerificationResult['results'] = [];
   for (const argv of commands) {
     const [command, ...args] = argv;
     const result = await new Promise<{ ok: boolean; exitCode: number; stdout: string; stderr: string; error: string }>((resolveRun) => {
@@ -968,12 +1004,13 @@ export async function runWorkcellVerification(
         ? 'build'
         : 'verify';
     const output = `${result.stdout}\n${result.stderr}\n${result.error}`.trim();
+    const evidenceId = `ev_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
     db.prepare(
       `INSERT INTO task_evidence
         (id, task_id, workcell_id, kind, label, status, ref, payload_json, digest, created_at)
        VALUES (?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?)`,
     ).run(
-      `ev_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
+      evidenceId,
       cell.agent_job_id || cell.task_id || cell.id,
       cell.id,
       kind,
@@ -984,16 +1021,30 @@ export async function runWorkcellVerification(
         exitCode: result.exitCode,
         outputTail: output.slice(-12_000),
         userId: userId || cell.user_id || null,
+        recipeDigest,
+        snapshotCommit: opts.snapshotCommit || null,
+        loopId: opts.loopId || null,
+        roundNo: opts.roundNo ?? null,
       }),
       Date.now(),
     );
-    results.push({ command: argv, passed: result.ok, exitCode: result.exitCode, output: output.slice(-12_000) });
+    results.push({
+      command: argv,
+      passed: result.ok,
+      exitCode: result.exitCode,
+      output: output.slice(-12_000),
+      evidenceId,
+    });
   }
   return {
     ran: results.length,
     passed: results.filter((item) => item.passed).length,
     failed: results.filter((item) => !item.passed).length,
     results,
+    evidenceIds: results.map((item) => item.evidenceId),
+    recipeDigest,
+    headRevision,
+    snapshotCommit: opts.snapshotCommit || null,
   };
 }
 

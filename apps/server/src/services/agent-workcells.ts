@@ -7,6 +7,7 @@ import {
   requestAgentJobChanges,
 } from './agent-jobs.js';
 import { listWorkcellReviews } from './code-review.js';
+import { listWorkcellEvidence as listEvidenceRows, summarizeWorkcellEvidence } from './task-evidence.js';
 import { mergeWorkcell } from './merge-queue.js';
 import { createRuntimeTask, getRuntimeTask } from '../enterprise/runtime.js';
 import { assertPreviewHost } from '../enterprise/runtime.js';
@@ -380,12 +381,26 @@ export async function getAgentWorkcellDiff(
     readWorktreeDiff(workcellId),
     readWorktreeLatestRunDiff(workcellId),
   ]);
+  const evidence = listEvidenceRows(workcellId);
+  const reviews = listWorkcellReviews(workcellId);
   return {
     ...cumulative,
     latestRunDiff: latest.diff,
     latestRunChangedFiles: latest.changedFiles,
     latestRunDiffTruncated: latest.diffTruncated,
     latestRunCheckpointId: latest.checkpointId,
+    metrics: summarizeWorkcellEvidence(
+      cumulative.diff,
+      cumulative.changedFiles,
+      evidence,
+      reviews,
+    ),
+    latestRunMetrics: summarizeWorkcellEvidence(
+      latest.diff,
+      latest.changedFiles,
+      evidence,
+      reviews,
+    ),
   };
 }
 

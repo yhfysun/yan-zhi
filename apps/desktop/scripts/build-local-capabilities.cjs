@@ -39,6 +39,13 @@ export function isWithinRoot(child, root) {
 }
 
 export const serverState = { workspaceDir: '' };
+export async function llmJson() {
+  return {
+    ok: false,
+    code: 'upstream',
+    error: '轻量壳本机能力运行时不含模型规划',
+  };
+}
 export const db = {
   prepare() {
     return { get() { return undefined; }, all() { return []; }, run() { return { changes: 0 }; } };

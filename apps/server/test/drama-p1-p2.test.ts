@@ -5,7 +5,7 @@
  * 参数校验、Skill 与幂等测试不依赖外部运行时。
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
@@ -295,7 +295,7 @@ describe('P1 · 非破坏式图片处理', () => {
       rightsConfirmed: true,
       referenceRole: 'scene',
     }, userId));
-    expect(result.ok).toBe(true);
+    expect(result.ok, JSON.stringify(result)).toBe(true);
     expect(result.derivation.operation).toBe('erase-region');
     expect(result.derivation.provider).toBe('local-model');
     expect(result.derivation.rightsConfirmedAt).toBeGreaterThan(0);
@@ -320,5 +320,84 @@ describe('P1 · 非破坏式图片处理', () => {
     expect(saved.imageDerivations?.[0].id).toBe(result.derivation.id);
     const shot = saved.episodes.flatMap((episode) => episode.shots).find((item) => item.id === SHOT_ID)!;
     expect(shot.references?.some((item) => item.id === result.reference.id)).toBe(true);
+  });
+
+  it('ai-region-edit 把圈选区域交给生图模型重绘，再按蒙版贴回原图', async (ctx) => {
+    if (!pythonReady) {
+      ctx.skip();
+      return;
+    }
+    const userId = 'u-p1-ai-region';
+    seedProject(userId);
+    const beforeHash = createHash('sha256').update(readFileSync(sourceFile)).digest('hex');
+    let captured: Record<string, unknown> = {};
+    const patchFile = join(dataDir, 'ai-region-patch.png');
+    const result = await imageService.processDramaRegionEdit({
+      userId,
+      shotId: SHOT_ID,
+      sourceFile,
+      prompt: '把中间白色方块改成红色',
+      region: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+      model: 'test-image-edit',
+      rightsConfirmed: true,
+      feather: 4,
+    }, async (args) => {
+      captured = args;
+      const dataUrl = String((args.images as string[])?.[0] || '');
+      writeFileSync(patchFile, Buffer.from(dataUrl.split(',')[1] || '', 'base64'));
+      return {
+        content: [{
+          type: 'text',
+          text: JSON.stringify({
+            ok: true,
+            type: 'image',
+            file: patchFile,
+            model: 'test-image-edit',
+          }),
+        }],
+        isError: false,
+      };
+    });
+
+    expect(captured).toMatchObject({ model: 'test-image-edit' });
+    expect(String(captured.prompt || '')).toContain('把中间白色方块改成红色');
+    expect(String(captured.prompt || '')).toContain('只修改这张局部参考图');
+    expect(Array.isArray(captured.images)).toBe(true);
+    expect(String((captured.images as string[])[0])).toMatch(/^data:image\/png;base64,/);
+    expect(result.operation).toBe('ai-region-edit');
+    expect(result.provider).toBe('ai-model');
+    expect(result.modelKey).toBe('test-image-edit');
+    expect(result.rightsConfirmedAt).toBeGreaterThan(0);
+    const roles = result.derivedFiles.map((item) => item.role);
+    expect(roles).toEqual(['edited', 'mask']);
+    for (const item of result.derivedFiles) {
+      expect(existsSync(item.file)).toBe(true);
+      expect(item.file).not.toBe(sourceFile);
+    }
+    const afterHash = createHash('sha256').update(readFileSync(sourceFile)).digest('hex');
+    expect(afterHash).toBe(beforeHash);
+  });
+
+  it('ai-region-edit 缺授权或 prompt 时在调用生图模型前拒绝', async () => {
+    const badOp = parse(await executor.dramaProjectTool({
+      op: 'image_process',
+      projectId: PROJECT_ID,
+      shotId: SHOT_ID,
+      sourceFile,
+      operation: 'ai-region-edit',
+      prompt: '把头发换成锡纸烫',
+      rightsConfirmed: false,
+    }, 'u-p1-ai-region-guard'));
+    expect(badOp.raw).toContain('确认你拥有处理该素材的权利');
+    const noPrompt = parse(await executor.dramaProjectTool({
+      op: 'image_process',
+      projectId: PROJECT_ID,
+      shotId: SHOT_ID,
+      sourceFile,
+      operation: 'ai-region-edit',
+      prompt: '   ',
+      rightsConfirmed: true,
+    }, 'u-p1-ai-region-guard'));
+    expect(noPrompt.raw).toContain('prompt');
   });
 });

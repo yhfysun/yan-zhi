@@ -43,7 +43,7 @@ const HSL_BAND_IDS = hslBandIds();
  *   任务归属提交它的那把 key：轮询/查询必须用同一把 key（换 key 报 task_not_exist）。
  *
  * 执行在 apps/server/src/mcp/api-tool-executor.ts：
- * - 平台路由：默认 agnes；传 model（模型 id/别名）或 platformId 可路由到任意已配置平台
+ * - 平台路由：自动按模型平台优先级选最高可用模型；传 model（模型 id/别名）或 platformId 可显式指定
  *   （OpenAI 兼容 /v1/images/generations、/v1/videos 端点），key 池按 platform_api_key 通用加载。
  * - agnes 专有约定（mode:'text'、first_frame/last_frame 字段）只对 agnes 平台发送。
  *
@@ -56,7 +56,7 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
     {
       name: 'api_image_generate',
       description:
-        '文生图：按文字描述生成一张图片（默认 agnes-image-2.5-flash；也支持其他平台的生图模型，用 model+platformId 指定，先用 list_models 查询）。' +
+        '文生图：按文字描述生成一张图片（不传模型时自动使用模型平台里优先级最高的可用生图模型；也可用 model+platformId 显式指定，先用 list_models 查询）。' +
         'prompt 要具体（主体/场景/风格/构图/光线/质量词），支持中英文。' +
         '★ 建筑效果图出图：传 stylePreset 用固化好的提示词模板（modern-villa 现代简约 / chinese-courtyard 中式合院），' +
         '服务端自动拼全「严格保持构图+材质+光影+质量词」长提示词；prompt 此时只写补充要求（如「加个泳池」）即可，' +
@@ -79,8 +79,8 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
           engine: { type: 'string', enum: ['cloud', 'comfyui'], description: '生图通道：cloud=云端（默认）；comfyui=本机生成（离线免费，需本机已装并启动 ComfyUI）' },
           prompt: { type: 'string', description: '画面描述，越具体越好（主体+场景+风格+构图+光线+质量词）。传 stylePreset 时此字段只写补充要求，可留空' },
           stylePreset: { type: 'string', enum: ['modern-villa', 'chinese-courtyard'], description: '可选，建筑效果图出图预设：modern-villa（现代简约）/ chinese-courtyard（中式合院）。服务端自动拼完整提示词模板，prompt 只写补充要求即可' },
-          model: { type: 'string', description: '生图模型：默认 agnes-image-2.5-flash；也可传其他平台的生图模型 id 或别名（先用 list_models 按 type=image 查询）。百炼（DashScope）平台推荐 qwen-image-3.0-pro / wan2.7-image-pro / wan2.7-image / z-image-turbo' },
-          platformId: { type: 'string', description: '可选，指定平台 id（配合 model 使用）；都不传默认走 agnes 平台。传百炼平台 id 时自动走其原生图像生成端点' },
+          model: { type: 'string', description: '可选，生图模型 id 或别名；不传时自动按模型平台优先级选择（可先用 list_models 按 type=image 查询）。百炼（DashScope）平台推荐 qwen-image-3.0-pro / wan2.7-image-pro / wan2.7-image / z-image-turbo' },
+          platformId: { type: 'string', description: '可选，指定平台 id（配合 model 使用）；不传时跟随自动选模结果。传百炼平台 id 时自动走其原生图像生成端点' },
           size: { type: 'string', description: '尺寸档位 "1K"/"2K"/"3K"/"4K" 或 宽x高（如 2048x1152，平台映射到最近支持的档位）；不传默认 1024x1024' },
           images: {
             type: 'array', items: { type: 'string' },
@@ -93,7 +93,7 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
     {
       name: 'api_video_generate',
       description:
-        '文生视频：按文字描述生成一段短视频（默认 agnes-video-2.5-flash，5 秒 720P；也支持其他平台的视频模型，用 model+platformId 指定）。' +
+        '文生视频：按文字描述生成一段短视频（不传模型时自动使用模型平台里优先级最高的可用视频模型；也可用 model+platformId 显式指定，默认 5 秒 720P）。' +
         'prompt 描述镜头内容与运镜（场景运动控制通过提示词实现）。为异步任务，工具内部轮询直到出片（通常 1-5 分钟）。' +
         '可选 firstFrame/lastFrame 传入首/尾帧参考图做图生视频/关键帧动画（平台 API 当前仅开放文生视频，' +
         '传入帧会得到明确的「暂未开放」提示，平台开放后自动生效）。' +
@@ -113,10 +113,10 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
           videoCfg: { type: 'number', description: '可选（engine=comfyui），提示词遵循度：调高（如 3.5-4.0）运动响应更明显，过高出过饱和伪影。默认 LTX 3.0 / Wan 5.0' },
           videoSteps: { type: 'number', description: '可选（engine=comfyui），采样步数：影响细节质量，不影响运动幅度。默认 LTX 蒸馏版 8 / Wan 20' },
           prompt: { type: 'string', description: '视频内容与运镜描述' },
-          model: { type: 'string', description: '视频模型：默认 agnes-video-2.5-flash；也可传其他平台的视频模型 id 或别名（先用 list_models 按 type=video 查询）' },
-          platformId: { type: 'string', description: '可选，指定平台 id（配合 model 使用）；都不传默认走 agnes 平台' },
+          model: { type: 'string', description: '可选，视频模型 id 或别名；不传时自动按模型平台优先级选择（可先用 list_models 按 type=video 查询）' },
+          platformId: { type: 'string', description: '可选，指定平台 id（配合 model 使用）；不传时跟随自动选模结果' },
           seconds: { type: 'string', description: '时长（秒），默认 "5"' },
-          size: { type: 'string', description: '分辨率，默认 "720P"，可选 "1080P"' },
+          size: { type: 'string', description: '分辨率，默认 "720P"；常见 "480P" / "720P" / "1080P"（以平台支持为准）' },
           firstFrame: { type: 'string', description: '可选，首帧参考图（URL/dataURL/base64/本机路径），图生视频用' },
           lastFrame: { type: 'string', description: '可选，尾帧参考图（URL/dataURL/base64/本机路径），关键帧动画用' },
           waitMinutes: { type: 'number', description: '最长等待出片的分钟数，默认 8，最大 10' },
@@ -158,7 +158,7 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
       description:
         '文字转语音：把一段文本合成为语音文件，返回 {type:"audio", file, url}。' +
         '三层引擎（自动按序尝试、失败自动降级，返回里带 engine 来源）：' +
-        '① 模型层（传 model+platformId 点名，或用库中 audio 型模型）；' +
+        '① 模型层（传 model+platformId 点名，或自动使用模型平台里优先级最高的可用 audio 模型）；' +
         '② **Edge 在线合成**（默认层，免费无需 Key，中文普通话 6 个音色、另有方言与港台，质量高）；' +
         '③ 系统本地语音（离线兜底，Windows WinRT/OneCore 或 SAPI、macOS say）。' +
         '多角色场景传 character（角色名）：按角色名推断性别并分配对应性别音色（男主→男声、女主→女声），' +
@@ -170,8 +170,8 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
           text: { type: 'string', description: '要合成的文本（台词/旁白）' },
           character: { type: 'string', description: '可选，角色名（如"男主"/"女主"/"旁白"/"少年"/"爷爷"）。传入后自动按角色名推断性别并分配对应性别音色，同一角色锁定同一音色。多角色短剧强烈建议传它' },
           voice: { type: 'string', description: '可选，显式音色（优先级最高）。Edge 音色名形如 zh-CN-YunxiNeural（用 api_tts_voices 查询）；系统音色名形如 Microsoft Huihui；模型层为 alloy/echo 等' },
-          model: { type: 'string', description: '可选，TTS 模型（如 tts-1）；传了就走模型层' },
-          platformId: { type: 'string', description: '可选，指定平台 id（配合 model 使用）' },
+          model: { type: 'string', description: '可选，TTS 模型（如 tts-1）；不传时自动按模型平台优先级选择 audio 模型' },
+          platformId: { type: 'string', description: '可选，指定平台 id（配合 model 使用）；不传时跟随自动选模结果' },
           rate: { type: 'number', description: '可选，语速 -10~10，0 为正常（各层会自动折算为对应格式）' },
         },
         required: ['text'],
@@ -1060,7 +1060,10 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
         '外部引擎（LibTV / HappyWan）可用 engine_status / engine_models 探测能力；' +
         'external_render_dispatch 直接提交真实外部任务，external_render_refresh 按原任务 ID 回读并回写产物；' +
         'external_render_submit / external_render_update / external_render_complete 保留为底层幂等建单与人工回写接口：' +
-        'image_process_models / image_process 负责非破坏式去背景、局部修复与图层分离并保留派生血缘；' +
+        'image_process_models / image_process 负责非破坏式去背景、局部修复、图层分离与 ai-region-edit（圈选区域+一句 prompt 的 AI 局部重绘，局部裁剪重绘后按羽化蒙版贴回原图）并保留派生血缘；' +
+        'video_generate 直接调用 api_video_generate 的云端或本机 ComfyUI 通道生成视频，并把真实产物写回镜头 output（不要求 LibTV/HappyWan）；' +
+        'video_generate 传 upgradeFromOutputId 做同镜样片→正片升级，旧样片保留并记录升级血缘；' +
+        'canvas_build 用一句 brief 确定性生成可编辑创作画布（输入/Skill/脚本/镜头/首帧处理/样片/正片/审片/输出）；' +
         '同一镜头 + 同一参数重复提交只会按原任务回读（resumed=true），不会重复发起付费生成；' +
         'production_confirm 给出生成前确认单（实时价格、预算余量、试拍与批量分开授权）；' +
         'review_evidence 按 7 项证据验收（有文件不等于镜头完成）；batch_plan / cost_report 用于批量队列与成本证据。' +
@@ -1078,6 +1081,7 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
               'get', 'save', 'patch_shot', 'record_output', 'link_clip',
               'engine_status', 'engine_models',
               'image_process_models', 'image_process',
+              'video_generate', 'canvas_build',
               'external_render_dispatch', 'external_render_refresh',
               'external_render_submit', 'external_render_update', 'external_render_complete',
               'production_confirm', 'review_evidence', 'batch_plan', 'cost_report',
@@ -1111,17 +1115,49 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
             enum: ['libtv', 'happywan'],
             description: '外部引擎：LibTV Remote MCP 或 HappyWan 官方 CLI',
           },
+          prompt: { type: 'string', description: 'video_generate：视频内容与运镜描述（必填）；image_process(ai-region-edit)：局部修改要求（必填）' },
+          videoEngine: {
+            type: 'string',
+            enum: ['cloud', 'comfyui'],
+            description: 'video_generate：cloud=后台已配置的云端视频平台；comfyui=本机 ComfyUI 图生视频',
+          },
+          model: { type: 'string', description: 'video_generate / image_process(ai-region-edit)：模型 id 或别名；缺省走后台候选池/默认通道' },
+          platformId: { type: 'string', description: 'video_generate / image_process(ai-region-edit)：模型所在平台 id（配合 model 使用）' },
+          seconds: { type: 'string', description: 'video_generate：视频时长（秒），默认 5' },
+          firstFrame: { type: 'string', description: 'video_generate：首帧图本机路径/URL/dataURL；ComfyUI 必填' },
+          lastFrame: { type: 'string', description: 'video_generate：尾帧图本机路径/URL/dataURL（平台支持时生效）' },
+          videoModel: {
+            type: 'string',
+            enum: ['auto', 'wan1.3b', 'ltx2b'],
+            description: 'video_generate：本机 ComfyUI 图生视频模型；auto=按显存与已装模型选择',
+          },
+          videoStrength: { type: 'number', description: 'video_generate：ComfyUI 首帧锚定强度 0~1' },
+          videoCfg: { type: 'number', description: 'video_generate：ComfyUI 提示词遵循度' },
+          videoSteps: { type: 'number', description: 'video_generate：ComfyUI 采样步数' },
+          waitMinutes: { type: 'number', description: 'video_generate：云端最长等待分钟数（1~10，默认 8）' },
+          upgradeFromOutputId: {
+            type: 'string',
+            description: 'video_generate：同镜升级来源产物 id（必须是当前镜头已有视频产物）；新正片追加为独立产物，不覆盖旧样片',
+          },
+          brief: { type: 'string', description: 'canvas_build：一句创意或镜头描述，必填' },
+          draftSize: { type: 'string', description: 'canvas_build：样片分辨率档位，默认 480P（可选 720P）' },
+          finalSize: { type: 'string', description: 'canvas_build：正片分辨率档位，默认 1080P' },
+          provider: {
+            type: 'string',
+            enum: ['api', 'external'],
+            description: 'canvas_build：样片/正片视频节点默认执行通道，api=通用视频模型，external=LibTV/HappyWan',
+          },
           sourceFile: { type: 'string', description: 'image_process：本机图片绝对路径' },
           sourceReferenceId: { type: 'string', description: 'image_process：来源参考矩阵项 id（可选）' },
           operation: {
             type: 'string',
-            enum: ['remove-background', 'erase-region', 'layer-separation'],
-            description: 'image_process：图片处理操作',
+            enum: ['remove-background', 'erase-region', 'layer-separation', 'ai-region-edit'],
+            description: 'image_process：图片处理操作；ai-region-edit 需要 prompt 与 rightsConfirmed',
           },
           modelId: { type: 'string', description: 'image_process：抠像模型 id（去背景/图层分离使用）' },
           region: {
             type: 'object',
-            description: 'image_process：局部修复区域（归一化 x/y/width/height，0~1）',
+            description: 'image_process：局部修复/重绘区域（归一化 x/y/width/height，0~1）',
             properties: {
               x: { type: 'number' },
               y: { type: 'number' },
@@ -1130,6 +1166,7 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
             },
           },
           rightsConfirmed: { type: 'boolean', description: 'image_process：确认拥有处理该素材的权利' },
+          feather: { type: 'number', description: 'image_process(ai-region-edit)：重绘区域贴回时的边缘羽化像素，默认 6，范围 0~40' },
           referenceRole: {
             type: 'string',
             enum: ['character-identity', 'character-outfit', 'character-action', 'scene', 'prop', 'style', 'first-frame', 'last-frame'],
@@ -1138,7 +1175,7 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
           skillIds: {
             type: 'array',
             items: { type: 'string' },
-            description: 'external_render_dispatch / production_confirm：本次或项目绑定使用的影视 Skill id',
+            description: 'external_render_dispatch / production_confirm / canvas_build：本次或项目绑定使用的影视 Skill id',
           },
           skillScope: {
             type: 'string',
@@ -1176,7 +1213,7 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
           },
           durationSec: { type: 'number', description: 'external_render_submit：请求时长（秒），实际按契约上限裁剪' },
           stillFile: { type: 'string', description: 'external_render_submit：首帧文件；缺省用最新 3D 演播帧' },
-          size: { type: 'string', description: 'external_render_submit：输出规格，如 1080x1920' },
+          size: { type: 'string', description: 'external_render_submit：输出规格，如 1080x1920；video_generate：分辨率档位，默认 720P，可选 480P/720P/1080P（以平台支持为准）' },
           language: { type: 'string', description: 'external_render_submit：原生音频语言（仅模型支持时生效）' },
           externalProjectId: { type: 'string', description: 'external_render_submit：外部平台项目 id（target_project）' },
           retryFailed: {

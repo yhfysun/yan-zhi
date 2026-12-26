@@ -205,9 +205,76 @@
         <section class="drw-side-section">
           <div class="drw-pane-head">
             <strong>验证与独立审查</strong>
-            <button type="button" class="drw-link-btn" :disabled="verifyRunning || !workcell" @click="runVerification">
-              <Play :size="13" /> {{ verifyRunning ? '运行中' : '运行验证' }}
-            </button>
+            <div class="drw-verify-actions">
+              <button type="button" class="drw-link-btn" :disabled="verifyRunning || feedbackActing || !workcell" @click="runVerification">
+                <Play :size="13" /> {{ verifyRunning ? '运行中' : '运行验证' }}
+              </button>
+              <button
+                v-if="canStartFeedback"
+                type="button"
+                class="drw-link-btn"
+                :disabled="feedbackActing || verifyRunning || !workcell"
+                @click="startFeedback"
+              >
+                <Wrench :size="13" /> {{ feedbackActing ? '准备中' : '验证并修复' }}
+              </button>
+            </div>
+          </div>
+          <div class="drw-evidence-summary">
+            <template v-if="activeEvidenceMetrics">
+              <span>改动 {{ activeEvidenceMetrics.changedFiles }} 个文件</span>
+              <span class="is-add">+{{ activeEvidenceMetrics.addedLines }}</span>
+              <span class="is-del">-{{ activeEvidenceMetrics.removedLines }}</span>
+              <span>新文件 {{ activeEvidenceMetrics.newFiles }} · 改旧文件 {{ activeEvidenceMetrics.existingFilesChanged }}</span>
+              <span :class="{ 'is-warn': activeEvidenceMetrics.shortcutDebts > 0 }">
+                shortcut 债务 {{ activeEvidenceMetrics.shortcutDebts }}
+              </span>
+              <span>验证 {{ activeEvidenceMetrics.passedEvidence }} 通过 · {{ activeEvidenceMetrics.failedEvidence }} 失败 · {{ activeEvidenceMetrics.staleEvidence }} 过期</span>
+              <span :class="{ 'is-warn': activeEvidenceMetrics.latestReviewBlockers > 0 }">
+                审查 {{ activeEvidenceMetrics.reviewCount }} 次 · 阻断 {{ activeEvidenceMetrics.latestReviewBlockers }}
+              </span>
+            </template>
+            <template v-else>
+              改动 {{ workcellEvidenceSummary.changedFiles }} 个文件 · {{ workcellEvidenceSummary.evidence }} 条证据 · {{ workcellEvidenceSummary.reviews }} 次审查
+            </template>
+          </div>
+          <div
+            v-if="feedbackLoop && feedbackLoop.workcellId === selectedId"
+            class="drw-feedback-card"
+            :class="`is-${feedbackLoop.status}`"
+            aria-label="运行反馈"
+          >
+            <div class="drw-feedback-head">
+              <span class="drw-feedback-state">{{ feedbackStatusLabel(feedbackLoop) }}</span>
+              <small>{{ feedbackLoop.roundCount }}/{{ feedbackLoop.maxRounds }} 轮</small>
+              <button
+                v-if="feedbackActive"
+                type="button"
+                class="drw-link-btn"
+                :disabled="feedbackActing"
+                @click="cancelFeedback"
+              >
+                <Square :size="12" /> 取消
+              </button>
+              <button
+                v-else-if="canContinueFeedback"
+                type="button"
+                class="drw-link-btn"
+                :disabled="feedbackActing"
+                @click="continueFeedback"
+              >
+                <RotateCcw :size="12" /> 继续一轮
+              </button>
+            </div>
+            <p v-if="feedbackLoop.errorSummary" class="drw-feedback-summary">{{ feedbackLoop.errorSummary }}</p>
+            <p v-else-if="feedbackLoop.status === 'succeeded'" class="drw-feedback-summary is-ok">
+              稳定快照 {{ (feedbackLoop.passingSnapshot || '').slice(0, 8) || '-' }}
+            </p>
+            <div v-for="round in feedbackLoop.rounds" :key="round.id" class="drw-feedback-round">
+              <span>第 {{ round.roundNo }} 轮</span>
+              <strong>{{ feedbackRoundLabel(round) }}</strong>
+              <small>{{ feedbackRoundDetail(round) }}</small>
+            </div>
           </div>
           <div class="drw-evidence-list">
             <div v-for="review in reviews" :key="review.id" class="drw-evidence" :class="`is-${review.status === 'passed' ? 'passed' : 'failed'}`">
@@ -326,9 +393,20 @@ import {
   RotateCcw,
   Send,
   Square,
+  Wrench,
   X,
 } from 'lucide-vue-next';
-import { workcellsApi, type AgentWorkcellDiff, type AgentWorkcellItem, type AgentWorkcellDetail, type WorkcellReviewComment, type WorkcellReview } from '../../api/workcells';
+import {
+  workcellsApi,
+  type AgentWorkcellDiff,
+  type WorkcellEvidenceMetrics,
+  type AgentWorkcellItem,
+  type AgentWorkcellDetail,
+  type WorkcellFeedbackLoop,
+  type WorkcellFeedbackRound,
+  type WorkcellReviewComment,
+  type WorkcellReview,
+} from '../../api/workcells';
 import { getToken } from '../../api/client';
 import {
   anchorContextForRange,
@@ -360,11 +438,13 @@ const loading = ref(false);
 const acting = ref(false);
 const saving = ref(false);
 const verifyRunning = ref(false);
+const feedbackActing = ref(false);
 const serviceActing = ref('');
 const workcells = ref<AgentWorkcellItem[]>([]);
 const selectedId = ref('');
 const detail = ref<AgentWorkcellDetail | null>(null);
 const diffData = ref<AgentWorkcellDiff | null>(null);
+const feedbackLoop = ref<WorkcellFeedbackLoop | null>(null);
 const diffScope = ref<'cumulative' | 'latest'>('cumulative');
 const activeFilePath = ref('');
 const selection = ref<LineSelection | null>(null);
@@ -388,12 +468,38 @@ const resolvedComments = computed(() => comments.value.filter((item) => item.sta
 const sortedComments = computed(() => [...openComments.value, ...resolvedComments.value]);
 const evidence = computed(() => detail.value?.evidence || []);
 const reviews = computed(() => detail.value?.reviews || []);
+const workcellEvidenceSummary = computed(() => ({
+  changedFiles: diffData.value?.changedFiles?.length || parsedCumulative.value.length,
+  evidence: evidence.value.length,
+  reviews: reviews.value.length,
+}));
+const activeEvidenceMetrics = computed<WorkcellEvidenceMetrics | null>(() => {
+  const metrics = diffScope.value === 'latest'
+    ? diffData.value?.latestRunMetrics
+    : diffData.value?.metrics;
+  return metrics || null;
+});
 const services = computed(() => detail.value?.services || []);
 const canSendBatch = computed(() =>
   openComments.value.length > 0 && ['awaiting_review', 'failed'].includes(detail.value?.job?.status || ''),
 );
 const canAcceptMerge = computed(() =>
   ['review_pending', 'merge_pending'].includes(workcell.value?.status || ''),
+);
+const feedbackActive = computed(() =>
+  ['verifying', 'repairing', 'reverifying'].includes(feedbackLoop.value?.status || ''),
+);
+const canStartFeedback = computed(() =>
+  !!workcell.value
+  && workcell.value.executionScope === 'local'
+  && ['awaiting_review', 'failed'].includes(workcell.value.jobStatus || '')
+  && !feedbackActive.value,
+);
+const canContinueFeedback = computed(() =>
+  !!feedbackLoop.value
+  && ['exhausted', 'needs_human'].includes(feedbackLoop.value.status)
+  && !['integrity', 'recipe_changed', 'cancelled'].includes(feedbackLoop.value.stopReason || '')
+  && ['awaiting_review', 'failed'].includes(workcell.value?.jobStatus || ''),
 );
 
 function unwrap<T>(result: { data: T } | { error: string }): T | null {
@@ -555,12 +661,14 @@ async function loadDetail(): Promise<void> {
   if (!selectedId.value) return;
   loading.value = true;
   try {
-    const [detailResult, diffResult] = await Promise.all([
+    const [detailResult, diffResult, feedbackResult] = await Promise.all([
       workcellsApi.detail(selectedId.value),
       workcellsApi.diff(selectedId.value),
+      workcellsApi.latestFeedback(selectedId.value),
     ]);
     detail.value = unwrap(detailResult);
     diffData.value = unwrap(diffResult);
+    feedbackLoop.value = unwrap(feedbackResult) || null;
     if (!parsedFiles.value.some((file) => file.path === activeFilePath.value)) {
       activeFilePath.value = parsedFiles.value[0]?.path || '';
     }
@@ -710,6 +818,118 @@ async function runVerification(): Promise<void> {
     await loadDetail();
   } finally {
     verifyRunning.value = false;
+  }
+}
+
+function feedbackStatusLabel(loop: WorkcellFeedbackLoop): string {
+  return {
+    verifying: '验证中',
+    repairing: `修复中 ${loop.roundCount}/${loop.maxRounds}`,
+    reverifying: '复验中',
+    succeeded: '验证通过',
+    exhausted: '轮数耗尽',
+    needs_human: '需人工处理',
+    cancelled: '已取消',
+  }[loop.status] || loop.status;
+}
+
+function feedbackCategoryLabel(category: unknown): string {
+  return {
+    code: '代码错误',
+    dependency: '依赖问题',
+    runtime: '运行时错误',
+    environment: '环境问题',
+    flaky: '不稳定测试',
+    integrity: '完整性风险',
+    unknown: '未知失败',
+  }[String(category || '')] || String(category || '失败');
+}
+
+function feedbackRoundLabel(round: WorkcellFeedbackRound): string {
+  return {
+    repairing: 'Agent 修复中',
+    repair_done: '修复完成，待复验',
+    passed: '复验通过',
+    failed: '复验仍失败',
+    failed_next_round: '失败，进入下一轮',
+    integrity_stopped: '完整性风险',
+    verify_unavailable: '无可用验证',
+    snapshot_failed: '快照失败',
+    verify_failed: '复验异常',
+  }[round.status] || round.status;
+}
+
+function feedbackRoundDetail(round: WorkcellFeedbackRound): string {
+  const summary = round.summary || {};
+  const rawBrief = summary.postFailure || summary.failure;
+  const brief = rawBrief && typeof rawBrief === 'object' ? rawBrief as Record<string, any> : null;
+  const category = feedbackCategoryLabel(brief?.category || round.category);
+  const primary = brief?.primary && typeof brief.primary === 'object' ? brief.primary as Record<string, any> : null;
+  const file = primary?.file ? `${primary.file}${primary.line ? `:${primary.line}` : ''}` : '';
+  const integrity = summary.integrity && typeof summary.integrity === 'object'
+    ? summary.integrity as Record<string, any>
+    : null;
+  if (integrity?.risky) return `${category} · 已阻止自动复验`;
+  return file ? `${category} · ${file}` : category;
+}
+
+async function startFeedback(): Promise<void> {
+  if (!workcell.value || !canStartFeedback.value) return;
+  feedbackActing.value = true;
+  try {
+    const result = await workcellsApi.startFeedback(workcell.value.id, {
+      mode: 'manual',
+      maxRounds: 2,
+    });
+    if ('error' in result) {
+      ElMessage.error(result.error);
+      return;
+    }
+    feedbackLoop.value = result.data;
+    if (result.data.status === 'succeeded') {
+      ElMessage.success('验证已通过，无需修复');
+    } else if (result.data.status === 'repairing') {
+      ElMessage.info(`已进入第 ${result.data.roundCount}/${result.data.maxRounds} 轮修复`);
+    } else {
+      ElMessage.warning(result.data.errorSummary || '验证失败，需要人工处理');
+    }
+    await loadDetail();
+  } finally {
+    feedbackActing.value = false;
+  }
+}
+
+async function cancelFeedback(): Promise<void> {
+  if (!workcell.value || !feedbackLoop.value) return;
+  feedbackActing.value = true;
+  try {
+    const result = await workcellsApi.cancelFeedback(workcell.value.id, feedbackLoop.value.id);
+    if ('error' in result) {
+      ElMessage.error(result.error);
+      return;
+    }
+    feedbackLoop.value = result.data;
+    ElMessage.success('已取消运行反馈环');
+    await refresh();
+  } finally {
+    feedbackActing.value = false;
+  }
+}
+
+async function continueFeedback(): Promise<void> {
+  if (!workcell.value || !feedbackLoop.value || !canContinueFeedback.value) return;
+  feedbackActing.value = true;
+  try {
+    const result = await workcellsApi.continueFeedback(workcell.value.id, feedbackLoop.value.id);
+    if ('error' in result) {
+      ElMessage.error(result.error);
+      return;
+    }
+    feedbackLoop.value = result.data;
+    ElMessage.info(`已追加第 ${result.data.roundCount} 轮修复`);
+    await loadDetail();
+  } finally {
+    feedbackActing.value = false;
   }
 }
 
@@ -1013,7 +1233,57 @@ onBeforeUnmount(stopPolling);
 .drw-primary:disabled, .drw-merge-btn:disabled, .drw-link-btn:disabled { opacity: .48; cursor: default; }
 .drw-link-btn { min-height: 26px; padding: 0 4px; background: transparent; color: var(--color-primary, #2563eb); font-size: 10px; }
 .drw-side-section { border-bottom: 1px solid var(--color-border, #dfe3e8); padding-bottom: 8px; }
+.drw-evidence-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  padding: 6px 8px 0;
+  color: var(--color-text-secondary, #6b7280);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+.drw-evidence-summary span {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--color-text) 4%, transparent);
+  white-space: nowrap;
+}
+.drw-evidence-summary .is-add { color: var(--el-color-success); }
+.drw-evidence-summary .is-del { color: var(--el-color-danger); }
+.drw-evidence-summary .is-warn { background: var(--el-color-warning-light-9); color: var(--el-color-warning-dark-2); }
 .drw-comments, .drw-evidence-list, .drw-checkpoints { padding: 7px 8px 0; }
+.drw-verify-actions { display: flex; align-items: center; gap: 2px; }
+.drw-feedback-card {
+  margin: 7px 8px 0;
+  padding: 8px;
+  border: 1px solid var(--color-border-subtle, #e8ecf0);
+  border-radius: 7px;
+  background: var(--color-surface, #fff);
+}
+.drw-feedback-card.is-repairing, .drw-feedback-card.is-verifying, .drw-feedback-card.is-reverifying {
+  border-color: color-mix(in srgb, var(--color-primary, #2563eb) 30%, var(--color-border, #dfe3e8));
+  background: color-mix(in srgb, var(--color-primary, #2563eb) 4%, var(--color-surface, #fff));
+}
+.drw-feedback-card.is-succeeded { border-color: rgba(22, 128, 60, .28); background: rgba(22, 128, 60, .05); }
+.drw-feedback-card.is-needs_human, .drw-feedback-card.is-exhausted { border-color: rgba(180, 83, 9, .28); background: rgba(180, 83, 9, .05); }
+.drw-feedback-card.is-cancelled { opacity: .72; }
+.drw-feedback-head { display: flex; min-height: 24px; align-items: center; gap: 6px; }
+.drw-feedback-state { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; font-weight: 650; }
+.drw-feedback-head small { color: var(--color-text-secondary, #6b7280); font-size: 9px; }
+.drw-feedback-summary { margin: 6px 0 0; color: var(--color-text-secondary, #5f6b7a); font-size: 9px; line-height: 1.5; overflow-wrap: anywhere; }
+.drw-feedback-summary.is-ok { color: #146c43; }
+.drw-feedback-round {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  gap: 1px 6px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-border-subtle, #edf0f3);
+  font-size: 9px;
+}
+.drw-feedback-round > span { grid-row: 1 / span 2; color: var(--color-text-secondary, #6b7280); }
+.drw-feedback-round strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
+.drw-feedback-round small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary, #6b7280); }
 .drw-comment { padding: 8px; border: 1px solid var(--color-border-subtle, #e8ecf0); border-radius: 7px; background: var(--color-surface, #fff); }
 .drw-comment + .drw-comment { margin-top: 6px; }
 .drw-comment.resolved { opacity: .63; }

@@ -33,6 +33,7 @@ const YMLS = [
   'electron-builder.lite.yml',
   'electron-builder.mac.yml',
   'electron-builder.slim.yml',
+  'electron-builder.shell.yml',
 ];
 /**
  * 轻量壳专用构建产物：main.cjs 在 SHELL_MODE 分支里条件加载，构建时才生成。

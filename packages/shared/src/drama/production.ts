@@ -41,6 +41,8 @@ export interface DramaOutput {
   url?: string;
   model?: string;
   note?: string;
+  /** 视频等产物的补充元数据：分辨率、执行通道、升级来源产物 id。 */
+  meta?: Record<string, unknown>;
   createdAt: number;
 }
 

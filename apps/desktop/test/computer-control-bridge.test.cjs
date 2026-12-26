@@ -87,3 +87,39 @@ test('computer control bridge rejects unknown and malformed operations', async (
   assert.equal(missingSession.status, 400);
   await bridge.close();
 });
+
+test('computer control bridge forwards bounded voice annotation leases', async (t) => {
+  const calls = [];
+  const bridge = createComputerControlBridge({
+    controller: {
+      async pulse(payload) {
+        calls.push(payload);
+        return { ok: true };
+      },
+      stop() {
+        return { ok: true };
+      },
+    },
+    logger: { log() {}, warn() {} },
+  });
+  t.after(() => bridge.close());
+  await bridge.start();
+  const env = bridge.envForServer();
+  const response = await postJson(env.YZ_COMPUTER_CONTROL_URL, env.YZ_COMPUTER_CONTROL_TOKEN, {
+    op: 'pulse',
+    sessionId: 'voice-1',
+    toolName: 'voice_dry_run',
+    ttlMs: 99_999,
+    annotation: { x: 300, y: 200, width: 120, height: 40, label: '导出为 PDF', ref: 'uia:1' },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(calls[0].ttlMs, 15_000);
+  assert.deepEqual(calls[0].annotation, {
+    x: 300,
+    y: 200,
+    width: 120,
+    height: 40,
+    label: '导出为 PDF',
+    ref: 'uia:1',
+  });
+});

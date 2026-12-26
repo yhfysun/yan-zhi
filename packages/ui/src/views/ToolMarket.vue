@@ -9,6 +9,13 @@
         <div class="tab-toolbar">
           <SearchToolbar v-model:query="searchBuiltin" placeholder="搜索名称或描述…" :count="builtinFilteredAll.length">
             <template #actions>
+              <el-segmented
+                v-model="builtinSideFilter"
+                :options="builtinSideOptions"
+                size="small"
+                class="tool-side-segment"
+                aria-label="按执行端筛选工具"
+              />
               <el-select v-model="builtinCatFilter" size="default" class="yz-cat-select" placeholder="全部分类">
                 <el-option label="全部分类" value="all" />
                 <el-option
@@ -39,13 +46,18 @@
               :title="t.name"
               :tooltip="'查看 ' + t.name + ' 的参数详情'"
               :description="t.description"
-              @click="openSchemaDetail({ kind: '内置工具', name: t.name, description: t.description, inputSchema: t.inputSchema, outputSchema: t.outputSchema })"
+              @click="openSchemaDetail({ kind: executionSideLabel(t.executionSide), name: t.name, description: t.description, inputSchema: t.inputSchema, outputSchema: t.outputSchema, meta: t.source === 'api' ? 'API 后端执行' : '内置注册' })"
             >
               <template #badge>
-                <el-tag size="small" type="info" effect="plain">内置</el-tag>
+                <el-tag
+                  size="small"
+                  :type="t.executionSide === 'frontend_shell' ? 'warning' : 'success'"
+                  effect="plain"
+                >{{ executionSideLabel(t.executionSide) }}</el-tag>
+                <el-tag size="small" type="info" effect="plain">{{ t.source === 'api' ? 'API' : '内置' }}</el-tag>
               </template>
               <template #foot>
-                <span class="stat hint">点击查看入参/出参</span>
+                <span class="stat hint">{{ executionSideHint(t.executionSide) }} · 点击查看入参/出参</span>
               </template>
               <template #actions>
                 <el-button size="small" link type="primary" @click="openBuiltinRunner(t)">测试</el-button>
@@ -95,6 +107,7 @@
               @click="openSchemaDetail({ kind: t.source === 'remote' ? '远程工具' : '自定义工具', name: t.name, description: t.description || '无描述', inputSchema: t.inputSchema, outputSchema: t.outputSchema, meta: `${t.runtime} · ${t.timeout}ms` })"
             >
               <template #badge>
+                <el-tag size="small" type="success" effect="plain">后端工具</el-tag>
                 <el-tag size="small" :type="t.source === 'remote' ? 'primary' : 'success'" effect="plain">
                   {{ t.source === 'remote' ? '远程' : '本地' }}
                 </el-tag>
@@ -276,6 +289,7 @@
               @click="openSchemaDetail({ kind: '远程工具', name: item.name, description: item.description || '无描述', inputSchema: item.inputSchema, outputSchema: item.outputSchema })"
             >
               <template #badge>
+                <el-tag size="small" type="success" effect="plain">后端工具</el-tag>
                 <el-tag size="small" type="primary" effect="plain">远程</el-tag>
               </template>
               <template #foot>
@@ -329,6 +343,12 @@
         <el-form-item label="名称"><el-input v-model="editor.name" placeholder="工具名称（英文）" /></el-form-item>
         <el-form-item label="描述"><el-input v-model="editor.description" placeholder="给 LLM 看的描述" /></el-form-item>
         <el-form-item label="分类"><el-input v-model="editor.category" placeholder="如：数据处理 / 自动化（默认「其他」）" /></el-form-item>
+        <el-form-item label="执行端">
+          <div class="backend-tool-notice">
+            <el-tag size="small" type="success" effect="plain">后端工具</el-tag>
+            <span>自定义工具由后端或隔离沙箱执行，不在浏览器前端壳中运行。</span>
+          </div>
+        </el-form-item>
         <el-form-item label="入口函数"><el-input v-model="editor.entry" placeholder="Node: 函数名；Python: 函数名（从 YZ_PY_ARGS 读入参）" /></el-form-item>
         <el-form-item label="运行环境">
           <el-select v-model="editor.runtime" size="default" style="width: 100%">
@@ -511,6 +531,7 @@ import {
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useAuthStore } from '../stores';
 import { useToolsStore, type CustomToolItem, type BuiltinToolItem } from '../stores/tools';
+import { toolExecutionSideLabel, type ToolExecutionSide } from '@yan-zhi/shared';
 import McpPanel from '../components/McpPanel.vue';
 import ResearchConnectorPanel from '../components/research/ResearchConnectorPanel.vue';
 import SearchToolbar from '../components/common/SearchToolbar.vue';
@@ -596,11 +617,38 @@ const matchesSearch = (query: string, name: string, desc?: string): boolean => {
 };
 
 const builtinFilteredAll = computed(() =>
-  toolsStore.builtinTools.filter((t) => matchesSearch(searchBuiltin.value, t.name, t.description))
+  toolsStore.builtinTools.filter((t) =>
+    matchesBuiltinSide(t)
+    && matchesSearch(searchBuiltin.value, t.name, t.description),
+  )
 );
 
 /** 分类下拉筛选：'all' = 全部，否则只留选中的那一类 */
 const builtinCatFilter = ref<string>('all');
+const builtinSideFilter = ref<'all' | ToolExecutionSide>('all');
+const builtinSideOptions = computed(() => [
+  { label: `全部 ${toolsStore.builtinTools.length}`, value: 'all' },
+  {
+    label: `后端 ${toolsStore.builtinTools.filter((t) => t.executionSide === 'backend').length}`,
+    value: 'backend',
+  },
+  {
+    label: `前端壳 ${toolsStore.builtinTools.filter((t) => t.executionSide === 'frontend_shell').length}`,
+    value: 'frontend_shell',
+  },
+]);
+
+function matchesBuiltinSide(tool: BuiltinToolItem): boolean {
+  return builtinSideFilter.value === 'all' || tool.executionSide === builtinSideFilter.value;
+}
+
+function executionSideLabel(side: ToolExecutionSide): string {
+  return toolExecutionSideLabel(side);
+}
+
+function executionSideHint(side: ToolExecutionSide): string {
+  return side === 'frontend_shell' ? '由桌面/移动前端壳承接' : '由后端服务执行';
+}
 
 /**
  * 分类区块渲染数据：先按下拉筛掉整组，再按搜索词筛组内工具，最后丢掉空组。
@@ -614,7 +662,7 @@ const builtinGroupsFiltered = computed(() => {
     .map((g) => ({
       key: g.key,
       label: g.label,
-      tools: g.tools.filter((t) => matchesSearch(q, t.name, t.description)),
+      tools: g.tools.filter((t) => matchesBuiltinSide(t) && matchesSearch(q, t.name, t.description)),
     }))
     .filter((g) => g.tools.length > 0);
 });
@@ -1110,6 +1158,8 @@ async function installTool(item: any) {
 }
 .tab-toolbar-inline { margin-bottom: 14px; }
 /* 分类筛选下拉宽度由 .yz-cat-select 统一给定（styles/surface.css） */
+.tool-side-segment { flex: 0 0 auto; }
+.backend-tool-notice { display: flex; align-items: center; gap: 8px; color: var(--color-text-secondary); font-size: 12px; line-height: 1.5; }
 
 /* ---- 搜索/标签的实色白 → 通透玻璃（2026-12-15 用户实报「白底很丑」） ----
    皮肤下页面主体透壁纸，但这两个共享组件的默认色是实色白：
@@ -1253,6 +1303,7 @@ async function installTool(item: any) {
   .page-title { font-size: 18px; }
   .tools-main { padding: 0 16px 20px; }
   .tab-toolbar { flex-wrap: wrap; }
+  .tool-side-segment { max-width: 100%; overflow-x: auto; }
   .sub-header { flex-wrap: wrap; gap: 10px; padding-bottom: 12px; }
   .sub-header-info { width: 100%; }
   .sub-header-actions { width: 100%; justify-content: flex-end; }

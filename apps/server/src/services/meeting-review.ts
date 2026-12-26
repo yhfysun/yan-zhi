@@ -2,6 +2,7 @@ import { v4 as uuid } from 'uuid';
 import { db } from '../db.js';
 import { getNote, updateNote, type NoteItem } from '../notes/service.js';
 import { callModel } from './memory-llm.js';
+import { modelPriorityOrderSql } from './model-ranking.js';
 
 export interface MeetingReviewDecision {
   id: string;
@@ -190,7 +191,7 @@ export function commitMeetingActions(
     `SELECT m.id, m.platform_id
      FROM model m JOIN platform p ON p.id = m.platform_id
      WHERE m.user_id = ? AND m.enabled = 1 AND m.type = 'llm' AND m.visible = 1 AND p.llm_enabled = 1
-     ORDER BY CASE WHEN m.is_default = 1 AND p.is_builtin = 0 THEN 0
+     ORDER BY ${modelPriorityOrderSql('m')}, CASE WHEN m.is_default = 1 AND p.is_builtin = 0 THEN 0
                    WHEN m.is_default = 1 THEN 1 ELSE 2 END, m.created_at ASC
      LIMIT 1`,
   ).get(userId) as { id: string; platform_id: string } | undefined;

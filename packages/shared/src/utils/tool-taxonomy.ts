@@ -53,6 +53,56 @@ export const MAX_TOOLS_PER_CATEGORY = 20;
 export type ToolSource = 'api' | 'builtin' | 'custom' | 'mcp';
 
 /**
+ * 工具执行端：
+ * - backend：由后端服务、API 执行器或隔离沙箱直接执行；
+ * - frontend_shell：由桌面/移动前端壳承接，包括浏览器面板、交互弹窗和壳原生能力。
+ *
+ * 这不是工具来源（builtin/api/custom/mcp）的同义词。一个 registry 内置工具也可能是
+ * 前端壳工具，因此界面必须并行展示「来源」与「执行端」，不能只写“内置”。
+ */
+export type ToolExecutionSide = 'backend' | 'frontend_shell';
+
+export const TOOL_EXECUTION_SIDE_LABELS: Record<ToolExecutionSide, string> = {
+  backend: '后端工具',
+  frontend_shell: '前端壳工具',
+};
+
+const FRONTEND_SHELL_TOOL_NAMES = new Set([
+  'ask_user',
+  'confirm_user',
+  'data_query_view',
+  'app_open_window',
+  'screen_record',
+]);
+
+const FRONTEND_SHELL_TOOL_PREFIXES = [
+  'browser_',
+  'computer_',
+  'phone_',
+];
+
+/** 插件工具有 `plugin_<id>__<tool>` 命名，执行端按插件内裸工具名判定。 */
+export function toolExecutionBaseName(toolName: string): string {
+  const name = String(toolName || '').trim();
+  const pluginMatch = /^plugin_.+?__(.+)$/.exec(name);
+  return pluginMatch?.[1] || name;
+}
+
+/** 单一判定入口：后端接口、工具商店与智能体挂载页共用，禁止前端另写前缀表。 */
+export function toolExecutionSide(toolName: string): ToolExecutionSide {
+  const base = toolExecutionBaseName(toolName);
+  if (FRONTEND_SHELL_TOOL_NAMES.has(base)) return 'frontend_shell';
+  if (FRONTEND_SHELL_TOOL_PREFIXES.some((prefix) => base.startsWith(prefix))) {
+    return 'frontend_shell';
+  }
+  return 'backend';
+}
+
+export function toolExecutionSideLabel(side: ToolExecutionSide): string {
+  return TOOL_EXECUTION_SIDE_LABELS[side] || TOOL_EXECUTION_SIDE_LABELS.backend;
+}
+
+/**
  * 工具名 → 分类。
  *
  * ⚠️ 只登记「名字→分类」，不登记描述（描述在各自定义处，避免双份漂移）。

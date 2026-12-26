@@ -1418,18 +1418,27 @@ function openWsTermTransport(
   w: OpsWin, c: OpsConn, cols: number, rows: number, onOutput: (t: string) => void,
 ): Promise<TermTransport> {
   return new Promise((resolve, reject) => {
-    const url = wsUrl(`/plugin/ops-shell/term/ws?connectionId=${encodeURIComponent(c.id)}&cols=${cols}&rows=${rows}`);
-    let sock: WebSocket;
-    try { sock = new WebSocket(url); } catch (e) { reject(e as Error); return; }
-    sock.binaryType = 'arraybuffer';
-
-    let settled = false;
-    let timer: number | null = null;
     // 单个流式解码器：一个多字节 UTF-8 字符可能被切在两帧之间，逐帧新建 decoder 会解出乱码
     const decoder = new TextDecoder('utf-8');
     // ★ 按键必须先编码成字节：WebSocket.send(string) 发的是**文本帧**，服务端会按 JSON 解析后丢弃
     //   → 表现为「终端连上了但打字没反应」。只有二进制帧才会被原样写进 PTY。
     const encoder = new TextEncoder();
+    let sock: WebSocket | null = null;
+    let initialDone = false;
+    let manualClosed = false;
+    let finalExit = false;
+    let sessionId = '';
+    let receivedBytes = 0;
+    let desiredCols = cols;
+    let desiredRows = rows;
+    let reconnectTimer: number | null = null;
+    let reconnectDelay = 1000;
+    let heartbeatTimer: number | null = null;
+    let connectTimer: number | null = null;
+    let lastInboundAt = 0;
+    const queuedInput: Uint8Array[] = [];
+    let queuedInputBytes = 0;
+    const MAX_QUEUED_INPUT_BYTES = 256 * 1024;
     /** 直接执行（P1）的请求等待表：按 token 对齐服务端的 exec-accepted / exec-rejected */
     const execWaiters = new Map<string, { resolve: () => void; reject: (e: Error) => void; timer: number }>();
     const failExecWaiters = (reason: string) => {
@@ -1440,27 +1449,204 @@ function openWsTermTransport(
       execWaiters.clear();
     };
 
-    const succeed = () => {
-      if (settled) return;
-      settled = true;
-      if (timer !== null) window.clearTimeout(timer);
-      resolve(transport);
+    const clearSocketTimers = () => {
+      if (heartbeatTimer !== null) { window.clearInterval(heartbeatTimer); heartbeatTimer = null; }
+      if (connectTimer !== null) { window.clearTimeout(connectTimer); connectTimer = null; }
     };
-    const fail = (err: Error) => {
-      if (settled) return;
-      settled = true;
-      if (timer !== null) window.clearTimeout(timer);
-      try { sock.close(); } catch { /* ignore */ }
+
+    const stopReconnect = () => {
+      if (reconnectTimer !== null) { window.clearTimeout(reconnectTimer); reconnectTimer = null; }
+    };
+
+    const failInitial = (err: Error) => {
+      if (initialDone) return;
+      initialDone = true;
+      stopReconnect();
+      clearSocketTimers();
+      const s = sock;
+      sock = null;
+      try { s?.close(); } catch { /* ignore */ }
       reject(err);
     };
 
+    const buildUrl = (): string => {
+      const resume = sessionId
+        ? `&sessionId=${encodeURIComponent(sessionId)}&receivedBytes=${receivedBytes}`
+        : '';
+      return wsUrl(
+        `/plugin/ops-shell/term/ws?connectionId=${encodeURIComponent(c.id)}&cols=${desiredCols}&rows=${desiredRows}${resume}`,
+      );
+    };
+
+    const sendResize = () => {
+      if (sock?.readyState === WebSocket.OPEN) {
+        sock.send(JSON.stringify({ type: 'resize', cols: desiredCols, rows: desiredRows }));
+      }
+    };
+
+    const flushQueuedInput = () => {
+      if (!sock || sock.readyState !== WebSocket.OPEN) return;
+      sendResize();
+      for (const bytes of queuedInput) {
+        try { sock.send(bytes); } catch { return; }
+      }
+      queuedInput.length = 0;
+      queuedInputBytes = 0;
+    };
+
+    const scheduleReconnect = () => {
+      if (manualClosed || finalExit || reconnectTimer !== null) return;
+      const delay = reconnectDelay;
+      reconnectDelay = Math.min(reconnectDelay * 2, 15000);
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = null;
+        connectSocket();
+      }, delay);
+    };
+
+    const connectSocket = () => {
+      if (manualClosed || finalExit) return;
+      if (sock && (sock.readyState === WebSocket.OPEN || sock.readyState === WebSocket.CONNECTING)) return;
+      let next: WebSocket;
+      try {
+        next = new WebSocket(buildUrl());
+      } catch (e) {
+        if (!initialDone) failInitial(e as Error);
+        else scheduleReconnect();
+        return;
+      }
+      sock = next;
+      next.binaryType = 'arraybuffer';
+      lastInboundAt = Date.now();
+
+      connectTimer = window.setTimeout(() => {
+        if (sock !== next || next.readyState === WebSocket.OPEN) return;
+        if (!initialDone) failInitial(new Error('WebSocket 握手超时'));
+        else { try { next.close(); } catch { /* onclose 负责重连 */ } }
+      }, 8000);
+
+      next.onopen = () => {
+        if (sock !== next) return;
+        lastInboundAt = Date.now();
+        if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
+        // 主动应用层心跳：既探活半开连接，也让反向代理看到持续流量。
+        heartbeatTimer = window.setInterval(() => {
+          if (sock !== next || next.readyState !== WebSocket.OPEN) return;
+          if (Date.now() - lastInboundAt > 35000) {
+            try { next.close(); } catch { /* onclose 负责重连 */ }
+            return;
+          }
+          try { next.send(JSON.stringify({ type: 'ping' })); } catch { /* onclose 兜底 */ }
+        }, 15000);
+      };
+
+      next.onmessage = (ev) => {
+        if (sock !== next) return;
+        lastInboundAt = Date.now();
+        if (typeof ev.data === 'string') {
+          let msg: {
+            type?: string; message?: string; code?: string; sessionId?: string;
+            defaultCommand?: string | null; autoRun?: boolean; recording?: boolean;
+            token?: string; cwd?: string | null; resumed?: boolean; truncated?: boolean;
+            replayFrom?: number;
+          };
+          try { msg = JSON.parse(ev.data); } catch { return; }
+          if (msg.type === 'ready') {
+            if (msg.sessionId) sessionId = msg.sessionId;
+            w.termRecording = !!msg.recording;
+            // 服务端随 ready 下发的初始 pwd（exec 取的，不写进 PTY）。
+            // 作为「相对提示符」的基准：CentOS 默认 PS1 只有末级目录名，没基准只能显示 "opt"。
+            if (msg.cwd) { w.remoteCwd = msg.cwd; rememberCwd(msg.cwd); }
+            if (typeof msg.replayFrom === 'number') receivedBytes = msg.replayFrom;
+            if (msg.resumed && msg.truncated) {
+              onOutput('\r\n[断线期间较早的输出已超出回放缓冲]\r\n');
+            }
+            // 只在用户真的看着终端时提示：AI 模式后台建连不该弹这种打扰
+            if (msg.autoRun && msg.defaultCommand && w.view === 'term') {
+              ElMessage.info(`已自动执行默认命令: ${msg.defaultCommand}`);
+            }
+            if (connectTimer !== null) { window.clearTimeout(connectTimer); connectTimer = null; }
+            reconnectDelay = 1000;
+            flushQueuedInput();
+            if (!initialDone) {
+              initialDone = true;
+              resolve(transport);
+            }
+          } else if (msg.type === 'error') {
+            if (!initialDone) {
+              failInitial(new Error(msg.message || '终端建立失败'));
+              return;
+            }
+            if (msg.code === 'SESSION_NOT_FOUND') {
+              // 断开超过保留窗口或服务重启：下一次重连自动新建 shell，不卡死在旧 sessionId。
+              sessionId = '';
+              receivedBytes = 0;
+              return;
+            }
+            finalExit = true;
+            ElMessage.error(msg.message || '终端出错');
+          } else if (msg.type === 'exit') {
+            finalExit = true;
+          } else if (msg.type === 'exec-accepted' || msg.type === 'exec-rejected') {
+            const waiter = execWaiters.get(msg.token || '');
+            if (!waiter) return;
+            execWaiters.delete(msg.token || '');
+            window.clearTimeout(waiter.timer);
+            if (msg.type === 'exec-accepted') { waiter.resolve(); return; }
+            const err = new Error(msg.message || '执行被拒绝') as Error & { code?: string };
+            err.code = msg.code;
+            waiter.reject(err);
+          }
+          return;
+        }
+        const bytes = new Uint8Array(ev.data as ArrayBuffer);
+        receivedBytes += bytes.byteLength;
+        onOutput(decoder.decode(bytes, { stream: true }));
+      };
+
+      next.onerror = () => {
+        if (sock !== next) return;
+        if (!initialDone) failInitial(new Error('WebSocket 连接失败'));
+      };
+
+      next.onclose = () => {
+        if (sock !== next) return;
+        sock = null;
+        clearSocketTimers();
+        failExecWaiters('终端已断开');
+        if (manualClosed) return;
+        if (!initialDone) {
+          failInitial(new Error('WebSocket 已关闭'));
+          return;
+        }
+        if (finalExit) {
+          markTermDisconnected(w);
+          return;
+        }
+        // 网络抖动 / 休眠 / 反向代理回收连接：保留 xterm 与 handle，后台自动续接同一 PTY。
+        scheduleReconnect();
+      };
+    };
+
     const transport: TermTransport = {
-      send: (data) => { if (sock.readyState === WebSocket.OPEN) sock.send(encoder.encode(data)); },
+      send: (data) => {
+        const bytes = encoder.encode(data);
+        if (sock?.readyState === WebSocket.OPEN) {
+          sock.send(bytes);
+          return;
+        }
+        if (manualClosed || finalExit) return;
+        if (queuedInputBytes + bytes.byteLength > MAX_QUEUED_INPUT_BYTES) return;
+        queuedInput.push(bytes);
+        queuedInputBytes += bytes.byteLength;
+      },
       resize: (c2, r2) => {
-        if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ type: 'resize', cols: c2, rows: r2 }));
+        desiredCols = c2;
+        desiredRows = r2;
+        sendResize();
       },
       exec: (command, opts) => new Promise<void>((resolveExec, rejectExec) => {
-        if (sock.readyState !== WebSocket.OPEN) { rejectExec(new Error('终端未连接')); return; }
+        if (sock?.readyState !== WebSocket.OPEN) { rejectExec(new Error('终端重连中，请稍后重试')); return; }
         const token = `exec-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         const waitTimer = window.setTimeout(() => {
           execWaiters.delete(token);
@@ -1470,50 +1656,24 @@ function openWsTermTransport(
         sock.send(JSON.stringify({ type: 'exec', command, confirmed: !!opts?.confirmed, token }));
       }),
       close: () => {
+        manualClosed = true;
+        stopReconnect();
+        clearSocketTimers();
         failExecWaiters('终端已断开');
-        try { sock.close(); } catch { /* ignore */ }
+        const id = sessionId;
+        const old = sock;
+        sock = null;
+        if (old) {
+          if (old.readyState === WebSocket.OPEN && id) {
+            try { old.send(JSON.stringify({ type: 'close' })); } catch { /* ignore */ }
+          }
+          try { old.close(); } catch { /* ignore */ }
+        }
+        // socket 已离线时也要释放服务端保留中的 PTY。
+        if (id) void api.post(`/plugin/ops-shell/term/${id}/close`, {});
       },
     };
-    timer = window.setTimeout(() => fail(new Error('WebSocket 握手超时')), 8000);
-
-    sock.onmessage = (ev) => {
-      if (typeof ev.data === 'string') {
-        let msg: { type?: string; message?: string; defaultCommand?: string | null; autoRun?: boolean; recording?: boolean; token?: string; code?: string; cwd?: string | null };
-        try { msg = JSON.parse(ev.data); } catch { return; }
-        if (msg.type === 'ready') {
-          w.termRecording = !!msg.recording;
-          // 服务端随 ready 下发的初始 pwd（exec 取的，不写进 PTY）。
-          // 作为「相对提示符」的基准：CentOS 默认 PS1 只有末级目录名，没基准只能显示 "opt"。
-          if (msg.cwd) { w.remoteCwd = msg.cwd; rememberCwd(msg.cwd); }
-          // 只在用户真的看着终端时提示：AI 模式后台建连不该弹这种打扰
-          if (msg.autoRun && msg.defaultCommand && w.view === 'term') ElMessage.info(`已自动执行默认命令: ${msg.defaultCommand}`);
-          succeed();
-        } else if (msg.type === 'error') {
-          // 握手前的错误（连接不存在等）要回退；已就绪后的错误只需提示
-          if (settled) ElMessage.error(msg.message || '终端出错');
-          else fail(new Error(msg.message || '终端建立失败'));
-        } else if (msg.type === 'exec-accepted' || msg.type === 'exec-rejected') {
-          const waiter = execWaiters.get(msg.token || '');
-          if (!waiter) return;
-          execWaiters.delete(msg.token || '');
-          window.clearTimeout(waiter.timer);
-          if (msg.type === 'exec-accepted') { waiter.resolve(); return; }
-          const err = new Error(msg.message || '执行被拒绝') as Error & { code?: string };
-          err.code = msg.code;
-          waiter.reject(err);
-        }
-        return;
-      }
-      onOutput(decoder.decode(new Uint8Array(ev.data as ArrayBuffer), { stream: true }));
-    };
-    sock.onerror = () => fail(new Error('WebSocket 连接失败'));
-    sock.onclose = () => {
-      failExecWaiters('终端已断开');
-      // 握手中途被关 → 回退到 SSE；已就绪后关闭 → 断开收尾（窗口还在，可点「连接终端」重连）
-      // ★ 判据用 settled 的快照：fail() 内部会把它置 true，先判再调才是"当时是否已就绪"
-      if (!settled) { fail(new Error('WebSocket 已关闭')); return; }
-      markTermDisconnected(w);
-    };
+    connectSocket();
   });
 }
 

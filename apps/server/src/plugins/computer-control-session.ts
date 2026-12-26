@@ -31,6 +31,8 @@ export interface ControlSession {
   deviceId: string;
   conversationId: string;
   phase: ControlPhase;
+  /** Present for voice Guide/Dry-run sessions; beginAction must reject input. */
+  readOnlyReason?: string;
   window: ControlWindow | null;
   observation: ControlObservation | null;
   startedAt: number;
@@ -199,8 +201,23 @@ export class ComputerControlCoordinator {
     return this.copy(session);
   }
 
+  setReadOnly(sessionId: string, reason: string): ControlSession {
+    const session = this.requireSession(sessionId);
+    if (session.phase === 'ended' || session.phase === 'acting' || session.phase === 'handoff') {
+      this.invalid(session, 'set-read-only');
+    }
+    session.readOnlyReason = String(reason || 'VOICE_READ_ONLY').slice(0, 80);
+    return this.copy(session);
+  }
+
   beginAction(sessionId: string, effect: ControlActionEffect, now?: number): ControlSession {
     const session = this.requireSession(sessionId);
+    if (session.readOnlyReason) {
+      throw new ControlSessionError(
+        session.readOnlyReason,
+        '当前语音任务只允许观察和标注，禁止任何鼠标、键盘或控件输入',
+      );
+    }
     if (session.phase === 'handoff') {
       throw new ControlSessionError('user-handoff', 'user handoff is active; AI input is frozen');
     }

@@ -1,7 +1,7 @@
 // 智造设计 · AI 效果图前端客户端（纯线稿/当前视口/上传图 → gpt-image-2 图生图）。
 // 失败返回可读 message，不抛异常，不静默降级。
 
-import type { DesignPromptConfig } from '@yan-zhi/shared';
+import type { DesignGeometryPayload, DesignPromptConfig } from '@yan-zhi/shared';
 import { api } from '../../api/client';
 
 export interface DesignAiRenderImage {
@@ -39,6 +39,8 @@ export async function renderDesignImage(payload: {
   promptConfig?: DesignPromptConfig;
   /** 用户在最终提示词框手工修改后的完整文本；传入时后端原样发送。 */
   promptOverride?: string;
+  /** 路径 B：应用导出的纯墙线/门窗 SVG、类别 mask PNG 与结构化条件。 */
+  geometry?: DesignGeometryPayload;
   projectId?: string;
   projectTitle?: string;
 }): Promise<{ ok: true; data: DesignAiRenderResult } | { ok: false; message: string }> {

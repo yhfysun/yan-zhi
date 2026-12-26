@@ -177,7 +177,7 @@ export async function auditElectronConfig(root: string): Promise<ElectronAuditRe
         fingerprint: fingerprintOf('self-electron-csp-missing', rel, 'absent'),
       });
     } else {
-      if (/unsafe-eval/i.test(csp.text)) {
+      if (/(?<!wasm-)unsafe-eval/i.test(csp.text)) {
         findings.push(violationFinding('self-electron-csp-unsafe-eval', '主窗口 CSP 放行 unsafe-eval',
           'medium', rel, [csp.line],
           '应用 CSP（非产物预览 CSP）包含 unsafe-eval，代码注入防护基本失效。',

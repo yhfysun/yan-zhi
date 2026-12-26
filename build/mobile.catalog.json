@@ -43,6 +43,7 @@
         "office-core",
         "qa-mode",
         "design-studio",
+        "ui-design-workbench",
         "novel-studio",
         "learning-mode",
         "visual-learning-mode",
@@ -55,7 +56,7 @@
       "label": "智造设计专版（手机）",
       "desc": "只带办公基座 + 智造设计；保留远程控制控制端与皮肤库",
       "modes": ["office", "design-studio"],
-      "plugins": ["office-core", "design-studio", "remote-control", "skins"]
+      "plugins": ["office-core", "design-studio", "ui-design-workbench", "remote-control", "skins"]
     },
     "learning": {
       "label": "学习专版（手机）",

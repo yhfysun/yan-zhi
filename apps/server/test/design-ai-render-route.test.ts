@@ -49,6 +49,63 @@ const T2I_MODEL = {
   supportsReferenceImage: false,
   available: true,
 };
+const GEOMETRY_PAYLOAD = {
+  schema: 'yanzhi.design.geometry',
+  schemaVersion: 1,
+  conditions: {
+    schema: 'yanzhi.design.geometry',
+    schemaVersion: 1,
+    floor: 'floor1',
+    floorLabel: '1F 首层',
+    storey_count: 1,
+    width_mm: 12240,
+    depth_mm: 10240,
+    rooms: [{
+      id: 'room-living',
+      roomId: 'living',
+      name: '客厅',
+      areaM2: 53.2,
+      polygon: [[0, 0], [6000, 0], [6000, 4000], [0, 4000]],
+      center: [3000, 2000],
+      maskColor: '#ff3b30',
+    }],
+    openings: [{
+      id: 'window-1',
+      code: 'C1',
+      kind: 'window',
+      wallId: 'w1',
+      center: 1500,
+      width: 1200,
+      double: false,
+      span: { a: [900, 0], b: [2100, 0] },
+    }],
+    furniture: [{
+      id: 'f1',
+      name: '沙发',
+      kind: 'seating',
+      shape: 'rect',
+      x: 400,
+      y: 400,
+      w: 1800,
+      h: 800,
+      height: 750,
+      rotation: 0,
+      roomId: 'living',
+      center: [1300, 800],
+    }],
+  },
+  assets: {
+    linework_svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path d="M0 0"/></svg>',
+    plan_svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><text>客厅</text><rect/></svg>',
+    wall_mask_png: PNG_DATA_URL,
+    opening_mask_png: PNG_DATA_URL,
+    room_mask_png: PNG_DATA_URL,
+    contour_mask_png: PNG_DATA_URL,
+    furniture_mask_png: PNG_DATA_URL,
+    overlay_png: PNG_DATA_URL,
+    room_mask_palette: { living: '#ff3b30' },
+  },
+};
 
 let server: Server;
 let baseUrl = '';
@@ -124,6 +181,62 @@ describe('POST /api/design/ai-render', () => {
       strength: 0.8,
       referenceImageDataUrl: PNG_DATA_URL,
     }));
+  });
+
+  it('路径 B 结构化几何原样透传给生图服务', async () => {
+    const response = await post({
+      imageDataUrl: PNG_DATA_URL,
+      prompt: '按输入线稿与结构化几何条件渲染写实俯视室内平面效果图',
+      expressionKind: 'stylized-2d',
+      size: '1024x1024',
+      strength: 0.8,
+      geometry: GEOMETRY_PAYLOAD,
+    });
+    expect(response.status).toBe(200);
+    expect(generateMock).toHaveBeenCalledWith(expect.objectContaining({
+      geometry: expect.objectContaining({
+        schema: 'yanzhi.design.geometry',
+        conditions: expect.objectContaining({
+          storey_count: 1,
+          rooms: [expect.objectContaining({ name: '客厅' })],
+          openings: [expect.objectContaining({ code: 'C1' })],
+          furniture: [expect.objectContaining({ center: [1300, 800] })],
+        }),
+        assets: expect.objectContaining({
+          linework_svg: expect.stringContaining('<svg'),
+          plan_svg: expect.stringContaining('<text>客厅</text>'),
+          wall_mask_png: PNG_DATA_URL,
+          opening_mask_png: PNG_DATA_URL,
+          room_mask_png: PNG_DATA_URL,
+        }),
+      }),
+    }));
+  });
+
+  it('路径 B 线稿带文字标注或缺少 mask 时直接拒绝', async () => {
+    const withText = await post({
+      imageDataUrl: PNG_DATA_URL,
+      prompt: '生成平面效果图',
+      geometry: {
+        ...GEOMETRY_PAYLOAD,
+        assets: { ...GEOMETRY_PAYLOAD.assets, linework_svg: '<svg><text>厨房</text></svg>' },
+      },
+    });
+    expect(withText.status).toBe(400);
+    expect(withText.body.code).toBe('AI_RENDER_GEOMETRY_INVALID');
+    expect(withText.body.error).toContain('不能包含文字标注');
+
+    const missingMask = await post({
+      imageDataUrl: PNG_DATA_URL,
+      prompt: '生成平面效果图',
+      geometry: {
+        ...GEOMETRY_PAYLOAD,
+        assets: { ...GEOMETRY_PAYLOAD.assets, wall_mask_png: 'not-a-png' },
+      },
+    });
+    expect(missingMask.status).toBe(400);
+    expect(missingMask.body.code).toBe('AI_RENDER_GEOMETRY_INVALID');
+    expect(generateMock).not.toHaveBeenCalled();
   });
 
   it('只有文生图模型时明确拒绝，不偷偷降级成通用生图', async () => {

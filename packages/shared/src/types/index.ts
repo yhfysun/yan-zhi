@@ -129,8 +129,8 @@ export interface Model {
   isDefault: boolean;
   /**
    * 自动调度优先级，数值越大越优先，默认 0。
-   * 用于无显式候选池时的兜底排序，以及候选池的「模型优先级」路由模式；
-   * 不会覆盖用户手工配置的「顺序优先 / 健康优先」候选池顺序。
+   * 所有未显式指定模型的工具/服务都按此优先；显式传参、显式绑定以及
+   * 用户手工配置的「顺序优先 / 健康优先」候选池顺序仍优先。
    */
   priority?: number;
   capabilities?: string[]; // function_call / vision / reasoning

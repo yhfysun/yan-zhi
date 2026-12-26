@@ -92,6 +92,14 @@
             />
           </el-tab-pane>
 
+          <el-tab-pane v-if="activeProjectId" label="品牌素材" name="brand-kit">
+            <ShopBrandKit
+              :project-id="activeProjectId"
+              :project-title="activeProjectTitle"
+              :workspace-dir="projectWorkspaceDir"
+            />
+          </el-tab-pane>
+
           <template v-if="isStore">
             <el-tab-pane :label="`商品（${bizProducts.length}）`" name="products">
               <ShopProducts :shop="active" />
@@ -217,6 +225,7 @@ import ShopSidebar from './shop/ShopSidebar.vue';
 import ShopToolbar from './shop/ShopToolbar.vue';
 import ShopConnectionDialog from './shop/ShopConnectionDialog.vue';
 import ShopOverview from './shop/tabs/ShopOverview.vue';
+import ShopBrandKit from './shop/tabs/ShopBrandKit.vue';
 import ShopProducts from './shop/tabs/ShopProducts.vue';
 import ShopOrders from './shop/tabs/ShopOrders.vue';
 import ShopShipments from './shop/tabs/ShopShipments.vue';
@@ -463,7 +472,7 @@ const isWinit = computed(() => active.value?.platform === 'winit');
 const isDropship = computed(() => (active.value?.supplyMode ?? 'stocked') === 'dropship');
 
 // ===== 页签 =====
-type ShopTab = 'setup' | 'overview' | 'products' | 'orders' | 'shipments' | 'inventory' | 'platform' | 'logistics' | 'outbound' | 'audit' | 'reference';
+type ShopTab = 'setup' | 'overview' | 'brand-kit' | 'products' | 'orders' | 'shipments' | 'inventory' | 'platform' | 'logistics' | 'outbound' | 'audit' | 'reference';
 const tab = ref<ShopTab>('setup');
 
 /** 切店后保证当前页签对这类资源仍可见（否则 el-tabs 会停在隐藏面板上显示空白） */

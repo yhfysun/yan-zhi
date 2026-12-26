@@ -8,6 +8,7 @@ import { v4 as uuid } from 'uuid';
 import { db } from '../db.js';
 import { llmJson } from '../host-bridge.js';
 import { searchAllKnowledgeBases } from './kb.js';
+import { modelPriorityOrderSql } from './model-ranking.js';
 
 export type EnrichKind = 'ontology' | 'dimension' | 'measure' | 'time';
 export type DraftStatus = 'pending' | 'accepted' | 'discarded';
@@ -291,7 +292,7 @@ function defaultModelLabel(userId: string): string | null {
   const row = db.prepare(
     `SELECT COALESCE(NULLIF(m.alias,''), m.model_id) AS name FROM model m
      WHERE m.user_id = ? AND m.enabled = 1 AND m.type = 'llm'
-     ORDER BY m.is_default DESC, m.created_at ASC LIMIT 1`,
+     ORDER BY ${modelPriorityOrderSql('m')}, m.is_default DESC, m.created_at ASC LIMIT 1`,
   ).get(userId) as any;
   return row?.name || null;
 }

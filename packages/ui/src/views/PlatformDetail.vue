@@ -294,7 +294,7 @@
           <div class="model-section-head">
             <div>
               <strong>调度优先级</strong>
-              <span>同平台内候选模型按优先级排序；越高越优先被调度，默认「普通」。</span>
+              <span>所有工具自动选模时数值越大越优先；显式指定模型或手工候选池顺序仍优先，默认「普通」。</span>
             </div>
           </div>
           <div class="priority-options" role="group" aria-label="调度优先级预设">

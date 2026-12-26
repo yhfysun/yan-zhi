@@ -27,6 +27,8 @@ test('★ 主窗口 CSP 允许 yz:// 与本机 HTTP 插件前端', () => {
   // sec-lab / shop-ops 全部报 "violates script-src 'self'"，插件前端静默装不上。
   const allowed = MAIN_CJS.match(/script-src 'self' yz: \$\{API_ORIGIN\} http:\/\/localhost:\$\{API_PORT\}/g) || [];
   assert.ok(allowed.length >= 2, `dev/prod 两个 CSP 分支都必须放行 yz: 与本机 HTTP，实际命中 ${allowed.length}`);
+  const wasmAllowed = MAIN_CJS.match(/script-src 'self' yz: \$\{API_ORIGIN\} http:\/\/localhost:\$\{API_PORT\} 'wasm-unsafe-eval'/g) || [];
+  assert.ok(wasmAllowed.length >= 2, 'Three.js Meshopt 解码需要两个 CSP 分支显式放行 wasm-unsafe-eval');
 });
 
 test('safeJoin 拦截路径穿越与绝对路径注入', () => {

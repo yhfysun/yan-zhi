@@ -1,5 +1,8 @@
 <template>
-  <div class="kb-health">
+  <div v-if="canManage === false" class="kb-health kb-health-readonly">
+    <el-empty description="公开知识库为只读共享，不提供审计写入操作" :image-size="64" />
+  </div>
+  <div v-else class="kb-health">
     <div class="kb-health-head">
       <el-button size="small" type="primary" :loading="running" @click="doRun">跑一次审计</el-button>
       <span class="kb-health-hint">结构检查（断链/孤儿页/引用失效/重复/零引用）纯 SQL 可复现；语义检查需审计员执行器</span>
@@ -40,7 +43,9 @@ import { ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { kbWorkbenchApi } from './kb-workbench-api';
 
-const props = defineProps<{ baseId: string }>();
+const props = withDefaults(defineProps<{ baseId: string; canManage?: boolean }>(), {
+  canManage: true,
+});
 
 const running = ref(false);
 const reports = ref<any[]>([]);
@@ -62,13 +67,17 @@ function evidenceOf(i: any): string {
 }
 
 async function loadReports() {
-  if (!props.baseId) return;
+  if (!props.baseId || props.canManage === false) {
+    reports.value = [];
+    issues.value = [];
+    return;
+  }
   try {
     reports.value = await kbWorkbenchApi.listAuditReports(props.baseId);
     if (reports.value.length > 0 && !currentReportId.value) await selectReport(reports.value[0].id);
   } catch (e: any) { ElMessage.error(e?.message || '报告加载失败'); }
 }
-watch(() => props.baseId, () => { currentReportId.value = ''; void loadReports(); }, { immediate: true });
+watch(() => [props.baseId, props.canManage], () => { currentReportId.value = ''; void loadReports(); }, { immediate: true });
 defineExpose({ reload: loadReports });
 
 async function selectReport(id: string) {
@@ -80,6 +89,7 @@ async function selectReport(id: string) {
 }
 
 async function doRun() {
+  if (props.canManage === false) return;
   running.value = true;
   try {
     const r = await kbWorkbenchApi.runAudit(props.baseId);
@@ -100,6 +110,7 @@ async function doConvert(i: any) {
 
 <style scoped>
 .kb-health { display: flex; flex-direction: column; gap: 10px; height: 100%; overflow: hidden; }
+.kb-health-readonly { align-items: center; justify-content: center; }
 .kb-health-head { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; }
 .kb-health-hint { font-size: 12px; color: var(--el-text-color-secondary); }
 .kb-health-body { flex: 1 1 auto; display: flex; gap: 10px; min-height: 0; }

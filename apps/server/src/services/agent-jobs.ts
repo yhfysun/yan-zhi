@@ -27,6 +27,7 @@ import {
   resolveModelPricing,
 } from './usage-ledger.js';
 import { resolveFirstModel } from './model-pools.js';
+import { modelPriorityOrderSql } from './model-ranking.js';
 import { insertSkillDraft } from './skill-draft-store.js';
 import {
   addComment,
@@ -1026,7 +1027,7 @@ async function resolveNativeModel(job: AgentJob, agent: any): Promise<{ platform
       `SELECT m.id, m.platform_id
          FROM model m JOIN platform p ON p.id = m.platform_id
         WHERE m.user_id = ? AND m.enabled = 1 AND m.type = 'llm' AND m.visible = 1 AND p.llm_enabled = 1
-        ORDER BY CASE WHEN m.is_default = 1 THEN 0 ELSE 1 END, m.created_at ASC LIMIT 1`,
+        ORDER BY ${modelPriorityOrderSql('m')}, CASE WHEN m.is_default = 1 THEN 0 ELSE 1 END, m.created_at ASC LIMIT 1`,
     ).get(job.user_id) as any;
     if (fallback) {
       platformId = platformId || fallback.platform_id;
@@ -1220,6 +1221,30 @@ function notifyJobUser(job: AgentJob, kind: 'ai_review' | 'ai_blocked' | 'ai_fai
     ).run(uuid(), job.user_id, linkedIssue, kind, title.slice(0, 120), body.slice(0, 2000), Date.now());
     taskBoardEvents.emit('change', { projectId: '', issueId: linkedIssue || '' });
   } catch { /* 通知失败不影响任务终态 */ }
+}
+
+/**
+ * 任务显式选择 auto_on_failure 时，在进入待审查后启动运行反馈环。
+ * 反馈环自己的修复轮仍处于活动状态时会由服务端拒绝重复启动，因此这里不需要额外标记修复 Run。
+ */
+function scheduleAutoRunFeedback(job: AgentJob, workcellId: string | null): void {
+  if (!workcellId || job.input.feedbackLoopMode !== 'auto_on_failure') return;
+  const maxRounds = clampInt(job.input.feedbackLoopMaxRounds, 1, 3, 2);
+  setImmediate(() => {
+    void import('./run-feedback-loop.js')
+      .then(({ startWorkcellFeedbackLoop }) => startWorkcellFeedbackLoop(
+        job.user_id,
+        workcellId,
+        { mode: 'auto_on_failure', maxRounds },
+        job.workspace_id,
+      ))
+      .catch(async (error: any) => {
+        try {
+          const { createLogger } = await import('./logger.js');
+          createLogger('run-feedback').warn(`工作单 ${job.id} 自动反馈环未启动：${String(error?.message || error)}`);
+        } catch { /* 日志失败不影响任务结果 */ }
+      });
+  });
 }
 
 function recordCliUsage(job: AgentJob, run: AgentRun, usage: TokenUsageDetail | null): void {
@@ -1730,6 +1755,7 @@ async function finishRunSuccess(jobId: string, runId: string, payload: Record<st
   });
   postResultToBoardIssue(job, refreshedRun, result);
   notifyJobUser(job, 'ai_review', `AI 待验收：${job.title}`, 'AI 已完成本次执行，请查看结果并决定采纳或打回。');
+  scheduleAutoRunFeedback(requireJob(job.id), workcellId);
 }
 
 async function failRun(
@@ -1892,6 +1918,15 @@ export function createAgentJob(userId: string, input: Record<string, unknown>): 
     || requestedProfile === 'hosted_network'
     ? 'hosted_network'
     : 'local_desktop';
+  const feedbackPolicy = input.feedbackLoop && typeof input.feedbackLoop === 'object'
+    ? input.feedbackLoop as Record<string, unknown>
+    : {};
+  const requestedFeedbackMode = String(input.feedbackLoopMode || feedbackPolicy.mode || '').trim();
+  const feedbackLoopMode = requestedFeedbackMode === 'auto_on_failure' ? 'auto_on_failure' : null;
+  const feedbackLoopMaxRoundsRaw = input.feedbackLoopMaxRounds ?? feedbackPolicy.maxRounds;
+  const feedbackLoopMaxRounds = feedbackLoopMode
+    ? clampInt(feedbackLoopMaxRoundsRaw, 1, 3, 2)
+    : null;
   const inputRecord: Record<string, unknown> = {
     workspaceId: String(input.workspaceId || '').trim() || null,
     executionProfile,
@@ -1911,6 +1946,8 @@ export function createAgentJob(userId: string, input: Record<string, unknown>): 
     commandName: executor.commandName,
     agentConcurrencyLimit: executor.concurrencyLimit,
     runSetup: input.runSetup === true,
+    feedbackLoopMode,
+    feedbackLoopMaxRounds,
   };
   const tx = db.transaction(() => {
     db.prepare(

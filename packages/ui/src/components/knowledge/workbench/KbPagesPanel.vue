@@ -1,5 +1,8 @@
 <template>
-  <div class="kb-pages">
+  <div v-if="readOnly" class="kb-pages kb-pages-readonly">
+    <el-empty description="公开知识库为只读共享，仅支持原文查看与问答" :image-size="64" />
+  </div>
+  <div v-else class="kb-pages">
     <!-- 待审核提案（置顶，写入口只在这里） -->
     <div class="kb-proposals">
       <div class="kb-proposals-head">
@@ -110,7 +113,10 @@ import {
   kbWorkbenchApi, PROPOSAL_KIND_LABEL, type ProposalLite,
 } from './kb-workbench-api';
 
-const props = defineProps<{ baseId: string }>();
+const props = withDefaults(defineProps<{ baseId: string; canManage?: boolean }>(), {
+  canManage: true,
+});
+const readOnly = computed(() => props.canManage === false);
 
 const proposals = ref<ProposalLite[]>([]);
 const pages = ref<any[]>([]);
@@ -173,7 +179,13 @@ function prettyJson(s: string): string {
 }
 
 async function load() {
-  if (!props.baseId) return;
+  if (!props.baseId || readOnly.value) {
+    proposals.value = [];
+    pages.value = [];
+    current.value = null;
+    citations.value = [];
+    return;
+  }
   try {
     proposals.value = await kbWorkbenchApi.listProposals(props.baseId);
     pages.value = await kbWorkbenchApi.listPages(props.baseId);
@@ -181,7 +193,7 @@ async function load() {
     citations.value = [];
   } catch (e: any) { ElMessage.error(e?.message || '提案加载失败'); }
 }
-watch(() => props.baseId, () => { void load(); }, { immediate: true });
+watch(() => [props.baseId, props.canManage], () => { void load(); }, { immediate: true });
 defineExpose({ reload: load });
 
 async function selectPage(p: any) {
@@ -228,6 +240,7 @@ async function doReject(p: ProposalLite) {
 
 <style scoped>
 .kb-pages { display: flex; flex-direction: column; gap: 10px; height: 100%; overflow: hidden; }
+.kb-pages-readonly { align-items: center; justify-content: center; }
 .kb-proposals { flex: 0 0 auto; display: flex; flex-direction: column; }
 .kb-proposals-head { display: flex; align-items: center; gap: 8px; }
 .kb-proposals-count { font-size: 12px; color: var(--el-color-warning); }

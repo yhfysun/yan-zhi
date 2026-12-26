@@ -181,8 +181,10 @@ export function listLocalTemplateFloorplans(query: DesignLocalTemplateQuery): De
   const root = localTemplateRoot();
   if (!existsSync(root)) {
     return {
-      ok: false,
-      message: `本地模板目录不存在：${root}。请把静态模板包放到该目录，或设置 YZ_DESIGN_TEMPLATE_DIR。`,
+      ok: true,
+      records: [],
+      warnings: [`本地模板库尚未安装（目录：${root}），不影响平面设计、3D 与生图功能。`],
+      cached: true,
     };
   }
   const warnings: string[] = [];

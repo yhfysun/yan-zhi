@@ -26,7 +26,7 @@ import { listExamPapers, getExamPaper, submitExamPaper, type ExamType } from '..
 import { SOFT_MATERIALS, getSoftMaterial } from '../learning/exam-papers-extra.js';
 import { SOFT_EXAM_REGIONS, getSoftExamLiveInfo } from '../learning/soft-exam-live.js';
 import { listSecurityPaths, getSecurityPath } from '../learning/security-curriculum.js';
-import { transcribeClipAudio } from '../services/clip-asr.js';
+import { transcribeVoiceAudio } from '../services/voice-transcribe.js';
 import { scorePronunciation } from '../learning/pronunciation.js';
 import {
   normalizeBookSource,
@@ -875,10 +875,9 @@ router.post('/tts', async (req, res) => {
 });
 
 // POST /api/learning/voice —— 口语跟读识别：{audioBase64, mime, expected?, language?} → whisper 转写
-// 复用剪辑模式的 whisper 基建（clip-asr）——同一套依赖解析与错误指引，不另起炉灶。
+// 复用中性语音服务的 whisper 基建 —— 同一套依赖解析与错误指引，不另起炉灶。
 // 带 expected（目标句）时返回词级对齐发音打分（learning/pronunciation.ts 唯一实现）。
 router.post('/voice', async (req, res) => {
-  let tmpFile: string | null = null;
   try {
     if (isHostedNetworkProfile(executionProfileForRequest(isLoopbackRequest(req)))) {
       res.status(403).json({
@@ -888,24 +887,23 @@ router.post('/voice', async (req, res) => {
       return;
     }
     const body = req.body as { audioBase64?: string; mime?: string; expected?: string; language?: string };
-    const b64 = String(body.audioBase64 || '').replace(/^data:[^;]+;base64,/, '');
-    if (!b64) { res.status(400).json({ error: 'audioBase64 必填' }); return; }
-    const buf = Buffer.from(b64, 'base64');
-    if (buf.length > 15 * 1024 * 1024) { res.status(400).json({ error: '录音太大（>15MB）' }); return; }
-    const mime = String(body.mime || 'audio/webm');
-    const ext = mime.includes('wav') ? '.wav' : mime.includes('mp4') ? '.m4a' : mime.includes('ogg') ? '.ogg' : '.webm';
-    tmpFile = path.join(os.tmpdir(), `learning-voice-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`);
-    await fsp.writeFile(tmpFile, buf);
     // 场景对练允许中英混说：没有发音目标时交给 whisper 自动判定语言；
     // 跟读评分必须锁 en，否则中文口音提示会被识别成汉字，词级对齐失去意义。
     const expected = String(body.expected || '').trim();
     const language = expected ? 'en' : (String(body.language || '').trim() || 'auto');
-    const r = await transcribeClipAudio({ input: tmpFile, language, duration: 60 });
-    if (!r.ok || !r.cues?.length) {
+    const r = await transcribeVoiceAudio({
+      audioBase64: body.audioBase64,
+      mime: body.mime,
+      language,
+      duration: 60,
+      maxBytes: 15 * 1024 * 1024,
+      tmpPrefix: 'learning-voice',
+    });
+    if (!r.ok) {
       res.status(r.status || 400).json({ error: r.error || '识别失败', ...(r.extra || {}) });
       return;
     }
-    const text = r.cues.map((c) => c.text).join(' ').trim();
+    const text = r.text || '';
     res.json({
       data: {
         text,
@@ -915,9 +913,6 @@ router.post('/voice', async (req, res) => {
       },
     });
   } catch (e) { res.status(500).json({ error: e instanceof Error ? e.message : String(e) }); }
-  finally {
-    if (tmpFile) { try { fs.unlinkSync(tmpFile); } catch { /* 临时文件清理失败不阻塞 */ } }
-  }
 });
 
 // ── 课时进度入库（§4.6 P1：跨端备份；P0 的 localStorage 仍是主记录，本表只备份不读回） ──

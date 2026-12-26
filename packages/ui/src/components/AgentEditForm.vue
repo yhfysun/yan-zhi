@@ -253,8 +253,19 @@
                       <span class="tool-cat-count">{{ g.tools.length }}</span>
                     </div>
                     <div v-show="isBuiltinCatOpen(g.key)" class="chip-wrap">
-                      <label v-for="t in g.tools" :key="t.name" class="chip" :class="{ on: form.builtinToolIds.includes(t.name) }">
-                        <input type="checkbox" :value="t.name" v-model="form.builtinToolIds" hidden />{{ t.name }}
+                      <label
+                        v-for="t in g.tools"
+                        :key="t.name"
+                        class="chip tool-chip"
+                        :class="{
+                          on: form.builtinToolIds.includes(t.name),
+                          shell: toolExecutionSide(t.name) === 'frontend_shell',
+                        }"
+                        :title="toolExecutionSideHint(t.name)"
+                      >
+                        <input type="checkbox" :value="t.name" v-model="form.builtinToolIds" hidden />
+                        <span>{{ t.name }}</span>
+                        <small class="tool-chip-side">{{ toolExecutionSideShort(t.name) }}</small>
                       </label>
                     </div>
                   </div>
@@ -372,7 +383,11 @@ import ResourceAclDialog from './common/ResourceAclDialog.vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { User, EditPen, Cpu, Setting, Connection, Share, Files, Switch, ArrowRight, Collection, CopyDocument, Search, Notebook } from '@element-plus/icons-vue';
 import type { Agent } from '@yan-zhi/shared';
-import { DEFAULT_AGENT_PARAMS } from '@yan-zhi/shared';
+import {
+  DEFAULT_AGENT_PARAMS,
+  toolExecutionSide,
+  toolExecutionSideLabel,
+} from '@yan-zhi/shared';
 import { useAgentStore, usePlatformStore, useMcpStore, useSkillStore, useToolsStore, useAuthStore, useModelPoolStore } from '../stores';
 import { api } from '../api/client';
 import { agentJobsApi } from '../api/agent-jobs';
@@ -538,6 +553,15 @@ const skillGroups = computed(() => {
 });
 
 const builtinToolGroups = computed(() => toolsStore.builtinToolGroups);
+function toolExecutionSideShort(name: string): string {
+  return toolExecutionSide(name) === 'frontend_shell' ? '前端壳' : '后端';
+}
+function toolExecutionSideHint(name: string): string {
+  const side = toolExecutionSide(name);
+  return `${toolExecutionSideLabel(side)} · ${side === 'frontend_shell'
+    ? '由桌面/移动前端壳承接'
+    : '由后端服务执行'}`;
+}
 const builtinCatOpen = ref<Record<string, boolean>>({});
 function isBuiltinCatOpen(key: string) { return builtinCatOpen.value[key] !== false; }
 function toggleBuiltinCat(key: string) { builtinCatOpen.value[key] = !isBuiltinCatOpen(key); }
@@ -961,6 +985,18 @@ defineExpose({ save: handleSave, remove: handleDelete, reset: handleReset });
   border-color: var(--color-primary); background: rgba(99,102,241,0.08);
   color: var(--color-primary); font-weight: 600;
 }
+.tool-chip { align-items: center; gap: 5px; padding-right: 8px; }
+.tool-chip-side {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--color-text) 6%, transparent);
+  color: var(--color-text-secondary);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.tool-chip.shell .tool-chip-side { background: color-mix(in srgb, #d97706 12%, transparent); color: #b45309; }
+.tool-chip.on .tool-chip-side { background: color-mix(in srgb, var(--color-primary) 14%, transparent); color: var(--color-primary); }
 .kb-default-tag { font-size: 10px; font-weight: 700; color: var(--color-primary); margin-left: 2px; }
 
 .tool-cat { margin-bottom: 6px; }

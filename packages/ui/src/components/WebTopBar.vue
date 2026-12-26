@@ -23,9 +23,16 @@
         <img class="brand-logo" :src="brandLogo" :alt="brandName" draggable="false" />
         <span class="brand-title">{{ brandName }}</span>
       </div>
-      <div v-else class="brand">
+      <button
+        v-else
+        class="brand brand-home"
+        type="button"
+        title="返回首页"
+        aria-label="返回首页"
+        @click="router.push('/home')"
+      >
         <img class="brand-logo" :src="brandLogo" :alt="brandName" draggable="false" />
-      </div>
+      </button>
 
       <!-- 当前模式下拉 + 顶部工作方式切换 + 工具“更多”。 -->
       <nav v-if="!authMode && !modeLocked" class="title-nav">
@@ -1192,6 +1199,29 @@ onUnmounted(() => {
   height: 100%;
   padding: 0 12px 0 14px;
   border-right: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
+}
+
+.brand-home {
+  border-top: 0;
+  border-bottom: 0;
+  border-left: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+  transition: background 0.15s ease;
+}
+
+.brand-home:hover {
+  background: color-mix(in srgb, var(--color-primary) 8%, transparent);
+}
+
+.brand-home:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-primary) 58%, transparent);
+  outline-offset: -2px;
 }
 
 .brand-logo {

@@ -3,6 +3,7 @@ import { db } from '../db.js';
 import { normalizePermissionMode, type PermissionMode } from '../tool-permission.js';
 import { isRuntimeMode } from '../plugins/runtime-modes.js';
 import { aclExistsSql } from './resource-acl.js';
+import { modelPriorityOrderSql } from './model-ranking.js';
 
 export const IM_BOT_PROFILE_MODES = [
   'office',
@@ -203,7 +204,7 @@ function findDefaultModel(userId: string): { platformId: string; modelId: string
        AND COALESCE(m.enabled, 1) = 1
        AND COALESCE(m.visible, 1) = 1
        AND COALESCE(p.llm_enabled, 1) = 1
-     ORDER BY m.is_default DESC, m.created_at ASC
+     ORDER BY ${modelPriorityOrderSql('m')}, m.is_default DESC, m.created_at ASC
      LIMIT 1`,
   ).get(userId, userId, userId, userId, userId) as { id?: string; platform_id?: string } | undefined;
   return row?.id && row?.platform_id

@@ -146,6 +146,48 @@ export interface AgentWorkcellDetail {
   services: AgentWorkcellService[];
 }
 
+export interface WorkcellFeedbackRound {
+  id: string;
+  loopId: string;
+  workcellId: string;
+  roundNo: number;
+  beforeHead: string | null;
+  afterHead: string | null;
+  beforeSnapshot: string | null;
+  afterSnapshot: string | null;
+  category: string | null;
+  fingerprint: string | null;
+  summary: Record<string, unknown>;
+  evidenceIds: string[];
+  agentRunId: string | null;
+  status: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface WorkcellFeedbackLoop {
+  id: string;
+  userId: string;
+  workspaceId: string | null;
+  workcellId: string;
+  agentJobId: string;
+  mode: 'manual' | 'auto_on_failure';
+  status: 'verifying' | 'repairing' | 'reverifying' | 'succeeded' | 'exhausted' | 'needs_human' | 'cancelled' | string;
+  roundCount: number;
+  maxRounds: number;
+  recipeDigest: string | null;
+  passingHead: string | null;
+  passingSnapshot: string | null;
+  stopReason: string | null;
+  errorSummary: string | null;
+  createdBy: string;
+  startedAt: number | null;
+  endedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+  rounds: WorkcellFeedbackRound[];
+}
+
 export interface AgentWorkcellDiff {
   diff: string;
   changedFiles: string[];
@@ -155,6 +197,25 @@ export interface AgentWorkcellDiff {
   latestRunChangedFiles: string[];
   latestRunDiffTruncated: boolean;
   latestRunCheckpointId: string | null;
+  metrics: WorkcellEvidenceMetrics;
+  latestRunMetrics: WorkcellEvidenceMetrics;
+}
+
+export interface WorkcellEvidenceMetrics {
+  changedFiles: number;
+  addedLines: number;
+  removedLines: number;
+  newFiles: number;
+  existingFilesChanged: number;
+  shortcutDebts: number;
+  evidenceCount: number;
+  passedEvidence: number;
+  failedEvidence: number;
+  unknownEvidence: number;
+  staleEvidence: number;
+  reviewCount: number;
+  latestReviewStatus: string;
+  latestReviewBlockers: number;
 }
 
 export interface AgentWorkcellCleanupItem {
@@ -223,8 +284,35 @@ export const workcellsApi = {
       ran?: number;
       passed?: number;
       failed?: number;
-      results?: Array<{ command: string[]; passed: boolean; exitCode: number; output: string }>;
+      results?: Array<{ command: string[]; passed: boolean; exitCode: number; output: string; evidenceId?: string }>;
+      evidenceIds?: string[];
+      recipeDigest?: string;
+      headRevision?: string | null;
+      snapshotCommit?: string | null;
     }>(`/workcells/${encodeURIComponent(id)}/verify`, {});
+  },
+  latestFeedback(id: string) {
+    return api.get<WorkcellFeedbackLoop | null>(
+      `/workcells/${encodeURIComponent(id)}/feedback-loops/latest`,
+    );
+  },
+  startFeedback(id: string, body: { mode?: 'manual' | 'auto_on_failure'; maxRounds?: number } = {}) {
+    return api.post<WorkcellFeedbackLoop>(
+      `/workcells/${encodeURIComponent(id)}/feedback-loops`,
+      { mode: body.mode || 'manual', maxRounds: body.maxRounds || 2 },
+    );
+  },
+  cancelFeedback(id: string, loopId: string) {
+    return api.post<WorkcellFeedbackLoop>(
+      `/workcells/${encodeURIComponent(id)}/feedback-loops/${encodeURIComponent(loopId)}/cancel`,
+      {},
+    );
+  },
+  continueFeedback(id: string, loopId: string) {
+    return api.post<WorkcellFeedbackLoop>(
+      `/workcells/${encodeURIComponent(id)}/feedback-loops/${encodeURIComponent(loopId)}/continue`,
+      {},
+    );
   },
   cleanupPreview(days = 14) {
     return api.get<{ cutoff: number; olderThanDays: number; candidates: AgentWorkcellCleanupItem[] }>(

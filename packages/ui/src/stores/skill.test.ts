@@ -92,4 +92,24 @@ describe('skill store · 脏 JSON 字段的降级', () => {
     expect(s.frontmatter.triggers).toEqual(['剪辑']);
     expect(s.files).toEqual(files);
   });
+
+  it('模型评测接口走 Skill 专属路由并保留结果', async () => {
+    (api.get as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: { currentDigest: 'sha256:abc', runs: [{ id: 'smer_1', stale: false }] },
+    });
+    (api.post as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: { id: 'smer_2', status: 'pass', result: { passed: 1, attempted: 1 } },
+    });
+    const st = await freshStore();
+    const history = await st.loadModelEvalRuns('skill_1');
+    const run = await st.runModelEval('skill_1', { maxCases: 2, costLimitCny: 1 });
+
+    expect(api.get).toHaveBeenCalledWith('/skills/skill_1/model-evaluations');
+    expect(api.post).toHaveBeenCalledWith('/skills/skill_1/model-evaluations', {
+      maxCases: 2,
+      costLimitCny: 1,
+    });
+    expect(history.currentDigest).toBe('sha256:abc');
+    expect(run.id).toBe('smer_2');
+  });
 });

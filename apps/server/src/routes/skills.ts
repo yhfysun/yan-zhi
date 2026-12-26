@@ -6,6 +6,11 @@ import { db, resetBuiltinSkill } from '../db.js';
 import { isSafeSkillFilePath } from '../services/skill-files.js';
 import { auditSkill } from '../services/skill-audit.js';
 import { prescribeSkills } from '../services/skill-prescription.js';
+import {
+  currentSkillPackageDigest,
+  listSkillModelEvalRuns,
+  runSkillModelEvaluation,
+} from '../services/skill-model-eval.js';
 import { userIsSuperAdmin } from '../rbac.js';
 
 const router = Router();
@@ -13,6 +18,14 @@ router.use(authMiddleware);
 
 function canPublishOfficial(userId: string): boolean {
   return getAuthMode() === 'guest' || userIsSuperAdmin(userId);
+}
+
+function visibleSkill(userId: string, skillId: string): any | null {
+  return db.prepare(
+    `SELECT * FROM skill
+      WHERE id = ? AND (user_id = ? OR user_id = ? OR ${aclExistsSql('skill', 'skill.id')})
+      LIMIT 1`,
+  ).get(skillId, userId, 'guest', userId, userId, userId) || null;
 }
 
 // GET /api/skills —— 可见 = 自己的 ∪ guest 预置 ∪ ACL 授权；其他共享资源需从商城拉取副本
@@ -63,10 +76,54 @@ router.post('/recommend', (req: Request, res: Response) => {
   });
 });
 
+// GET /api/skills/:id/model-evaluations —— 最近的模型端到端评测；包内容变化后自动标 stale。
+router.get('/:id/model-evaluations', (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const skill = visibleSkill(userId, req.params.id);
+  if (!skill) {
+    res.status(404).json({ error: 'Skill 不存在' });
+    return;
+  }
+  const currentDigest = currentSkillPackageDigest(skill);
+  res.json({
+    data: {
+      currentDigest,
+      runs: listSkillModelEvalRuns(skill.id, currentDigest),
+    },
+  });
+});
+
+// POST /api/skills/:id/model-evaluations —— 用户显式触发模型端到端评测。
+// 题数/费用有硬上限；不在保存 Skill 时自动运行。
+router.post('/:id/model-evaluations', async (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const skill = visibleSkill(userId, req.params.id);
+  if (!skill) {
+    res.status(404).json({ error: 'Skill 不存在' });
+    return;
+  }
+  try {
+    const run = await runSkillModelEvaluation({
+      userId,
+      skillId: String(skill.id),
+      body: skill.body,
+      filesJson: skill.files_json,
+      platformId: req.body?.platformId,
+      modelId: req.body?.modelId,
+      maxCases: req.body?.maxCases,
+      costLimitCny: req.body?.costLimitCny,
+      maxTokens: req.body?.maxTokens,
+    });
+    res.json({ data: run });
+  } catch (error) {
+    res.status(400).json({ error: (error as Error).message || '模型端到端评测失败' });
+  }
+});
+
 // POST /api/skills
 router.post('/', (req: Request, res: Response) => {
   const userId = req.user!.userId;
-  const { name, description, triggers, body, category, files, pageAssets, capabilities } = req.body || {};
+  const { name, description, triggers, body, category, files, pageAssets, capabilities, alwaysInject } = req.body || {};
   if (!name || !body) { res.status(400).json({ error: '名称和 body 为必填项' }); return; }
   // 子目录文件（2026-10-06）：[{path, content}]，path 相对 skill 根（禁绝对路径/..）
   const safeFiles = Array.isArray(files)
@@ -77,13 +134,13 @@ router.post('/', (req: Request, res: Response) => {
   const id = uuid();
   const now = Date.now();
   db.prepare(
-    'INSERT INTO skill (id, user_id, name, description, triggers_json, body, category, files_json, page_asset_refs_json, asset_capabilities_json, enabled, installs, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO skill (id, user_id, name, description, triggers_json, body, category, files_json, page_asset_refs_json, asset_capabilities_json, enabled, installs, always_inject, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   ).run(
     id, userId, name, description || null, JSON.stringify(triggers || []), body, category || null,
     safeFiles.length ? JSON.stringify(safeFiles) : null,
     JSON.stringify(Array.isArray(pageAssets) ? pageAssets : []),
     JSON.stringify(Array.isArray(capabilities) ? capabilities : []),
-    1, 0, now,
+    1, 0, alwaysInject ? 1 : 0, now,
   );
   const row = db.prepare('SELECT * FROM skill WHERE id = ?').get(id);
   res.json({ data: row });
@@ -102,6 +159,7 @@ router.patch('/:id', (req: Request, res: Response) => {
   if (req.body.description !== undefined) { sets.push('description = ?'); vals.push(req.body.description); }
   if (req.body.body !== undefined) { sets.push('body = ?'); vals.push(req.body.body); }
   if (req.body.enabled !== undefined) { sets.push('enabled = ?'); vals.push(req.body.enabled ? 1 : 0); }
+  if (req.body.alwaysInject !== undefined) { sets.push('always_inject = ?'); vals.push(req.body.alwaysInject ? 1 : 0); }
   if (req.body.category !== undefined) { sets.push('category = ?'); vals.push(req.body.category); }
   if (req.body.triggers !== undefined) { sets.push('triggers_json = ?'); vals.push(JSON.stringify(req.body.triggers)); }
   if (req.body.pageAssets !== undefined) { sets.push('page_asset_refs_json = ?'); vals.push(JSON.stringify(Array.isArray(req.body.pageAssets) ? req.body.pageAssets : [])); }

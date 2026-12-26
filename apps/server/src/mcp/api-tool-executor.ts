@@ -26,6 +26,7 @@ import { DEFAULT_CONTEXT_WINDOW } from '../constants.js';
 import { AGENS_API_URL, inferCapabilitiesFromModelId } from '../agens-platform/service.js';
 import { resolvePool } from '../services/model-pools.js';
 import { resolveDesignMediaPreference } from '../services/design-model-config.js';
+import { modelPriorityOrderSql } from '../services/model-ranking.js';
 import { hasTokenPool } from '../services/token-pool.js';
 import { serverState } from '../state.js';
 import { resolveFfmpeg, installFfmpeg } from './ffmpeg-runtime.js';
@@ -71,7 +72,8 @@ import {
   type WorkingFactKind,
 } from '../services/tool-presentation.js';
 import { setSpaceTaskType, resolveSpaceResourceRoot } from '../services/space-resources.js';
-import { APP_GUIDE_DOCS, APP_GUIDE_VERSION, TASK_TYPE_IDS, getTaskType } from '@yan-zhi/shared';
+import { APP_GUIDE_DOCS, APP_GUIDE_VERSION, TASK_TYPE_IDS, buildDramaCanvasFromBrief, getTaskType } from '@yan-zhi/shared';
+import type { DesignGeometryPayload } from '@yan-zhi/shared';
 import { dramaExternalBatchQueueProgress } from '@yan-zhi/shared';
 import { readBrowserMemoryOverview } from '../services/browser-memory.js';
 import {
@@ -115,6 +117,7 @@ import {
   recordDramaOutput,
   upsertDramaProject,
 } from '../services/drama-store.js';
+import { generateDramaVideo } from '../services/drama-video-generate.js';
 import {
   adoptDramaVariantOutput,
   buildDramaExternalRenderConfirmPlan,
@@ -149,6 +152,7 @@ import {
 import {
   listDramaImageModels,
   processDramaImage,
+  processDramaRegionEdit,
 } from '../services/drama-image-process.js';
 import {
   DRAMA_IMAGE_OPERATION_LABEL,
@@ -842,14 +846,19 @@ interface MediaPlatformCtx {
 }
 
 /**
- * 候选池里的媒体模型（image/video 槽位）→ 模型 id 序列（有序）。
+ * 候选池里的媒体模型（image/video 槽位）→ 上游模型名 + 平台 id（有序）。
  * 无池配置（三层全空）时返回空数组：调用方回落到历史默认行为，零配置不回归。
  */
-function resolveMediaPoolModels(userId: string | null | undefined, slot: 'image' | 'video'): string[] {
+interface MediaModelCandidate {
+  model: string;
+  platformId?: string;
+}
+
+function resolveMediaPoolModels(userId: string | null | undefined, slot: 'image' | 'video'): MediaModelCandidate[] {
   if (!userId) return [];
   try {
     const pool = resolvePool(db, { userId }, slot);
-    return pool.map((e) => e.model.id);
+    return pool.map((e) => ({ model: e.model.modelId, platformId: e.platformId }));
   } catch {
     return []; // 池解析不该阻断生图：任何异常都退回默认模型
   }
@@ -878,11 +887,11 @@ function resolveMediaPlatform(args: Record<string, unknown>, userId?: string | n
       return db.prepare('SELECT id, api_url, api_key_enc FROM platform WHERE id = ? AND llm_enabled = 1').get(platformId);
     }
     const cond = userId ? 'AND m.user_id = ?' : '';
-    const params: unknown[] = userId ? [modelRef, modelRef, userId] : [modelRef, modelRef];
+    const params: unknown[] = userId ? [modelRef, modelRef, modelRef, userId] : [modelRef, modelRef, modelRef];
     return db.prepare(
       `SELECT p.id, p.api_url, p.api_key_enc FROM model m JOIN platform p ON p.id = m.platform_id
-        WHERE (m.model_id = ? OR m.alias = ?) AND m.enabled = 1 AND m.visible = 1 AND p.llm_enabled = 1 ${cond}
-        ORDER BY m.id LIMIT 1`,
+        WHERE (m.id = ? OR m.model_id = ? OR m.alias = ?) AND m.enabled = 1 AND m.visible = 1 AND p.llm_enabled = 1 ${cond}
+        ORDER BY ${modelPriorityOrderSql('m')}, m.is_default DESC, m.created_at ASC LIMIT 1`,
     ).get(...params);
   })() as { id: string; api_url: string; api_key_enc: string | null } | undefined;
   if (!platRow) {
@@ -914,9 +923,9 @@ function mediaModelCapabilitiesJson(platformId: string | undefined, model: strin
   try {
     const row = db.prepare(
       `SELECT capabilities_json FROM model
-       WHERE platform_id = ? AND (model_id = ? OR alias = ?) AND enabled = 1
-       ORDER BY is_default DESC, created_at ASC LIMIT 1`,
-    ).get(platformId, model, model) as { capabilities_json?: string | null } | undefined;
+       WHERE platform_id = ? AND (id = ? OR model_id = ? OR alias = ?) AND enabled = 1
+       ORDER BY ${modelPriorityOrderSql()}, is_default DESC, created_at ASC LIMIT 1`,
+    ).get(platformId, model, model, model) as { capabilities_json?: string | null } | undefined;
     return row?.capabilities_json || null;
   } catch {
     return null;
@@ -1630,12 +1639,15 @@ async function mediaGenerateImage(
   const preference = userId
     ? resolveDesignMediaPreference(userId, hasReference ? 'image-to-image' : 'text-to-image')
     : null;
+  const poolCandidates = !explicitModel && !preference
+    ? resolveMediaPoolModels(userId, 'image')
+    : [];
   const chain: Array<{ model: string; platformId?: string }> = explicitModel
     ? [{ model: explicitModel, platformId: str(args, 'platformId').trim() || undefined }]
     : preference
       ? [{ model: preference.modelId, platformId: preference.platformId }]
-      : (resolveMediaPoolModels(userId, 'image').length
-        ? resolveMediaPoolModels(userId, 'image').map((model) => ({ model }))
+      : (poolCandidates.length
+        ? poolCandidates
         : [{ model: 'agnes-image-2.5-flash' }]);
   let lastErrResult: MpcToolExecutionResult | null = null;
   for (const item of chain) {
@@ -1664,6 +1676,7 @@ export async function generateImageForUser(input: {
   size?: string;
   strength?: number;
   images?: string[];
+  geometry?: DesignGeometryPayload;
 }): Promise<
   | { ok: true; url: string; file?: string; model: string; description: string }
   | { ok: false; error: string }
@@ -1675,6 +1688,7 @@ export async function generateImageForUser(input: {
     ...(input.size ? { size: input.size } : {}),
     ...(Number.isFinite(Number(input.strength)) && Number(input.strength) > 0 ? { strength: Number(input.strength) } : {}),
     ...(input.images?.length ? { images: input.images } : {}),
+    ...(input.geometry ? { geometry: input.geometry } : {}),
   }, input.userId);
   if (result.isError) {
     return { ok: false, error: String(result.content?.[0]?.text || '生图失败') };
@@ -1713,7 +1727,7 @@ function listWebConnectors(userId?: string | null): MpcToolExecutionResult {
           capabilities: model.capabilities,
         }))
       : (db.prepare(
-          "SELECT model_id AS id, alias AS name, type, capabilities_json AS capabilities FROM model WHERE platform_id = ? ORDER BY is_default DESC, created_at ASC",
+          `SELECT model_id AS id, alias AS name, type, capabilities_json AS capabilities FROM model WHERE platform_id = ? ORDER BY ${modelPriorityOrderSql()}, is_default DESC, created_at ASC`,
         ).all(row.id) as any[]).map((model) => ({
           ...model,
           capabilities: (() => { try { return JSON.parse(model.capabilities || '[]'); } catch { return []; } })(),
@@ -1749,7 +1763,12 @@ async function webConnectorChat(args: Record<string, unknown>, userId?: string |
         ORDER BY is_builtin DESC, created_at ASC LIMIT 1
       `).get(userId || 'guest') as any;
   if (!row) return fail('没有可用的网页连接器，请先在模型平台添加并配置账号');
-  const selectedModel = model || 'gpt-6-thinking';
+  const configuredModel = model || (db.prepare(
+    `SELECT model_id FROM model
+      WHERE platform_id = ? AND enabled = 1 AND visible = 1 AND type = 'llm'
+      ORDER BY ${modelPriorityOrderSql()}, is_default DESC, created_at ASC LIMIT 1`,
+  ).get(row.id) as { model_id?: string } | undefined)?.model_id || '';
+  const selectedModel = configuredModel || 'gpt-6-thinking';
   try {
     let content = '';
     const messages: Message[] = [{
@@ -1792,6 +1811,9 @@ async function mediaGenerateImageOnce(
   const imageList: string[] = Array.isArray(imagesRaw)
     ? imagesRaw.map((v) => String(v)).filter((v) => v.trim())
     : (typeof imagesRaw === 'string' && imagesRaw.trim() ? [imagesRaw.trim()] : []);
+  const geometryPayload = args.geometry && typeof args.geometry === 'object'
+    ? args.geometry as DesignGeometryPayload
+    : null;
 
   const webSessionTarget = (() => {
     const platformId = str(args, 'platformId').trim();
@@ -1805,7 +1827,7 @@ async function mediaGenerateImageOnce(
         FROM platform p JOIN model m ON m.platform_id = p.id
         WHERE p.id = ? AND p.protocol = 'web-session'
           AND m.enabled = 1 AND m.visible = 1 AND m.type = 'image' ${condUser}
-        ORDER BY m.is_default DESC, m.created_at ASC LIMIT 1`;
+        ORDER BY ${modelPriorityOrderSql('m')}, m.is_default DESC, m.created_at ASC LIMIT 1`;
       params.push(platformId);
       if (userId) params.push(userId);
     } else {
@@ -1814,7 +1836,7 @@ async function mediaGenerateImageOnce(
         WHERE p.protocol = 'web-session' AND p.llm_enabled = 1
           AND m.enabled = 1 AND m.visible = 1 AND m.type = 'image'
           AND (m.model_id = ? OR m.alias = ?) ${condUser}
-        ORDER BY m.is_default DESC, m.created_at ASC LIMIT 1`;
+        ORDER BY ${modelPriorityOrderSql('m')}, m.is_default DESC, m.created_at ASC LIMIT 1`;
       params.push(model, model);
       if (userId) params.push(userId);
     }
@@ -1894,6 +1916,7 @@ async function mediaGenerateImageOnce(
             ...(size ? { size } : {}),
             ...(strength ? { strength } : {}),
             image: base64Images[0],
+            ...(geometryPayload ? { geometry: geometryPayload } : {}),
           }),
         }, generationTimeoutMs);
       } catch (e: unknown) {
@@ -2016,18 +2039,25 @@ async function mediaGenerateImageOnce(
 // 模型层走 OpenAI 兼容 POST /v1/audio/speech（二进制音频响应）；
 // 系统层走 Windows SAPI / macOS say（离线可用）。双层失败才报错，错误信息带上各层原因。
 
-function hasConfiguredTtsModel(userId?: string | null): boolean {
+function findPreferredTtsModel(userId?: string | null): { platformId: string; modelId: string } | null {
   try {
-    const cond = userId ? 'AND m.user_id = ?' : '';
+    const cond = userId ? 'AND (m.user_id = ? OR m.is_public = 1)' : '';
     const params: unknown[] = userId ? [userId] : [];
     const row = db.prepare(
-      `SELECT m.id FROM model m JOIN platform p ON p.id = m.platform_id
+      `SELECT m.model_id, p.id AS platform_id FROM model m JOIN platform p ON p.id = m.platform_id
         WHERE m.enabled = 1 AND m.visible = 1 AND p.llm_enabled = 1
-          AND (m.type = 'audio' OR m.capabilities LIKE '%audio%' OR m.capabilities LIKE '%tts%' OR m.capabilities LIKE '%speech%') ${cond}
+          AND (m.type = 'audio' OR m.capabilities_json LIKE '%audio%' OR m.capabilities_json LIKE '%tts%' OR m.capabilities_json LIKE '%speech%') ${cond}
+        ORDER BY ${modelPriorityOrderSql('m')}, m.is_default DESC, m.created_at ASC
         LIMIT 1`,
-    ).get(...params);
-    return !!row;
-  } catch { return false; }
+    ).get(...params) as { model_id?: string; platform_id?: string } | undefined;
+    return row?.model_id && row?.platform_id
+      ? { platformId: row.platform_id, modelId: row.model_id }
+      : null;
+  } catch { return null; }
+}
+
+function hasConfiguredTtsModel(userId?: string | null): boolean {
+  return !!findPreferredTtsModel(userId);
 }
 
 async function ttsViaModel(
@@ -2037,8 +2067,14 @@ async function ttsViaModel(
   userId?: string | null,
   conversationId?: string,
 ): Promise<{ ok: true; result: MpcToolExecutionResult } | { ok: false; error: string }> {
-  const model = str(args, 'model') || 'tts-1';
-  const ctx = resolveMediaPlatform(args, userId);
+  const explicitModel = str(args, 'model').trim();
+  const explicitPlatform = str(args, 'platformId').trim();
+  const preferred = !explicitModel && !explicitPlatform ? findPreferredTtsModel(userId) : null;
+  const model = explicitModel || preferred?.modelId || 'tts-1';
+  const ctx = resolveMediaPlatform(
+    preferred ? { ...args, platformId: preferred.platformId, model: preferred.modelId } : args,
+    userId,
+  );
   if (!ctx.ok) return { ok: false, error: ctx.error };
   if (!ctx.keys.length) return { ok: false, error: '未找到该平台的 API Key（Token 池为空），请先在模型平台里配置' };
   let lastErr = '';
@@ -3220,38 +3256,54 @@ export async function dramaProjectTool(
       const sourceFile = str(args, 'sourceFile').trim();
       const operation = str(args, 'operation').trim().toLowerCase();
       if (!sourceFile) return fail('image_process 需要 sourceFile');
-      if (operation !== 'remove-background' && operation !== 'erase-region' && operation !== 'layer-separation') {
-        return fail('image_process 的 operation 必须是 remove-background / erase-region / layer-separation');
+      if (operation !== 'remove-background'
+        && operation !== 'erase-region'
+        && operation !== 'layer-separation'
+        && operation !== 'ai-region-edit') {
+        return fail('image_process 的 operation 必须是 remove-background / erase-region / layer-separation / ai-region-edit');
       }
       const regionRaw = args.region && typeof args.region === 'object'
         ? args.region as Record<string, unknown>
         : {};
-      const derivation = await processDramaImage({
-        userId,
-        ...(str(args, 'shotId').trim() ? { shotId: str(args, 'shotId').trim() } : {}),
-        sourceFile,
-        ...(str(args, 'sourceReferenceId').trim()
-          ? { sourceReferenceId: str(args, 'sourceReferenceId').trim() }
-          : {}),
-        operation: operation as DramaImageOperation,
-        ...(str(args, 'modelId').trim() ? { modelId: str(args, 'modelId').trim() } : {}),
-        ...(Object.keys(regionRaw).length
-          ? {
-              region: {
-                x: Number(regionRaw.x),
-                y: Number(regionRaw.y),
-                width: Number(regionRaw.width),
-                height: Number(regionRaw.height),
-              },
-            }
-          : {}),
-        rightsConfirmed: args.rightsConfirmed === true,
-      });
+      const region = Object.keys(regionRaw).length
+        ? {
+            x: Number(regionRaw.x),
+            y: Number(regionRaw.y),
+            width: Number(regionRaw.width),
+            height: Number(regionRaw.height),
+          }
+        : undefined;
+      const shotId = str(args, 'shotId').trim();
+      const sourceReferenceId = str(args, 'sourceReferenceId').trim();
+      const derivation = operation === 'ai-region-edit'
+        ? await processDramaRegionEdit({
+            userId,
+            ...(shotId ? { shotId } : {}),
+            sourceFile,
+            ...(sourceReferenceId ? { sourceReferenceId } : {}),
+            prompt: str(args, 'prompt').trim(),
+            ...(region ? { region } : {}),
+            ...(str(args, 'model').trim() ? { model: str(args, 'model').trim() } : {}),
+            ...(str(args, 'platformId').trim() ? { platformId: str(args, 'platformId').trim() } : {}),
+            ...(args.feather !== undefined && args.feather !== null && String(args.feather).trim() !== ''
+              ? { feather: Number(args.feather) }
+              : {}),
+            rightsConfirmed: args.rightsConfirmed === true,
+          }, (generationArgs) => mediaGenerateImage(generationArgs, userId, conversationId))
+        : await processDramaImage({
+            userId,
+            ...(shotId ? { shotId } : {}),
+            sourceFile,
+            ...(sourceReferenceId ? { sourceReferenceId } : {}),
+            operation: operation as DramaImageOperation,
+            ...(str(args, 'modelId').trim() ? { modelId: str(args, 'modelId').trim() } : {}),
+            ...(region ? { region } : {}),
+            rightsConfirmed: args.rightsConfirmed === true,
+          });
       const current = getDramaProject(userId, projectId);
       if (!current) return fail(`剧集项目不存在: ${projectId}`);
       current.imageDerivations = [...(current.imageDerivations || []), derivation];
       let reference: DramaMediaReference | undefined;
-      const shotId = str(args, 'shotId').trim();
       const role = str(args, 'referenceRole').trim() as DramaReferenceRole;
       const allowedRoles: DramaReferenceRole[] = [
         'character-identity', 'character-outfit', 'character-action', 'scene',
@@ -3260,6 +3312,7 @@ export async function dramaProjectTool(
       if (shotId && allowedRoles.includes(role)) {
         const shot = current.episodes.flatMap((episode) => episode.shots).find((item) => item.id === shotId);
         const file = derivation.derivedFiles.find((item) => item.role === 'foreground')
+          || derivation.derivedFiles.find((item) => item.role === 'edited')
           || derivation.derivedFiles.find((item) => item.role === 'cleaned')
           || derivation.derivedFiles.find((item) => item.role === 'background')
           || derivation.derivedFiles[0];
@@ -3282,6 +3335,75 @@ export async function dramaProjectTool(
         ...(reference ? { reference } : {}),
         project,
       }));
+    }
+    if (op === 'video_generate') {
+      if (!projectId) return fail('video_generate 需要 projectId');
+      const shotId = str(args, 'shotId').trim();
+      if (!shotId) return fail('video_generate 需要 shotId');
+      const videoEngine = str(args, 'videoEngine').trim().toLowerCase();
+      if (videoEngine && videoEngine !== 'cloud' && videoEngine !== 'comfyui') {
+        return fail('video_generate 的 videoEngine 必须是 cloud / comfyui');
+      }
+      const optionalNumber = (key: string): number | undefined => {
+        const raw = args[key];
+        if (raw === undefined || raw === null || String(raw).trim() === '') return undefined;
+        const value = Number(raw);
+        return Number.isFinite(value) ? value : undefined;
+      };
+      const videoStrength = optionalNumber('videoStrength');
+      const videoCfg = optionalNumber('videoCfg');
+      const videoSteps = optionalNumber('videoSteps');
+      const waitMinutes = optionalNumber('waitMinutes');
+      const result = await generateDramaVideo({
+        userId,
+        ...(conversationId ? { conversationId } : {}),
+        projectId,
+        shotId,
+        prompt: str(args, 'prompt').trim(),
+        ...(videoEngine === 'cloud' || videoEngine === 'comfyui' ? { engine: videoEngine } : {}),
+        ...(str(args, 'model').trim() ? { model: str(args, 'model').trim() } : {}),
+        ...(str(args, 'platformId').trim() ? { platformId: str(args, 'platformId').trim() } : {}),
+        ...(str(args, 'seconds').trim() ? { seconds: str(args, 'seconds').trim() } : {}),
+        ...(str(args, 'size').trim() ? { size: str(args, 'size').trim() } : {}),
+        ...(str(args, 'firstFrame').trim() ? { firstFrame: str(args, 'firstFrame').trim() } : {}),
+        ...(str(args, 'lastFrame').trim() ? { lastFrame: str(args, 'lastFrame').trim() } : {}),
+        ...(str(args, 'upgradeFromOutputId').trim()
+          ? { upgradeFromOutputId: str(args, 'upgradeFromOutputId').trim() }
+          : {}),
+        ...(str(args, 'videoModel').trim() ? { videoModel: str(args, 'videoModel').trim() } : {}),
+        ...(videoStrength !== undefined ? { videoStrength } : {}),
+        ...(videoCfg !== undefined ? { videoCfg } : {}),
+        ...(videoSteps !== undefined ? { videoSteps } : {}),
+        ...(waitMinutes !== undefined ? { waitMinutes } : {}),
+      }, (generationArgs) => mediaGenerateVideo(generationArgs, userId, conversationId));
+      return ok(JSON.stringify({ ok: true, ...result }));
+    }
+    if (op === 'canvas_build') {
+      if (!projectId) return fail('canvas_build 需要 projectId');
+      const brief = str(args, 'brief').trim();
+      if (!brief) return fail('canvas_build 需要 brief（一句创意或镜头描述）');
+      const current = getDramaProject(userId, projectId);
+      if (!current) return fail(`剧集项目不存在: ${projectId}`);
+      const providerRaw = str(args, 'provider').trim().toLowerCase();
+      if (providerRaw && providerRaw !== 'api' && providerRaw !== 'external') {
+        return fail('canvas_build 的 provider 必须是 api / external');
+      }
+      const shotId = str(args, 'shotId').trim() || current.selectedShotId;
+      const creativeCanvas = buildDramaCanvasFromBrief({
+        project: current,
+        shotId,
+        brief,
+        ...(Array.isArray(args.skillIds)
+          ? { skillIds: args.skillIds.map(String).filter(Boolean) }
+          : {}),
+        ...(providerRaw === 'api' || providerRaw === 'external' ? { provider: providerRaw } : {}),
+        ...(str(args, 'draftSize').trim() ? { draftSize: str(args, 'draftSize').trim() } : {}),
+        ...(str(args, 'finalSize').trim() ? { finalSize: str(args, 'finalSize').trim() } : {}),
+      });
+      current.creativeCanvas = creativeCanvas;
+      current.updatedAt = Date.now();
+      const project = upsertDramaProject(userId, current);
+      return ok(JSON.stringify({ ok: true, canvas: creativeCanvas, project }));
     }
     // ===== 外部引擎渲染（LibTV 等）：幂等提交 / 状态推进 / 产物回写 / 验收 =====
     if (op === 'external_render_submit') {
@@ -3742,7 +3864,7 @@ export async function dramaProjectTool(
     return fail(
       'op 必须是 get / save / patch_shot / record_output / link_clip / external_render_submit / '
       + 'external_render_dispatch / external_render_refresh / engine_status / engine_models / '
-      + 'image_process_models / image_process / '
+      + 'image_process_models / image_process / video_generate / canvas_build / '
       + 'external_render_update / external_render_complete / production_confirm / review_evidence / '
       + 'batch_plan / cost_report / project_sync / model_compare / shot_edit / variant_matrix / batch_queue 之一',
     );
@@ -5457,12 +5579,15 @@ async function mediaGenerateVideo(
   const videoPreference = userId
     ? resolveDesignMediaPreference(userId, hasFrame ? 'image-to-video' : 'text-to-video')
     : null;
+  const poolCandidates = !explicitVideoModel && !videoPreference
+    ? resolveMediaPoolModels(userId, 'video')
+    : [];
   const videoChain: Array<{ model: string; platformId?: string }> = explicitVideoModel
     ? [{ model: explicitVideoModel, platformId: str(args, 'platformId').trim() || undefined }]
     : videoPreference
       ? [{ model: videoPreference.modelId, platformId: videoPreference.platformId }]
-      : (resolveMediaPoolModels(userId, 'video').length
-        ? resolveMediaPoolModels(userId, 'video').map((model) => ({ model }))
+      : (poolCandidates.length
+        ? poolCandidates
         : [{ model: 'agnes-video-2.5-flash' }]);
   let lastVideoErr: MpcToolExecutionResult | null = null;
   for (const item of videoChain) {
@@ -6267,8 +6392,8 @@ export async function executeApiTool(
       }
       case 'api_model_list': {
         const uid = requireUser(userId);
-        if (str(args, 'platformId')) return ok(db.prepare('SELECT * FROM model WHERE platform_id = ? AND (user_id = ? OR platform_id IN (SELECT id FROM platform WHERE is_public = 1) OR is_public = 1)').all(str(args, 'platformId'), uid));
-        return ok(db.prepare('SELECT * FROM model WHERE user_id = ? OR platform_id IN (SELECT id FROM platform WHERE is_public = 1) OR is_public = 1').all(uid));
+        if (str(args, 'platformId')) return ok(db.prepare(`SELECT * FROM model WHERE platform_id = ? AND (user_id = ? OR platform_id IN (SELECT id FROM platform WHERE is_public = 1) OR is_public = 1) ORDER BY ${modelPriorityOrderSql()}, is_default DESC, created_at DESC`).all(str(args, 'platformId'), uid));
+        return ok(db.prepare(`SELECT * FROM model WHERE user_id = ? OR platform_id IN (SELECT id FROM platform WHERE is_public = 1) OR is_public = 1 ORDER BY ${modelPriorityOrderSql()}, is_default DESC, created_at DESC`).all(uid));
       }
       case 'api_model_create': {
         const uid = requireUser(userId);
