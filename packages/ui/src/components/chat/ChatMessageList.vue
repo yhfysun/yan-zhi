@@ -102,9 +102,9 @@
                  名片化后整条回复是一个自解释的单元，扫读时先看到"谁·用什么·什么时候"。 -->
             <div class="agent-card-head">
               <span class="agent-card-avatar" :class="{ streaming: isLastRoundStreaming(vr.round, vr.ri) }">
-                <AgentAvatar :id="agentStore.selectedAgent?.id" :name="agentStore.selectedAgent?.name" :avatar="agentStore.selectedAgent?.avatar" :icon-size="15" />
+                <AgentAvatar :id="messageAgent(vr.round.finalAssistant).id" :name="messageAgent(vr.round.finalAssistant).name" :avatar="messageAgent(vr.round.finalAssistant).avatar" :icon-size="15" />
               </span>
-              <span class="agent-card-name">{{ agentStore.selectedAgent?.name || '智能体' }}</span>
+              <span class="agent-card-name">{{ messageAgent(vr.round.finalAssistant).name }}</span>
               <span v-if="messageModelName(vr.round.finalAssistant)" class="agent-card-model">{{ messageModelName(vr.round.finalAssistant) }}</span>
               <span v-if="vr.round.finalAssistant?.createdAt" class="agent-card-time">{{ formatTime(vr.round.finalAssistant.createdAt) }}</span>
             </div>
@@ -418,7 +418,7 @@
                   <div class="main-agent-result-head" @click="toggleMainResult('mar-' + vr.ri)">
                     <el-icon :size="13" class="main-agent-result-icon"><ChatDotRound /></el-icon>
                     <span class="main-agent-result-name">任务结果</span>
-                    <span class="main-agent-result-tag">主智能体</span>
+                    <span class="main-agent-result-tag">{{ messageAgent(vr.round.finalAssistant).name }}</span>
                     <span class="main-agent-result-actions" @click.stop>
                       <el-tooltip content="复制 Markdown" placement="top"><el-button text size="small" circle @click="copyAssistantMd(vr.round)"><el-icon><CopyDocument /></el-icon></el-button></el-tooltip>
                       <el-tooltip content="下载为 .md 文件" placement="top"><el-button text size="small" circle @click="downloadAssistantMd(vr.round)"><el-icon><Download /></el-icon></el-button></el-tooltip>
@@ -969,6 +969,7 @@ import { exportMarkdownDocx, absoluteMediaSrc, mediaOfTool, type MediaTarget } f
 import { resolveModelDisplayName } from '../../utils/model-display';
 import { sanitizeUserFacingError } from '../../utils/user-facing-errors';
 import { firstLocalPath } from '../../utils/file-open';
+import { resolveMessageAgent } from '../../utils/message-agent';
 
 const {
   store, platformStore, fileStore, messagesRef, messageRounds, visibleRounds, ensureRoundVisible, formatTime, collapsedMessages, toggleMsgCollapse,
@@ -1184,6 +1185,14 @@ const currentConvModel = computed(() => {
 function messageModelName(msg?: { modelId?: string } | null): string {
   const perMsg = resolveModelDisplayName(modelDisplayModels.value, msg?.modelId);
   return perMsg || currentConvModel.value;
+}
+
+/** 消息头智能体身份：按 消息 agent_id → 会话 agent_id → 全局选中 解析（不再随全局切换一起变） */
+const currentConvAgentRef = computed(() =>
+  (store.conversations as Array<{ id: string; agentId?: string | null }>).find((c) => c.id === store.currentConvId) || null,
+);
+function messageAgent(msg?: { agentId?: string | null } | null) {
+  return resolveMessageAgent(msg, currentConvAgentRef.value, agentStore.agents as any, agentStore.selectedAgent as any);
 }
 
 function onDismissCostNotice() {

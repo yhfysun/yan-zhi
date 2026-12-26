@@ -1713,6 +1713,9 @@ for (const col of ['duration_ms INTEGER', 'prompt_tokens INTEGER', 'completion_t
 // ★ 每条 assistant 消息记录**真实执行模型**（model 表主键 id），供消息头按消息展示模型，
 //   修复「切模型后历史消息标签跟着变/丢失」。可空，存量行 NULL → 前端回退会话模型。与 schema.ts 成对。
 try { db.exec('ALTER TABLE message ADD COLUMN model_id TEXT'); } catch {}
+// ★ 每条消息记录**当时的执行智能体**（agent 表主键 id），供消息头按消息展示真实智能体名，
+//   修复「底部一换智能体，历史所有回答头全跟着变」。可空，存量行 NULL → 前端回退会话 agent_id。与 schema.ts 成对。
+try { db.exec('ALTER TABLE message ADD COLUMN agent_id TEXT'); } catch {}
 
 // 迁移 skill 表（添加商城相关字段）
 for (const col of ['source', 'remote_source_id']) {

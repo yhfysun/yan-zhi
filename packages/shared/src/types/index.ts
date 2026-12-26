@@ -356,6 +356,12 @@ export interface Message {
    *   旧数据 / 非模型产出（如系统提示条）为空 → 展示端回退到会话模型。
    */
   modelId?: string;
+  /**
+   * 本条消息**当时的执行智能体**（agent 表主键 id）。
+   * ★ 与 modelId 同理：消息头按消息展示真实智能体名，底部切换全局智能体后
+   *   历史回答不会跟着变；旧数据为空 → 展示端回退会话 agent_id。
+   */
+  agentId?: string | null;
   createdAt: number;
   subAgentId?: string;
   subAgentName?: string;
