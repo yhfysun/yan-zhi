@@ -490,6 +490,14 @@ export function openingVerticalRange(opening: PlanOpening): { bottom: number; to
 
 /** 旋转后的家具占地（90° 倍数旋转 → 轴对齐外接矩形，绕原矩形中心） */
 export function furnitureFootprint(item: PlanFurniture): { x: number; y: number; w: number; h: number } {
+  if (item.shape === 'circle') {
+    return {
+      x: item.x - item.w / 2,
+      y: item.y - item.h / 2,
+      w: item.w,
+      h: item.h,
+    };
+  }
   if (!item.rotation || item.rotation === 180) {
     return { x: item.x, y: item.y, w: item.w, h: item.h };
   }

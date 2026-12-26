@@ -20,6 +20,7 @@
     "build:web": "pnpm --filter @yan-zhi/web build",
     "build:web:design": "node scripts/build-design-web.cjs",
     "design:templates:generate": "node scripts/run-design-template-generation.mjs",
+    "design:templates:promote": "pnpm --filter @yan-zhi/server exec tsx ../../scripts/promote-reviewed-template-assets.ts",
     "sync:brand-icons": "node scripts/sync-yanzhi-icons.cjs",
     "sync:design-assets": "node scripts/sync-design-assets.mjs",
     "mock:codex": "node tools/mock-codex-server.cjs",

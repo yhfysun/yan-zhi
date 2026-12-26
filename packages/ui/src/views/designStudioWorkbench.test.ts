@@ -712,6 +712,9 @@ describe('智造设计独立模式', () => {
 
   it('生成图查看弹窗支持效果图与当前楼层线稿左右对比', () => {
     const source = read('./DesignStudioWorkbench.vue');
+    const closeStart = source.indexOf('function closeGalleryViewer');
+    const closeEnd = source.indexOf('async function setGalleryViewerMode');
+    const closeSource = source.slice(closeStart, closeEnd);
 
     expect(source).toContain("galleryViewerMode = ref<'image' | 'compare'>('image')");
     expect(source).toContain('@click="setGalleryViewerMode(\'compare\')"');
@@ -723,6 +726,11 @@ describe('智造设计独立模式', () => {
     expect(source).toContain('@media (max-width: 860px)');
     expect(source).toContain('grid-template-columns: 1fr;');
     expect(source).toContain('@click="openGalleryViewer(img)"');
+    expect(closeSource).toContain('galleryViewer.value = null;');
+    expect(closeSource).not.toContain('closeGalleryViewer();');
+    expect(source).toContain('if (galleryViewer.value || referencePreviewSrc.value)');
+    expect(source).toContain("if (galleryViewer.value) closeGalleryViewer();");
+    expect(source).toContain("if (referencePreviewSrc.value) referencePreviewSrc.value = '';");
   });
 
   it('线稿工程支持自有格式导出与原样导入', () => {

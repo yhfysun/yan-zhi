@@ -18,6 +18,7 @@ const OUTPUT_DIR = process.env.YZ_DESIGN_TEMPLATE_OUTPUT_DIR
 const STATE_FILE = path.join(OUTPUT_DIR, 'scheduler-state.json');
 const LOG_FILE = path.join(OUTPUT_DIR, 'scheduler.log');
 const LOCK_FILE = path.join(OUTPUT_DIR, 'scheduler.lock');
+const GENERATION_VERSION = 'v2';
 
 function arg(name, fallback = '') {
   const prefix = `--${name}=`;
@@ -85,33 +86,20 @@ async function acquireLock() {
   return true;
 }
 
-async function runGenerator() {
-  const baseUrl = arg('base', 'https://vigorduovex.xyz').replace(/\/+$/, '');
-  const model = arg('model', 'nano-banana');
-  const width = arg('width', '12');
-  const depth = arg('depth', '10');
-  const delayMs = arg('delay-ms', '3000');
-  const dryRun = flag('dry-run');
-  const args = [
+function runPnpmTsx(script, scriptArgs) {
+  const pnpmArgs = [
     '--filter',
     '@yan-zhi/server',
     'exec',
     'tsx',
-    '../../scripts/generate-design-template-images.ts',
-    `--base=${baseUrl}`,
-    `--model=${model}`,
-    `--width=${width}`,
-    `--depth=${depth}`,
-    '--all-floors',
-    '--limit=0',
-    `--delay-ms=${delayMs}`,
-    ...(dryRun ? ['--dry-run'] : []),
+    `../../scripts/${script}`,
+    ...scriptArgs,
   ];
 
   const command = process.platform === 'win32' ? (process.env.ComSpec || 'cmd.exe') : 'pnpm';
   const commandArgs = process.platform === 'win32'
-    ? ['/d', '/s', '/c', 'pnpm', ...args]
-    : args;
+    ? ['/d', '/s', '/c', 'pnpm', ...pnpmArgs]
+    : pnpmArgs;
 
   return new Promise((resolve) => {
     const child = spawn(command, commandArgs, {
@@ -136,6 +124,27 @@ async function runGenerator() {
   });
 }
 
+function runPromotion(baseUrl) {
+  return runPnpmTsx('promote-reviewed-template-assets.ts', [`--base=${baseUrl}`]);
+}
+
+function runGenerator(baseUrl) {
+  const model = arg('model', 'nano-banana');
+  const width = arg('width', '12');
+  const depth = arg('depth', '10');
+  const delayMs = arg('delay-ms', '3000');
+  return runPnpmTsx('generate-design-template-images.ts', [
+    `--base=${baseUrl}`,
+    `--model=${model}`,
+    `--width=${width}`,
+    `--depth=${depth}`,
+    '--all-floors',
+    '--limit=0',
+    `--delay-ms=${delayMs}`,
+    ...(flag('dry-run') ? ['--dry-run'] : []),
+  ]);
+}
+
 async function main() {
   const acquired = await acquireLock();
   if (!acquired) {
@@ -146,20 +155,32 @@ async function main() {
   try {
     const now = Date.now();
     const force = flag('ignore-cooldown');
+    const baseUrl = arg('base', 'https://vigorduovex.xyz').replace(/\/+$/, '');
     const recheckHours = Math.max(1, Math.floor(Number(arg('recheck-hours', '6')) || 6));
     const retryMinutes = Math.max(1, Math.floor(Number(arg('retry-minutes', '30')) || 30));
+    if (!flag('dry-run')) {
+      const promotion = await runPromotion(baseUrl);
+      if (promotion.code !== 0) {
+        await log(`Reviewed-asset promotion failed with exit code ${promotion.code}; generation will continue without deleting legacy assets.`);
+      }
+    }
     const state = await readJson(STATE_FILE, {});
-    if (!flag('dry-run') && !force && Number(state.nextAllowedAt) > now) {
+    const sameGeneration = state.generationVersion === GENERATION_VERSION;
+    const waitingForSameGeneration = sameGeneration && state.status !== 'rate_limited';
+    const waitingForCooldown = state.status === 'rate_limited';
+    if (!flag('dry-run') && !force && Number(state.nextAllowedAt) > now
+      && (waitingForCooldown || waitingForSameGeneration)) {
       await log(`Skipping until ${new Date(Number(state.nextAllowedAt)).toISOString()} (${state.status || 'cooldown'}).`);
       return 0;
     }
 
-    await log(`Starting template generation cycle (model=${arg('model', 'nano-banana')}, width=${arg('width', '12')}, depth=${arg('depth', '10')}).`);
-    const result = await runGenerator();
+    await log(`Starting template generation cycle ${GENERATION_VERSION} (model=${arg('model', 'nano-banana')}, width=${arg('width', '12')}, depth=${arg('depth', '10')}).`);
+    const result = await runGenerator(baseUrl);
     const finishedAt = Date.now();
 
     if (result.code === 0) {
       await writeState({
+        generationVersion: GENERATION_VERSION,
         status: 'completed',
         lastExitCode: 0,
         lastStartedAt: now,
@@ -177,6 +198,7 @@ async function main() {
       const cooldownMinutes = Math.max(1, Number(rateLimit[1]) || 1);
       const nextAllowedAt = finishedAt + cooldownMinutes * 60_000;
       await writeState({
+        generationVersion: GENERATION_VERSION,
         status: 'rate_limited',
         lastExitCode: result.code,
         lastStartedAt: now,
@@ -189,6 +211,7 @@ async function main() {
     }
 
     await writeState({
+      generationVersion: GENERATION_VERSION,
       status: 'failed',
       lastExitCode: result.code,
       lastStartedAt: now,

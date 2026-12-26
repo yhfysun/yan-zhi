@@ -14,6 +14,7 @@ import {
 
 const router = Router();
 router.use(authMiddleware);
+const GENERATED_TEMPLATE_ASSET_PREFIX = 'template-asset-v2-';
 
 function attachGeneratedTemplateImages<T extends { sourceKey: string; floors: number }>(records: T[]): Array<T & {
   generatedPlanImageUrls: string[];
@@ -26,9 +27,10 @@ function attachGeneratedTemplateImages<T extends { sourceKey: string; floors: nu
       `SELECT project_id, floor_id, image_url
        FROM design_gallery_image
        WHERE asset_source = 'template'
+         AND id LIKE ?
          AND project_id IN (${projectIds.map(() => '?').join(',')})
        ORDER BY created_at DESC`,
-    ).all(...projectIds) as typeof rows;
+    ).all(`${GENERATED_TEMPLATE_ASSET_PREFIX}%`, ...projectIds) as typeof rows;
   } catch { /* 旧库尚未完成模板资产迁移时保持静态模板可用 */ }
   const byFloor = new Map<string, string>();
   for (const row of rows) {

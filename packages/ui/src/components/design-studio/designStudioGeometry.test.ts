@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   EXTERNAL_THICKNESS,
+  furnitureFootprint,
   INTERNAL_THICKNESS,
   PLAN_AXES,
   PLAN_EXTENTS,
@@ -23,6 +24,25 @@ import {
 } from './designStudioGeometry';
 
 describe('智造设计平面几何模型', () => {
+  it('圆形家具以 x/y 为圆心，但占地区域统一返回外接矩形', () => {
+    const footprint = furnitureFootprint({
+      id: 'round-table',
+      name: '圆餐桌',
+      floor: 'floor1',
+      kind: 'table',
+      shape: 'circle',
+      x: 4500,
+      y: 8000,
+      w: 1200,
+      h: 1200,
+      height: 750,
+      rotation: 0,
+    });
+    expect(footprint).toEqual({ x: 3900, y: 7400, w: 1200, h: 1200 });
+    expect(footprint.x + footprint.w / 2).toBe(4500);
+    expect(footprint.y + footprint.h / 2).toBe(8000);
+  });
+
   it('外墙 240 / 内墙 120，与检查器墙体数据一致', () => {
     for (const floor of ['floor1', 'floor2'] as const) {
       for (const wall of wallsForFloor(floor)) {

@@ -65,11 +65,11 @@ describe('图库原始可编辑户型解析', () => {
     });
   });
 
-  it('同一空间标签只分配一次，未标注的底层狭长区域不会被复制成第二个客厅', () => {
+  it('未标注的残余连通域不会被凭空生成为房间', () => {
     const result = buildRemoteEditableSnapshot({ floorCount: 1, floors: [FLOOR_WITH_UNLABELLED_STRIP] });
     const rooms = result.snapshot.customRooms?.floor1 || [];
-    expect(rooms).toHaveLength(2);
-    expect(rooms.filter((room) => room.name === '客厅')).toHaveLength(1);
-    expect(rooms.some((room) => room.name.startsWith('房间 '))).toBe(true);
+    expect(rooms).toHaveLength(1);
+    expect(rooms[0]?.name).toBe('客厅');
+    expect(rooms.some((room) => room.name.startsWith('房间 '))).toBe(false);
   });
 });

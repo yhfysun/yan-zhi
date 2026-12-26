@@ -327,16 +327,22 @@ function deriveRooms(
     usedLabels.add(match.labelIndex);
   }
 
-  return drafts.map((draft, index) => {
-    const roomIndex = index + 1;
-    return {
+  const rooms: PlanRoom[] = [];
+  drafts.forEach((draft, draftIndex) => {
+    const name = assigned.get(draftIndex);
+    // 未匹配到原始 HText 的连通域只是设备平台、入口过渡或墙体切出的残余区域，
+    // 不能凭空生成“房间 1/2”或覆盖户型显示。
+    if (!name) return;
+    const roomIndex = rooms.length + 1;
+    rooms.push({
       id: `xz-${floorId}-room-${roomIndex}`,
       roomId: `xz-${floorId}-room-${roomIndex}`,
-      name: assigned.get(index) || `房间 ${roomIndex}`,
+      name,
       floor: floorId,
       polygon: draft.outline,
-    };
+    });
   });
+  return rooms;
 }
 
 function normalizeFurnitureSize(

@@ -2946,14 +2946,14 @@ function setFurnitureCenterX(value: number | undefined): void {
   const item = selectedFurniture.value;
   if (!item) return;
   const fp = furnitureFootprint(item);
-  if (moveFurnitureCenter(item.id, value ?? item.x + fp.w / 2, item.y + fp.h / 2)) commitEdit();
+  if (moveFurnitureCenter(item.id, value ?? fp.x + fp.w / 2, fp.y + fp.h / 2)) commitEdit();
 }
 
 function setFurnitureCenterY(value: number | undefined): void {
   const item = selectedFurniture.value;
   if (!item) return;
   const fp = furnitureFootprint(item);
-  if (moveFurnitureCenter(item.id, item.x + fp.w / 2, value ?? item.y + fp.h / 2)) commitEdit();
+  if (moveFurnitureCenter(item.id, fp.x + fp.w / 2, value ?? fp.y + fp.h / 2)) commitEdit();
 }
 
 function rotateSelectedFurniture(): void {
@@ -3062,8 +3062,8 @@ function swapSelectedFurniture(template: FurnitureTemplate): void {
   const item = selectedFurniture.value;
   if (!item) return;
   const fp = furnitureFootprint(item);
-  const centerX = item.x + fp.w / 2;
-  const centerY = item.y + fp.h / 2;
+  const centerX = fp.x + fp.w / 2;
+  const centerY = fp.y + fp.h / 2;
   const oldId = item.id;
   const next = addFurniture(template, item.floor, [centerX, centerY]);
   if (item.material) setFurnitureMaterial(next.id, item.material);
@@ -4634,7 +4634,7 @@ function openGalleryViewer(img: GenImage): void {
 
 function closeGalleryViewer(): void {
   galleryViewerLineArtTicket += 1;
-  closeGalleryViewer();
+  galleryViewer.value = null;
   galleryViewerMode.value = 'image';
   galleryViewerLineArt.value = '';
   galleryViewerLineArtBusy.value = false;
@@ -4811,7 +4811,7 @@ function setPlanEffectBaseline(img: GenImage): void {
     drawingKey: img.drawingKey,
     ...(img.model ? { model: img.model } : {}),
   };
-  galleryViewer.value = null;
+  closeGalleryViewer();
   showNotice(img.sourceRevision === project.revision
     ? `已选择 ${currentFloorLabel.value} 平面效果图作为完整房屋图基准`
     : `已选择 ${img.floorLabel || currentFloorLabel.value} 历史平面效果图作为完整房屋图基准`);
@@ -6198,6 +6198,13 @@ onBeforeUnmount(() => {
 /** 全屏视口：Esc 退出（窗口级监听；行走视角的 Esc 由场景画布自己消化，此处兜底关灯箱） */
 function onLightboxKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Escape') return;
+  if (galleryViewer.value || referencePreviewSrc.value) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (galleryViewer.value) closeGalleryViewer();
+    if (referencePreviewSrc.value) referencePreviewSrc.value = '';
+    return;
+  }
   if (planEditMode.value) {
     event.preventDefault();
     exitPlanEditMode();

@@ -201,8 +201,8 @@ export function rotateFurniture(id: string): FurnitureItem | undefined {
 export function moveFurnitureCenter(id: string, centerX: number, centerZ: number): FurnitureItem | undefined {
   const item = find(id);
   if (!item) return undefined;
-  item.x = snap(centerX) - item.w / 2;
-  item.y = snap(centerZ) - item.h / 2;
+  item.x = item.shape === 'circle' ? snap(centerX) : snap(centerX) - item.w / 2;
+  item.y = item.shape === 'circle' ? snap(centerZ) : snap(centerZ) - item.h / 2;
   clampAnchor(item);
   validate(item);
   return item;
@@ -293,8 +293,8 @@ export function addFurniture(
     invalid: false,
   });
   for (const [dx, dy] of PLACEMENT_OFFSETS) {
-    item.x = near[0] + dx - item.w / 2;
-    item.y = near[1] + dy - item.h / 2;
+    item.x = near[0] + dx - (item.shape === 'circle' ? 0 : item.w / 2);
+    item.y = near[1] + dy - (item.shape === 'circle' ? 0 : item.h / 2);
     clampAnchor(item);
     if (!furnitureOverlapsWall(item, floor) && !overlapsOther(item, floor)) break;
   }

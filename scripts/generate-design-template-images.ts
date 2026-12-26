@@ -23,10 +23,8 @@ import sharp from 'sharp';
 import { buildRemoteEditableSnapshot } from '../packages/ui/src/components/design-studio/designStudioRemoteEditable';
 import { buildDesignGeometryConditions } from '../packages/ui/src/components/design-studio/designStudioGeometryExport';
 import { buildDesignRenderPromptJson } from '../packages/ui/src/components/design-studio/designStudioGeometryExport';
+import { buildTemplateReferenceSvg } from '../packages/ui/src/components/design-studio/designStudioTemplateReference';
 import {
-  furnitureFootprint,
-  openingSpan,
-  roomCenter,
   type PlanFurniture,
   type PlanOpening,
   type PlanRoom,
@@ -144,120 +142,6 @@ function resolveOutputDir(raw: string): string {
 
 function safeFilePart(value: string): string {
   return value.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'template';
-}
-
-function escapeXml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function buildTemplateReferenceSvg(input: {
-  widthMm: number;
-  depthMm: number;
-  walls: PlanWall[];
-  openings: PlanOpening[];
-  rooms: PlanRoom[];
-  furniture: PlanFurniture[];
-}): string {
-  const pad = Math.max(250, Math.round(Math.max(input.widthMm, input.depthMm) * 0.025));
-  const width = input.widthMm + pad * 2;
-  const depth = input.depthMm + pad * 2;
-  const tx = (x: number) => x + pad;
-  const ty = (y: number) => input.depthMm - y + pad;
-  const point = (x: number, y: number) => `${tx(x).toFixed(1)},${ty(y).toFixed(1)}`;
-  const wallMap = new Map(input.walls.map((wall) => [wall.id, wall]));
-  const lines: string[] = [];
-
-  input.rooms.forEach((room, index) => {
-    const points = room.polygon.map(([x, y]) => point(x, y)).join(' ');
-    const name = `${room.name} ${room.roomId}`;
-    const fill = /客厅|living/i.test(name) ? '#d7e3f4'
-      : /卧室|老人|主卧|次卧|bedroom/i.test(name) ? '#eed8bf'
-        : /厨房|餐厨|kitchen/i.test(name) ? '#d3e7da'
-          : /卫生|卫浴|厕所|bathroom/i.test(name) ? '#c8e4ee'
-            : /露台|阳台|庭院|terrace|balcony/i.test(name) ? '#d7ead2'
-              : ['#e4deef', '#e9e4dc'][index % 2];
-    lines.push(`<polygon points="${points}" fill="${fill}" />`);
-  });
-
-  for (const wall of input.walls) {
-    lines.push(
-      `<line x1="${tx(wall.x1).toFixed(1)}" y1="${ty(wall.y1).toFixed(1)}" `
-      + `x2="${tx(wall.x2).toFixed(1)}" y2="${ty(wall.y2).toFixed(1)}" `
-      + `stroke="#20242b" stroke-width="${Math.max(90, wall.thickness).toFixed(1)}" stroke-linecap="square" />`,
-    );
-  }
-
-  for (const opening of input.openings) {
-    const wall = wallMap.get(opening.wallId);
-    if (!wall) continue;
-    const span = openingSpan(wall, opening);
-    const ax = tx(span.ax);
-    const ay = ty(span.ay);
-    const bx = tx(span.bx);
-    const by = ty(span.by);
-    lines.push(
-      `<line x1="${ax.toFixed(1)}" y1="${ay.toFixed(1)}" x2="${bx.toFixed(1)}" y2="${by.toFixed(1)}" `
-      + `stroke="#ffffff" stroke-width="${Math.max(80, wall.thickness + 18).toFixed(1)}" stroke-linecap="butt" />`,
-    );
-    if (opening.kind === 'window') {
-      const dx = bx - ax;
-      const dy = by - ay;
-      const length = Math.hypot(dx, dy) || 1;
-      const nx = -dy / length;
-      const ny = dx / length;
-      const half = Math.max(35, wall.thickness * 0.36);
-      for (const offset of [-half, 0, half]) {
-        lines.push(
-          `<line x1="${(ax + nx * offset).toFixed(1)}" y1="${(ay + ny * offset).toFixed(1)}" `
-          + `x2="${(bx + nx * offset).toFixed(1)}" y2="${(by + ny * offset).toFixed(1)}" `
-          + 'stroke="#60758c" stroke-width="24" stroke-linecap="butt" />',
-        );
-      }
-    } else if (opening.kind === 'door') {
-      const dx = bx - ax;
-      const dy = by - ay;
-      const length = Math.hypot(dx, dy) || 1;
-      const nx = -dy / length;
-      const ny = dx / length;
-      const leaf = Math.max(500, opening.width * 0.9);
-      const hingeX = ax;
-      const hingeY = ay;
-      const endX = hingeX + nx * leaf;
-      const endY = hingeY + ny * leaf;
-      lines.push(
-        `<line x1="${hingeX.toFixed(1)}" y1="${hingeY.toFixed(1)}" x2="${endX.toFixed(1)}" y2="${endY.toFixed(1)}" `
-        + 'stroke="#7c8794" stroke-width="28" stroke-linecap="round" />',
-      );
-    }
-  }
-
-  for (const item of input.furniture) {
-    const fp = furnitureFootprint(item);
-    lines.push(
-      `<rect x="${tx(fp.x).toFixed(1)}" y="${ty(fp.y + fp.h).toFixed(1)}" `
-      + `width="${Math.max(0, fp.w).toFixed(1)}" height="${Math.max(0, fp.h).toFixed(1)}" `
-      + 'rx="24" fill="#fffdf7" stroke="#566171" stroke-width="34" />',
-    );
-  }
-
-  const labelSize = Math.max(180, Math.min(300, Math.min(input.widthMm, input.depthMm) * 0.028));
-  for (const room of input.rooms) {
-    const [cx, cy] = roomCenter(room);
-    lines.push(
-      `<text x="${tx(cx).toFixed(1)}" y="${ty(cy).toFixed(1)}" text-anchor="middle" `
-      + `dominant-baseline="central" fill="#151922" stroke="#ffffff" stroke-width="48" paint-order="stroke" `
-      + `font-family="Arial, Microsoft YaHei, Noto Sans CJK SC, sans-serif" `
-      + `font-size="${labelSize.toFixed(1)}" font-weight="700">${escapeXml(room.name || '房间')}</text>`,
-    );
-  }
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(width)}" height="${Math.round(depth)}" `
-    + `viewBox="0 0 ${Math.round(width)} ${Math.round(depth)}">`
-    + `<rect width="100%" height="100%" fill="#ffffff" />${lines.join('')}</svg>`;
 }
 
 async function renderTemplateReference(input: {
@@ -393,7 +277,7 @@ async function main(): Promise<void> {
 
   for (let index = 0; index < jobs.length; index += 1) {
     const job = jobs[index];
-    const assetId = `template-asset-${safeFilePart(job.record.sourceKey)}-floor${job.floor}`;
+    const assetId = `template-asset-v2-${safeFilePart(job.record.sourceKey)}-floor${job.floor}`;
     if (!dryRun && !force) {
       let existingIds = templateAssetCache.get(job.record.sourceKey);
       if (!existingIds) {

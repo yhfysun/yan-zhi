@@ -97,6 +97,18 @@ describe('家具 store（编辑唯一写入口）', () => {
     void sofa;
   });
 
+  it('圆形家具移动时保持圆心与占地中心一致', () => {
+    resetFurniture();
+    const table = findFurnitureItem('furn-coffee-living')!;
+    expect(table.shape).toBe('circle');
+    const moved = moveFurnitureCenter(table.id, 3000, 5200)!;
+    const footprint = furnitureFootprint(moved);
+    expect(moved.x).toBeCloseTo(3000);
+    expect(moved.y).toBeCloseTo(5200);
+    expect(footprint.x + footprint.w / 2).toBeCloseTo(3000);
+    expect(footprint.y + footprint.h / 2).toBeCloseTo(5200);
+  });
+
   it('移入墙体标记 invalid，移出自动消除', () => {
     resetFurniture();
     const island = moveFurniture('furn-island', 7300, 4100)!;

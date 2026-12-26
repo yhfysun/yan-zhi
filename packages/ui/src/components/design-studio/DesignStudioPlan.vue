@@ -1300,13 +1300,15 @@ const selectedFurnitureGeom = computed(() => {
   if (!item) return null;
   const fp = furnitureFootprint(item);
   if (item.shape === 'circle') {
+    const cx = fp.x + fp.w / 2;
+    const cy = fp.y + fp.h / 2;
     return {
       shape: 'circle' as const,
-      cx: fp.x,
-      cy: screenY(fp.y),
+      cx,
+      cy: screenY(cy),
       r: fp.w / 2,
-      x: fp.x,
-      y: screenY(fp.y),
+      x: cx,
+      y: screenY(cy),
       w: fp.w,
       h: fp.h,
     };

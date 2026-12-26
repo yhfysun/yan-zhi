@@ -159,8 +159,12 @@ export function applyLayoutPlan(items: LayoutItem[], floor: PlanFloor): LayoutAp
       floor,
       kind: template.kind,
       shape: template.shape,
-      x: rotation % 180 === 90 ? centerX - template.h / 2 : centerX - template.w / 2,
-      y: rotation % 180 === 90 ? centerY - template.w / 2 : centerY - template.h / 2,
+      x: template.shape === 'circle'
+        ? centerX
+        : centerX - (rotation % 180 === 90 ? template.h : template.w) / 2,
+      y: template.shape === 'circle'
+        ? centerY
+        : centerY - (rotation % 180 === 90 ? template.w : template.h) / 2,
       w: template.w,
       h: template.h,
       height: template.height,

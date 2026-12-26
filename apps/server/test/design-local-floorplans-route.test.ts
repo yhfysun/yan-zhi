@@ -47,7 +47,7 @@ beforeAll(async () => {
      (id, user_id, project_id, revision, floor_id, drawing_key, label, image_url, model, asset_source, created_at)
      VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, 'template', ?)`,
   ).run(
-    'template-asset-test-floor1',
+    'template-asset-v2-test-floor1',
     'test-user',
     'template:20250101000000000001',
     'floor1',
@@ -56,6 +56,21 @@ beforeAll(async () => {
     '/api/generated/images/template-test.png',
     'nano-banana',
     Date.now(),
+  );
+  db.prepare(
+    `INSERT INTO design_gallery_image
+     (id, user_id, project_id, revision, floor_id, drawing_key, label, image_url, model, asset_source, created_at)
+     VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, 'template', ?)`,
+  ).run(
+    'template-asset-v1-legacy-floor1',
+    'test-user',
+    'template:20250101000000000001',
+    'floor1',
+    'template:20250101000000000001:floor1',
+    '旧模板平面效果图 · 1F',
+    '/api/generated/images/template-legacy.png',
+    'nano-banana',
+    Date.now() + 1,
   );
   process.env.YZ_DESIGN_TEMPLATE_DIR = root;
   clearLocalTemplateCache();
