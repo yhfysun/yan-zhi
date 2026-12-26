@@ -55,7 +55,7 @@ beforeAll(async () => {
     '模板平面效果图 · 1F',
     '/api/generated/images/template-test.png',
     'nano-banana',
-    Date.now(),
+    Date.now() + 1,
   );
   db.prepare(
     `INSERT INTO design_gallery_image
@@ -70,7 +70,7 @@ beforeAll(async () => {
     '旧模板平面效果图 · 1F',
     '/api/generated/images/template-legacy.png',
     'nano-banana',
-    Date.now() + 1,
+    Date.now(),
   );
   process.env.YZ_DESIGN_TEMPLATE_DIR = root;
   clearLocalTemplateCache();
@@ -189,6 +189,35 @@ describe('本地模板路由', () => {
     expect(imageRes.status).toBe(200);
     expect(imageRes.headers.get('content-type')).toBe('image/jpeg');
     expect((await imageRes.arrayBuffer()).byteLength).toBe(4);
+  });
+
+  it('v2 尚未生成时继续展示保留的旧模板图，不显示空白', async () => {
+    db.prepare('DELETE FROM design_gallery_image WHERE id = ?').run('template-asset-v2-test-floor1');
+    try {
+      const res = await fetch(`${baseUrl}/api/design/local-floorplans?widthMm=12000&depthMm=10000&floors=2`);
+      expect(res.status).toBe(200);
+      const body = await res.json() as any;
+      expect(body.data.records[0].generatedPlanImageUrls).toEqual([
+        '/api/generated/images/template-legacy.png',
+        '',
+      ]);
+    } finally {
+      db.prepare(
+        `INSERT OR REPLACE INTO design_gallery_image
+         (id, user_id, project_id, revision, floor_id, drawing_key, label, image_url, model, asset_source, created_at)
+         VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, 'template', ?)`,
+      ).run(
+        'template-asset-v2-test-floor1',
+        'test-user',
+        'template:20250101000000000001',
+        'floor1',
+        'template:20250101000000000001:floor1',
+        '模板平面效果图 · 1F',
+        '/api/generated/images/template-test.png',
+        'nano-banana',
+        Date.now() + 1_000,
+      );
+    }
   });
 
   it('非法尺寸返回 400，越界图片路径返回 400', async () => {
