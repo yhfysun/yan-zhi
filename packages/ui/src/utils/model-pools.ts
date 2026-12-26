@@ -34,6 +34,11 @@ export const MODEL_ROUTING_OPTIONS: Array<{ value: ModelPoolRouting; label: stri
     label: '模型优先级',
     tip: '冷却中的模型排最后；其余按各模型配置的优先级从高到低，同级时稳定模型优先',
   },
+  {
+    value: 'cost',
+    label: '成本优先',
+    tip: '分级分包：单价低的模型优先尝试，冷却中与未配价的排最后；适合把机械实现类子任务派给便宜模型',
+  },
 ];
 
 export function modelHealthSuffix(state?: ModelHealthState): string {

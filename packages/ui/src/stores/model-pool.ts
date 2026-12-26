@@ -50,6 +50,7 @@ function normalize(p: unknown): ModelPools {
   }
   if (v.routing === 'health') out.routing = 'health';
   else if (v.routing === 'modelPriority') out.routing = 'modelPriority';
+  else if (v.routing === 'cost') out.routing = 'cost';
   else if (v.routing === 'priority') out.routing = 'priority';
   else out.routing = 'priority';
   return out;

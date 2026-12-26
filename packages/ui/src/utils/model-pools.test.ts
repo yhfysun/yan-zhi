@@ -139,7 +139,7 @@ describe('POOL_SLOTS / POOL_LABELS · 元数据唯一实现', () => {
 describe('模型池路由策略 · 顺序、健康与模型优先级', () => {
   it('策略取值稳定，默认行为不改变现有顺序语义', () => {
     expect(MODEL_ROUTING_OPTIONS.map((option) => option.value))
-      .toEqual(['priority', 'health', 'modelPriority']);
+      .toEqual(['priority', 'health', 'modelPriority', 'cost']);
   });
 
   it('健康状态只作为模型选项后缀，不修改模型本身', () => {
@@ -169,6 +169,7 @@ describe('模型池路由策略 · 顺序、健康与模型优先级', () => {
     expect(src).toMatch(/v\.routing\s*===\s*'priority'/);
     expect(src).toMatch(/v\.routing\s*===\s*'health'/);
     expect(src).toMatch(/v\.routing\s*===\s*'modelPriority'/);
+    expect(src).toMatch(/v\.routing\s*===\s*'cost'/);
   });
 });
 
