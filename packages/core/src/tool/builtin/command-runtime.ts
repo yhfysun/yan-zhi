@@ -36,12 +36,16 @@ function writeStatus(data) {
 const out = fs.openSync(spec.logPath, 'a');
 const startedAt = now();
 let child;
+// Windows 上 shell:true 时，含空格的可执行路径（如 C:\Program Files\nodejs\node.exe）
+// 必须整体加引号，否则 cmd.exe 会在第一个空格处截断，报 "'C:\Program' 不是内部或外部命令"。
+const isWin = process.platform === 'win32';
+const spawnCmd = isWin ? ('"' + spec.command + '"') : spec.command;
 try {
-  child = spawn(spec.command, Array.isArray(spec.args) ? spec.args : [], {
+  child = spawn(spawnCmd, Array.isArray(spec.args) ? spec.args : [], {
     cwd: spec.cwd || undefined,
     env: process.env,
     windowsHide: true,
-    shell: process.platform === 'win32',
+    shell: isWin,
     stdio: ['ignore', out, out],
   });
 } catch (error) {

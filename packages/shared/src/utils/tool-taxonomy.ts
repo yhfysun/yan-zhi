@@ -182,6 +182,7 @@ export const TOOL_CATEGORY: Record<string, ToolCategory> = {
   image_analyze: 'media-image',
   api_image_generate: 'media-image',
   api_codex_image_generate: 'media-image',
+  comfyui_manage: 'media-image',
   api_tool_ocr: 'media-image',
   api_media_normalize: 'media-image',
 
