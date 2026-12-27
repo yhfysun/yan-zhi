@@ -277,14 +277,14 @@ const routes: RouteRecordRaw[] = [
     path: '/phone-use',
     name: 'phone-use',
     component: () => import('../views/PhoneUseSettings.vue'),
-    meta: { title: '手机操作', mobileSettingsChild: true },
+    meta: { title: '手机操作', mobileSettingsChild: true, mobileOwnHeader: true },
   },
   {
     // 跨设备剪贴板（2026-12-10,P0）：移动端同步历史列表；从设置「剪贴板」分区进入
     path: '/clip-sync',
     name: 'clip-sync',
     component: () => import('../views/ClipSyncMobile.vue'),
-    meta: { title: '跨设备剪贴板', mobileSettingsChild: true },
+    meta: { title: '跨设备剪贴板', mobileSettingsChild: true, mobileOwnHeader: true },
   },
   {
     // 多设备协同中心（2026-12-11）：设备列表 / KVM 布局画布 / 通知过滤 / 互传入口
@@ -305,14 +305,14 @@ const routes: RouteRecordRaw[] = [
     path: '/transfer-mobile',
     name: 'transfer-mobile',
     component: () => import('../views/TransferMobile.vue'),
-    meta: { title: '文件互传', mobileSettingsChild: true },
+    meta: { title: '文件互传', mobileSettingsChild: true, mobileOwnHeader: true },
   },
   {
     // 移动版通知同步（2026-12-11，P1）：权限状态显性化 + 去系统设置授权入口
     path: '/notif-sync',
     name: 'notif-sync',
     component: () => import('../views/NotifSyncMobile.vue'),
-    meta: { title: '手机通知同步', mobileSettingsChild: true },
+    meta: { title: '手机通知同步', mobileSettingsChild: true, mobileOwnHeader: true },
   },
   {
     path: '/pet-settings',

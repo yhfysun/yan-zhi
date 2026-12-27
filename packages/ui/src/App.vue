@@ -36,7 +36,7 @@
              竖屏下既挤又和 TabBar 语义重复。
              （对话页的搜索在会话列表抽屉里，不在此重复造一个入口。） -->
         <header
-          v-if="mobileShellAsRoot && isMobileSettingsChild"
+          v-if="mobileShellAsRoot && isMobileSettingsChild && !route.meta?.mobileOwnHeader"
           class="mobile-topbar mobile-settings-child-topbar"
         >
           <button class="mobile-icon-btn" type="button" aria-label="返回设置" @click="backToSettings">
@@ -49,7 +49,7 @@
              （.no-shell-topbar 让位规则只保留 safe-area）。聊天页有自己的 chat-topbar，
              模式页（工作等）顶栏仍保留模式切换与身份位。 -->
         <header
-          v-else-if="mobileShellAsRoot && route.name !== 'chat' && !isShellPage && !hidesMobileWorkspaceControls"
+          v-else-if="mobileShellAsRoot && route.name !== 'chat' && !isShellPage && !isMobileSettingsChild && !hidesMobileWorkspaceControls"
           class="mobile-topbar"
           :class="{ 'has-workspace-controls': showMobileModeControls }"
         >
@@ -67,7 +67,7 @@
                  这两个常驻按钮只占空间没有独立价值（聊天页 ChatTopbar 的「更多」保留）。 -->
           </div>
         </header>
-        <main data-yz-id="app-main-content" class="main-content" :class="{ 'is-chat': route.name === 'chat', 'no-shell-topbar': isShellPage || hidesMobileWorkspaceControls, 'is-office-ai-shell': officeAiShellActive }">
+        <main data-yz-id="app-main-content" class="main-content" :class="{ 'is-chat': route.name === 'chat', 'no-shell-topbar': isShellPage || hidesMobileWorkspaceControls || hasMobileOwnHeader, 'is-office-ai-shell': officeAiShellActive }">
           <router-view v-slot="{ Component }">
             <!-- ★★ 2026-10-16 页面切换**不再用 `<transition>`**（用户实报「切模式黑屏、无任何报错」
                  ＋「切换有点慢」）。原因：`mode="out-in"` 把"旧视图可以退场了"这件事交给 Vue 的
@@ -358,6 +358,8 @@ void useRouter().isReady().then(() => { appBooted.value = true; });
 const isShellPage = computed(() => route.meta?.mobilePageShell === true);
 /** 从移动设置进入的管理页：使用设置子页顶栏，不能继续显示当前业务模式切换。 */
 const isMobileSettingsChild = computed(() => route.meta?.mobileSettingsChild === true);
+/** 自带 MobilePageShell 页头的设置子页（手机操作 / 剪贴板 / 互传 / 通知同步）：不再叠全局顶栏与顶部留白 */
+const hasMobileOwnHeader = computed(() => route.meta?.mobileOwnHeader === true);
 /** 效率、资讯/舆情与学习是完整内容页，自带页头，不再叠一层全局顶栏。 */
 const hidesMobileWorkspaceControls = computed(
   () => route.name === 'efficiency'

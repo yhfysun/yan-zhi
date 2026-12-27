@@ -136,13 +136,15 @@ onBeforeUnmount(() => {
 .clip-sync-page {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 16px;
+  gap: 12px;
+  padding: 12px 14px calc(24px + env(safe-area-inset-bottom, 0px));
 }
 .clip-sync-hero {
+  padding: 14px;
+  border: 1px solid var(--glass-border, var(--el-border-color-lighter));
   border-radius: 16px;
-  padding: 16px;
-  background: var(--yz-bg-secondary, rgba(127, 127, 127, 0.08));
+  background: var(--glass-bg, var(--el-bg-color));
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 .clip-sync-status {
   display: flex;
@@ -152,24 +154,26 @@ onBeforeUnmount(() => {
 .clip-sync-status h2 {
   margin: 0 0 4px;
   font-size: 16px;
+  line-height: 1.35;
 }
 .clip-sync-status p {
   margin: 0;
-  font-size: 12px;
-  opacity: 0.72;
-  line-height: 1.5;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--el-text-color-secondary);
 }
 .clip-sync-dot {
   flex: none;
   width: 10px;
   height: 10px;
-  margin-top: 5px;
+  margin-top: 6px;
   border-radius: 50%;
-  background: #c0c4cc;
+  background: var(--el-color-info);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--el-color-info) 14%, transparent);
 }
 .clip-sync-status.on .clip-sync-dot {
   background: var(--el-color-success);
-  box-shadow: 0 0 6px var(--el-color-success);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--el-color-success) 16%, transparent);
 }
 .clip-sync-actions {
   display: flex;
@@ -178,24 +182,36 @@ onBeforeUnmount(() => {
 }
 .clip-sync-btn {
   flex: 1;
+  min-height: 44px;
   margin: 0;
+  border-radius: 11px;
+  font-size: 13.5px;
+}
+.clip-sync-section {
+  padding: 14px;
+  border: 1px solid var(--glass-border, var(--el-border-color-lighter));
+  border-radius: 16px;
+  background: var(--glass-bg, var(--el-bg-color));
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 .clip-sync-section h3 {
   margin: 0 0 6px;
   font-size: 15px;
+  font-weight: 650;
 }
 .clip-sync-section-head .clip-sync-note {
-  margin: 0 0 10px;
-  font-size: 12px;
-  opacity: 0.65;
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--el-text-color-secondary);
 }
 .clip-sync-empty {
-  padding: 28px 16px;
+  padding: 28px 14px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--el-text-color-primary) 4%, transparent);
   text-align: center;
   font-size: 13px;
-  opacity: 0.6;
-  border: 1px dashed var(--el-border-color);
-  border-radius: 12px;
+  color: var(--el-text-color-secondary);
 }
 .clip-sync-list {
   display: flex;
@@ -204,40 +220,51 @@ onBeforeUnmount(() => {
 }
 .clip-sync-item {
   width: 100%;
+  min-height: 64px;
+  padding: 12px 13px;
   text-align: left;
   border: 1px solid var(--el-border-color-lighter);
-  border-radius: 12px;
-  padding: 12px;
-  background: var(--yz-bg-primary, transparent);
+  border-radius: 14px;
+  background: var(--el-bg-color);
+  color: inherit;
+  font: inherit;
   cursor: pointer;
 }
 .clip-sync-item:active {
   background: var(--el-fill-color-light);
 }
 .clip-sync-text {
-  font-size: 13px;
+  font-size: 13.5px;
   line-height: 1.55;
+  color: var(--el-text-color-primary);
   white-space: pre-wrap;
   word-break: break-all;
   display: -webkit-box;
-  -webkit-line-clamp: 6;
+  -webkit-line-clamp: 5;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 .clip-sync-meta {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 8px;
   margin-top: 8px;
+  font-size: 11.5px;
+}
+.clip-sync-origin {
+  padding: 1px 7px;
+  border-radius: 999px;
   font-size: 11px;
-  opacity: 0.65;
+  font-weight: 600;
 }
 .clip-sync-origin.remote {
   color: var(--el-color-primary);
-  opacity: 1;
+  background: color-mix(in srgb, var(--el-color-primary) 10%, transparent);
 }
 .clip-sync-origin.local {
   color: var(--el-color-success);
-  opacity: 1;
+  background: color-mix(in srgb, var(--el-color-success) 12%, transparent);
 }
+.clip-sync-time { color: var(--el-text-color-secondary); }
 </style>

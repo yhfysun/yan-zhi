@@ -521,20 +521,17 @@ onBeforeUnmount(() => {
 .phone-use-page {
   max-width: 860px;
   margin: 0 auto;
-  padding: 20px 16px 40px;
+  padding: 14px 14px calc(28px + env(safe-area-inset-bottom, 0px));
   display: grid;
-  gap: 18px;
+  gap: 12px;
 }
-.phone-use-hero {
+.phone-use-hero,
+.phone-use-section {
   border: 1px solid var(--glass-border, rgba(127, 127, 127, 0.22));
   background: var(--glass-bg, rgba(255, 255, 255, 0.74));
-  border-radius: 8px;
-  padding: 18px;
-}
-.phone-use-section {
-  border-top: 1px solid var(--glass-border, rgba(127, 127, 127, 0.22));
-  background: transparent;
-  padding: 18px 0;
+  border-radius: 16px;
+  padding: 14px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 .phone-use-status {
   display: flex;
@@ -583,8 +580,9 @@ onBeforeUnmount(() => {
   margin-bottom: 14px;
 }
 .phone-use-section h3 {
-  font-size: 16px;
-  margin-bottom: 14px;
+  font-size: 15px;
+  font-weight: 650;
+  margin-bottom: 10px;
 }
 .phone-use-section-head h3 { margin-bottom: 0; }
 .phone-use-refresh {
@@ -640,7 +638,8 @@ onBeforeUnmount(() => {
   align-items: center;
   padding: 10px 12px;
   border: 1px solid var(--glass-border, rgba(127, 127, 127, 0.22));
-  border-radius: 8px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--el-text-color-primary) 3%, transparent);
 }
 .phone-use-debug-grid span {
   color: var(--el-text-color-secondary);
@@ -667,7 +666,7 @@ onBeforeUnmount(() => {
   gap: 12px;
   padding: 10px 12px;
   border: 1px solid var(--glass-border, rgba(127, 127, 127, 0.22));
-  border-radius: 8px;
+  border-radius: 12px;
   background: transparent;
   color: var(--el-text-color-primary);
   text-align: left;
@@ -730,10 +729,7 @@ onBeforeUnmount(() => {
 .phone-use-background-open :deep(.el-select__wrapper) {
   min-height: 48px;
 }
-@media (max-width: 600px) {
-  .phone-use-page { padding: 14px 12px calc(32px + env(safe-area-inset-bottom)); }
-  .phone-use-hero { padding: 16px; }
-  .phone-use-section { padding: 16px 0; }
+@media (max-width: 900px) {
   .phone-use-actions > * { flex: 1 1 100%; margin-left: 0; }
   .phone-use-debug-grid { grid-template-columns: 1fr; }
   .phone-use-pair-form { grid-template-columns: 1fr; }
