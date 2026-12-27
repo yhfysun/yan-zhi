@@ -372,4 +372,31 @@ describe('Android 打包链接线', () => {
     expect(serverBuild).toContain("const personalDb = path.join(dataDir, 'personal.db')");
     expect(serverBuild).toContain('fs.renameSync(from, personalDb + suffix)');
   });
+
+  it('★ 原生语音识别插件铺进所有 Android 构建链且排在 cap sync 之前（含 Android 11+ queries）', () => {
+    const c = chain();
+    const dev = devChain();
+    expect(c).toContain('apply-native-asr.cjs');
+    expect(dev).toContain('apply-native-asr.cjs');
+    expect(c.indexOf('apply-native-asr.cjs')).toBeLessThan(c.indexOf('cap sync android'));
+    expect(dev.indexOf('apply-native-asr.cjs')).toBeLessThan(dev.indexOf('cap sync android'));
+    const patch = read('scripts/apply-native-asr.cjs');
+    expect(patch).toContain('com.yanzhi.mobile.asr.AsrPlugin');
+    expect(patch).toContain('android.speech.RecognitionService');
+    expect(patch).toContain('<queries>');
+    const java = read('native/android-asr/AsrPlugin.java');
+    expect(java).toContain('name = "YzAsr"');
+    expect(java).toContain('@Permission(alias = "microphone"');
+    expect(java).toContain('@PermissionCallback');
+    expect(java).toContain('SpeechRecognizer.createSpeechRecognizer');
+    // 真机坑①：插件方法在后台线程，SpeechRecognizer 必须切主线程
+    expect(java).toContain('main.post');
+    // 真机坑②：系统未设默认识别服务时显式解析组件，避免 ERROR_CLIENT
+    expect(java).toContain('createSpeechRecognizer(ctx, service)');
+    expect(java).toContain('voice_recognition_service');
+    expect(java).toContain('Manifest.permission.RECORD_AUDIO');
+    const adapter = read('src/platform.ts');
+    expect(adapter).toContain('nativeAsr:');
+    expect(adapter).toContain('nativeTranscribeSpeech');
+  });
 });

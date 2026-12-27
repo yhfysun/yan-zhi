@@ -275,6 +275,7 @@ function buildAll() {
     'node scripts/apply-native-device-signal.cjs',
     'node scripts/apply-native-screen-host.cjs',
     'node scripts/apply-native-tts.cjs',
+    'node scripts/apply-native-asr.cjs',
     'node scripts/fetch-sherpa.cjs',
     'node scripts/apply-native-sherpa.cjs',
     'cap sync android',

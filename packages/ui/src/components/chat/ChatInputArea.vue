@@ -1210,6 +1210,7 @@ import { activeMode, isFixedAgentMode } from '../../stores/mode';
 import { useChat } from '../../composables/chat/useChat';
 // ★ 移动端长按（触屏专属，内部只认 pointerType==='touch'，桌面端零影响）
 import { bindLongPress } from '../../composables/useLongPress';
+import { ensureTranscribeEngine, getNativeAsr, nativeAsrReasonMessage, nativeVoiceTranscribe } from '../../utils/voice-engine';
 import { useMobileShell } from '../../composables/useMobileShell';
 import AttachmentPreview from './AttachmentPreview.vue';
 import ModelContextPanel from './ModelContextPanel.vue';
@@ -1362,6 +1363,22 @@ let voiceDiscardOnStop = false;
 async function startVoiceInput(hold = false) {
   if (voiceBusy.value) return;
   if (voiceRecording.value) return;
+  // Android 原生壳：系统 SpeechRecognizer 自行录音并识别，跳过麦克风流与 whisper 链路
+  if (getNativeAsr()) {
+    voiceBusy.value = true;
+    try {
+      const r = await nativeVoiceTranscribe(activeMode.value === 'learning' ? 'en-US' : 'zh-CN');
+      if (!r) return;
+      if (!r.ok) { ElMessage.error(nativeAsrReasonMessage(r.reason)); return; }
+      const text = String(r.text || '').trim();
+      if (!text) { ElMessage.warning('没有识别到语音内容'); return; }
+      input.value = (input.value ? String(input.value).trimEnd() + ' ' : '') + text;
+      ElMessage.success('已填入输入框，确认后再发送');
+    } finally {
+      voiceBusy.value = false;
+    }
+    return;
+  }
   voiceHoldRequested = hold;
   voiceDiscardOnStop = false;
   try {
@@ -1375,6 +1392,13 @@ async function startVoiceInput(hold = false) {
     voiceChunks = [];
     voiceRecorder = new MediaRecorder(stream);
     voiceRecorder.ondataavailable = (e) => { if (e.data.size) voiceChunks.push(e.data); };
+    voiceRecorder.onerror = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      voiceRecording.value = false;
+      voiceHoldActive.value = false;
+      voiceBusy.value = false;
+      ElMessage.error('麦克风录音失败，请检查系统输入设备');
+    };
     voiceRecorder.onstop = async () => {
       stream.getTracks().forEach((t) => t.stop());
       voiceRecording.value = false;
@@ -1383,9 +1407,12 @@ async function startVoiceInput(hold = false) {
       voiceDiscardOnStop = false;
       if (discard) return;
       const blob = new Blob(voiceChunks, { type: voiceRecorder?.mimeType || 'audio/webm' });
-      if (blob.size < 2000) { ElMessage.warning('录音太短，请再说一次'); return; }
+      if (blob.size < 2000) { ElMessage.warning('没录到声音，请检查麦克风后重试'); return; }
       voiceBusy.value = true;
       try {
+        // 首次使用自动探测/下载转写引擎，与任务语音按钮共用同一就绪缓存。
+        const engine = await ensureTranscribeEngine();
+        if (!engine.ok) throw new Error(engine.error || '语音转写引擎准备失败');
         const b64 = await new Promise<string>((resolve) => {
           const fr = new FileReader();
           fr.onload = () => resolve(String(fr.result).split(',')[1] || '');
@@ -1403,7 +1430,8 @@ async function startVoiceInput(hold = false) {
         voiceBusy.value = false;
       }
     };
-    voiceRecorder.start();
+    // ★ 定时吐数据：避免部分 WebView stop() 不 flush 缓冲导致空录音。
+    voiceRecorder.start(250);
     voiceRecording.value = true;
   } catch {
     voiceHoldActive.value = false;
