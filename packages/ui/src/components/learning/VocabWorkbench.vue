@@ -13,6 +13,7 @@
         <button type="button" :class="{ active: view === 'plan' }" data-vocab-tab="plan" :disabled="!activeBookId" @click="openPlan">学习包</button>
         <button type="button" :class="{ active: view === 'dictation' }" data-vocab-tab="dictation" :disabled="!activeBookId" @click="openDictation">听写</button>
         <button type="button" :class="{ active: view === 'round' }" data-vocab-tab="round" :disabled="!activeBookId" @click="openRound">短轮次</button>
+        <button type="button" :class="{ active: view === 'report' }" data-vocab-tab="report" :disabled="!activeBookId" @click="openReport">报告</button>
       </div>
     </header>
 
@@ -43,13 +44,24 @@
         <input type="date" :value="examDateValue" data-vocab-exam-input @change="onExamChange" />
         <button v-if="currentBook?.examAt" type="button" class="vocab-mini" @click="clearExam">清除</button>
       </div>
+      <div class="vocab-filters" role="group" aria-label="筛选单词">
+        <button
+          v-for="f in WORD_FILTERS"
+          :key="f.value"
+          type="button"
+          class="vocab-mini"
+          :class="{ active: wordFilter === f.value }"
+          :data-vocab-filter="f.value"
+          @click="setWordFilter(f.value)"
+        >{{ f.label }}</button>
+      </div>
       <div class="vocab-chip-grid">
         <button
           v-for="w in words"
           :key="w.id"
           type="button"
           class="vocab-chip"
-          :class="`state-${w.state}`"
+          :class="[`state-${w.state}`, { 'is-banned': w.banned }]"
           :data-vocab-word="w.word"
           :data-state="w.state"
           @click="openWord(w)"
@@ -57,9 +69,11 @@
           <i class="vocab-shape" aria-hidden="true"></i>
           <span class="vocab-chip-word">{{ w.word }}</span>
           <em class="vocab-state-text">{{ stateLabel(w.state) }}</em>
+          <span v-if="w.starred" class="vocab-star" aria-label="已星标">★</span>
+          <span v-if="w.banned" class="vocab-banned-tag">屏蔽</span>
         </button>
       </div>
-      <div v-if="words.length === 0" class="vocab-empty">词表为空</div>
+      <div v-if="words.length === 0" class="vocab-empty">{{ wordFilter === 'all' ? '词表为空' : '当前筛选下没有单词' }}</div>
     </div>
 
     <!-- 每日学习包：到期复习 + 错题 + 新词按配额组合；答后自评三档 -->
@@ -78,6 +92,14 @@
             <label>复习 <input v-model.number="planQuotaReview" type="number" min="0" max="100" data-plan-quota="review" /></label>
             <label>错题 <input v-model.number="planQuotaWrong" type="number" min="0" max="50" data-plan-quota="wrong" /></label>
             <button type="button" class="vocab-mini" data-plan-save-quota @click="savePlanQuotas">保存配额</button>
+          </div>
+          <div class="vocab-plan-quotas">
+            <label class="vocab-plan-remind">
+              <input v-model="planReminderEnabled" type="checkbox" data-plan-reminder />
+              每日提醒
+              <input v-model="planReminderTime" type="time" data-plan-reminder-time />
+            </label>
+            <button type="button" class="vocab-mini" data-plan-reminder-save @click="savePlanReminder">保存提醒</button>
           </div>
           <p class="vocab-hint">按配额组合「到期复习」「错题」「未练新词」，一次开始；答题后可自评认识/模糊/忘了，调整下次复习时间。</p>
           <div class="vocab-plan-actions">
@@ -107,6 +129,22 @@
             <template v-if="currentPlanQuestion.kind === 'choice'">
               <b class="vocab-round-word">{{ currentPlanQuestion.prompt }}</b>
               <span v-if="currentPlanQuestion.phonetic" class="vocab-phonetic">{{ currentPlanQuestion.phonetic }}</span>
+              <div class="vocab-round-options">
+                <button
+                  v-for="opt in currentPlanQuestion.options || []"
+                  :key="opt"
+                  type="button"
+                  class="vocab-mini"
+                  :class="{ active: planPicks[currentPlanQuestion.qid] === opt }"
+                  :disabled="planChecked"
+                  data-plan-option
+                  @click="pickPlanOption(opt)"
+                >{{ opt }}</button>
+              </div>
+            </template>
+            <template v-else-if="currentPlanQuestion.kind === 'listening'">
+              <button type="button" class="vocab-mini" data-plan-play @click="playPlanAudio">🔊 播放单词</button>
+              <p class="vocab-hint">{{ currentPlanQuestion.hint || '听发音，选中文释义' }}</p>
               <div class="vocab-round-options">
                 <button
                   v-for="opt in currentPlanQuestion.options || []"
@@ -153,6 +191,20 @@
             <b>{{ planFeedback.correct ? '答对了' : '答错了' }}</b>
             <span v-if="!planFeedback.correct">正确答案：{{ planFeedback.expected }}</span>
             <p>{{ planFeedback.explanation }}</p>
+            <div
+              v-if="currentPlanQuestion && (currentPlanQuestion.kind === 'choice' || currentPlanQuestion.kind === 'listening') && (currentPlanQuestion.options || []).length"
+              class="vocab-plan-options-review"
+              data-plan-options-review
+            >
+              <span
+                v-for="opt in currentPlanQuestion.options || []"
+                :key="opt"
+                :class="{ correct: opt === planFeedback.expected }"
+              >{{ opt }}</span>
+            </div>
+            <p v-if="planFeedback.confusable" class="vocab-confusable" data-plan-confusable>
+              <b>易混词：</b>{{ planFeedback.confusable.word }} · {{ planFeedback.confusable.gloss }}
+            </p>
             <div class="vocab-plan-rate" data-plan-rate-row>
               <span>这道题你觉得自己：</span>
               <button type="button" class="vocab-mini" data-plan-rate="know" :disabled="planSubmitting" @click="ratePlan('know')">认识</button>
@@ -283,6 +335,20 @@
                 >{{ opt }}</button>
               </div>
             </template>
+            <template v-else-if="currentRoundQuestion.kind === 'listening'">
+              <button type="button" class="vocab-mini" data-round-play @click="playRoundAudio">🔊 播放单词</button>
+              <p class="vocab-hint">{{ currentRoundQuestion.hint || '听发音，选中文释义' }}</p>
+              <div class="vocab-round-options">
+                <button
+                  v-for="opt in currentRoundQuestion.options || []"
+                  :key="opt"
+                  type="button"
+                  class="vocab-mini"
+                  :class="{ active: roundPicks[currentRoundQuestion.qid] === opt }"
+                  @click="pickRoundOption(opt)"
+                >{{ opt }}</button>
+              </div>
+            </template>
             <template v-else-if="currentRoundQuestion.kind === 'dictation'">
               <button type="button" class="vocab-mini" data-round-play @click="playRoundAudio">🔊 播放单词</button>
               <p class="vocab-hint">{{ currentRoundQuestion.hint }}</p>
@@ -359,8 +425,27 @@
           </span>
         </div>
         <button type="button" class="vocab-mini" data-word-speak @click="speak(activeWord.word)">🔊 发音</button>
+        <div class="vocab-card-actions">
+          <button type="button" class="vocab-mini" :class="{ active: activeWord.starred }" data-word-star :disabled="markBusy" @click="toggleStar">
+            {{ activeWord.starred ? '★ 已星标' : '☆ 星标' }}
+          </button>
+          <button type="button" class="vocab-mini" :class="{ active: activeWord.banned }" data-word-ban :disabled="markBusy" @click="toggleBan">
+            {{ activeWord.banned ? '取消屏蔽' : '屏蔽单词' }}
+          </button>
+        </div>
         <p class="vocab-gloss" data-word-gloss>{{ activeWord.gloss }}</p>
         <p v-if="activeWord.example" class="vocab-example">{{ activeWord.example }}</p>
+        <p v-if="activeWord.rareMeaning" class="vocab-rare" data-word-rare>
+          <b>熟词僻义：</b>{{ activeWord.rareMeaning.rare }}（常见：{{ activeWord.rareMeaning.common }}）
+        </p>
+        <p v-if="activeWord.confusable" class="vocab-confusable" data-word-confusable>
+          <b>易混词：</b>{{ activeWord.confusable.word }} · {{ activeWord.confusable.gloss }}
+        </p>
+        <div class="vocab-note">
+          <label>助记笔记</label>
+          <textarea v-model="activeWord.note" rows="2" maxlength="1000" placeholder="词根词缀、熟词僻义、易错提醒…" data-word-note></textarea>
+          <button type="button" class="vocab-mini" data-word-note-save :disabled="markBusy" @click="saveWordNote">保存笔记</button>
+        </div>
         <div class="vocab-history">
           <b>最近答题记录</b>
           <ul v-if="(activeWord.recentAnswers || []).length">
