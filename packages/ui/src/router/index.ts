@@ -235,6 +235,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '定时任务' },
   },
   {
+    path: '/audit',
+    name: 'audit-timeline',
+    component: () => import('../views/AuditTimeline.vue'),
+    meta: { title: '审计时间线' },
+  },
+  {
     // 任务看板（议题层）：跨会话的项目层。刻意不进 App.vue / WebTopBar.vue 的
     // 侧栏白名单 —— 那两个数组有测试按字面量断言，且看板要完整宽度。
     path: '/task-board',
@@ -586,6 +592,7 @@ const MODE_ROUTE_KEYS: Record<string, AppMode> = {
   '/live': 'live',
   '/pet-settings': 'office',
   '/scheduled-tasks': 'office',
+  '/audit': 'office',
   '/task-board': 'office',
   '/publish-queue': 'office',
   '/office': 'office',

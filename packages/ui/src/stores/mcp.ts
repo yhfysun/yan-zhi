@@ -539,6 +539,27 @@ export const useMcpStore = defineStore('mcp', () => {
     await api.post(`/mcp-servers/${serverId}/oauth/revoke`, {});
   }
 
+  /**
+   * 从社区 mcpServers JSON 批量导入（仅服务端模式）。
+   * 兼容 awesome-mcp-servers / Claude Desktop / Cursor 配置格式；同名服务由后端跳过。
+   */
+  async function importServers(config: string): Promise<{
+    created: number; skipped: string[]; errors: Array<{ name: string; error: string }>;
+  }> {
+    if (!on()) throw new Error('本地/离线模式不支持批量导入，请登录后使用');
+    const r = await api.post<any>('/mcp-servers/import', { config });
+    if ('data' in r) {
+      const d = r.data || {};
+      await loadServers();
+      return {
+        created: Array.isArray(d.created) ? d.created.length : 0,
+        skipped: Array.isArray(d.skipped) ? d.skipped : [],
+        errors: Array.isArray(d.errors) ? d.errors : [],
+      };
+    }
+    throw new Error((r as any).error || '导入失败');
+  }
+
   function addLog(serverId: string, method: string, ok: boolean, msg?: string) {
     if (!logs.value[serverId]) logs.value[serverId] = [];
     logs.value[serverId].unshift({ time: Date.now(), method, ok, msg });
@@ -556,6 +577,6 @@ export const useMcpStore = defineStore('mcp', () => {
     testServerConfig, precheckServer, cancelTest, getLogs, isDesktop, isStdioSupported,
     loadCredentials, createCredential, generateCredentialToken, revealCredential, deleteCredential,
     loadAccessKeys, createAccessKey, revokeAccessKey,
-    loadTemplates, startOAuth, oauthStatus, revokeOAuth,
+    loadTemplates, startOAuth, oauthStatus, revokeOAuth, importServers,
   };
 });

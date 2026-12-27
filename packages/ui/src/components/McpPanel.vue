@@ -77,6 +77,7 @@
     <!-- 面板工具栏：搜索 + 新增（原独立页 page-top 的精简版，供 tab 内嵌使用） -->
     <SearchToolbar v-model:query="searchQuery" placeholder="搜索服务...">
       <template #actions>
+        <el-button @click="openImport" :icon="Upload">导入配置</el-button>
         <el-button type="primary" @click="openAdd" :icon="Plus" class="fab-add">新增服务</el-button>
       </template>
     </SearchToolbar>
@@ -179,6 +180,27 @@
           <template #actions>
             <el-button size="small" @click="revealCred(c)" round>查看</el-button>
             <el-button size="small" type="danger" plain @click="delCred(c)" round>删除</el-button>
+          </template>
+        </ToggleListRow>
+      </div>
+    </template>
+
+    <!-- 凭证保管箱（2026-12-27）：统一加密凭证，模型/列表只见句柄不见明文 -->
+    <template v-else-if="activeTab === 'vault'">
+      <div class="mcp-panel-toolbar">
+        <div class="cred-hint">统一凭证保管箱：AES-256-GCM 加密存储，智能体只拿句柄（id）由后端注入，明文永不进入模型上下文；删除即「忘掉」。</div>
+        <el-button type="primary" @click="openVaultAdd" :icon="Plus" class="fab-add">新增凭证</el-button>
+      </div>
+      <el-empty v-if="vaultStore.credentials.length === 0" description="暂无保管箱凭证，点击右上角新增" :image-size="120" />
+      <div v-else class="cred-list">
+        <ToggleListRow v-for="c in vaultStore.credentials" :key="c.id" :title="c.name">
+          <div class="cred-meta">
+            <el-tag size="small" effect="light">{{ c.kind }}</el-tag>
+            <el-tag size="small" effect="plain" type="info" class="mono">{{ c.id }}</el-tag>
+            <span class="cred-time">更新于 {{ new Date(c.updatedAt).toLocaleString() }}</span>
+          </div>
+          <template #actions>
+            <el-button size="small" type="danger" plain @click="forgetVaultCred(c)" round>忘掉</el-button>
           </template>
         </ToggleListRow>
       </div>
@@ -303,6 +325,47 @@
       <template #footer>
         <el-button @click="cancelDialog">取消</el-button>
         <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 导入社区 MCP 配置（awesome-mcp-servers / Claude Desktop / Cursor 的 mcpServers JSON） -->
+    <el-dialog v-model="importDialog" title="导入社区 MCP 配置" width="600px" class="el-dialog--sm" :close-on-click-modal="false" @close="importDialog = false">
+      <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px">
+        <template #title>粘贴社区目录里的 mcpServers JSON，一次导入多个服务</template>
+        <div class="market-note" style="margin-top:4px">导入后的工具按既有权限规则管控（只读会话调用需授权）；同名服务会跳过；默认不自动连接，确认后再点连接。</div>
+      </el-alert>
+      <el-input
+        v-model="importText"
+        type="textarea"
+        :rows="10"
+        placeholder='{"mcpServers":{"filesystem":{"command":"npx","args":["-y","@modelcontextprotocol/server-filesystem","/tmp"]}}}'
+      />
+      <div v-if="importResult" class="form-tip" style="margin-top:8px">
+        <div>已导入 {{ importResult.created }} 个，跳过 {{ importResult.skipped.length }} 个，失败 {{ importResult.errors.length }} 个</div>
+        <div v-for="(e, i) in importResult.errors" :key="i" class="form-status err">{{ e.name }}：{{ e.error }}</div>
+      </div>
+      <template #footer>
+        <el-button @click="importDialog = false">关闭</el-button>
+        <el-button type="primary" :loading="importing" @click="submitImport">导入</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 新增保管箱凭证 -->
+    <el-dialog v-model="vaultDialog" title="新增保管箱凭证" width="520px" class="el-dialog--sm" :close-on-click-modal="false" @close="vaultDialog = false">
+      <el-form label-width="90px">
+        <el-form-item label="名称">
+          <el-input v-model="vaultForm.name" placeholder="如：OpenAPI Key" />
+        </el-form-item>
+        <el-form-item label="类型">
+          <el-input v-model="vaultForm.kind" placeholder="generic / api_key / token / password" />
+        </el-form-item>
+        <el-form-item label="密钥">
+          <el-input v-model="vaultForm.secret" type="textarea" :rows="3" placeholder="粘贴密钥（提交后立即加密存储，列表与模型均不可见）" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="vaultDialog = false">取消</el-button>
+        <el-button type="primary" :loading="vaultSaving" @click="saveVaultCred">保存</el-button>
       </template>
     </el-dialog>
 
@@ -571,10 +634,11 @@
 
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue';
-import { Plus, Connection, More, Link, Document, Switch, Tickets, List, Delete as DeleteIcon, Lock, Refresh as RefreshIcon } from '@element-plus/icons-vue';
+import { Plus, Connection, More, Link, Document, Switch, Tickets, List, Delete as DeleteIcon, Lock, Refresh as RefreshIcon, Upload } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useMcpStore } from '../stores';
 import { useAuthStore } from '../stores';
+import { useVaultStore } from '../stores/vault';
 import type { McpTransport, McpTool } from '@yan-zhi/shared';
 import SearchToolbar from './common/SearchToolbar.vue';
 import GlassCard from './common/GlassCard.vue';
@@ -590,15 +654,24 @@ const props = defineProps<{
 
 const store = useMcpStore();
 const auth = useAuthStore();
+const vaultStore = useVaultStore();
+const vaultDialog = ref(false);
+const vaultSaving = ref(false);
+const vaultForm = ref({ name: '', kind: 'generic', secret: '' });
 const isMobile = useIsMobile();
 const activeTab = ref<'market' | 'servers' | 'credentials'>('market');
 const tabOptions = [
   { label: '连接器市场', value: 'market' },
   { label: 'MCP 服务', value: 'servers' },
   { label: '凭证管理', value: 'credentials' },
+  { label: '凭证保管箱', value: 'vault' },
   { label: '对外访问', value: 'inbound' },
 ];
 const showAdd = ref(false);
+const importDialog = ref(false);
+const importText = ref('');
+const importing = ref(false);
+const importResult = ref<{ created: number; skipped: string[]; errors: Array<{ name: string; error: string }> } | null>(null);
 const searchQuery = ref('');
 const toolsDialog = ref(false);
 const resourcesDialog = ref(false);
@@ -868,6 +941,7 @@ const stdioUnsupportedTitle = computed(() =>
 onMounted(async () => {
   await store.loadServers();
   await store.loadCredentials();
+  await vaultStore.loadCredentials().catch(() => {});
   await store.loadAccessKeys();
   await store.loadTemplates().catch(() => {});
   await refreshAuthStates().catch(() => {});
@@ -885,6 +959,65 @@ const currentLogs = computed(() => store.getLogs(currentServerId.value));
 function openAdd() {
   resetForm();
   showAdd.value = true;
+}
+
+function openVaultAdd() {
+  vaultForm.value = { name: '', kind: 'generic', secret: '' };
+  vaultDialog.value = true;
+}
+
+async function saveVaultCred() {
+  if (!vaultForm.value.name.trim() || !vaultForm.value.secret.trim()) {
+    ElMessage.warning('请填写名称与密钥'); return;
+  }
+  vaultSaving.value = true;
+  try {
+    await vaultStore.createCredential({
+      name: vaultForm.value.name.trim(),
+      kind: vaultForm.value.kind.trim() || 'generic',
+      secret: vaultForm.value.secret,
+    });
+    ElMessage.success('凭证已加密保存');
+    vaultDialog.value = false;
+  } catch (e: any) {
+    ElMessage.error(e?.message || '保存失败');
+  } finally {
+    vaultSaving.value = false;
+  }
+}
+
+async function forgetVaultCred(c: { id: string; name: string }) {
+  try {
+    await ElMessageBox.confirm(`删除后无法恢复，智能体也将失去「${c.name}」的句柄。确定忘掉？`, '忘掉凭证', { type: 'warning' });
+  } catch { return; }
+  try {
+    await vaultStore.deleteCredential(c.id);
+    ElMessage.success('已忘掉');
+  } catch (e: any) {
+    ElMessage.error(e?.message || '删除失败');
+  }
+}
+
+function openImport() {
+  importText.value = '';
+  importResult.value = null;
+  importDialog.value = true;
+}
+
+async function submitImport() {
+  if (!importText.value.trim()) { ElMessage.warning('请粘贴 mcpServers JSON 配置'); return; }
+  importing.value = true;
+  try {
+    const r = await store.importServers(importText.value);
+    importResult.value = r;
+    if (r.created > 0) ElMessage.success(`已导入 ${r.created} 个 MCP 服务`);
+    else if (r.skipped.length > 0) ElMessage.info('服务已存在，均已跳过');
+    else ElMessage.error(r.errors[0]?.error || '导入失败');
+  } catch (e: any) {
+    ElMessage.error(e?.message || '导入失败');
+  } finally {
+    importing.value = false;
+  }
 }
 
 function cancelDialog() {

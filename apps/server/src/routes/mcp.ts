@@ -12,6 +12,7 @@ import {
   revokePersonalMcpOAuth, startPersonalMcpOAuth,
 } from '../mcp/personal-oauth.js';
 import { BUILTIN_MCP_CONNECTOR_TEMPLATES } from '../mcp/builtin-connectors.js';
+import { parseCommunityMcpConfig } from '../mcp/community-import.js';
 import { precheckMcpCommand, planInstall } from '../services/runtime-installer.js';
 
 const router = Router();
@@ -180,6 +181,45 @@ router.post('/:id/prompt-get', async (req: Request, res: Response) => {
   } catch (e: any) {
     res.status(502).json({ error: e?.message || String(e) });
   }
+});
+
+// POST /api/mcp-servers/import  从社区 mcpServers JSON 批量导入（兼容 awesome-mcp-servers / Claude Desktop / Cursor）
+// 同名服务跳过（幂等）；网络版拒绝 stdio；导入后默认不自动连接，由用户确认后再连。
+router.post('/import', (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const body = (req.body || {}) as { config?: unknown };
+  const parsed = parseCommunityMcpConfig(body.config !== undefined ? body.config : body);
+  const created: any[] = [];
+  const skipped: string[] = [];
+  const errors = [...parsed.errors];
+  let existingNames = new Set<string>();
+  try {
+    existingNames = new Set(
+      (db.prepare('SELECT name FROM mcp_server WHERE user_id = ?').all(userId) as any[])
+        .map((r) => String(r.name || '')),
+    );
+  } catch { /* 表异常时按无同名处理，插入会暴露真实错误 */ }
+  for (const s of parsed.servers) {
+    if (existingNames.has(s.name)) { skipped.push(s.name); continue; }
+    if (s.transport === 'stdio' && hostedMcpRequest(req)) {
+      errors.push({ name: s.name, error: '网络版禁止在 Web 后端启动本地 stdio MCP 进程；请改用远程 HTTP/SSE MCP' });
+      continue;
+    }
+    try {
+      const id = uuid();
+      const now = Date.now();
+      db.prepare(
+        'INSERT INTO mcp_server (id, user_id, name, transport, command, args_json, env_json, url, headers_json, auto_reconnect, reconnect_interval, auto_connect, auth_credential_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      ).run(id, userId, s.name, s.transport, s.command || null, JSON.stringify(s.args || []),
+        JSON.stringify(s.env || {}), s.url || null, JSON.stringify(s.headers || {}),
+        1, 5000, 0, null, now);
+      created.push(db.prepare('SELECT * FROM mcp_server WHERE id = ?').get(id));
+      existingNames.add(s.name);
+    } catch (e: any) {
+      errors.push({ name: s.name, error: e?.message || String(e) });
+    }
+  }
+  res.json({ data: { created, skipped, errors } });
 });
 
 // GET /api/mcp-servers/templates  内置连接器模板（LibTV 等），一键创建而不是手工填地址

@@ -21,6 +21,9 @@
       <button class="sb-tab" type="button" title="打开任务看板（议题层）" @click="openTaskBoard">
         <el-icon><FolderChecked /></el-icon> <span class="sb-label">看板</span><span class="sb-label-short">看板</span>
       </button>
+      <button class="sb-tab" type="button" title="在中间工作区打开审计时间线" @click="openAuditTimeline">
+        <el-icon><DocumentChecked /></el-icon> <span class="sb-label">审计</span><span class="sb-label-short">审计</span>
+      </button>
       <button
         class="sidebar-collapse-btn"
         type="button"
@@ -728,7 +731,7 @@
 import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
-  Plus, ChatDotRound, Star, StarFilled, EditPen, Delete, FolderOpened, Rank, ArrowRight, Close, Search, CaretRight, Timer, Memo, Tools, FolderChecked, Box, RefreshLeft, Monitor, Refresh, Promotion, Fold,
+  Plus, ChatDotRound, Star, StarFilled, EditPen, Delete, FolderOpened, Rank, ArrowRight, Close, Search, CaretRight, Timer, Memo, Tools, FolderChecked, DocumentChecked, Box, RefreshLeft, Monitor, Refresh, Promotion, Fold,
 } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { getTaskType, isParentTaskType, getChildTaskTypes } from '@yan-zhi/shared';
@@ -778,6 +781,11 @@ function openPublishQueue(): void {
 function openTaskBoard(): void {
   sideTab.value = 'chat';
   void router.push('/task-board');
+}
+
+function openAuditTimeline(): void {
+  sideTab.value = 'chat';
+  void router.push('/audit');
 }
 
 /** 移动端抽屉与桌面折叠态是两套状态，同一个人口必须按当前外壳分派。 */
