@@ -2539,6 +2539,15 @@ onBeforeUnmount(() => {
           <b>{{ currentPageLabel }}</b>
         </div>
         <template v-if="activePage === 'overview'">
+          <div v-if="vocabOpen" class="lv2-vocab-overlay" data-vocab-overlay>
+            <div class="lv2-vocab-panel">
+              <header class="lv2-vocab-panel-head">
+                <b>英语单词</b>
+                <button type="button" data-vocab-close @click="vocabOpen = false">关闭</button>
+              </header>
+              <VocabWorkbench />
+            </div>
+          </div>
           <!-- 2026-11-21：编程/算法科目此前在总览与课程地图渲染同一个 Hub，两个页签内容完全重复。
                2026-11-22：Hub 只留在「课程地图」，通用总览（继续学习 + 统计 + 接下来）对所有科目生效——
                否则编程/算法的总览会整页空白（用户截图实报）。 -->
@@ -2620,6 +2629,7 @@ onBeforeUnmount(() => {
               <button type="button" data-page="books" @click="selectPage('books')"><BookOpen :size="16" />书籍</button>
               <button type="button" data-page="review" @click="selectPage('review')"><Brain :size="16" />复习</button>
               <button type="button" data-page="coach" @click="selectPage('coach')"><NotebookPen :size="16" />陪练</button>
+              <button v-if="selectedSubjectKey === 'english'" type="button" data-vocab-entry data-mobile-vocab-entry @click="vocabOpen = true"><BookOpen :size="16" />单词</button>
             </div>
 
             <section class="lv2-mobile-course-strip">
@@ -2655,15 +2665,6 @@ onBeforeUnmount(() => {
                 data-vocab-entry
                 @click="vocabOpen = true"
               >英语单词 · 单词卡 / 听写 / 考试倒数</button>
-              <div v-if="vocabOpen" class="lv2-vocab-overlay" data-vocab-overlay>
-                <div class="lv2-vocab-panel">
-                  <header class="lv2-vocab-panel-head">
-                    <b>英语单词</b>
-                    <button type="button" data-vocab-close @click="vocabOpen = false">关闭</button>
-                  </header>
-                  <VocabWorkbench />
-                </div>
-              </div>
               <button class="lv2-continue" type="button" @click="selectPage('lesson')">
                 <span class="lv2-continue-body">
                   <span class="lv2-continue-eyebrow">继续学习 · {{ selectedCourse?.trackName }}<em>第 {{ selectedCourseOrder }} / {{ courses.length }} 课</em></span>

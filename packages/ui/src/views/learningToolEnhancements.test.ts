@@ -32,6 +32,7 @@ describe('英语单词线前端接线', () => {
     const lv2 = read('packages/ui/src/views/LearningV2.vue');
     expect(lv2).toContain("import VocabWorkbench from '../components/learning/VocabWorkbench.vue'");
     expect(lv2).toContain('data-vocab-entry');
+    expect(lv2).toContain('data-mobile-vocab-entry');
     expect(lv2).toContain('<VocabWorkbench');
     expect(lv2).toContain("selectedSubjectKey === 'english'");
   });
