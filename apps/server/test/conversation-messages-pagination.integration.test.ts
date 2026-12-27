@@ -125,6 +125,7 @@ function seed(n: number): Array<{ id: string; createdAt: number }> {
       sub_agent_id TEXT,
       sub_agent_name TEXT,
       sub_agent_depth INTEGER,
+      agent_id TEXT,
       data_view_json TEXT,
       created_at INTEGER NOT NULL
     );
