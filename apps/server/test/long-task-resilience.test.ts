@@ -20,6 +20,7 @@ import { resolve, join } from 'node:path';
 let spaceDir = '';
 
 vi.mock('../src/db.js', () => ({
+  dataDir: '/tmp/yz-test-data',
   db: {
     MESSAGE_LIST_COLS:
       'id, conversation_id, user_id, role, content, tool_calls_json, tool_call_id, reasoning_content, tokens, parent_tool_call_id, sub_agent_id, sub_agent_name, sub_agent_depth, created_at',

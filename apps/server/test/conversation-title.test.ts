@@ -34,6 +34,7 @@ const hoisted = vi.hoisted(() => {
 });
 
 vi.mock('../src/db.js', () => ({
+  dataDir: '/tmp/yz-test-data',
   get db() { return hoisted.conn; },
   // openclaw-manager（经 services/im.ts 拉进 import 链）在模块加载期执行 path.join(dataDir,'openclaw')，
   // 手写白名单 mock 必须补 dataDir 导出，否则报 No "dataDir" export（教训同 2026-10-02 白名单 mock 注）。
@@ -98,7 +99,7 @@ function createTables(): void {
     CREATE TABLE IF NOT EXISTS model (
       id TEXT PRIMARY KEY, user_id TEXT, platform_id TEXT, model_id TEXT,
       enabled INTEGER DEFAULT 1, type TEXT DEFAULT 'llm', visible INTEGER DEFAULT 1,
-      is_default INTEGER DEFAULT 0, created_at INTEGER DEFAULT 0
+      is_default INTEGER DEFAULT 0, priority INTEGER DEFAULT 0, created_at INTEGER DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS platform (
       id TEXT PRIMARY KEY, user_id TEXT, api_url TEXT, api_key_enc TEXT,

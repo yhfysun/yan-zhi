@@ -159,7 +159,7 @@ describe('⑨ 空间归属：任务类型必须真的生效（修「选了跟没
     const fn = USE_CHAT.slice(USE_CHAT.indexOf('async function resolveSpaceForNewConv'), USE_CHAT.indexOf('async function ensureWorkspaceSpace'));
     expect(fn, '★ 未优先采用用户选中的空间').toMatch(/spaceStore\.currentSpaceId/);
     expect(fn, '★ 未校验选中空间仍存在（删除后残留 id 会绑到不存在的空间）')
-      .toMatch(/spaces\.some\(/);
+      .toMatch(/spaces\.(some|find)\(/);
     // 两处建会话都要走新函数
     const calls = (USE_CHAT.match(/resolveSpaceForNewConv\(\)/g) || []).length;
     expect(calls, '★ 建会话路径未全部改用新解析（漏一处就会串空间）').toBeGreaterThanOrEqual(3); // 定义 1 + 调用 2

@@ -48,22 +48,29 @@ function makeDb() {
           return [];
         },
         run: (...args: any[]) => {
-          if (/UPDATE space SET parent_id/.test(sql)) {
-            const r = find(args[2]);
-            if (r) { r.parent_id = args[0]; r.updated_at = args[1]; }
+          if (/UPDATE space SET parent_id = \?, modes_json = \?, updated_at = \?/.test(sql)) {
+            const [parent_id, modes_json, updated_at, id] = args;
+            const r = find(id);
+            if (r) { r.parent_id = parent_id; r.modes_json = modes_json; r.updated_at = updated_at; }
+            return;
+          }
+          if (/UPDATE space SET modes_json = \?, updated_at = \?/.test(sql)) {
+            const [modes_json, updated_at, id] = args;
+            const r = find(id);
+            if (r) { r.modes_json = modes_json; r.updated_at = updated_at; }
             return;
           }
           if (/INSERT INTO space/.test(sql)) {
-            // 生产 SQL（space-tree.ts）：description / task_type 是字面 NULL，占位符只有 7 个：
-            //   id, user_id, name, dir_path, parent_id, created_at, updated_at
-            if (/VALUES \(\?, \?, \?, \?, NULL, NULL, \?, 0, \?, \?\)/.test(sql)) {
-              const [id, user_id, name, dir_path, parent_id, created_at, updated_at] = args;
-              box.rows.push({ id, user_id, name, dir_path, description: null, task_type: null, parent_id, sort_order: 0, created_at, updated_at });
+            // 生产 SQL（space-tree.ts）：description / task_type 是字面 NULL，占位符 8 个：
+            //   id, user_id, name, dir_path, parent_id, modes_json, created_at, updated_at
+            if (/VALUES \(\?, \?, \?, \?, NULL, NULL, \?, 0, \?, \?, \?\)/.test(sql)) {
+              const [id, user_id, name, dir_path, parent_id, modes_json, created_at, updated_at] = args;
+              box.rows.push({ id, user_id, name, dir_path, description: null, task_type: null, parent_id, sort_order: 0, modes_json, created_at, updated_at });
               return;
             }
             // 兜底：全占位符形式（与生产 SQL 同步维护）
-            const [id, user_id, name, dir_path, description, task_type, parent_id, sort_order, created_at, updated_at] = args;
-            box.rows.push({ id, user_id, name, dir_path, description, task_type, parent_id, sort_order, created_at, updated_at });
+            const [id, user_id, name, dir_path, description, task_type, parent_id, sort_order, modes_json, created_at, updated_at] = args;
+            box.rows.push({ id, user_id, name, dir_path, description, task_type, parent_id, sort_order, modes_json, created_at, updated_at });
             return;
           }
         },

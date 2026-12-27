@@ -496,7 +496,12 @@ async function call(method: string, path: string, body: Record<string, unknown> 
     }
     if (!ok) continue;
     const res = mockRes();
-    await r.handler({ body, params, query: {} }, res);
+    // 模拟本机回环请求：缺 socket 会被 requestExecutionProfile 判成 hosted_network → 本地 fs 路由 403
+    await r.handler({
+      body, params, query: {},
+      socket: { remoteAddress: '127.0.0.1' },
+      headers: {},
+    } as never, res);
     return res;
   }
   throw new Error(`路由未注册: ${method} ${path}`);

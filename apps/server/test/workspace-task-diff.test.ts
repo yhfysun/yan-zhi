@@ -9,10 +9,15 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import express from 'express';
+import jwt from 'jsonwebtoken';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../src/db.js';
 import workspaceRouter from '../src/routes/workspace.js';
+
+const JWT_SECRET = process.env.JWT_SECRET || 'yan-zhi-secret-change-in-production';
+const AUTH = { authorization: `Bearer ${jwt.sign({ userId: 'u1', username: 'u1' }, JWT_SECRET, { expiresIn: '1h' })}` };
+let prevAuthMode: string | undefined;
 
 const TASK = 'task-diff-test';
 const BIG = 'y'.repeat(1024 * 1024 + 10);
@@ -26,6 +31,10 @@ function insert(id: string, filePath: string, before: string | null, after: stri
 }
 
 beforeAll(async () => {
+  // 路由按 req.user.userId 过滤；setup-env-isolation 默认钉 guest，这里显式切 multi 用真实 JWT
+  prevAuthMode = process.env.YZ_AUTH_MODE;
+  process.env.YZ_AUTH_MODE = 'multi';
+
   // 旧快照（应被同路径的新快照覆盖）与新快照
   insert('fc_old', 'C:/work/a.ts', 'old-before\n', 'old-after\n', 100);
   insert('fc_new', 'C:/work/a.ts', 'a\n', 'a\nb\n', 200);
@@ -48,11 +57,13 @@ afterAll(async () => {
   await new Promise<void>((resolve) => {
     server.close(() => resolve());
   });
+  if (prevAuthMode === undefined) delete process.env.YZ_AUTH_MODE;
+  else process.env.YZ_AUTH_MODE = prevAuthMode;
 });
 
 describe('GET /changes/task/:taskId/diff', () => {
   it('按路径取最新 pending，排除 applied 与 .yan-zhi 草稿', async () => {
-    const res = await fetch(`${base}/api/workspace/changes/task/${TASK}/diff`);
+    const res = await fetch(`${base}/api/workspace/changes/task/${TASK}/diff`, { headers: AUTH });
     expect(res.status).toBe(200);
     const body = (await res.json()) as any;
     const byPath = new Map(body.items.map((it: any) => [it.path, it]));
@@ -72,7 +83,7 @@ describe('GET /changes/task/:taskId/diff', () => {
   });
 
   it('单文件 >1MB 只给 sizeTooLarge，不带正文', async () => {
-    const res = await fetch(`${base}/api/workspace/changes/task/${TASK}/diff`);
+    const res = await fetch(`${base}/api/workspace/changes/task/${TASK}/diff`, { headers: AUTH });
     const body = (await res.json()) as any;
     const big = body.items.find((it: any) => it.path === 'C:/work/big.txt');
     expect(big).toEqual({ path: 'C:/work/big.txt', changeId: 'fc_big', sizeTooLarge: true });
@@ -84,7 +95,7 @@ describe('GET /changes/task/:taskId/diff', () => {
   });
 
   it('未知任务返回空清单', async () => {
-    const res = await fetch(`${base}/api/workspace/changes/task/no-such-task/diff`);
+    const res = await fetch(`${base}/api/workspace/changes/task/no-such-task/diff`, { headers: AUTH });
     expect(res.status).toBe(200);
     const body = (await res.json()) as any;
     expect(body.items).toEqual([]);

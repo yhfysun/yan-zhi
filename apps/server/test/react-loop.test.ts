@@ -270,6 +270,10 @@ vi.mock('@yan-zhi/core', () => ({
   //   白名单 mock 未同步 → 任务加载即 failed（报 No "capStaleToolResults" export）。
   //   透传实现：与生产同语义（只裁 content 长度、不动结构、幂等）。
   capStaleToolResults: (ms) => ms,
+  // ★ 2026-12 补：tool-juice（juiceMessages，返回 {messages, stats}）进了主链路，
+  //   白名单 mock 不同步 → `No "juiceMessages" export is defined on the "@yan-zhi/core" mock`。
+  //   透传：不改消息内容（不屏蔽任何可观测行为），stats 空。
+  juiceMessages: (ms: any[]) => ({ messages: ms, stats: [] }),
   // ★ 2026-10-10 补：A4（读路由按会话隔离）新增 setBrowserToolConversationId 到 core 主链路/白名单，
   //   本手工白名单 mock 未同步 → 浏览器类工具报 No "setBrowserToolConversationId" export。
   setBrowserToolConversationId: () => {},

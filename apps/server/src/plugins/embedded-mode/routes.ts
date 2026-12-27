@@ -58,7 +58,7 @@ import {
   openBridge,
   readBridgeFrames,
   writeBridge,
-} from './serial-bridge.js';
+} from '../../services/serial-bridge.js';
 
 const COMMAND_TIMEOUT_MS = 120_000;
 

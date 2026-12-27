@@ -20,7 +20,8 @@ const hoisted = vi.hoisted(() => ({
   }),
 }));
 
-vi.mock('../src/db.js', () => ({ db: { prepare: hoisted.prepare } }));
+vi.mock('../src/db.js', () => ({
+  dataDir: '/tmp/yz-test-data', db: { prepare: hoisted.prepare } }));
 
 import { matchUserHooks, userHookMatchText, invalidateUserHookCache, denyOnlyToolNames } from '../src/services/user-hooks.js';
 

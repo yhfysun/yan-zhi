@@ -45,6 +45,7 @@ vi.mock('../src/auth.js', () => ({
 }));
 
 vi.mock('../src/db.js', () => ({
+  dataDir: '/tmp/yz-test-data',
   // 坑②：getter 延迟取值 —— 工厂执行时（首次 import db.js）顶层已建好连接
   get db() {
     return hoisted.conn;

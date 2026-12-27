@@ -258,9 +258,9 @@ describe('静态守卫：D4 硬约束（成本不进停止语义）', () => {
     // 主循环：usageRecorder 闭包 + streamOpts/重试两处都挂 onUsage
     expect(LTM, '主循环缺少 usageRecorder').toContain("const usageRecorder = (source: 'main' | 'sub_agent' | 'summary' | 'judge')");
     expect(LTM.split("onUsage: usageRecorder('main')").length - 1, '★ 主路径 + 文本模式重试两条都必须挂（漏一条那笔钱不进账）').toBe(2);
-    // 子智能体：subUsageRecorder + 两条 chatStream 路径
+    // 子智能体：subUsageRecorder + 单条 chatStream 路径（重试/故障转移已合并进同一 while 循环）
     expect(LTM, '子智能体缺少 recorder').toContain('const subUsageRecorder =');
-    expect(LTM.split('onUsage: subUsageRecorder').length - 1).toBe(2);
+    expect(LTM.split('onUsage: subUsageRecorder').length - 1).toBe(1);
     // judge：decideAutoContinue + maybeReplanOnContinue
     expect(LTM, 'judge（结账自评）缺少记账').toContain("recordTaskUsage(task, 'judge'");
     expect(LTM, 'judge（计划重划）缺少记账').toContain("recordTaskUsage(args.task, 'judge'");

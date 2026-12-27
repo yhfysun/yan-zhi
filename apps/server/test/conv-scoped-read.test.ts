@@ -41,7 +41,8 @@ describe('① 会话标识链路四段齐备', () => {
   });
 
   it('★★★ 第 3 段：执行器必须在调用工具前设置会话', () => {
-    const i = LTM.indexOf('const r = await registry.execute(');
+    // 工具出口可能包在 runWithDeviceExecution 里（桥接上下文），锚点取实际的 registry.execute 调用
+    const i = LTM.indexOf('await registry.execute(toolName, args, toolCtx)');
     expect(i, '★ 锚点缺失').toBeGreaterThan(-1);
     const setAt = LTM.lastIndexOf('setBrowserToolConversationId(task.conversationId)', i);
     expect(setAt, '★ 未在唯一工具出口前设置会话（browser_* 收不到 convId）').toBeGreaterThan(-1);

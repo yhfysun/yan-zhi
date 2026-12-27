@@ -32,6 +32,7 @@ const hoisted = vi.hoisted(() => ({
 }));
 
 vi.mock('../src/db.js', () => ({
+  dataDir: '/tmp/yz-test-data',
   db: hoisted.db,
   hasSqliteVec: false,
   get dataDir() { return hoisted.fakeDataDir; },

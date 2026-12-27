@@ -9,6 +9,7 @@ const IMAGE_BYTES = Buffer.from(
 const PNG_DATA_URL = `data:image/png;base64,${IMAGE_BYTES.toString('base64')}`;
 
 vi.mock('../src/db.js', () => ({
+  dataDir: '/tmp/yz-test-data',
   db: {
     prepare(sql: string) {
       const row = {

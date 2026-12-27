@@ -4,7 +4,7 @@ import {
   readBridgeFrames,
   writeBridge,
   type BridgeOpenRequest,
-} from '../embedded-mode/serial-bridge.js';
+} from '../../services/serial-bridge.js';
 import type { CncDeviceInternal } from './device-store.js';
 
 export interface GrblStatus {

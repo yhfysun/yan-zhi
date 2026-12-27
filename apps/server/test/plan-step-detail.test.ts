@@ -25,7 +25,8 @@ const hoisted = vi.hoisted(() => {
   return { db, conversations, state, serverState: { workspaceDir: '' } };
 });
 
-vi.mock('../src/db.js', () => ({ db: hoisted.db }));
+vi.mock('../src/db.js', () => ({
+  dataDir: '/tmp/yz-test-data', db: hoisted.db }));
 vi.mock('../src/state.js', () => ({ serverState: hoisted.serverState }));
 
 import { aggregateToolCalls, buildPlanStepDetail } from '../src/services/plan-step-detail';

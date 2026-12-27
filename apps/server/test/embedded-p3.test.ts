@@ -15,7 +15,7 @@ import {
   listSerialPorts,
   setSerialportLoader,
   TcpSerialTransport,
-} from '../src/plugins/embedded-mode/serial-bridge.js';
+} from '../src/services/serial-bridge.js';
 import {
   ensureEmbeddedAuditSchema,
   insertEmbeddedFlashAudit,

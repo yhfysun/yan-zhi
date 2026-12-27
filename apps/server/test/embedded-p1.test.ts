@@ -8,7 +8,7 @@ import express from 'express';
 import net from 'node:net';
 import type { Server } from 'node:http';
 import { createEmbeddedRouter, closeAllBridges } from '../src/plugins/embedded-mode/routes.js';
-import { openBridge, writeBridge, readBridgeFrames, closeBridge, listSerialPorts } from '../src/plugins/embedded-mode/serial-bridge.js';
+import { openBridge, writeBridge, readBridgeFrames, closeBridge, listSerialPorts } from '../src/services/serial-bridge.js';
 import {
   EmbeddedStoreError,
   insertEmbeddedEvidence,

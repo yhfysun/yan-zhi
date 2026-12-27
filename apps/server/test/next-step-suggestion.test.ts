@@ -23,6 +23,7 @@ const hoisted = vi.hoisted(() => {
 });
 
 vi.mock('../src/db.js', () => ({
+  dataDir: '/tmp/yz-test-data',
   get db() { return hoisted.conn; },
   get dataDir() { return process.env.DATA_DIR || ''; },
 }));

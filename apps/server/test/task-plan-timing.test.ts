@@ -55,7 +55,8 @@ const hoisted = vi.hoisted(() => {
   return { db, conversations, userMessages, activity, serverState: { workspaceDir: '' } };
 });
 
-vi.mock('../src/db.js', () => ({ db: hoisted.db }));
+vi.mock('../src/db.js', () => ({
+  dataDir: '/tmp/yz-test-data', db: hoisted.db }));
 vi.mock('../src/state.js', () => ({ serverState: hoisted.serverState }));
 
 import {

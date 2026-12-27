@@ -147,6 +147,9 @@ const hoisted = vi.hoisted(() => {
      * `forContextWindow is not a function` → 任务一启动就 failed。
      *
      * ★ 教训（值得写进测试基建约定）：`vi.mock('@yan-zhi/core', () => ({
+  // 2026-12 补：tool-juice（juiceMessages）进主链路；白名单 mock 不同步 →
+  //   `No "juiceMessages" export is defined on the "@yan-zhi/core" mock`。透传实现。
+  juiceMessages: (ms: any[]) => ({ messages: ms, stats: [] }),
   // repo-map（经 llm-task-manager import）模块加载期 loadTsCompiler() 预热 + parseWithTs 提符号；白名单 mock 必须同步补
   loadTsCompiler: async () => null,
   parseWithTs: () => null,...}))` 这种
@@ -176,6 +179,7 @@ const hoisted = vi.hoisted(() => {
 });
 
 vi.mock('../src/db.js', () => ({
+  dataDir: '/tmp/yz-test-data',
   db: hoisted.db,
   // 2026-10-02：补齐 db.js 导出（手写白名单 mock 必须与生产代码同步，否则报
   //   `No "X" export is defined on the "../src/db.js" mock`，表象却是「任务 failed」）。
@@ -232,6 +236,9 @@ vi.mock('@yan-zhi/core', () => ({
   // ★ 2026-10-10 补：A4（读路由按会话隔离）新增 setBrowserToolConversationId 到 core 主链路/白名单，
   //   本手工白名单 mock 未同步 → 浏览器类工具报 No "setBrowserToolConversationId" export。
   setBrowserToolConversationId: () => {},
+  // ★ 2026-12 补：tool-juice（juiceMessages）进 context-view 主链路，白名单 mock 未同步 →
+  //   任务加载即 failed（报 No "juiceMessages" export）。透传实现：与生产同语义（不改结构）。
+  juiceMessages: (ms: any[]) => ({ messages: ms, stats: [] }),
 }));
 vi.mock('../src/mcp/index.js', () => ({ ensureToolsInitialized: () => {} }));
 vi.mock('../src/mcp/api-tool-executor.js', () => ({ executeApiTool: vi.fn(), SUPPORTED_API_TOOLS: [] }));

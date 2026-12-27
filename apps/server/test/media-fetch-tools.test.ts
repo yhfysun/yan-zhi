@@ -226,7 +226,8 @@ describe('⑤ 无前缀媒体工具的「可执行判定」（修掉的既有严
 describe('④ 落盘位置：下载到 00-source 而不是散落各处', () => {
   it('category=source 时落空间的 00-source（任务模式素材约定位置）', () => {
     expect(EXECUTOR_CODE).toMatch(/resolveConversationSpaceRoot/);
-    expect(EXECUTOR_CODE).toMatch(/path\.join\(root, '00-source'\)/);
+    // 跨平台路径拼接已收敛到 joinAnyPath（path-any.js），旧实现是 path.join
+    expect(EXECUTOR_CODE).toMatch(/(?:joinAnyPath|path\.join)\(root, '00-source'\)/);
   });
 
   it('文件名过安全清洗（含 .. 或分隔符的名字会被静态路由 404）', () => {

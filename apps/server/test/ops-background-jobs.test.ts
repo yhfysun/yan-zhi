@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const SRC = readFileSync(resolve(__dirname, '../src/plugins/ops-shell.ts'), 'utf8');
+const BRIDGE = readFileSync(resolve(__dirname, '../src/host-bridge.ts'), 'utf8');
 
 describe('ops-shell · 后台 AI 任务（P2）', () => {
   it('job 模型支持 agent，进度/结果字段进 SSE 帧', () => {
@@ -23,15 +24,20 @@ describe('ops-shell · 后台 AI 任务（P2）', () => {
     expect(SRC).toMatch(/conversationId: j\.conversationId/);
   });
 
-  it('★ 登记路由用动态 import，绝不静态加载 llm-task-manager', () => {
+  it('★ 登记路由经 host-bridge 取任务管理器，绝不静态加载 llm-task-manager', () => {
     expect(SRC).toMatch(/r\.post\('\/jobs\/agent'/);
-    expect(SRC).toContain("await import('../llm-task-manager.js')");
+    // 任务管理器属于宿主能力：插件经 host-bridge 调 getLlmTask/subscribeLlmTask
+    expect(SRC).toMatch(/getLlmTask/);
+    expect(SRC).toMatch(/subscribeLlmTask/);
     // 反向断言：文件顶部不能出现静态 import
     expect(SRC).not.toMatch(/^import .*llm-task-manager/m);
+    // 宿主桥内部必须保持动态 import（避免初始化环 + 不把整图打进插件）
+    expect(BRIDGE).toContain("await import('./llm-task-manager.js')");
+    expect(BRIDGE).not.toMatch(/^import .*llm-task-manager/m);
   });
 
   it('订阅任务事件：chunk 记进度、message:added 记结果、终态收尾', () => {
-    expect(SRC).toMatch(/mod\.subscribe\(taskId, 0/);
+    expect(SRC).toMatch(/subscribeLlmTask\(taskId, 0/);
     expect(SRC).toMatch(/ev\.type === 'chunk'/);
     expect(SRC).toMatch(/ev\.type === 'message:added'/);
     expect(SRC).toMatch(/ev\.type === 'task:completed'/);

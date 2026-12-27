@@ -3179,18 +3179,15 @@ function createWindow() {
     webPreferences.nodeIntegration = false;
     webPreferences.contextIsolation = true;
     webPreferences.nodeIntegrationInWorker = false;
+    // ★★★ 原生弹窗（B4，2026-10-09）：webview 引擎 guest 同样禁用原生对话框。
+    //   两引擎并存（见 isWebviewEngine()），只改 BrowserView 那处会漏掉整个 webview 引擎；
+    //   语义与 Playwright 未注册 handler 时自动 dismiss 对齐。
+    webPreferences.disableDialogs = true;
     // guest 显式设置后台节流（不继承窗口的关源设置）；
     // 窗口已在后台时直接关掉，避免"最小化后才新建的页"重新被节流。
     webPreferences.backgroundThrottling = !isWindowOffView();
     delete webPreferences.preload;
     delete webPreferences.preloadURL;
-    // ★★★ 原生弹窗（B4，2026-10-09）：webview 引擎的 guest 同样要禁用原生对话框。
-    //   ★ 为什么必须在这里也加：webview 引擎下 guest 由渲染层的 <webview> 承载，
-    //     其 webPreferences **由此钩子最终决定** —— 只改 BrowserView 那处会漏掉整个
-    //     webview 引擎（两引擎并存是本项目的既定设计，见 isWebviewEngine()）。
-    //   ★ 语义：页面 alert/confirm/prompt 被直接忽略（不阻塞 renderer 的 JS 执行），
-    //     与服务端 Playwright"未注册 handler 时自动 dismiss"的行为对齐。
-    webPreferences.disableDialogs = true;
   });
 
   // 窗口不在视野内时统一给 guest 关节流（agent 仍可全速跑）；回来再恢复节流。

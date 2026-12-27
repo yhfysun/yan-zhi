@@ -43,6 +43,7 @@ vi.mock('../src/auth.js', () => ({
 }));
 
 vi.mock('../src/db.js', () => ({
+  dataDir: '/tmp/yz-test-data',
   get db() { return hoisted.conn; },
   MESSAGE_LIST_COLS: hoisted.messageListCols,
   clearMessageSummaries: () => {},

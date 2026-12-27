@@ -107,6 +107,7 @@ const hoisted = vi.hoisted(() => {
 });
 
 vi.mock('../src/db.js', () => ({
+  dataDir: '/tmp/yz-test-data',
   db: hoisted.db,
   MESSAGE_LIST_COLS:
   'id, conversation_id, user_id, role, content, tool_calls_json, tool_call_id, reasoning_content, tokens, parent_tool_call_id, sub_agent_id, sub_agent_name, sub_agent_depth, created_at',
@@ -115,8 +116,16 @@ vi.mock('../src/db.js', () => ({
   getLatestMessageSummary: () => null,
   insertMessageSummary: () => 'sum_test',
   hasSqliteVec: false,
+  // 2026-12 补：context-view / llm-task-manager 依赖的 db 导出（模型运行时窗口、token 统计、任务类型）
+  getRuntimeWindow: () => null,
+  recordTokenSuccess: () => {},
+  recordTokenOverflow: () => {},
+  loadEffectiveTaskTypes: () => [],
 }));
 vi.mock('@yan-zhi/core', () => ({
+  // 2026-12 补：tool-juice（juiceMessages）进主链路；白名单 mock 不同步 →
+  //   `No "juiceMessages" export is defined on the "@yan-zhi/core" mock`。透传实现。
+  juiceMessages: (ms: any[]) => ({ messages: ms, stats: [] }),
   // 2026-12-05：artifact-hooks 在模块加载期建 conversation_file 级联触发器，
   //   DDL 常量从 @yan-zhi/core 取 ⇒ 白名单 mock 必须同步补（空串即可：mock 下不建表）。
   CONVERSATION_FILE_DDL: '',
@@ -152,6 +161,15 @@ vi.mock('@yan-zhi/core', () => ({
   // ★ 2026-10-10 补：A4（读路由按会话隔离）新增 setBrowserToolConversationId 到 core 主链路/白名单，
   //   本手工白名单 mock 未同步 → 浏览器类工具报 No "setBrowserToolConversationId" export。
   setBrowserToolConversationId: () => {},
+  // 2026-12 补：llm-task-manager 主链路新增的 core 导出（工具名规范化 / 浏览器上下文 / 跳过目录 / 配方工具）
+  canonicalToolName: (name: string) => name,
+  setBrowserToolWorkspaceDir: () => {},
+  setBrowserToolJobContext: () => {},
+  DEFAULT_SKIP_DIRS: new Set<string>(),
+  BrowserRunRecipeTool: class {
+    static async run() { return null; }
+    async execute() { return ''; }
+  },
 }));
 vi.mock('../src/mcp/index.js', () => ({ ensureToolsInitialized: () => {} }));
 vi.mock('../src/mcp/api-tool-executor.js', () => ({
