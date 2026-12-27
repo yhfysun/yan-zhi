@@ -54,6 +54,9 @@ jobs:
           "$CHROME_PATH" --version
 
       - name: 类型检查（typecheck）
+        env:
+          # packages/ui 的 vue-tsc 在默认 4GB 堆下会 OOM（exit 134），与桌面 vite 构建同源
+          NODE_OPTIONS: '--max-old-space-size=8192'
         run: pnpm typecheck
 
       # dist-* / workflow-session-guard 等测试直接验证编译产物；干净 runner 上必须先生成 dist。
