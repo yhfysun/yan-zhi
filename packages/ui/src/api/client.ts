@@ -213,6 +213,17 @@ export function setMobileApiBase(url: string): string {
   return trimmed;
 }
 
+/**
+ * 当前是否配置了远程（非内嵌）后端——移动端填了 `mobile_api_base`，或轻量壳填了服务器地址。
+ * 远程后端 / 企业登录后端在探测失败时必须按「需要登录」封口处理，不能误判成免登录 guest。
+ */
+export function hasRemoteBackendConfigured(): boolean {
+  if (hasLocalBackend) return false;
+  if (isCapacitor && !mobileShellPreview) return !!getMobileApiBase();
+  if (isShellMode) return !!getEffectiveServerBase();
+  return false;
+}
+
 export function getToken(): string | null {
   try {
     return localStorage.getItem('auth_token');

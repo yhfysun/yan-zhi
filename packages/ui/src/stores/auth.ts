@@ -1,7 +1,7 @@
 // Auth Store：用户登录/注册/状态
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
-import { api, setToken, isLocalClient, getWorkspaceId, setWorkspaceId } from '../api/client';
+import { api, setToken, isLocalClient, getWorkspaceId, setWorkspaceId, hasRemoteBackendConfigured } from '../api/client';
 import { waitForBackend } from '../api/backend-ready';
 import { setPermittedModes, allModeDefs } from './mode';
 
@@ -63,6 +63,10 @@ export const useAuthStore = defineStore('auth', () => {
   /** 首次登录未改密码（默认管理员）：true 时登录页弹出强制改密表单（2026-11-01） */
   const mustChangePassword = ref(false);
   const statusLoaded = ref(false);
+  /** 后端状态探测失败原因（网络/DNS/后端未启动）；与「guest 免登录」区分开。 */
+  const statusError = ref('');
+  /** 是否需要激活码：个人版、移动端内嵌个人版和企业登录版都不需要激活码/到期。 */
+  const activationRequired = ref(true);
 
   /** 把权限清单映射为"模式放行清单"：menu.<modeKey> 命中 → 该模式放行。
    *  admin 权限点全放行；清单为空（guest/未加载）→ null 不收敛。 */
@@ -77,27 +81,53 @@ export const useAuthStore = defineStore('auth', () => {
     setPermittedModes(modes.length ? modes : ['__none__']);
   }
 
-  /** 拉取 /auth/status（幂等可重复调；失败按 guest 处理，不阻断启动）。 */
-  async function fetchStatus(): Promise<void> {
-    try {
-      const result = await api.get<{
-        mode: 'guest' | 'multi';
-        productMode?: 'enterprise' | 'personal';
-        authRequired: boolean;
-        setupRequired: boolean;
-        registrationEnabled?: boolean;
-        emailVerificationEnabled?: boolean;
-      }>('/auth/status');
-      if ('data' in result) {
-        authMode.value = result.data.mode;
-        productMode.value = result.data.productMode || 'enterprise';
-        authRequired.value = !!result.data.authRequired;
-        setupRequired.value = !!result.data.setupRequired;
-        registrationEnabled.value = result.data.registrationEnabled !== false;
-        emailVerificationEnabled.value = !!result.data.emailVerificationEnabled;
+  /** 拉取 /auth/status；返回是否成功拿到后端结论。失败不能误当成免登录 guest。 */
+  async function fetchStatus(): Promise<boolean> {
+    const remote = hasRemoteBackendConfigured();
+    // 移动端/远程后端冷启动时可能网络或 DNS 还没就绪：轻量重试几次再封口。
+    const attempts = remote ? 3 : 1;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      try {
+        const result = await api.get<{
+          mode: 'guest' | 'multi';
+          productMode?: 'enterprise' | 'personal';
+          authRequired: boolean;
+          setupRequired: boolean;
+          activationRequired?: boolean;
+          registrationEnabled?: boolean;
+          emailVerificationEnabled?: boolean;
+        }>('/auth/status');
+        if ('data' in result) {
+          authMode.value = result.data.mode;
+          productMode.value = result.data.productMode || 'enterprise';
+          authRequired.value = !!result.data.authRequired;
+          setupRequired.value = !!result.data.setupRequired;
+          activationRequired.value = typeof result.data.activationRequired === 'boolean'
+            ? result.data.activationRequired
+            : !(result.data.productMode === 'personal' || result.data.mode === 'multi');
+          registrationEnabled.value = result.data.registrationEnabled !== false;
+          emailVerificationEnabled.value = !!result.data.emailVerificationEnabled;
+          statusError.value = '';
+          statusLoaded.value = true;
+          return true;
+        }
+        statusError.value = result.error || '后端状态读取失败';
+      } catch (e) {
+        statusError.value = e instanceof Error ? e.message : '后端状态读取失败';
       }
-    } catch { /* 后端未就绪等，保持默认 guest */ }
+      if (attempt < attempts - 1) await new Promise((r) => setTimeout(r, 1200));
+    }
+    // ★ 远程/线上后端（移动端填了服务器地址、轻量壳连远程）探测失败时必须 fail-closed：
+    //   按 multi 登录后端处理并交给路由守卫跳登录页（登录页可改后端地址或恢复本机内嵌后端）。
+    //   绝不能因为一次网络/DNS 失败就保持默认 guest → 直接进入线上后端的主界面（线上免登录的根因）。
+    if (remote) {
+      authMode.value = 'multi';
+      authRequired.value = true;
+      setupRequired.value = false;
+      activationRequired.value = false;
+    }
     statusLoaded.value = true;
+    return false;
   }
 
   /** 首次安装：创建管理员（仅 multi 模式且未初始化时后端才放行）。 */
@@ -325,7 +355,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   return {
     user, loading, error, isLoggedIn, isGuest, useServerApi,
-    authMode, productMode, isPersonalEdition, authRequired, setupRequired, registrationEnabled, emailVerificationEnabled,
+    authMode, productMode, isPersonalEdition, authRequired, setupRequired, activationRequired, statusError, registrationEnabled, emailVerificationEnabled,
     permissions, isAdmin, isSuperAdmin, isTenantAdmin, workspaceRole, workspace, workspaces, statusLoaded,
     fetchStatus, setupAdmin, loadUser, login, register, logout, switchWorkspace, updateWorkspaceInfo, hasPermission, mustChangePassword,
   };

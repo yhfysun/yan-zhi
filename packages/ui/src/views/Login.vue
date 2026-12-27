@@ -212,6 +212,9 @@
         <transition name="form-fade">
           <el-alert v-if="authStore.error" :title="authStore.error" type="error" show-icon :closable="false" />
         </transition>
+        <div v-if="authStore.statusError" class="retry-connection-row">
+          <el-button size="small" text @click="retryConnection">重试连接</el-button>
+        </div>
         <el-form-item>
           <el-button class="submit-btn" type="primary" size="large" native-type="submit" :loading="authStore.loading">
             <span>{{ isLogin ? '登录' : '完成注册' }}</span>
@@ -462,6 +465,13 @@ onMounted(async () => {
     return;
   }
   if (!authStore.statusLoaded) await authStore.fetchStatus();
+  // 远程/线上后端探测失败时 authStore 已按「需要登录」封口；把原因显示出来，
+  // 用户可在下方改后端地址或一键恢复本机内嵌后端。
+  if (authStore.statusError && !authStore.error) {
+    authStore.error = authStore.statusError === 'NETWORK_UNREACHABLE'
+      ? '无法连接后端服务，请检查网络或后端地址（移动端可点下方「恢复本机内嵌后端」）'
+      : `无法连接后端服务：${authStore.statusError}`;
+  }
   // 路由守卫已经拦 guest；组件内再兜底，避免 HMR/直接挂载时闪现登录表单。
   if (!authStore.authRequired) {
     await router.replace('/chat');
@@ -552,6 +562,21 @@ function restoreLocalBackend() {
   } catch {
     ElMessage.error('恢复失败：本地存储不可用');
   }
+}
+
+/** 后端状态探测失败后重试；网络恢复后免登录形态直接回主页，登录形态刷新为正常表单。 */
+async function retryConnection() {
+  authStore.error = '';
+  const ok = await authStore.fetchStatus();
+  if (!ok) {
+    authStore.error = '仍无法连接后端服务，请检查网络/后端地址，或刷新页面后重试';
+    return;
+  }
+  if (!authStore.authRequired) {
+    await router.replace('/chat');
+    return;
+  }
+  ElMessage.success('后端服务已连接');
 }
 
 // 返回上一页；若无历史则回到聊天主页
@@ -1167,6 +1192,7 @@ async function submit() {
 
 .server-field { margin-top: 16px; }
 .server-row { display: flex; gap: 8px; }
+.retry-connection-row { margin: -8px 0 12px; text-align: center; }
 
 /* Form transitions */
 .form-expand-enter-active { transition: all 0.3s ease; }

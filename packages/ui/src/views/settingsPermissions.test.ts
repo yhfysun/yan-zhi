@@ -80,10 +80,39 @@ describe('普通用户设置页权限收敛', () => {
     expect(source).toContain('if (canViewSystemSettings.value && t === \'verification\') vcode.startPolling();');
   });
 
-  it('设置通用页保留明确的激活码入口，并沿用授权管理页', () => {
-    expect(source).toMatch(/v-if="canViewSystemSettings"[\s\S]*?label="激活码"[\s\S]*?进入授权管理/);
+  it('激活码入口与授权管理仅在旧式需要激活码的单机包显示；个人版/移动端/企业登录版不显示', () => {
+    expect(source).toMatch(/v-if="canViewSystemSettings && authStore\.activationRequired"[\s\S]*?label="激活码"[\s\S]*?进入授权管理/);
     expect(source).toContain("router.push('/license-manage')");
     expect(source).toContain("import { useLicenseStore, EDITION_LABELS } from '../stores/license'");
+    expect(topbarSource).toContain('authStore.activationRequired');
+    const sideNav = readFileSync(resolve(__dirname, '../components/SideNav.vue'), 'utf8');
+    expect(sideNav).toContain('v-if="authStore.activationRequired" divided @click="$router.push(\'/license-manage\')"');
+  });
+
+  it('不需要激活码的形态跳过授权门槛与授权页，避免个人版/线上登录版被激活码或到期拦住', () => {
+    expect(routerSource).toContain("if ((to.path === '/license' || to.path === '/license-manage') && !authStore.activationRequired)");
+    expect(routerSource).toContain('if (authStore.activationRequired && !licenseStore.verified)');
+    const authSource = readFileSync(resolve(__dirname, '../stores/auth.ts'), 'utf8');
+    expect(authSource).toContain('const activationRequired = ref(true)');
+    expect(authSource).toContain('const statusError = ref');
+    expect(authSource).toContain('hasRemoteBackendConfigured()');
+    const apiSource = readFileSync(resolve(__dirname, '../api/client.ts'), 'utf8');
+    expect(apiSource).toContain('export function hasRemoteBackendConfigured()');
+    const licenseVue = readFileSync(resolve(__dirname, 'License.vue'), 'utf8');
+    expect(licenseVue).toContain('if (licenseStore.verified || !authStore.activationRequired)');
+  });
+
+  it('移动端内嵌后端固定个人版免登录，并迁移旧 data.db 到 personal.db', () => {
+    const mobileBuild = readFileSync(resolve(__dirname, '../../../../apps/mobile/scripts/build-mobile-server.cjs'), 'utf8');
+    expect(mobileBuild).toContain("process.env.YZ_PRODUCT_MODE = 'personal'");
+    expect(mobileBuild).toContain("const legacyDb = path.join(dataDir, 'data.db')");
+    expect(mobileBuild).toContain('fs.renameSync(from, personalDb + suffix)');
+  });
+
+  it('鉴权状态探测失败时远程/线上后端 fail-closed 进入登录，而不是误判免登录', () => {
+    const authSource = readFileSync(resolve(__dirname, '../stores/auth.ts'), 'utf8');
+    expect(authSource).toMatch(/if \(remote\) \{[\s\S]*?authRequired\.value = true/);
+    expect(routerSource).toContain('if (!hasRemoteBackendConfigured()) await waitForBackend();');
   });
 
   it('独立电脑资源监控页同样只对超管/单用户开放', () => {

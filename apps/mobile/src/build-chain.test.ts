@@ -364,4 +364,12 @@ describe('Android 打包链接线', () => {
     expect(workflow).toContain('正式发行目录出现了调试包 app-debug.apk');
     expect(workflow).toContain('正式发行目录出现了 x86/x86_64 调试包');
   });
+
+  it('★ 移动端内嵌后端是个人版（免登录/免激活），并保留旧 data.db 数据', () => {
+    const serverBuild = read('scripts/build-mobile-server.cjs');
+    expect(serverBuild).toContain("process.env.YZ_PRODUCT_MODE = 'personal'");
+    expect(serverBuild).toContain("const legacyDb = path.join(dataDir, 'data.db')");
+    expect(serverBuild).toContain("const personalDb = path.join(dataDir, 'personal.db')");
+    expect(serverBuild).toContain('fs.renameSync(from, personalDb + suffix)');
+  });
 });

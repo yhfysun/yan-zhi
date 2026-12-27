@@ -718,7 +718,9 @@ const moreItems = computed<HoverMenuItem[]>(() => [
           label: '管理与授权',
           icon: Setting,
           children: [
-            { key: 'license-manage', label: '授权管理', icon: Key, path: '/license-manage', desc: '授权码、版本档与许可状态' },
+            ...(authStore.activationRequired
+              ? [{ key: 'license-manage', label: '授权管理', icon: Key, path: '/license-manage', desc: '授权码、版本档与许可状态' }]
+              : []),
             { key: 'admin-workspaces', label: '企业管理', icon: Cpu, path: '/admin/workspaces', desc: '所有企业空间与登录页' },
             { key: 'admin-workspace', label: '当前企业设置', icon: Setting, path: '/admin/workspace', desc: '当前企业品牌、模块与成员' },
             { key: 'admin-custom-requests', label: '推广中心', icon: Promotion, path: '/admin/custom-requests', desc: '定制表单与售前聊天线索' },
@@ -740,11 +742,15 @@ const moreItems = computed<HoverMenuItem[]>(() => [
           label: '管理与授权',
           icon: Setting,
           children: [
-            { key: 'license-manage', label: '授权管理', icon: Key, path: '/license-manage', desc: '授权码、版本档与许可状态' },
+            ...(authStore.activationRequired
+              ? [{ key: 'license-manage', label: '授权管理', icon: Key, path: '/license-manage', desc: '授权码、版本档与许可状态' }]
+              : []),
             { key: 'workspace-admin', label: '企业空间', icon: Setting, path: '/admin/workspace', desc: '企业品牌、功能模块与成员' },
           ],
         }]
-      : [{ key: 'license-manage', label: '授权管理', icon: Key, path: '/license-manage' }]),
+      : (authStore.activationRequired
+        ? [{ key: 'license-manage', label: '授权管理', icon: Key, path: '/license-manage' }]
+        : [])),
   ...(pluginMenus.value.length
     ? [
         {

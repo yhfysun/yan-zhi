@@ -9,7 +9,8 @@ import {
   MODE_VIEW_LOADERS,
   SHELL_VIEW_LOADERS,
 } from '../generated/build-modes';
-import { isCapacitor, isElectron, isShellMode } from '../api/client';
+import { isCapacitor, isElectron, isShellMode, hasRemoteBackendConfigured } from '../api/client';
+import { waitForBackend } from '../api/backend-ready';
 import { isNetworkEditionProduct } from '../composables/useNetworkEdition';
 import { useAuthStore } from '../stores/auth';
 import { activeMode, modeRoute, visibleModeDefs, isModeAvailable, setMode, type AppMode } from '../stores/mode';
@@ -729,7 +730,12 @@ router.beforeEach(async (to) => {
   // /license、/login、/setup、meta.guest 页面放行。
   // guest 本地单机没有登录概念：即使手输 /login 或 /setup，也必须回应用主页。
   const authStore = useAuthStore();
-  if (!authStore.statusLoaded) await authStore.fetchStatus();
+  if (!authStore.statusLoaded) {
+    // 本机内嵌后端（桌面/移动端）是异步拉起的：先等端口就绪再探鉴权状态，
+    // 否则冷启动首个 /auth/status 会打空，导致「线上后端误免登录 / 个人版本机误判」。
+    if (!hasRemoteBackendConfigured()) await waitForBackend();
+    await authStore.fetchStatus();
+  }
   const guestAuthRedirect = guestAuthEntryRedirect(to.path, authStore.authRequired);
   if (guestAuthRedirect) return { path: guestAuthRedirect };
   if (authStore.authRequired) {
@@ -742,11 +748,15 @@ router.beforeEach(async (to) => {
       if (!authStore.isLoggedIn) return { path: '/login' };
     }
   }
-  // 授权码门禁：未激活时拦截到授权页（license/login 页本身放行）
+  // 不需要激活码的产品形态（个人版 / 移动端 / 企业登录版）：授权页与授权管理页不再可达。
+  if ((to.path === '/license' || to.path === '/license-manage') && !authStore.activationRequired) {
+    return { path: authStore.authRequired && !authStore.isLoggedIn ? '/login' : '/chat' };
+  }
+  // 授权码门禁：仅旧式单机试用包需要；未激活时拦截到授权页（license/login 页本身放行）
   if (to.path !== '/license' && to.path !== '/login' && !to.meta.guest) {
     const licenseStore = useLicenseStore();
     await licenseStore.init();
-    if (!licenseStore.verified) {
+    if (authStore.activationRequired && !licenseStore.verified) {
       return { path: '/license' };
     }
   }

@@ -82,7 +82,7 @@
             </div>
           </SettingRow>
           <SettingRow
-            v-if="canViewSystemSettings"
+            v-if="canViewSystemSettings && authStore.activationRequired"
             label="激活码"
             tip="查看当前授权状态，或粘贴新的激活码"
             tip-after
@@ -1813,7 +1813,7 @@ const MOBILE_GROUPS_BASE: SettingsGroup[] = [
   //   enterMobileGroup 里对 key==='remote' 特判路由跳转；tabs 空数组仅满足类型（不会进入）。
   { key: 'remote', label: '远程控制 · 手机控手机', desc: '控制另一台手机 / 电脑，或让本机被控', icon: Monitor, tabs: [] },
   { key: 'phoneuse', label: '手机操作', desc: '用无障碍服务观察和操作当前 Android 页面', icon: Iphone, tabs: [], path: '/phone-use' },
-  { key: 'about', label: '关于', desc: '版本 · 开发者 · 授权与许可', icon: InfoFilled, tabs: [{ name: 'about', label: '关于' }] },
+  { key: 'about', label: '关于', desc: '版本 · 开发者 · 许可协议', icon: InfoFilled, tabs: [{ name: 'about', label: '关于' }] },
 ];
 const mobileGroups = computed<SettingsGroup[]>(() => {
   return MOBILE_GROUPS_BASE

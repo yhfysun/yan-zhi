@@ -106,9 +106,11 @@ import { Key, SwitchButton } from '@element-plus/icons-vue';
 import PageFrame from '../components/common/PageFrame.vue';
 import { useResizable } from '../composables/useResizable';
 import { useLicenseStore, EDITION_LABELS } from '../stores/license';
+import { useAuthStore } from '../stores/auth';
 import { allModeDefs } from '../stores/mode';
 
 const licenseStore = useLicenseStore();
+const authStore = useAuthStore();
 
 const newCode = ref('');
 const swapping = ref(false);
@@ -198,6 +200,11 @@ async function swap() {
 }
 
 onMounted(async () => {
+  // 不需要激活码的产品形态（个人版/移动端/企业登录）：授权管理页直接离开。
+  if (!authStore.activationRequired) {
+    window.location.hash = '#/chat';
+    return;
+  }
   // 直接进本页时 store 可能还没初始化（守卫会 init，但 mock/热重载下不一定）
   if (!licenseStore.initialized) {
     try { await licenseStore.init(); } catch { /* 接口不可用不阻塞渲染 */ }

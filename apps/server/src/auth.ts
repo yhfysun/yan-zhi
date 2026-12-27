@@ -318,6 +318,9 @@ router.get('/status', (_req: Request, res: Response) => {
     productMode: getProductMode(),
     authRequired: mode === 'multi',
     setupRequired: mode === 'multi' && !hasRealUsers(),
+    // 激活码只服务于旧式单机试用的 enterprise guest 包；个人版、移动端和企业登录版都不需要激活码，
+    // 也不应有「到期/过期」概念（避免移动端/个人版再被授权页和激活入口拦住）。
+    activationRequired: mode === 'guest' && !isPersonalProduct() && !process.env.MOBILE_MODE,
     registrationEnabled: !isPersonalProduct() && (mode === 'guest' || registrationEnabled()),
     emailVerificationEnabled: isSmtpConfigured(),
     guest: LOCAL_USER,
