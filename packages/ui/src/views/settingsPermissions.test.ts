@@ -52,6 +52,19 @@ describe('普通用户设置页权限收敛', () => {
     expect(settingRow).toContain('is-label-less');
   });
 
+  it('远控「同账号设备」独立快捷连接页：在线手机/电脑卡片 + 刷新 + 自动刷新', () => {
+    expect(remoteSource).toContain('openDevicesTab');
+    expect(remoteSource).toContain("setupTab === 'devices'");
+    expect(remoteSource).toContain('class="rc-dev-card"');
+    expect(remoteSource).toContain('deviceKindLabel(d)');
+    expect(remoteSource).toContain('refreshCloudDevices');
+    expect(remoteSource).toContain('cloudRefreshTimer = window.setInterval');
+    expect(remoteSource).toContain('同账号设备');
+    const hostSignal = readFileSync(resolve(__dirname, '../composables/useRcHostSignaling.ts'), 'utf8');
+    expect(hostSignal).toContain('const useRelay = relayMode.value && (mobileBridge || !usingLocalCapability)');
+    expect(hostSignal).toContain("? 'windows' :");
+  });
+
   it('移动端登录页可切换/恢复本机内嵌后端，不会卡在云端登录页', () => {
     const loginSource = readFileSync(resolve(__dirname, 'Login.vue'), 'utf8');
     expect(loginSource).toContain('恢复本机内嵌后端');

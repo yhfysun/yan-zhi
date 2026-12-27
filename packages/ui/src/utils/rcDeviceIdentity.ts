@@ -28,7 +28,17 @@ export function rcDeviceIdentity(): { deviceId: string; deviceName: string } {
     id = 'd_' + Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
     write('rc_device_id', id);
   }
-  const name = read('clip_sync_device_name') || read('rc_device_name')
-    || (/Android/i.test(typeof navigator !== 'undefined' ? navigator.userAgent : '') ? 'Android 手机' : '设备');
+  const name = read('clip_sync_device_name') || read('rc_device_name') || defaultDeviceName();
   return { deviceId: id, deviceName: name };
+}
+
+/** 未自定义时的默认设备名：同账号设备列表里一眼看出是手机还是电脑（2026-12-27） */
+function defaultDeviceName(): string {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  if (/Android/i.test(ua)) return 'Android 手机';
+  if (/iPhone|iPad|iPod/i.test(ua)) return 'iPhone';
+  if (/Windows/i.test(ua)) return 'Windows 电脑';
+  if (/Macintosh|Mac OS X/i.test(ua)) return 'Mac 电脑';
+  if (/Linux/i.test(ua)) return 'Linux 电脑';
+  return '设备';
 }

@@ -6,32 +6,78 @@
         <div class="rc-brand-row">
           <div class="rc-brand">
             <span class="rc-logo">言智 · 远程控制</span>
-            <span class="rc-sub">{{ setupTab === 'host' ? '本机作为被控端：同账号直接连，他人用授权码' : '用这台手机控制另一台手机 / 电脑' }}</span>
+            <span class="rc-sub">{{ setupTab === 'devices' ? '同一账号在线的手机 / 电脑，点一下直接连接' : setupTab === 'host' ? '本机作为被控端：同账号直接连，他人用授权码' : setupTab === 'android' ? '通过 USB / 无线调试镜像安卓设备' : '用授权码连接其他设备（局域网 / 跨账号协助）' }}</span>
           </div>
           <button v-if="phase !== 'pending'" class="rc-close" title="关闭页面" @click="closeRemotePage"><el-icon><Close /></el-icon></button>
         </div>
 
         <template v-if="phase === 'setup'">
-          <div class="rc-tabs">
-            <button class="rc-tab" :class="{ active: setupTab === 'control' }" @click="openControlTab">控制手机 / 电脑</button>
+          <div class="rc-tabs rc-tabs-4">
+            <button class="rc-tab" :class="{ active: setupTab === 'devices' }" @click="openDevicesTab">同账号设备</button>
+            <button class="rc-tab" :class="{ active: setupTab === 'control' }" @click="openControlTab">授权码连接</button>
             <button class="rc-tab" :class="{ active: setupTab === 'host' }" @click="openHostTab">被连 · 本机</button>
             <button class="rc-tab" :class="{ active: setupTab === 'android' }" @click="openAndroidTab">安卓镜像</button>
           </div>
 
-          <template v-if="setupTab === 'control'">
-            <template v-if="cloudDevices.length">
-              <label class="rc-label">同账号设备（直接连接，免确认）</label>
-              <div class="rc-dev-list">
+          <!-- ============ 同账号设备：快捷连接页 ============ -->
+          <template v-if="setupTab === 'devices'">
+            <div class="rc-dev-head">
+              <div class="rc-dev-summary">
+                <span class="rc-dev-dot" :class="{ on: cloudLoggedIn }"></span>
+                <strong>{{ cloudLoggedIn ? '同账号在线设备' : '未登录账号' }}</strong>
+                <span v-if="cloudLoggedIn" class="rc-dev-count">{{ cloudDevices.length }} 台在线</span>
+              </div>
+              <button class="rc-btn rc-btn-sm" :disabled="cloudLoading" @click="refreshCloudDevices">
+                {{ cloudLoading ? '刷新中…' : '刷新' }}
+              </button>
+            </div>
+
+            <template v-if="!cloudLoggedIn">
+              <div class="rc-dev-empty">
+                <div class="rc-dev-empty-icon"><el-icon :size="28"><Monitor /></el-icon></div>
+                <strong>登录同一账号即可快捷连接</strong>
+                <span>控制端与被控端登录同一个言智账号并保持在线，手机和电脑都会出现在这里，点一下就能连。</span>
+                <button class="rc-btn rc-btn-primary" @click="router.push('/login')">去登录</button>
+              </div>
+            </template>
+            <template v-else-if="cloudLoading && !cloudDevices.length">
+              <div class="rc-dev-grid">
+                <span v-for="n in 2" :key="n" class="rc-dev-sk-card"></span>
+              </div>
+            </template>
+            <template v-else-if="cloudDevices.length">
+              <div class="rc-dev-grid">
                 <button
-                  v-for="d in cloudDevices" :key="d.deviceId" class="rc-dev-item"
+                  v-for="d in cloudDevices" :key="d.deviceId" class="rc-dev-card"
+                  :class="{ 'is-busy': d.busy }"
                   :disabled="pairing || d.busy" @click="pairCloudDevice(d.deviceId)"
                 >
-                  <span class="rc-dev-name">{{ d.deviceName }}</span>
-                  <span class="rc-dev-meta">{{ d.kind === 'android' ? '手机' : (d.platform || '设备') }}{{ d.busy ? ' · 使用中' : '' }}</span>
+                  <span class="rc-dev-card-icon" :class="d.kind === 'android' ? 'is-phone' : 'is-pc'">
+                    <el-icon :size="22"><Iphone v-if="d.kind === 'android'" /><Monitor v-else /></el-icon>
+                  </span>
+                  <span class="rc-dev-card-main">
+                    <strong class="rc-dev-card-name">{{ d.deviceName }}</strong>
+                    <span class="rc-dev-card-meta">
+                      <i class="rc-dev-status-dot" :class="{ busy: d.busy }"></i>
+                      {{ deviceKindLabel(d) }} · {{ d.busy ? '正在被控制' : '在线' }}
+                    </span>
+                  </span>
+                  <span class="rc-dev-card-action">{{ pairing ? '连接中…' : (d.busy ? '使用中' : '连接') }}</span>
                 </button>
               </div>
-              <div class="rc-hint">同账号在线的言智设备可直接发起远程控制；被控端会显示「远程控制中」并可随时断开。</div>
+              <div class="rc-hint">同账号设备免确认直连：点一下即可开始控制，被控端会显示「远程控制中」并可随时断开。</div>
             </template>
+            <template v-else>
+              <div class="rc-dev-empty">
+                <div class="rc-dev-empty-icon"><el-icon :size="28"><Monitor /></el-icon></div>
+                <strong>暂无同账号在线设备</strong>
+                <span>让另一台手机或电脑安装言智、登录同一账号并保持在线（打开言智或选择「后台运行」）；被控端上线后会自动出现在这里。</span>
+                <button class="rc-btn" @click="refreshCloudDevices">重新扫描</button>
+              </div>
+            </template>
+          </template>
+
+          <template v-else-if="setupTab === 'control'">
             <label class="rc-label">被控端地址</label>
             <select
               v-if="peers.length" :value="currentPeerHost" class="rc-input rc-peer-sel"
@@ -818,6 +864,8 @@ const form = reactive({ host: defaultRcHost, code: '' });
 interface CloudDevice { deviceId: string; deviceName: string; platform?: string; kind?: string; online?: boolean; busy?: boolean }
 const cloudDevices = ref<CloudDevice[]>([]);
 const cloudLoggedIn = ref(false);
+const cloudLoading = ref(false);
+let cloudRefreshTimer = 0;
 const assistInput = ref('');
 /** 云端中继的服务器 origin（移动端 API_BASE 是绝对地址时取它的 origin，而非 WebView 的 localhost） */
 function cloudBase(): string {
@@ -851,6 +899,25 @@ async function loadCloudDevices(): Promise<void> {
   } catch {
     cloudDevices.value = [];
   }
+}
+/** 手动刷新同账号在线设备（带加载态） */
+async function refreshCloudDevices(): Promise<void> {
+  cloudLoading.value = true;
+  try {
+    await loadCloudDevices();
+  } finally {
+    cloudLoading.value = false;
+  }
+}
+/** 同账号设备类型文案：手机 / Windows 电脑 / Mac 电脑 / Linux 电脑 */
+function deviceKindLabel(d: CloudDevice): string {
+  if (d.kind === 'android') return '手机';
+  const p = String(d.platform || '').toLowerCase();
+  if (p.includes('win')) return 'Windows 电脑';
+  if (p.includes('mac') || p.includes('darwin')) return 'Mac 电脑';
+  if (p.includes('linux')) return 'Linux 电脑';
+  if (p.includes('android')) return '手机';
+  return '电脑';
 }
 function pairCloudDevice(deviceId: string): void {
   void pair({ base: cloudBase(), targetDeviceId: deviceId });
@@ -894,8 +961,8 @@ function pickPeer(e: Event): void {
 }
 const route = useRoute();
 const router = useRouter();
-// setup 阶段三页签：控制电脑 / 被连·本机（二维码+授权码）/ 安卓镜像（本机直连手机）
-const setupTab = ref<'control' | 'host' | 'android'>('control');
+// setup 阶段四页签：同账号设备（快捷连接）/ 授权码连接 / 被连·本机（二维码+授权码）/ 安卓镜像（本机直连手机）
+const setupTab = ref<'devices' | 'control' | 'host' | 'android'>(getToken() ? 'devices' : 'control');
 /**
  * 会话来源：desktop = 走配对/WebRTC 的电脑会话；android = 本机直连手机的镜像会话。
  * 两者共用同一套会话壳（顶栏/侧栏/操作抽屉/只读条），只是数据面不同。
@@ -1473,6 +1540,10 @@ const hostPreferredIp = computed(() => hostSelectedIp.value);
 watch(hostPreferredIp, () => void renderHostQr());
 let hostHostKey = '';
 
+function openDevicesTab(): void {
+  setupTab.value = 'devices';
+  void refreshCloudDevices();
+}
 function openControlTab(): void {
   setupTab.value = 'control';
   void loadCloudDevices();
@@ -1715,7 +1786,7 @@ function resetToSetup(): void {
   cleanup();
   endedReason.value = '';
   phase.value = 'setup';
-  setupTab.value = 'control';
+  setupTab.value = getToken() ? 'devices' : 'control';
   void loadCloudDevices();
 }
 
@@ -3307,6 +3378,12 @@ onMounted(() => {
   // 旧版只存了地址的 rc:lastHost 由 parseRcPeers 迁移进来，不会丢。
   readPeers();
   void loadCloudDevices();
+  // 同账号设备页自动刷新（5s）：另一台设备上线/下线无需手动刷新
+  cloudRefreshTimer = window.setInterval(() => {
+    if (phase.value === 'setup' && setupTab.value === 'devices' && cloudLoggedIn.value) {
+      void loadCloudDevices();
+    }
+  }, 5000);
   const lastPeer = peers.value[0];
   if (lastPeer) {
     form.host = lastPeer.host;
@@ -3327,6 +3404,10 @@ onMounted(() => {
   else if (phase.value === 'setup' && qt === 'android') openAndroidTab();
 });
 onBeforeUnmount(() => {
+  if (cloudRefreshTimer) {
+    window.clearInterval(cloudRefreshTimer);
+    cloudRefreshTimer = 0;
+  }
   setNativeImmersive(false);
   stageRO?.disconnect();
   stageRO = null;
@@ -3382,12 +3463,37 @@ onBeforeUnmount(() => {
 .rc-btn-primary { background: #2f6bff; border-color: #2f6bff; }
 .rc-btn-primary:disabled { background: #2f6bff55; }
 .rc-hint { font-size: 12px; color: #6d7684; line-height: 1.6; }
-.rc-dev-list { display: flex; flex-direction: column; gap: 6px; }
-.rc-dev-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; text-align: left; border: 1px solid #2a323e; background: #1d242e; color: inherit; border-radius: 8px; padding: 10px 12px; font-size: 14px; cursor: pointer; }
-.rc-dev-item:disabled { opacity: 0.5; cursor: default; }
-.rc-dev-item:hover:not(:disabled) { border-color: #4c8dff; }
-.rc-dev-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rc-dev-meta { flex: none; font-size: 12px; color: #8a94a3; }
+/* ===== 同账号设备快捷连接页（2026-12-27 重构：独立页签 + 设备卡片 + 自动刷新） ===== */
+.rc-tabs-4 .rc-tab { font-size: 12.5px; padding: 8px 2px; white-space: nowrap; }
+.rc-btn-sm { padding: 6px 12px; font-size: 12.5px; border-radius: 7px; }
+.rc-dev-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 2px 0 4px; }
+.rc-dev-summary { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: #e6eaf0; min-width: 0; }
+.rc-dev-summary strong { font-size: 14px; font-weight: 600; }
+.rc-dev-count { font-size: 12px; color: #8a94a3; }
+.rc-dev-dot { width: 8px; height: 8px; border-radius: 50%; background: #5b6472; flex: none; }
+.rc-dev-dot.on { background: #34c77b; box-shadow: 0 0 0 3px rgba(52, 199, 123, 0.16); }
+.rc-dev-grid { display: flex; flex-direction: column; gap: 10px; }
+.rc-dev-card { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; border: 1px solid #2a323e; background: linear-gradient(180deg, #1f2732, #1a2029); color: inherit; border-radius: 12px; padding: 13px 14px; cursor: pointer; transition: border-color 0.15s, transform 0.12s, box-shadow 0.15s; }
+.rc-dev-card:hover:not(:disabled) { border-color: #4c8dff; box-shadow: 0 4px 16px rgba(47, 107, 255, 0.18); }
+.rc-dev-card:active:not(:disabled) { transform: scale(0.99); }
+.rc-dev-card:disabled { opacity: 0.6; cursor: default; }
+.rc-dev-card-icon { flex: none; width: 42px; height: 42px; border-radius: 11px; display: flex; align-items: center; justify-content: center; }
+.rc-dev-card-icon.is-phone { background: rgba(47, 107, 255, 0.18); color: #7ea6ff; }
+.rc-dev-card-icon.is-pc { background: rgba(52, 199, 123, 0.16); color: #5fe0a0; }
+.rc-dev-card-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.rc-dev-card-name { font-size: 14.5px; font-weight: 600; color: #f2f5f9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-dev-card-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #8a94a3; }
+.rc-dev-status-dot { width: 6px; height: 6px; border-radius: 50%; background: #34c77b; display: inline-block; }
+.rc-dev-status-dot.busy { background: #f0a84b; }
+.rc-dev-card-action { flex: none; font-size: 12.5px; font-weight: 600; color: #7ea6ff; padding: 6px 10px; border-radius: 8px; background: rgba(47, 107, 255, 0.14); }
+.rc-dev-card.is-busy .rc-dev-card-action { color: #f0a84b; background: rgba(240, 168, 75, 0.14); }
+.rc-dev-empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 22px 10px 12px; }
+.rc-dev-empty-icon { width: 56px; height: 56px; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: rgba(47, 107, 255, 0.12); color: #7ea6ff; margin-bottom: 2px; }
+.rc-dev-empty strong { font-size: 15px; color: #f2f5f9; }
+.rc-dev-empty span { font-size: 12.5px; color: #8a94a3; line-height: 1.65; max-width: 300px; }
+.rc-dev-empty .rc-btn { margin-top: 6px; min-width: 132px; }
+.rc-dev-sk-card { height: 68px; border-radius: 12px; border: 1px solid #262d38; background: linear-gradient(90deg, #1a2029 25%, #222a36 37%, #1a2029 63%); background-size: 400% 100%; animation: rc-shimmer 1.2s ease-in-out infinite; }
+@keyframes rc-shimmer { 0% { background-position: 100% 0; } 100% { background-position: 0 0; } }
 .rc-assist-row { display: flex; gap: 8px; align-items: stretch; }
 .rc-assist-row .rc-input { flex: 1; min-width: 0; }
 .rc-assist-row .rc-btn { flex: none; }

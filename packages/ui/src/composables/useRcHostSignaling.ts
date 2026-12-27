@@ -14,7 +14,7 @@
  * 否则两条连接会互相顶掉。
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue';
-import { API_BASE, buildRequestHeaders, wsUrl } from '../api/client';
+import { API_BASE, buildRequestHeaders, getToken, wsUrl } from '../api/client';
 import {
   resolveRcHostEndpoint,
   rcHostWsUrl,
@@ -214,12 +214,13 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
     try {
       await ensureEndpoint();
       await ensureHostKey();
-      const ident = mobileBridge ? rcDeviceIdentity() : { deviceId: '', deviceName: '' };
-      const statusPath = mobileBridge && ident.deviceId
+      // 2026-12-27：桌面端也带设备身份查询——登录远端后端（云端）时桌面同样登记为同账号在线设备
+      const ident = rcDeviceIdentity();
+      const statusPath = ident.deviceId
         ? `/plugin/remote-control/status?deviceId=${encodeURIComponent(ident.deviceId)}`
         : '/plugin/remote-control/status';
-      // 桌面本机 LAN 用 hostKey 标识；云端中继（手机）没有 hostKey，靠登录 JWT + deviceId
-      if (!hostKey && !mobileBridge) return;
+      // 桌面本机 LAN 用 hostKey 标识；云端中继（手机 / 登录远端的电脑）靠登录 JWT + deviceId
+      if (!hostKey && !mobileBridge && !getToken()) return;
       const res = await fetchJson(statusPath, {
         method: 'GET',
         headers: hostKey ? { 'x-rc-host-key': hostKey } : {},
@@ -284,10 +285,15 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
     let sock: WebSocket;
     try {
       let path: string;
-      if (relayMode.value && mobileBridge) {
-        // 云端中继被控端：账号 JWT（wsUrl 自动带 ?token=）+ 设备身份，服务端按账号登记设备
+      // 云端中继被控端：手机始终走中继；电脑在连远端后端（无本机能力服务）且已登录时也走中继，
+      // 这样电脑在线时同样出现在「同账号设备」列表里（本机桌面版走 hostKey 局域网，不受影响）。
+      const useRelay = relayMode.value && (mobileBridge || !usingLocalCapability);
+      if (useRelay) {
         const ident = rcDeviceIdentity();
-        const platform = /Android/i.test(typeof navigator !== 'undefined' ? navigator.userAgent : '') ? 'android' : 'mobile';
+        const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+        const platform = mobileBridge
+          ? (/Android/i.test(ua) ? 'android' : 'mobile')
+          : (/Windows/i.test(ua) ? 'windows' : (/Macintosh|Mac OS X/i.test(ua) ? 'macos' : (/Linux/i.test(ua) ? 'linux' : 'desktop')));
         path = `/plugin/remote-control/session/ws?role=host&deviceId=${encodeURIComponent(ident.deviceId)}`
           + `&deviceName=${encodeURIComponent(ident.deviceName)}&platform=${encodeURIComponent(platform)}`;
       } else {
