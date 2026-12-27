@@ -5,6 +5,7 @@ import { getExecutionProfile, type ExecutionProfile } from '../execution-profile
 import { requestExecutionProfile } from '../services/request-provenance.js';
 import { db } from '../db.js';
 import { computeNextRun, nextCronTime, runScheduledTask, refreshScheduledTaskScheduler, parseSchedule } from '../services/scheduled-tasks.js';
+import { listTaskTemplates, getTaskTemplate, renderTaskTemplatePrompt } from '../services/task-templates.js';
 import {
   auditScheduledRunbookApproval,
   latestScheduledRunbookRun,
@@ -63,6 +64,7 @@ function rowToTask(r: any) {
     nextRunAt: r.next_run_at,
     precheckCmd: r.precheck_cmd ?? '',
     precheckTimeoutMs: Number(r.precheck_timeout_ms) || 60_000,
+    templateId: r.template_id ?? null,
     lastResult: r.last_result ?? null,
     lastError: r.last_error ?? null,
     createdAt: r.created_at,
@@ -92,6 +94,59 @@ router.get('/', (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const rows = db.prepare('SELECT * FROM scheduled_task WHERE user_id = ? ORDER BY created_at DESC').all(userId);
   res.json({ data: rows.map(rowToTask) });
+});
+
+// GET /api/scheduled-tasks/templates —— 任务托管模板目录（灵光 P0）
+router.get('/templates', (_req: Request, res: Response) => {
+  res.json({ data: listTaskTemplates() });
+});
+
+// POST /api/scheduled-tasks/from-template —— 从模板创建任务；不可逆模板需显式 confirm 且默认停用
+router.post('/from-template', (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const body = req.body || {};
+  const template = getTaskTemplate(String(body.templateId || ''));
+  if (!template) { res.status(404).json({ error: '任务模板不存在' }); return; }
+  if (template.risk === 'irreversible' && body.confirm !== true) {
+    res.status(428).json({
+      error: '该模板涉及对外/不可逆动作，需要显式确认后再创建（且默认停用、执行前仍需审批）',
+      requiresConfirmation: true,
+      template,
+    });
+    return;
+  }
+  const cronExpr = body.cronExpr !== undefined ? body.cronExpr : template.schedule.cronExpr;
+  const intervalMinutes = body.intervalMinutes !== undefined ? body.intervalMinutes : template.schedule.intervalMinutes;
+  const schedule = body.schedule;
+  const scheduleError = validateSchedule(intervalMinutes, cronExpr, schedule);
+  if (scheduleError) { res.status(400).json({ error: scheduleError }); return; }
+  const name = String(body.name || template.name).trim();
+  const prompt = String(body.prompt || renderTaskTemplatePrompt(template, body.variables || {})).trim();
+  if (!prompt) { res.status(400).json({ error: '模板 prompt 为空' }); return; }
+  const requestedEnabled = body.enabled !== undefined ? !!body.enabled : template.defaultEnabled;
+  // 不可逆模板即便确认创建也默认停用，需用户手动启用
+  const isEnabled = template.risk === 'irreversible' ? (body.enabled === true) : requestedEnabled;
+  const id = uuid();
+  const now = Date.now();
+  const executionProfile = requestExecutionProfile(req);
+  const scheduleJson = schedule ? JSON.stringify(schedule) : null;
+  const expireAt = body.expireAt || null;
+  db.prepare(
+    'INSERT INTO scheduled_task (id, user_id, execution_profile, name, prompt, cron_expr, interval_minutes, conversation_id, agent_id, platform_id, model_id, space_id, group_id, schedule_json, expire_at, enabled, task_type, template_id, workspace_id, last_run_at, next_run_at, precheck_cmd, precheck_timeout_ms, last_result, last_error, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, NULL, ?, ?)',
+  ).run(
+    id, userId, executionProfile, name, prompt, cronExpr || null, intervalMinutes || null,
+    ownConversationId(userId, body.conversationId), body.agentId || null, body.platformId || null, body.modelId || null,
+    body.spaceId || null, body.groupId || null, scheduleJson, expireAt,
+    isEnabled ? 1 : 0, 'chat', template.id,
+    (req as any).workspace?.workspace?.id || null,
+    isEnabled ? computeNextRun({ interval_minutes: intervalMinutes, cron_expr: cronExpr, schedule_json: scheduleJson, expire_at: expireAt }, now) : null,
+    String(body.precheckCmd || '').trim() || null,
+    Math.max(1_000, Math.min(Number(body.precheckTimeoutMs) || 60_000, 300_000)),
+    now, now,
+  );
+  const row = db.prepare('SELECT * FROM scheduled_task WHERE id = ?').get(id);
+  refreshScheduledTaskScheduler();
+  res.json({ data: { ...rowToTask(row), templateRisk: template.risk, requiresApproval: template.requiresApproval } });
 });
 
 // POST /api/scheduled-tasks —— 创建任务

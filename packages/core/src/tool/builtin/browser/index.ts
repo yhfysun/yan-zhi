@@ -2,7 +2,7 @@
 // 包含：navigate / click / type / press_key / scroll / hover / get_text / get_dom / wait / screenshot
 import type { BuiltInTool } from '../../types';
 import type { McpCallResult } from '../../../mcp/client';
-import { createExecutionReceipt, type ExecutionEvidence } from '@yan-zhi/shared';
+import { createExecutionReceipt, type ExecutionEvidence, clampToolResult, sanitizeAgentError } from '@yan-zhi/shared';
 import { toolError } from '../../result';
 // ★ 不直接 import node:fs —— core 是平台无关层（三端可用），文件系统一律走
 //   getPlatformAdapter().fs（与 file-write.ts 同一约定）。此前误引 node:fs 会破坏
@@ -750,8 +750,8 @@ export class BrowserObserveTool implements BuiltInTool {
   async execute(args: Record<string, unknown> = {}): Promise<McpCallResult> {
     try {
       const data = await callBrowserApi('/action', 'POST', { action: 'observe', tabId: args.tabId }) as any;
-      return ok(JSON.stringify(data));
-    } catch (e: any) { return err(e?.message || '状态观测失败'); }
+      return ok(clampToolResult(JSON.stringify(data)));
+    } catch (e: any) { return err(sanitizeAgentError(e).message || '状态观测失败'); }
   }
 }
 
@@ -1222,8 +1222,8 @@ export class BrowserGetPageInfoTool implements BuiltInTool {
         if (e.selector) s += ` <${e.selector}>`;
         return s;
       }).join('\n');
-      return ok(`URL: ${data.url}\nTitle: ${data.title}\nInteractive elements (${data.interactiveCount}, numbered — use index in browser_click/browser_type):\n${elems}${(data.interactive || []).length > 120 ? '\n(only first 120 shown)' : ''}`);
-    } catch (e: any) { return err(e?.message || '获取页面信息失败'); }
+      return ok(clampToolResult(`URL: ${data.url}\nTitle: ${data.title}\nInteractive elements (${data.interactiveCount}, numbered — use index in browser_click/browser_type):\n${elems}${(data.interactive || []).length > 120 ? '\n(only first 120 shown)' : ''}`));
+    } catch (e: any) { return err(sanitizeAgentError(e).message || '获取页面信息失败'); }
   }
 }
 
