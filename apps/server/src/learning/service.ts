@@ -296,8 +296,7 @@ function answerHistoryMaps(userId: string, bookId: string): {
 }
 
 /** 分页 + 搜索 + 筛选读一本书的词汇表。builtin 走内容包内存过滤（不落库）；custom/downloaded 走 DB。
- *  filter: starred | wrong | unlearned | banned（缺省全部）。每词带三态标签、星标/屏蔽/助记。 */
-export function listBookWords(userId: string, bookId: string, page = 0, size = 50, q = '', filter = ''): BookWordsPage {
+ *  filter: starred | wrong | unlearned | banned（缺省全部）。每词带三态标签、星标/屏蔽/助记。 */export function listBookWords(userId: string, bookId: string, page = 0, size = 50, q = '', filter = ''): BookWordsPage {
   const book = db.prepare('SELECT kind FROM word_book WHERE id = ? AND (user_id IS NULL OR user_id = ?)')
     .get(bookId, userId) as { kind: string } | undefined;
   if (!book) throw new Error('词书不存在或无权访问');
@@ -330,6 +329,23 @@ export function listBookWords(userId: string, bookId: string, page = 0, size = 5
   const safeSize = Math.max(1, Math.min(200, Math.floor(size) || 50));
   const safePage = Math.max(0, Math.floor(page) || 0);
   return { total: all.length, page: safePage, size: safeSize, words: all.slice(safePage * safeSize, (safePage + 1) * safeSize) };
+}
+
+/** 导出用：整本词表（含状态/星标/屏蔽/助记），不分页。CSV 导出等批量场景共用这一份口径。 */
+export function listAllBookWords(userId: string, bookId: string): BookWordRow[] {
+  const book = db.prepare('SELECT id FROM word_book WHERE id = ? AND (user_id IS NULL OR user_id = ?)')
+    .get(bookId, userId) as { id: string } | undefined;
+  if (!book) throw new Error('词书不存在或无权访问');
+  const marks = wordMarksOfBook(userId, bookId);
+  return wordsOfBook(userId, bookId).map((w) => {
+    const mark = markOfWord(marks, w);
+    return {
+      ...toBookWordRow(w),
+      starred: Number(mark?.starred) === 1,
+      banned: Number(mark?.banned) === 1,
+      note: mark?.note || '',
+    };
+  });
 }
 
 /** 单词星标 / 屏蔽 / 助记笔记（合并写入，不覆盖未传字段） */

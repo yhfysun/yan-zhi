@@ -8039,6 +8039,22 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_learning_backup_user ON learning_backup_snapshot(user_id, created_at DESC);
 
+  -- AI 双语例句缓存（按词缓存，跨用户共享；关闭 AI 后只读缓存不联网）
+  CREATE TABLE IF NOT EXISTS learning_word_example_cache (
+    word TEXT PRIMARY KEY,
+    example TEXT NOT NULL,
+    translation TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'ai',
+    created_at INTEGER NOT NULL
+  );
+
+  -- 学习偏好（按用户单行：AI 例句开关等）
+  CREATE TABLE IF NOT EXISTS learning_study_pref (
+    user_id TEXT PRIMARY KEY,
+    ai_examples INTEGER NOT NULL DEFAULT 1,
+    updated_at INTEGER NOT NULL
+  );
+
   -- 阅读标注（划线/批注）与书架/进度同步状态
   CREATE TABLE IF NOT EXISTS reading_annotation (
     id TEXT PRIMARY KEY,
@@ -8107,6 +8123,19 @@ db.exec(`
     PRIMARY KEY (user_id, book_id)
   );
 
+  -- 阅读译文缓存（按用户×书×模式×段落哈希；命中不重复请求模型）
+  CREATE TABLE IF NOT EXISTS reading_translation_cache (
+    user_id TEXT NOT NULL,
+    book_id TEXT NOT NULL,
+    chapter_index INTEGER NOT NULL DEFAULT 0,
+    para_hash TEXT NOT NULL,
+    target_lang TEXT NOT NULL,
+    text TEXT NOT NULL,
+    provider TEXT NOT NULL DEFAULT 'ai',
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, book_id, target_lang, para_hash)
+  );
+
   -- 离线词典（MDX/StarDict）：文件落盘在 DATA_DIR/dictionaries，这里只存元数据
   CREATE TABLE IF NOT EXISTS learning_dictionary (
     id TEXT PRIMARY KEY,
@@ -8134,6 +8163,9 @@ try { db.exec('ALTER TABLE learning_daily_plan_pref ADD COLUMN remind_enabled IN
 try { db.exec("ALTER TABLE learning_daily_plan_pref ADD COLUMN remind_time TEXT NOT NULL DEFAULT '20:00'"); } catch {}
 try { db.exec('ALTER TABLE learning_daily_plan_pref ADD COLUMN last_reminded_on TEXT'); } catch {}
 try { db.exec('ALTER TABLE reading_annotation ADD COLUMN anchor_json TEXT'); } catch {}
+// 词汇量自测结果（P1 英语线）
+try { db.exec('ALTER TABLE learning_profile ADD COLUMN vocab_estimate INTEGER'); } catch {}
+try { db.exec('ALTER TABLE learning_profile ADD COLUMN vocab_tested_at INTEGER'); } catch {}
 
 // ===== 任务（独立待办，从笔记解耦） =====
 // 任务已统一收敛到「任务看板」(board_issue)，旧 todo 模块已下线，不再建表。
