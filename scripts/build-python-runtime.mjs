@@ -248,7 +248,8 @@ async function main() {
   mkdirSync(RESOURCES, { recursive: true });
 
   const pythonExe = platform === 'win' ? path.join(PY_DIR, 'python.exe') : path.join(PY_DIR, 'bin', 'python3');
-  if (platform !== 'win') {
+  // 全新 checkout（CI）下 PY_DIR 还不存在：必须先判存在再归一化符号链接，否则 readdirSync ENOENT。
+  if (platform !== 'win' && existsSync(PY_DIR)) {
     normalizeAbsoluteSymlinks(PY_DIR, [
       PY_DIR,
       path.join(RESOURCES, `_pbs_${platform}_${arch}`, 'python'),
