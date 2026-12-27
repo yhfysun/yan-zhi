@@ -11,7 +11,9 @@ import {
 import { listNotifications, markNotificationRead } from '../services/task-board.js';
 import { calendarService } from '../calendar/service.js';
 import {
-  dueExamReminders, drainExamReminders, ackExamReminders, type ExamReminderRow,
+  dueExamReminders, drainExamReminders, ackExamReminders,
+  dueLearningReminders, drainLearningReminders, ackLearningReminders,
+  type ExamReminderRow, type LearningReminderRow,
 } from '../learning/service.js';
 
 const router = Router();
@@ -48,6 +50,17 @@ function mapExam(items: ExamReminderRow[]): UnifiedReminder[] {
       at: r.remindAt,
     };
   });
+}
+
+// 每日固定学习包提醒：与考试日提醒共用 learning feature，id 用 daily: 前缀区分。
+function mapDailyLearning(items: LearningReminderRow[]): UnifiedReminder[] {
+  return items.map((r) => ({
+    id: `daily:${r.bookId}`,
+    feature: 'learning' as const,
+    title: `今日单词学习包：${r.bookName}`,
+    text: `《${r.bookName}》今日学习包还有 ${r.totalWords} 词待练（到期复习 + 错题 + 新词）。`,
+    at: r.remindAt,
+  }));
 }
 
 function uid(req: Request): string {
@@ -104,7 +117,8 @@ router.get('/due', async (req: Request, res: Response) => {
     ]);
     const c = mapCalendar(calendarService.dueReminders(u, Date.now()));
     const e = mapExam(dueExamReminders(Date.now()).filter((r) => !u || r.userId === u || u === 'local'));
-    res.json({ ok: true, items: [...n, ...t, ...l, ...c, ...e] });
+    const d = mapDailyLearning(dueLearningReminders(Date.now()).filter((r) => !u || r.userId === u || u === 'local'));
+    res.json({ ok: true, items: [...n, ...t, ...l, ...c, ...e, ...d] });
   } catch (e) {
     res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
   }
@@ -124,7 +138,8 @@ router.post('/drain', async (req: Request, res: Response) => {
     const calDue = calendarService.dueReminders(u, Date.now());
     calendarService.markFired(u, calDue.map((x: any) => ({ eventId: x.eventId, occ: x.occ })));
     const examDue = drainExamReminders(Date.now());
-    res.json({ ok: true, items: [...n, ...mapBoard(boardUnread), ...l, ...mapCalendar(calDue), ...mapExam(examDue)] });
+    const dailyDue = drainLearningReminders(Date.now());
+    res.json({ ok: true, items: [...n, ...mapBoard(boardUnread), ...l, ...mapCalendar(calDue), ...mapExam(examDue), ...mapDailyLearning(dailyDue)] });
   } catch (e) {
     res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
   }
@@ -143,7 +158,10 @@ router.post('/ack', async (req: Request, res: Response) => {
     }
     let acked = 0;
     if (byFeature.note.length) acked += notesAck(byFeature.note);
-    if (byFeature.learning.length) acked += ackExamReminders(u, byFeature.learning);
+    if (byFeature.learning.length) {
+      acked += ackExamReminders(u, byFeature.learning.filter((id) => id.startsWith('exam:')));
+      acked += ackLearningReminders(u, byFeature.learning.filter((id) => id.startsWith('daily:')));
+    }
     if (byFeature.task.length) { for (const id of byFeature.task) { try { markNotificationRead(u, id); acked += 1; } catch { /* skip */ } } }
     if (byFeature.calendar.length) {
       const pairs = byFeature.calendar.map((id) => { const i = id.indexOf(':'); return { eventId: id.slice(0, i), occ: id.slice(i + 1) }; });
