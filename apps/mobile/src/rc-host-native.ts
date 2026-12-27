@@ -1,0 +1,254 @@
+// 手机被控端 · 原生桥注册（2026-12-26 手机控手机）。
+// ------------------------------------------------------------------
+// 把 ScreenHost（MediaProjection 投屏采集）与 PhoneUse（无障碍触控注入）缝成
+// packages/ui 的 RcNativeHostBridge，供 useRcHostSignaling 的手机分支调用。
+// 只有 Android 原生壳注册；桌面 / Web 不注册 → 被控端信令层保持原 Electron 路径。
+import { Capacitor, registerPlugin } from '@capacitor/core';
+import { registerRcMobileHostBridge, mobileMaxWidthFor, getPhoneUseDriver } from '@yan-zhi/ui';
+import type { RcHostInputOp, RcHostStreamConfig } from '@yan-zhi/ui';
+import { isPhoneUseSupported } from './phone-use';
+
+interface ScreenHostFrameEvent {
+  b64: string;
+  w: number;
+  h: number;
+  ts: number;
+}
+
+interface ScreenHostPluginApi {
+  status(): Promise<{ api: number; capturing: boolean; authorized: boolean }>;
+  start(opts: { fps: number; quality: number; maxWidth: number; pin?: string; pattern?: string; autoApprove?: boolean }): Promise<{ ok: boolean }>;
+  config(opts: { fps: number; quality: number }): Promise<{ ok: boolean }>;
+  stop(): Promise<{ ok: boolean }>;
+  addListener(ev: 'frame', cb: (data: ScreenHostFrameEvent) => void): Promise<{ remove: () => void }>;
+  addListener(ev: 'stopped', cb: (data: { reason: string }) => void): Promise<{ remove: () => void }>;
+}
+
+const ScreenHost = registerPlugin<ScreenHostPluginApi>('ScreenHost');
+
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/** 采集屏几何：WebView 的 screen 尺寸 × dpr ≈ 物理像素（与 MediaProjection 输出一致） */
+function physicalScreen(): { w: number; h: number } {
+  const dpr = window.devicePixelRatio || 1;
+  return {
+    w: Math.round(window.screen.width * dpr),
+    h: Math.round(window.screen.height * dpr),
+  };
+}
+
+/** 拖拽轨迹聚合：dragStart 记起点，dragEnd 发一条 swipe（无障碍手势不认中间轨迹） */
+interface DragState {
+  x: number;
+  y: number;
+  t: number;
+}
+
+let frameHandle: { remove: () => void } | null = null;
+let drag: DragState | null = null;
+
+function needDriver() {
+  const driver = getPhoneUseDriver();
+  if (!driver || !driver.isSupported()) {
+    return { driver: null, err: '无障碍服务未连接：请在「设置→手机操作」开启「言智手机操作」' };
+  }
+  return { driver, err: '' };
+}
+
+/** 被控端本机保存的锁屏解锁密码（设置页填写，只存本机，不上传服务器） */
+function storedUnlockPin(): string {
+  try {
+    return localStorage.getItem('rc_unlock_pin') || '';
+  } catch {
+    return '';
+  }
+}
+
+/** 被控端本机保存的图案锁手势（1-9 顺序，只存本机，不上传服务器） */
+function storedUnlockPattern(): string {
+  try {
+    return (localStorage.getItem('rc_unlock_pattern') || '').replace(/[^1-9]/g, '');
+  } catch {
+    return '';
+  }
+}
+
+/** 是否自动通过系统投屏授权弹窗（被连·本机页可关；默认开，同账号直控免操作） */
+function autoApproveProjection(): boolean {
+  try {
+    return localStorage.getItem('rc_auto_approve') !== '0';
+  } catch {
+    return true;
+  }
+}
+
+async function applyOp(op: RcHostInputOp): Promise<{ ok: boolean; message?: string }> {
+  const { driver, err } = needDriver();
+  if (!driver) return { ok: false, message: err };
+  try {
+    // 锁屏解锁：自动上滑手势 + 输入锁屏密码（控制端传入优先，否则用本机保存的密码）
+    if (op.op === 'unlock') {
+      if (!driver.unlock) return { ok: false, message: '当前安装包不支持锁屏解锁，请升级言智版本' };
+      const r = await driver.unlock({
+        pin: String(op.pin || storedUnlockPin()),
+        pattern: String(op.pattern || storedUnlockPattern()),
+      });
+      return { ok: r.ok, message: r.message };
+    }
+    // 任意远程输入前若设备已锁屏：先自动上滑/输入密码解锁，解锁失败则明确回执（不静默点不动）
+    if (op.op !== 'dragMove' && driver.lockState && driver.unlock) {
+      const st = await driver.lockState();
+      if (st.locked || st.interactive === false) {
+        const u = await driver.unlock({
+          pin: String(op.pin || storedUnlockPin()),
+          pattern: String(op.pattern || storedUnlockPattern()),
+        });
+        if (!u.ok) return { ok: false, message: `设备已锁屏：${u.message}` };
+      }
+    }
+    // 远控专用输入：优先走 remoteInput —— 不套用 PhoneUse 的 AI 自动操作护栏（黑名单包/敏感控件），
+    // 账号本人手动远控要能操作整机（言智自身页面、系统设置、桌面、输入框）；旧包无此方法时回落原驱动。
+    const remote = driver.remoteInput ? driver.remoteInput.bind(driver) : null;
+    switch (op.op) {
+      case 'tap': {
+        const r = remote
+          ? await remote({ op: 'tap', x: op.x || 0, y: op.y || 0 })
+          : await driver.tap({ x: op.x, y: op.y });
+        return { ok: r.ok, message: r.message };
+      }
+      case 'doubleTap': {
+        if (!remote && !driver.doubleTap) return { ok: false, message: '当前安装包不支持双击，请升级言智版本' };
+        const r = remote
+          ? await remote({ op: 'doubleTap', x: op.x || 0, y: op.y || 0 })
+          : await driver.doubleTap!({ x: op.x || 0, y: op.y || 0 });
+        return { ok: r.ok, message: r.message };
+      }
+      case 'longPress': {
+        if (!remote && !driver.longPress) return { ok: false, message: '当前安装包不支持长按，请升级言智版本' };
+        const r = remote
+          ? await remote({ op: 'longPress', x: op.x || 0, y: op.y || 0 })
+          : await driver.longPress!({ x: op.x || 0, y: op.y || 0 });
+        return { ok: r.ok, message: r.message };
+      }
+      case 'dragStart':
+        drag = { x: op.x || 0, y: op.y || 0, t: Date.now() };
+        return { ok: true };
+      case 'dragMove':
+        // 轨迹只留最新点做终点参考；起点不动（无障碍手势按起止直线执行，曲线轨迹是已知简化）
+        if (drag && Number.isFinite(op.x) && Number.isFinite(op.y)) {
+          // 终点由 dragEnd 的坐标决定，这里只保活会话（超时清理）
+          drag.t = Math.max(drag.t, Date.now() - 4000);
+        }
+        return { ok: true };
+      case 'dragEnd': {
+        if (!drag) return { ok: false, message: '拖拽起点丢失，请重新按下' };
+        if (!remote && !driver.swipe) {
+          drag = null;
+          return { ok: false, message: '当前安装包不支持滑动，请升级言智版本' };
+        }
+        const from = drag;
+        drag = null;
+        const duration = Math.max(120, Math.min(1500, Date.now() - from.t));
+        const r = remote
+          ? await remote({ op: 'swipe', x1: from.x, y1: from.y, x2: op.x || from.x, y2: op.y || from.y, duration })
+          : await driver.swipe!({ x1: from.x, y1: from.y, x2: op.x || from.x, y2: op.y || from.y, duration });
+        return { ok: r.ok, message: r.message };
+      }
+      case 'fling': {
+        if (!remote && !driver.swipe) return { ok: false, message: '当前安装包不支持滑动，请升级言智版本' };
+        const { h } = physicalScreen();
+        const dy = Math.round(h * 0.35);
+        const y2 = op.dir === 'up' ? (op.y || 0) - dy : (op.y || 0) + dy;
+        const r = remote
+          ? await remote({ op: 'swipe', x1: op.x || 0, y1: op.y || 0, x2: op.x || 0, y2, duration: 260 })
+          : await driver.swipe!({ x1: op.x || 0, y1: op.y || 0, x2: op.x || 0, y2, duration: 260 });
+        return { ok: r.ok, message: r.message };
+      }
+      case 'text': {
+        const r = remote
+          ? await remote({ op: 'text', text: op.text || '' })
+          : await driver.typeText({ text: op.text || '' });
+        return { ok: r.ok, message: r.message };
+      }
+      case 'back': {
+        const r = remote ? await remote({ op: 'key', key: 'back' }) : await driver.back();
+        return { ok: r.ok, message: r.message };
+      }
+      case 'home': {
+        const r = remote ? await remote({ op: 'key', key: 'home' }) : await driver.home();
+        return { ok: r.ok, message: r.message };
+      }
+      case 'mobileKey': {
+        if (!remote) return { ok: false, message: '当前安装包不支持手机按键，请升级言智版本' };
+        const r = await remote({ op: 'key', key: String(op.key || '') });
+        return { ok: r.ok, message: r.message };
+      }
+      default:
+        return { ok: false, message: `手机端不支持的输入动作：${op.op}` };
+    }
+  } catch (e) {
+    return { ok: false, message: (e as Error)?.message || '手机侧执行异常' };
+  }
+}
+
+function streamCfg(cfg: RcHostStreamConfig) {
+  const { w, h } = physicalScreen();
+  return {
+    fps: Math.max(1, Math.min(30, Math.round(cfg.fps || 10))),
+    quality: Math.max(20, Math.min(95, Math.round(cfg.quality || 60))),
+    maxWidth: mobileMaxWidthFor(w, h, cfg.scale || 1),
+  };
+}
+
+export function registerRcMobileHost(): void {
+  if (!isPhoneUseSupported() || !Capacitor.isNativePlatform()) return;
+  registerRcMobileHostBridge({
+    isSupported: () => true,
+    screen: () => physicalScreen(),
+    async startStream(cfg, onFrame) {
+      // 重复 start（调档重开）：先摘旧监听，帧出口只留最新会话
+      if (frameHandle) {
+        try {
+          frameHandle.remove();
+        } catch { /* ignore */ }
+        frameHandle = null;
+      }
+      const handle = await ScreenHost.addListener('frame', (ev) => {
+        if (ev?.b64) onFrame(base64ToBytes(ev.b64));
+      });
+      frameHandle = handle;
+      // pin / pattern：被控端熄屏/锁屏时，原生层弹系统投屏授权前先自动唤醒/解锁（否则授权弹窗在黑屏里看不见）
+      // autoApprove：同账号直控免操作——无障碍自动点击系统投屏授权弹窗（被连·本机页可关）
+      await ScreenHost.start({
+        ...streamCfg(cfg),
+        pin: storedUnlockPin(),
+        pattern: storedUnlockPattern(),
+        autoApprove: autoApproveProjection(),
+      });
+    },
+    async configStream(cfg) {
+      const c = streamCfg(cfg);
+      // scale 变了要重下发 maxWidth（服务内不重弹系统授权）
+      await ScreenHost.start({ fps: c.fps, quality: c.quality, maxWidth: c.maxWidth });
+    },
+    async stopStream() {
+      drag = null;
+      try {
+        await ScreenHost.stop();
+      } finally {
+        if (frameHandle) {
+          try {
+            frameHandle.remove();
+          } catch { /* ignore */ }
+          frameHandle = null;
+        }
+      }
+    },
+    applyInput: (op) => applyOp(op),
+  });
+}

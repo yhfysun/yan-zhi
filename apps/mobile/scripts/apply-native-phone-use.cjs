@@ -23,6 +23,8 @@ const PERMISSIONS = [
   'android.permission.ACCESS_NETWORK_STATE',
   'android.permission.ACCESS_WIFI_STATE',
   'android.permission.CHANGE_WIFI_MULTICAST_STATE',
+  // 被控端锁屏解锁：熄屏时用 ACQUIRE_CAUSES_WAKEUP 唤醒屏幕再执行上滑/密码解锁
+  'android.permission.WAKE_LOCK',
 ];
 const BC_DEPENDENCIES = [
   'implementation "org.bouncycastle:bcprov-jdk18on:1.78.1"',

@@ -1,6 +1,7 @@
 <template>
   <PageFrame compact title="通讯录" subtitle="联系人 · 名片/二维码/vCard 文本识别" :scroll="true">
     <template #actions>
+      <el-button :icon="Location" @click="openShareLocation">共享我的位置</el-button>
       <el-button :icon="Camera" type="primary" @click="openScan">扫一扫 / 识图</el-button>
       <el-button :icon="Postcard" @click="openRecognize">粘贴识别</el-button>
       <el-button :icon="Plus" @click="openCreate">新建</el-button>
@@ -33,6 +34,7 @@
             <div class="ct-sub">{{ subOf(c) }}</div>
           </div>
           <div class="ct-ops" @click.stop>
+            <el-button v-if="c.phones.length" size="small" text :icon="Location" title="查看对方设备最近位置" @click="lookupLocation(c)" />
             <el-button size="small" text :icon="Edit" @click="openEdit(c)" />
             <el-button size="small" text type="danger" :icon="Delete" @click="remove(c)" />
           </div>
@@ -93,6 +95,48 @@
       <template #footer>
         <el-button @click="formVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="submit">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 查看对方设备最近位置（设备端授权上报的 GPS/基站/网络快照） -->
+    <el-dialog v-model="locVisible" title="设备最近位置" width="460px" append-to-body>
+      <div v-if="locLoading" class="rec-hint">正在查询…</div>
+      <div v-else-if="locError" class="rec-hint">{{ locError }}</div>
+      <div v-else-if="locResult" class="rec-result" style="margin-top:0;border-top:none;padding-top:0">
+        <div class="rec-row"><span>设备</span><b>{{ locResult.deviceName || locResult.deviceId }}</b></div>
+        <div class="rec-row"><span>坐标</span><b>{{ locResult.lat?.toFixed(6) }}, {{ locResult.lng?.toFixed(6) }}</b></div>
+        <div class="rec-row"><span>精度</span><b>{{ locResult.accuracy != null ? `约 ${Math.round(locResult.accuracy)} 米` : '未知' }}</b></div>
+        <div class="rec-row"><span>来源</span><b>{{ sourceLabel(locResult.source) }}</b></div>
+        <div v-if="locResult.carrier" class="rec-row"><span>运营商</span><b>{{ locResult.carrier }}</b></div>
+        <div v-if="locResult.networkType" class="rec-row"><span>网络</span><b>{{ locResult.networkType }}</b></div>
+        <div v-if="locResult.signalDbm != null" class="rec-row"><span>信号</span><b>{{ locResult.signalDbm }} dBm</b></div>
+        <div v-if="locResult.cellId" class="rec-row"><span>基站</span><b>{{ locResult.cellId }}</b></div>
+        <div v-if="locResult.battery != null" class="rec-row"><span>电量</span><b>{{ locResult.battery }}%</b></div>
+        <div class="rec-row"><span>上报</span><b>{{ timeAgo(locResult.ageSeconds) }}</b></div>
+      </div>
+      <template #footer>
+        <el-button @click="locVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 共享我的位置（本机上报 GPS/基站信号；不是号段库） -->
+    <el-dialog v-model="shareVisible" title="共享我的位置" width="500px" append-to-body>
+      <p class="rec-hint">
+        定位来自本机 GPS / 基站 / Wi-Fi / 网络信号；开启后通讯录里保存了你手机号的联系人可查看你设备最近一次上报的位置。
+        位置只保留最近一次，不记录历史轨迹；可随时关闭。
+      </p>
+      <el-form label-width="84px" class="ct-form">
+        <el-form-item label="本机手机号">
+          <el-input v-model="sharePhone" placeholder="填写本机手机号，联系人据此匹配" maxlength="40" />
+        </el-form-item>
+        <el-form-item label="共享状态">
+          <el-tag :type="shareEnabled ? 'success' : 'info'" effect="plain">{{ shareEnabled ? '已开启' : '未开启' }}</el-tag>
+          <span v-if="shareLastAt" class="rec-hint" style="margin-left:10px">最近上报：{{ timeAgo(Math.max(0, Math.round((Date.now() - shareLastAt) / 1000))) }}</span>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button v-if="shareEnabled" type="danger" plain :loading="shareBusy" @click="stopShareLocation">关闭共享</el-button>
+        <el-button type="primary" :loading="shareBusy" @click="reportMyLocation">{{ shareEnabled ? '重新上报位置' : '开启并上报当前位置' }}</el-button>
       </template>
     </el-dialog>
 
@@ -260,6 +304,185 @@ function recToForm() {
   form.title = d.title || '';
   recVisible.value = false;
   formVisible.value = true;
+}
+
+// ===== 设备位置（GPS / 基站信号，不是号段库） =====
+interface DeviceLocationInfo {
+  deviceId: string; deviceName: string; lat: number; lng: number; accuracy: number | null;
+  source: string; carrier: string | null; cellId: string | null; signalDbm: number | null;
+  networkType: string | null; battery: number | null; reportedAt: number; ageSeconds: number;
+}
+const locVisible = ref(false);
+const locLoading = ref(false);
+const locError = ref('');
+const locResult = ref<DeviceLocationInfo | null>(null);
+
+function sourceLabel(s: string): string {
+  if (s === 'gps') return 'GPS / 卫星定位';
+  if (s === 'cell') return '基站定位（Cell-ID + 信号）';
+  if (s === 'wifi') return 'Wi-Fi 定位';
+  return '网络定位';
+}
+function timeAgo(sec: number): string {
+  if (!Number.isFinite(sec)) return '未知';
+  if (sec < 60) return `${sec} 秒前`;
+  if (sec < 3600) return `${Math.round(sec / 60)} 分钟前`;
+  if (sec < 86400) return `${Math.round(sec / 3600)} 小时前`;
+  return `${Math.round(sec / 86400)} 天前`;
+}
+
+async function lookupLocation(c: Contact) {
+  const phone = (c.phones || []).find((p) => String(p || '').trim());
+  if (!phone) { ElMessage.warning('该联系人没有手机号'); return; }
+  locVisible.value = true;
+  locLoading.value = true;
+  locError.value = '';
+  locResult.value = null;
+  try {
+    const r = await api.get(`/device-location/lookup?phone=${encodeURIComponent(phone)}`);
+    if (isErr(r)) { locError.value = (r as any).error; return; }
+    const data = (r as any).data;
+    if (data?.found && data.location) {
+      locResult.value = data.location as DeviceLocationInfo;
+    } else {
+      locError.value = String(data?.message || '对方未开启位置共享');
+    }
+  } catch (e: any) {
+    locError.value = String(e?.message || e || '查询失败');
+  } finally {
+    locLoading.value = false;
+  }
+}
+
+const LS_SHARE = 'yz_location_share';
+const LS_PHONE = 'yz_location_phone';
+const LS_DEVICE = 'yz_location_device_id';
+const LS_LAST = 'yz_location_last_report';
+const shareVisible = ref(false);
+const shareBusy = ref(false);
+const sharePhone = ref('');
+const shareEnabled = ref(false);
+const shareLastAt = ref(0);
+
+function ensureDeviceId(): string {
+  let id = '';
+  try { id = localStorage.getItem(LS_DEVICE) || ''; } catch { /* ignore */ }
+  if (!id) {
+    const bytes = new Uint8Array(8);
+    try { crypto.getRandomValues(bytes); } catch { /* fallback */ }
+    id = 'd_' + Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
+    try { localStorage.setItem(LS_DEVICE, id); } catch { /* ignore */ }
+  }
+  return id;
+}
+
+function openShareLocation() {
+  try {
+    shareEnabled.value = localStorage.getItem(LS_SHARE) === '1';
+    sharePhone.value = localStorage.getItem(LS_PHONE) || '';
+    shareLastAt.value = Number(localStorage.getItem(LS_LAST) || 0) || 0;
+  } catch { /* ignore */ }
+  shareVisible.value = true;
+}
+
+function readBrowserPosition(): Promise<GeolocationPosition> {
+  return new Promise((resolve, reject) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      reject(new Error('当前环境不支持定位'));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(resolve, (err) => {
+      const msg = err?.code === 1 ? '定位权限被拒绝，请在系统/浏览器设置中允许位置权限'
+        : err?.code === 2 ? '暂时无法获取位置（请检查 GPS/网络信号）'
+          : err?.code === 3 ? '定位超时，请到开阔处重试' : '定位失败';
+      reject(new Error(msg));
+    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60_000 });
+  });
+}
+
+async function readNativeSignal(): Promise<{ carrier?: string; cellId?: string; signalDbm?: number; networkType?: string; lat?: number; lng?: number; accuracy?: number; battery?: number } | null> {
+  try {
+    const bridge = (window as any)?.YzDeviceSignal;
+    if (!bridge || typeof bridge.getSignal !== 'function') return null;
+    const r = await bridge.getSignal();
+    return r && typeof r === 'object' ? r : null;
+  } catch { return null; }
+}
+
+async function reportMyLocation() {
+  if (shareBusy.value) return;
+  shareBusy.value = true;
+  try {
+    const phone = sharePhone.value.trim();
+    if (!phone) { ElMessage.warning('请先填写本机手机号'); return; }
+    const deviceId = ensureDeviceId();
+    // 原生壳先申请系统位置权限（用户点按钮触发），再读取 GPS/基站信号
+    try {
+      const bridge = (window as any)?.YzDeviceSignal;
+      if (bridge && typeof bridge.requestLocationPermission === 'function') {
+        await bridge.requestLocationPermission();
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      }
+    } catch { /* 忽略：后续定位失败会给出原因 */ }
+    let pos: GeolocationPosition | null = null;
+    let posError = '';
+    try { pos = await readBrowserPosition(); } catch (e: any) { posError = String(e?.message || e); }
+    const native = await readNativeSignal();
+    const lat = pos?.coords.latitude ?? (typeof native?.lat === 'number' ? native.lat : null);
+    const lng = pos?.coords.longitude ?? (typeof native?.lng === 'number' ? native.lng : null);
+    const accuracy = pos?.coords.accuracy ?? native?.accuracy ?? null;
+    if (lat == null || lng == null) {
+      ElMessage.error(posError || '未能获取到本机位置，请允许位置权限后重试');
+      return;
+    }
+    const conn = (navigator as any)?.connection || (navigator as any)?.mozConnection || (navigator as any)?.webkitConnection;
+    const networkType = String(native?.networkType || conn?.effectiveType || conn?.type || '');
+    const source = accuracy != null && accuracy > 500 ? 'cell' : (String(native?.carrier || '').trim() ? 'cell' : 'gps');
+    const payload: Record<string, unknown> = {
+      deviceId,
+      deviceName: String((navigator as any)?.userAgent || '').includes('Android') ? 'Android 手机' : '本机',
+      phone,
+      lat, lng, accuracy,
+      source,
+      carrier: native?.carrier || '',
+      cellId: native?.cellId || '',
+      signalDbm: typeof native?.signalDbm === 'number' ? native.signalDbm : undefined,
+      networkType,
+      battery: typeof native?.battery === 'number' ? native.battery : undefined,
+      shareEnabled: true,
+    };
+    const r = await api.post('/device-location/report', payload);
+    if (isErr(r)) { ElMessage.error((r as any).error || '上报失败'); return; }
+    try {
+      localStorage.setItem(LS_SHARE, '1');
+      localStorage.setItem(LS_PHONE, phone);
+      localStorage.setItem(LS_LAST, String(Date.now()));
+    } catch { /* ignore */ }
+    shareEnabled.value = true;
+    shareLastAt.value = Date.now();
+    ElMessage.success('已上报当前位置并开启共享');
+  } finally {
+    shareBusy.value = false;
+  }
+}
+
+async function stopShareLocation() {
+  if (shareBusy.value) return;
+  shareBusy.value = true;
+  try {
+    const deviceId = ensureDeviceId();
+    const r = await api.post('/device-location/share', { deviceId, enabled: false });
+    if (isErr(r)) { ElMessage.error((r as any).error || '关闭失败'); return; }
+    try {
+      localStorage.removeItem(LS_SHARE);
+      localStorage.removeItem(LS_LAST);
+    } catch { /* ignore */ }
+    shareEnabled.value = false;
+    shareLastAt.value = 0;
+    ElMessage.success('已关闭位置共享');
+  } finally {
+    shareBusy.value = false;
+  }
 }
 
 onMounted(reload);

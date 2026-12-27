@@ -24,6 +24,22 @@ export interface PhoneUseDriver {
   stop(): Promise<void>;
   observe(options?: { maxNodes?: number }): Promise<PhoneUseSnapshot>;
   tap(input: { ref?: string; x?: number; y?: number }): Promise<{ ok: boolean; message: string }>;
+  /** 手机被控端远程触控扩展（2026-12-26）：仅原生桥注入用，可选实现 */
+  doubleTap?(input: { x: number; y: number }): Promise<{ ok: boolean; message: string }>;
+  longPress?(input: { x: number; y: number }): Promise<{ ok: boolean; message: string }>;
+  swipe?(input: { x1: number; y1: number; x2: number; y2: number; duration?: number }): Promise<{ ok: boolean; message: string }>;
+  /** 锁屏解锁（2026-12-27）：自动上滑 + 可选图案锁（1-9 顺序）/ 锁屏密码；仅原生桥注入用 */
+  unlock?(input?: { pin?: string; pattern?: string }): Promise<{ ok: boolean; message: string }>;
+  lockState?(): Promise<{ locked: boolean; secure: boolean; interactive: boolean }>;
+  /**
+   * 远控专用输入（2026-12-27）：账号本人手动远控整机，不套用 AI 自动操作的黑名单包/敏感控件护栏
+   * （言智自身页面、系统设置、桌面、输入框都要能操作）；仅原生桥注入用
+   */
+  remoteInput?(input: {
+    op: 'tap' | 'doubleTap' | 'longPress' | 'swipe' | 'text' | 'key';
+    x?: number; y?: number; x1?: number; y1?: number; x2?: number; y2?: number;
+    duration?: number; text?: string; key?: string;
+  }): Promise<{ ok: boolean; message: string }>;
   typeText(input: { ref?: string; text: string }): Promise<{ ok: boolean; message: string }>;
   scroll(input: { ref?: string; direction: 'up' | 'down' | 'left' | 'right' }): Promise<{ ok: boolean; message: string }>;
   back(): Promise<{ ok: boolean; message: string }>;

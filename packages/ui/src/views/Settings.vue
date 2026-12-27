@@ -12,6 +12,20 @@
          桌面 / Web / 弹窗内嵌（pageShell=false）走 v-else 分支，行为与旧版完全一致。 -->
     <template v-if="pageShell && !mobileGroup">
       <h2 class="page-title">设置</h2>
+      <!-- 手机控手机 / 远程控制：用户反馈「入口太难找」→ 首屏置顶直达卡（控制端 / 被控端两个动作） -->
+      <div v-if="canViewSystemSettings || authStore.isLoggedIn" class="rc-quick-entry">
+        <div class="rc-quick-head">
+          <span class="rc-quick-icon"><el-icon :size="18"><Monitor /></el-icon></span>
+          <div class="rc-quick-text">
+            <strong>手机控手机 · 远程控制</strong>
+            <span>用这台手机控制另一台手机 / 电脑，或让本机被控</span>
+          </div>
+        </div>
+        <div class="rc-quick-actions">
+          <button type="button" class="rc-quick-btn is-primary" @click="openRemotePage()">控制其他设备</button>
+          <button type="button" class="rc-quick-btn" @click="openRemotePage('host')">让本机被控</button>
+        </div>
+      </div>
       <div class="settings-group-list">
         <button
           v-for="g in mobileGroups"
@@ -1797,13 +1811,14 @@ const MOBILE_GROUPS_BASE: SettingsGroup[] = [
   },
   // ★ 直达项（2026-10-25 用户反馈"埋太深没人找得到"）：不进子页，直接开 /remote 控制端。
   //   enterMobileGroup 里对 key==='remote' 特判路由跳转；tabs 空数组仅满足类型（不会进入）。
-  { key: 'remote', label: '远程控制', desc: '用手机实时观看并操作你的电脑', icon: Monitor, tabs: [] },
+  { key: 'remote', label: '远程控制 · 手机控手机', desc: '控制另一台手机 / 电脑，或让本机被控', icon: Monitor, tabs: [] },
   { key: 'phoneuse', label: '手机操作', desc: '用无障碍服务观察和操作当前 Android 页面', icon: Iphone, tabs: [], path: '/phone-use' },
   { key: 'about', label: '关于', desc: '版本 · 开发者 · 授权与许可', icon: InfoFilled, tabs: [{ name: 'about', label: '关于' }] },
 ];
 const mobileGroups = computed<SettingsGroup[]>(() => {
   return MOBILE_GROUPS_BASE
-    .filter((g) => g.key !== 'remote' || canViewSystemSettings.value)
+    // 「远程控制」是手机控手机 / 账号中继的用户级入口：已登录账号都应可见（LAN 授权码等系统项仍在系统设置页）
+    .filter((g) => g.key !== 'remote' || canViewSystemSettings.value || authStore.isLoggedIn)
     .map((g) => ({
       ...g,
       desc: g.key === 'features' && mobileFeatureEntries.value.length
@@ -3136,19 +3151,20 @@ watch(
 // 打开控制页：桌面端走独立子窗口（主窗口 window.open 同源地址会被 setWindowOpenHandler
 // 拦掉；且 /remote 是全屏裸路由，主窗口内跳转没有返回钮）——用完即关不打扰主界面；
 // Web 端新标签页（浏览器可后退）。
-function openRemotePage() {
+function openRemotePage(tab?: 'host' | 'android') {
+  const target = tab ? { path: '/remote', query: { tab } } : { path: '/remote' };
   const w = window as unknown as { electronAPI?: { childWindow?: { open?: (o: Record<string, unknown>) => Promise<unknown> } } };
   if (w.electronAPI?.childWindow?.open) {
-    void w.electronAPI.childWindow.open({ key: 'remote-control', route: '/remote', width: 1100, height: 760 });
+    void w.electronAPI.childWindow.open({ key: 'remote-control', route: target, width: 1100, height: 760 });
     return;
   }
   // ★ 移动端（2026-10-25）：应用内跳转 —— Capacitor WebView 的 window.open('_blank')
   //   不可靠（默认拦外部窗口），且 /remote 自带返回钮（history.back），直接推路由即可。
   if (isCapacitor) {
-    void router.push('/remote');
+    void router.push(target);
     return;
   }
-  const href = router?.resolve ? router.resolve({ path: '/remote' }).href : '/#/remote';
+  const href = router?.resolve ? router.resolve(target).href : (tab ? `/#/remote?tab=${tab}` : '/#/remote');
   window.open(href, '_blank');
 }
 
@@ -3458,6 +3474,45 @@ onMounted(async () => {
 .glass-tabs.is-mobile-group .settings-feature-pane.is-feature-tools :deep(.pf-toolbar) {
   display: none;
 }
+
+/* ===== 移动端首层置顶直达卡：手机控手机 / 远程控制（用户反馈入口难找） ===== */
+.rc-quick-entry {
+  margin-bottom: 14px;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 45%, var(--glass-border));
+  border-radius: 14px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--color-primary) 16%, var(--glass-bg)), var(--glass-bg));
+  backdrop-filter: var(--glass-filter);
+}
+.rc-quick-head { display: flex; align-items: center; gap: 12px; }
+.rc-quick-icon {
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  color: #fff;
+  background: var(--color-primary);
+}
+.rc-quick-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rc-quick-text strong { font-size: 15px; color: var(--color-text); }
+.rc-quick-text span { font-size: 12px; color: var(--color-text-secondary); line-height: 1.4; }
+.rc-quick-actions { display: flex; gap: 10px; margin-top: 12px; }
+.rc-quick-btn {
+  flex: 1;
+  min-height: 44px;
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  background: var(--glass-bg);
+  color: var(--color-text);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.rc-quick-btn.is-primary { background: var(--color-primary); border-color: var(--color-primary); color: #fff; }
+.rc-quick-btn:active { opacity: 0.85; }
 
 /* ===== 移动端首层分组入口列表 + 二级子页（spec「设置页双端布局」） =====
    仅移动外壳分支渲染这些类；行高 ≥44px 触控标准，样式全部走 token。 */
@@ -3919,20 +3974,73 @@ onMounted(async () => {
 </style>
 
 <style>
-/* 移动端设置二级页：SettingRow 默认的 160px 左标签改成上标签，所有固定宽度控件随列宽收缩。 */
+/* ===== 移动端设置页视觉优化（2026-12-27 用户反馈「设置页面很丑」）=====
+   二级页每行设置改成卡片：标题加粗、说明弱化、控件满宽，整页加轻量渐变底与分段式子页签。 */
+.platform-mobile .mps .mps-body {
+  padding: 12px 14px 24px;
+  background:
+    radial-gradient(120% 55% at 100% 0%, color-mix(in srgb, var(--color-primary) 9%, transparent), transparent 62%),
+    var(--color-bg);
+}
+.platform-mobile .mps .page-title {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  margin: 2px 0 12px;
+}
+.platform-mobile .mps .settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 100% !important;
+  padding-bottom: 16px;
+}
 .platform-mobile .mps .settings-form .setting-row {
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--glass-border);
+  border-radius: 14px;
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.platform-mobile .mps .settings-form .setting-row.is-label-less {
+  padding: 10px;
 }
 .platform-mobile .mps .settings-form .setting-row-label {
   width: 100%;
   padding-right: 0;
-  line-height: 1.4;
+  line-height: 1.35;
   text-align: left;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text);
 }
 .platform-mobile .mps .settings-form .setting-row-body,
 .platform-mobile .mps .settings-form .setting-row-content {
   width: 100%;
+}
+.platform-mobile .mps .settings-form .setting-row-content {
+  min-height: 0;
+  gap: 10px;
+}
+.platform-mobile .mps .settings-form .setting-row-tip {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--color-text-secondary);
+}
+.platform-mobile .mps .settings-form .setting-row-tip-block { margin-top: 6px; }
+.platform-mobile .mps .settings-form .el-switch { height: 26px; }
+.platform-mobile .mps .settings-form .el-input__wrapper,
+.platform-mobile .mps .settings-form .el-select__wrapper {
+  min-height: 40px;
+  border-radius: 10px;
+}
+.platform-mobile .mps .settings-form .el-button {
+  min-height: 36px;
+  border-radius: 10px;
 }
 .platform-mobile .mps .settings-form .setting-row-content > .el-select,
 .platform-mobile .mps .settings-form .setting-row-content > .el-input,
@@ -3960,5 +4068,67 @@ onMounted(async () => {
 .platform-mobile .mps .server-base-row .el-input {
   width: 100% !important;
   max-width: 100%;
+}
+
+/* 主题色：移动端三列等宽网格，点按目标 ≥38px */
+.platform-mobile .mps .theme-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+.platform-mobile .mps .theme-chip {
+  justify-content: center;
+  min-height: 38px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+.platform-mobile .mps .theme-chip.active {
+  border-color: var(--chip-color);
+  background: color-mix(in srgb, var(--chip-color) 16%, transparent);
+  font-weight: 600;
+}
+
+/* 子分段（通用 / 快捷键）：分段胶囊控件 */
+.platform-mobile .mps .mobile-sub-tabs {
+  margin: 10px 0 4px;
+  padding: 4px;
+  gap: 4px;
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  background: var(--glass-bg);
+}
+.platform-mobile .mps .mobile-sub-tab {
+  flex: 1 1 0;
+  min-height: 38px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+.platform-mobile .mps .mobile-sub-tab.active {
+  background: var(--color-primary);
+  color: #fff;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--color-primary) 35%, transparent);
+}
+
+/* 「我的」首层分组列表：卡片更通透、按压反馈 */
+.platform-mobile .mps .settings-group-list { gap: 8px; }
+.platform-mobile .mps .settings-group-row {
+  min-height: 60px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.platform-mobile .mps .settings-group-row:active {
+  transform: scale(0.99);
+  background: var(--glass-bg-hover);
+}
+.platform-mobile .mps .rc-quick-entry {
+  border-radius: 16px;
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--color-primary) 16%, transparent);
 }
 </style>

@@ -20,7 +20,10 @@ import {
   evaluatePair,
   isPrivateRemoteAddr,
   isValidCustomCode,
+  isValidRcDeviceId,
+  resolveRcPairTarget,
   sanitizeRemoteFileName,
+  toMobileInputOp,
   validateDisplaySelect,
   validateInputMsg,
   type StoredPairCode,
@@ -60,6 +63,15 @@ describe('pair code', () => {
     expect(isValidCustomCode('abc12')).toBe(false); // 过短
     expect(isValidCustomCode('a'.repeat(17))).toBe(false); // 过长
     expect(isValidCustomCode('abcd10lo')).toBe(false); // 含 0/1/l/o
+  });
+
+  it('中继设备标识校验：字母数字与 _ . -，长度 1-64（与 devices.ts 同口径）', () => {
+    expect(isValidRcDeviceId('d_0123abcd')).toBe(true);
+    expect(isValidRcDeviceId('phone-A.1')).toBe(true);
+    expect(isValidRcDeviceId('')).toBe(false);
+    expect(isValidRcDeviceId('a'.repeat(65))).toBe(false);
+    expect(isValidRcDeviceId('has space')).toBe(false);
+    expect(isValidRcDeviceId('x/../y')).toBe(false);
   });
 });
 
@@ -148,6 +160,66 @@ describe('evaluatePair', () => {
   it('开放模式 openMode=true：无码无确认直接 granted；独占/deviceId/内网限制仍在（安全底线不放开）', () => {
     const r = evaluatePair({ ...pairBase, code: '', deviceId: 'dev-open-1', openMode: true });
     expect(r).toMatchObject({ ok: true, status: 'granted', trusted: true });
+  });
+});
+
+describe('resolveRcPairTarget（云端中继配对目标解析）', () => {
+  const hosts = [
+    { hostId: 'u1\0phoneA', userId: 'u1', deviceId: 'phoneA', alive: true, code: 'aaaa-2222' },
+    { hostId: 'u2\0phoneB', userId: 'u2', deviceId: 'phoneB', alive: true, code: 'bbbb-3333' },
+    { hostId: 'guest\0', userId: 'guest', deviceId: '', alive: true, code: 'abcd-1234' },
+  ];
+  const base = { controllerUserId: 'u1', targetDeviceId: '', code: '', hosts, guestHostId: 'guest\0' };
+
+  it('同账号直控：按 targetDeviceId 命中自己账号的在线设备', () => {
+    const r = resolveRcPairTarget({ ...base, targetDeviceId: 'phoneA' });
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.sameAccount).toBe(true);
+      expect(r.target.hostId).toBe('u1\0phoneA');
+    }
+  });
+
+  it('同账号直控：不能指定别人的设备（跨账号必须走协助码+确认）', () => {
+    const r = resolveRcPairTarget({ ...base, targetDeviceId: 'phoneB' });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toContain('不属于当前账号');
+  });
+
+  it('同账号直控：拒绝控制本机自己（避免屏幕递归镜像）', () => {
+    const r = resolveRcPairTarget({ ...base, controllerDeviceId: 'phoneA', targetDeviceId: 'phoneA' });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toContain('不能远程控制本机设备');
+  });
+
+  it('同账号直控：未登录 guest 拒绝指定设备', () => {
+    const r = resolveRcPairTarget({ ...base, controllerUserId: 'guest', targetDeviceId: 'phoneA' });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toContain('登录');
+  });
+
+  it('跨账号协助：凭对方协助码命中对方设备（sameAccount=false，仍需被控端确认）', () => {
+    const r = resolveRcPairTarget({ ...base, code: 'BBBB-3333' });
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.sameAccount).toBe(false);
+      expect(r.target.hostId).toBe('u2\0phoneB');
+    }
+  });
+
+  it('授权码未命中任何在线被控端时回落 guest 本机（保留 LAN 原判定路径）', () => {
+    const r = resolveRcPairTarget({ ...base, code: 'zzzz-9999' });
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.sameAccount).toBe(false);
+      expect(r.target.hostId).toBe('guest\0');
+    }
+  });
+
+  it('没有任何在线被控端 → 明确报错', () => {
+    const r = resolveRcPairTarget({ ...base, hosts: [] });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toContain('没有在线的被控端');
   });
 });
 
@@ -395,5 +467,80 @@ describe('buildIceServers', () => {
     expect(r.hasRelay).toBe(true);
     const many = buildIceServers({ stunUrls: ['stun:a.com', 'stun:b.com', 'stun:c.com', 'stun:d.com', 'stun:e.com'].join(',') });
     expect(many.iceServers[0].urls).toHaveLength(4);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 手机被控端 · PC 输入语义 → 触控手势（2026-12-26 手机控手机）
+// ---------------------------------------------------------------------------
+describe('toMobileInputOp', () => {
+  it('左键单击 → tap；双击 → doubleTap；右键 → longPress', () => {
+    expect(toMobileInputOp({ op: 'click', x: 100, y: 200, button: 'left', double: false })).toEqual({ op: 'tap', x: 100, y: 200 });
+    expect(toMobileInputOp({ op: 'click', x: 7, y: 9, button: 'left', double: true })).toEqual({ op: 'doubleTap', x: 7, y: 9 });
+    expect(toMobileInputOp({ op: 'click', x: 3, y: 4, button: 'right', double: false })).toEqual({ op: 'longPress', x: 3, y: 4 });
+  });
+
+  it('按下/移动/抬起 → 拖拽三段（手机端桥接层负责聚合成 swipe）', () => {
+    expect(toMobileInputOp({ op: 'down', x: 1, y: 2, button: 'left' })).toEqual({ op: 'dragStart', x: 1, y: 2 });
+    expect(toMobileInputOp({ op: 'move', x: 3, y: 4 })).toEqual({ op: 'dragMove', x: 3, y: 4 });
+    expect(toMobileInputOp({ op: 'up', x: 5, y: 6, button: 'left' })).toEqual({ op: 'dragEnd', x: 5, y: 6 });
+  });
+
+  it('滚轮 → fling，方向是手指滑动方向：delta<0（内容下滚）= 手指上滑', () => {
+    expect(toMobileInputOp({ op: 'wheel', x: 10, y: 20, delta: -120 })).toEqual({ op: 'fling', x: 10, y: 20, dir: 'up' });
+    expect(toMobileInputOp({ op: 'wheel', x: 10, y: 20, delta: 120 })).toEqual({ op: 'fling', x: 10, y: 20, dir: 'down' });
+  });
+
+  it('单键只放行系统导航：Escape → back、Meta → home，其余组合键拒绝', () => {
+    expect(toMobileInputOp({ op: 'key', keys: ['Escape'] })).toEqual({ op: 'back' });
+    expect(toMobileInputOp({ op: 'key', keys: ['Meta'] })).toEqual({ op: 'home' });
+    expect(toMobileInputOp({ op: 'key', keys: ['Ctrl', 'Alt', 'Delete'] })).toBeNull();
+    expect(toMobileInputOp({ op: 'key', keys: ['Enter', 'Enter'] })).toBeNull();
+  });
+
+  it('整串输入 → text；空文本拒绝；未知 op 拒绝', () => {
+    expect(toMobileInputOp({ op: 'type', text: '你好' })).toEqual({ op: 'text', text: '你好' });
+    expect(toMobileInputOp({ op: 'type', text: '' })).toBeNull();
+    expect(toMobileInputOp({ op: 'monitors' })).toBeNull();
+  });
+
+  it('validateInputMsg 归一化产物全量可映射（两个纯函数的接缝不回退）', () => {
+    const cases = [
+      { action: 'click', x: 1.4, y: 2.6 },
+      { action: 'dblclick', x: 1, y: 2, button: 'right' },
+      { action: 'down', x: 1, y: 2 },
+      { action: 'move', x: 3, y: 4 },
+      { action: 'up', x: 5, y: 6 },
+      { action: 'wheel', x: 1, y: 2, delta: -240 },
+      { action: 'key', keys: ['escape'] },
+      { action: 'type', text: 'abc' },
+      { action: 'unlock' },
+      { action: 'unlock', pin: '123456' },
+      { action: 'mobileKey', key: 'home' },
+    ];
+    for (const c of cases) {
+      const v = validateInputMsg(c as Record<string, unknown>);
+      expect(v.ok).toBe(true);
+      expect(toMobileInputOp(v.agentOp!)).not.toBeNull();
+    }
+  });
+
+  it('锁屏解锁：unlock 映射保留可选密码并限制长度', () => {
+    expect(toMobileInputOp({ op: 'unlock' })).toEqual({ op: 'unlock' });
+    expect(toMobileInputOp({ op: 'unlock', pin: ' 1234 ' })).toEqual({ op: 'unlock', pin: '1234' });
+    const v = validateInputMsg({ action: 'unlock', pin: '246810' });
+    expect(v.ok).toBe(true);
+    expect(toMobileInputOp(v.agentOp!)).toEqual({ op: 'unlock', pin: '246810' });
+    expect(validateInputMsg({ action: 'unlock', pin: 'x'.repeat(65) }).ok).toBe(false);
+  });
+
+  it('手机按键：mobileKey 白名单校验并映射到被控端', () => {
+    for (const key of ['back', 'home', 'recents', 'volume_up', 'volume_down']) {
+      const v = validateInputMsg({ action: 'mobileKey', key });
+      expect(v.ok).toBe(true);
+      expect(toMobileInputOp(v.agentOp!)).toEqual({ op: 'mobileKey', key });
+    }
+    expect(validateInputMsg({ action: 'mobileKey', key: 'power' }).ok).toBe(false);
+    expect(toMobileInputOp({ op: 'mobileKey', key: 'reboot' })).toBeNull();
   });
 });

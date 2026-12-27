@@ -1,10 +1,12 @@
 package com.yanzhi.mobile.phoneuse;
 
+import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ResolveInfo;
 import android.os.Build;
+import android.os.PowerManager;
 import android.provider.Settings;
 
 import com.getcapacitor.JSArray;
@@ -592,6 +594,142 @@ public class PhoneUsePlugin extends Plugin {
         YzAccessibilityService service = requireService(call);
         if (service == null || !consumeActionBudget(call)) return;
         onMain(call, () -> resolveJson(call, service.home()));
+    }
+
+    // ===== 远程触控手势（手机被控端桥接层专用，语义同 tap 的守卫）=====
+
+    @PluginMethod
+    public void doubleTap(PluginCall call) {
+        YzAccessibilityService service = requireService(call);
+        if (service == null || !consumeActionBudget(call)) return;
+        Double x = call.getDouble("x");
+        Double y = call.getDouble("y");
+        onMain(call, () -> resolveJson(call, service.doubleTap(x, y)));
+    }
+
+    @PluginMethod
+    public void longPress(PluginCall call) {
+        YzAccessibilityService service = requireService(call);
+        if (service == null || !consumeActionBudget(call)) return;
+        Double x = call.getDouble("x");
+        Double y = call.getDouble("y");
+        onMain(call, () -> resolveJson(call, service.longPress(x, y)));
+    }
+
+    @PluginMethod
+    public void swipe(PluginCall call) {
+        YzAccessibilityService service = requireService(call);
+        if (service == null || !consumeActionBudget(call)) return;
+        Double x1 = call.getDouble("x1");
+        Double y1 = call.getDouble("y1");
+        Double x2 = call.getDouble("x2");
+        Double y2 = call.getDouble("y2");
+        Integer duration = call.getInt("duration");
+        onMain(call, () -> resolveJson(call, service.swipe(x1, y1, x2, y2, duration)));
+    }
+
+    // ===== 锁屏解锁（手机被控端 2026-12-27）：自动上滑手势 + 输入锁屏密码 =====
+
+    @PluginMethod
+    public void unlock(PluginCall call) {
+        YzAccessibilityService service = requireService(call);
+        if (service == null) return;
+        // 解锁包含唤醒等待、自动上滑与逐位点击，属于一次组合动作，不占用普通动作预算；
+        // 放到后台线程执行，避免主线程长时间 sleep 阻塞 WebView/界面。
+        String pin = call.getString("pin", "");
+        String pattern = call.getString("pattern", "");
+        background.execute(() -> {
+            JSONObject result = service.unlock(pin, pattern);
+            if (getActivity() == null) {
+                resolveJson(call, result);
+                return;
+            }
+            getActivity().runOnUiThread(() -> resolveJson(call, result));
+        });
+    }
+
+    /**
+     * 远控专用输入（手机被控端）：账号本人用另一台设备手动远控整机，不套用 AI 自动操作的
+     * 黑名单包/敏感控件护栏（言智自身页面、系统设置、桌面、输入框都要能操作）。
+     * op: tap / doubleTap / longPress / swipe / text / key
+     */
+    @PluginMethod
+    public void remoteInput(PluginCall call) {
+        YzAccessibilityService service = YzAccessibilityService.getInstance();
+        if (service == null) {
+            call.reject("无障碍服务未连接，请在系统设置中开启「言智手机操作」");
+            return;
+        }
+        String op = call.getString("op", "");
+        final String action = op == null ? "" : op;
+        onMain(call, () -> {
+            switch (action) {
+                case "tap":
+                    resolveJson(call, service.remoteTap(intArg(call, "x"), intArg(call, "y")));
+                    break;
+                case "doubleTap":
+                    resolveJson(call, service.remoteDoubleTap(intArg(call, "x"), intArg(call, "y")));
+                    break;
+                case "longPress":
+                    resolveJson(call, service.remoteLongPress(intArg(call, "x"), intArg(call, "y")));
+                    break;
+                case "swipe":
+                    resolveJson(call, service.remoteSwipe(intArg(call, "x1"), intArg(call, "y1"),
+                        intArg(call, "x2"), intArg(call, "y2"), intArg(call, "duration", 300)));
+                    break;
+                case "text":
+                    resolveJson(call, service.remoteType(call.getString("text", "")));
+                    break;
+                case "key":
+                    resolveJson(call, service.remoteKey(call.getString("key", "")));
+                    break;
+                default:
+                    call.reject("不支持的远控动作：" + action);
+            }
+        });
+    }
+
+    private static int intArg(PluginCall call, String key) {
+        return intArg(call, key, 0);
+    }
+
+    private static int intArg(PluginCall call, String key, int def) {
+        Integer v = call.getInt(key, def);
+        return v == null ? def : v;
+    }
+
+    @PluginMethod
+    public void lockDebug(PluginCall call) {
+        YzAccessibilityService service = YzAccessibilityService.getInstance();
+        if (service == null) {
+            call.reject("无障碍服务未连接");
+            return;
+        }
+        background.execute(() -> {
+            JSONObject result = service.lockDebug();
+            if (getActivity() == null) {
+                resolveJson(call, result);
+                return;
+            }
+            getActivity().runOnUiThread(() -> resolveJson(call, result));
+        });
+    }
+
+    @PluginMethod
+    public void lockState(PluginCall call) {
+        JSObject out = new JSObject();
+        try {
+            KeyguardManager km = (KeyguardManager) getContext().getSystemService(Context.KEYGUARD_SERVICE);
+            PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+            out.put("locked", km != null && km.isKeyguardLocked());
+            out.put("secure", km != null && km.isDeviceSecure());
+            out.put("interactive", pm != null && pm.isInteractive());
+        } catch (Exception e) {
+            out.put("locked", false);
+            out.put("secure", false);
+            out.put("interactive", true);
+        }
+        call.resolve(out);
     }
 
     @PluginMethod

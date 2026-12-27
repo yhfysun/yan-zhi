@@ -1,0 +1,96 @@
+/**
+ * 手机被控端 · 原生采集/注入桥抽象（2026-12-26 手机控手机）。
+ * ------------------------------------------------------------------
+ * 桌面被控端的采集走 Electron getDisplayMedia + WebRTC，注入走 C# 代理；手机端
+ * 这两面都没有，只有原生插件：MediaProjection（ScreenHost）出 JPEG 帧、无障碍
+ * （PhoneUse）注入触控。useRcHostSignaling 通过本接口与它们对话，从而同一套信令
+ * 协议既服务桌面被控端、也服务手机被控端，且**桌面不注册桥 = 行为字节级不变**。
+ *
+ * 实现见 apps/mobile/src/rc-host-native.ts（Capacitor 侧）；包层只定义契约。
+ */
+
+export interface RcHostScreen {
+  /** 物理像素，x/y 恒 0（手机单屏） */
+  w: number;
+  h: number;
+}
+
+export interface RcHostStreamConfig {
+  fps: number;
+  /** 相对全分辨率的缩放（与桌面 JPEG 档同口径 0.3~1，桥接层换算成 maxWidth） */
+  scale: number;
+  /** JPEG 压缩质量 30~90 */
+  quality: number;
+}
+
+/** 一帧：JPEG 原始字节（直接进 host WS 二进制，与 C# 代理 onFrame 同格式） */
+export type RcHostFrame = ArrayBuffer | Uint8Array;
+
+/**
+ * 触控动作（服务端 toMobileInputOp 归一化后的 op.op 口径）。
+ * 桥接层负责落到 PhoneUse 原生方法；未知 op 返回 ok:false，绝不静默成功。
+ */
+export interface RcHostInputOp {
+  op: string;
+  x?: number;
+  y?: number;
+  x2?: number;
+  y2?: number;
+  dir?: string;
+  text?: string;
+  /** op='unlock' 时可选的锁屏密码（缺省用被控端本机保存的锁屏解锁密码） */
+  pin?: string;
+  /** op='unlock' 时可选的图案锁（1-9 顺序，如 12369；缺省用被控端本机保存的图案） */
+  pattern?: string;
+  /** op='mobileKey' 时的手机按键：back / home / recents / volume_up / volume_down */
+  key?: string;
+}
+
+export interface RcNativeHostBridge {
+  /** 仅 Android 原生环境为 true（桌面/Web 恒 false → 主流程走原有桌面采集） */
+  isSupported(): boolean;
+  /** 被控屏几何（物理像素）；未就绪返回 w/h<=0 */
+  screen(): RcHostScreen;
+  /** 开始推流：帧经 onFrame 回调交给信令层（走 host WS 二进制） */
+  startStream(cfg: RcHostStreamConfig, onFrame: (frame: RcHostFrame) => void): Promise<void>;
+  /** 会话中调档（不重弹系统授权） */
+  configStream(cfg: RcHostStreamConfig): Promise<void>;
+  /** 停止采集（会话结束必调，MediaProjection 是耗电+高敏感权限） */
+  stopStream(): Promise<void>;
+  /** 注入一条触控动作；失败带 message（信令层据此回 input.result） */
+  applyInput(op: RcHostInputOp): Promise<{ ok: boolean; message?: string }>;
+}
+
+let bridge: RcNativeHostBridge | null = null;
+
+export function registerRcMobileHostBridge(next: RcNativeHostBridge): void {
+  bridge = next;
+}
+
+export function getRcMobileHostBridge(): RcNativeHostBridge | null {
+  return bridge;
+}
+
+export function clearRcNativeHostBridgeForTests(): void {
+  bridge = null;
+}
+
+/** 便捷判定：当前是否有可用的手机被控端原生桥（桌面恒 false）。 */
+export function isRcMobileHostSupported(): boolean {
+  try {
+    return !!bridge && bridge.isSupported();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 桌面 JPEG scale 档（0.3~1）→ 手机 maxWidth 像素（2026-12-26）。
+ * 纯函数供单测：手机按「最长边像素上限」降采样，而非桌面那种全屏百分比，
+ * 这里把 1440p 竖屏在 scale=1 时钳到 1280、最低 320，兼顾清晰度与 WS 带宽。
+ */
+export function mobileMaxWidthFor(screenW: number, screenH: number, scale: number): number {
+  const longEdge = Math.max(screenW, screenH) || 1280;
+  const raw = Math.round(longEdge * (scale || 1));
+  return Math.max(320, Math.min(1280, raw));
+}

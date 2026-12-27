@@ -6,19 +6,32 @@
         <div class="rc-brand-row">
           <div class="rc-brand">
             <span class="rc-logo">言智 · 远程控制</span>
-            <span class="rc-sub">{{ setupTab === 'host' ? '本机作为被控端：扫码 / 地址即可连入' : '连接到局域网内运行言智的电脑' }}</span>
+            <span class="rc-sub">{{ setupTab === 'host' ? '本机作为被控端：同账号直接连，他人用协助码' : '用这台手机控制另一台手机 / 电脑' }}</span>
           </div>
           <button v-if="phase !== 'pending'" class="rc-close" title="关闭页面" @click="closeRemotePage"><el-icon><Close /></el-icon></button>
         </div>
 
         <template v-if="phase === 'setup'">
           <div class="rc-tabs">
-            <button class="rc-tab" :class="{ active: setupTab === 'control' }" @click="setupTab = 'control'">控制电脑</button>
+            <button class="rc-tab" :class="{ active: setupTab === 'control' }" @click="openControlTab">控制手机 / 电脑</button>
             <button class="rc-tab" :class="{ active: setupTab === 'host' }" @click="openHostTab">被连 · 本机</button>
             <button class="rc-tab" :class="{ active: setupTab === 'android' }" @click="openAndroidTab">安卓镜像</button>
           </div>
 
           <template v-if="setupTab === 'control'">
+            <template v-if="cloudDevices.length">
+              <label class="rc-label">同账号设备（直接连接，免确认）</label>
+              <div class="rc-dev-list">
+                <button
+                  v-for="d in cloudDevices" :key="d.deviceId" class="rc-dev-item"
+                  :disabled="pairing || d.busy" @click="pairCloudDevice(d.deviceId)"
+                >
+                  <span class="rc-dev-name">{{ d.deviceName }}</span>
+                  <span class="rc-dev-meta">{{ d.kind === 'android' ? '手机' : (d.platform || '设备') }}{{ d.busy ? ' · 使用中' : '' }}</span>
+                </button>
+              </div>
+              <div class="rc-hint">同账号在线的言智设备可直接发起远程控制；被控端会显示「远程控制中」并可随时断开。</div>
+            </template>
             <label class="rc-label">被控端地址</label>
             <select
               v-if="peers.length" :value="currentPeerHost" class="rc-input rc-peer-sel"
@@ -35,13 +48,25 @@
             <label class="rc-label">授权码</label>
             <input
               v-model="form.code" class="rc-input rc-code" placeholder="被控端「设置 → 局域网」或插件页查看"
-              spellcheck="false" autocomplete="off" @keyup.enter="pair" />
-                    <button class="rc-btn rc-btn-primary" :disabled="pairing || !form.host.trim()" @click="pair">
+              spellcheck="false" autocomplete="off" @keyup.enter="pair()" />
+                    <button class="rc-btn rc-btn-primary" :disabled="pairing || !form.host.trim()" @click="pair()">
               {{ pairing ? '配对中…' : '连接' }}
             </button>
             <button v-if="isTouch" class="rc-btn" :disabled="pairing" @click="startScan">📷 扫码连接</button>
             <div class="rc-hint">首次连接需要在被控端电脑上点击确认；可勾选「信任此设备」后免确认直连。</div>
             <div class="rc-hint">跨公网：这里填被控端的公网地址（端口需放行或走内网穿透），并在被控端插件设置开启「允许非内网配对」。</div>
+            <template v-if="cloudLoggedIn">
+              <label class="rc-label">远程协助码（跨账号）</label>
+              <div class="rc-assist-row">
+                <input
+                  v-model="assistInput" class="rc-input rc-code" placeholder="输入对方的协助码"
+                  spellcheck="false" autocomplete="off" @keyup.enter="pairAssist" />
+                <button class="rc-btn rc-btn-primary" :disabled="pairing || !assistInput.trim()" @click="pairAssist">
+                  {{ pairing ? '连接中…' : '协助连接' }}
+                </button>
+              </div>
+              <div class="rc-hint">对方在其「被连 · 本机」页查看协助码；首次连接需对方在本机确认。</div>
+            </template>
           </template>
 
           <template v-else-if="setupTab === 'android'">
@@ -66,32 +91,79 @@
           <template v-else>
             <div v-if="hostTabLoading" class="rc-hint">加载中…</div>
             <template v-else-if="hostPluginEnabled">
-              <div class="rc-host-qr">
-                <img v-if="hostQrUrl" :src="hostQrUrl" alt="控制端扫码连接二维码" />
-                <div v-else class="rc-hint">—（未检测到局域网 IP）</div>
-              </div>
-              <div class="rc-host-line"><span class="rc-k2">授权码</span><code class="rc-host-code">{{ hostCode || '—' }}</code></div>
-              <div v-if="hostIps.length > 1" class="rc-host-line">
-                <span class="rc-k2">连接 IP</span>
-                <select v-model="hostSelectedIp" class="rc-host-ipsel" title="手机用哪块网卡的 IP 连本机">
-                  <option v-for="ip in hostIps" :key="ip.address" :value="ip.address">
-                    {{ ip.address }}{{ ip.name ? ` · ${ip.name}` : '' }}{{ isVirtualNic(ip.name) ? '（虚拟网卡）' : '' }}
-                  </option>
-                </select>
-              </div>
-              <div class="rc-host-line"><span class="rc-k2">控制端地址</span><code class="rc-host-addr">{{ hostPreferredIp ? `http://${hostPreferredIp}:${hostPort}/remote` : '—' }}</code></div>
-              <div class="rc-host-line"><span class="rc-k2">通道</span><span class="rc-host-mode">{{ hostMode === 'webrtc-capable' ? 'WebRTC 低延迟（本机界面已就绪）' : '待会话评估（连入时优先 WebRTC）' }}</span></div>
-              <div v-if="hostPortRule !== null" class="rc-host-line">
-                <span class="rc-k2">防火墙</span>
-                <span class="rc-host-mode">{{ hostPortRule ? `已放行 TCP ${hostPort}` : `未放行 TCP ${hostPort}（其它设备连不进来）` }}</span>
-                <button v-if="!hostPortRule" class="rc-btn" :disabled="hostPortBusy" @click="openLanPort">{{ hostPortBusy ? '处理中…' : '开放端口' }}</button>
-              </div>
-              <div class="rc-host-actions">
-                <button class="rc-btn" @click="rotateHostCode">换一个码</button>
-                <button class="rc-btn" @click="copyHostInvite">复制邀请</button>
-                <button class="rc-btn" @click="router.push('/settings?pane=lan')">管理</button>
-              </div>
-              <div class="rc-hint">手机扫码或打开地址即可连接；新设备首次连接需在本机点击确认（可信任免确认）。急停：Ctrl+Alt+Esc。</div>
+              <template v-if="hostRelay">
+                <div class="rc-host-line"><span class="rc-k2">连接方式</span><span class="rc-host-mode">云端中继（同账号免确认，他人用协助码）</span></div>
+                <div class="rc-host-line"><span class="rc-k2">协助码</span><code class="rc-host-code">{{ hostCode || '—' }}</code></div>
+                <div class="rc-host-line">
+                  <span class="rc-k2">锁屏密码</span>
+                  <input
+                    v-model="unlockPinInput" type="password" class="rc-input rc-unlock-pin"
+                    placeholder="锁屏解锁密码（仅存本机，可留空）" autocomplete="off" spellcheck="false"
+                  />
+                </div>
+                <div class="rc-host-line">
+                  <span class="rc-k2">图案锁</span>
+                  <div class="rc-pattern-box">
+                    <div class="rc-pattern-grid" role="group" aria-label="九宫格图案锁">
+                      <button
+                        v-for="n in 9" :key="n" type="button" class="rc-pattern-dot"
+                        :class="{ on: unlockPatternInput.includes(String(n)) }"
+                        :aria-label="`第 ${n} 个点`"
+                        @click="tapPatternDot(n)"
+                      >{{ patternOrder(n) }}</button>
+                    </div>
+                    <div class="rc-pattern-side">
+                      <span class="rc-pattern-seq">{{ unlockPatternInput ? unlockPatternInput.split('').join(' → ') : '未设置（至少连 4 个点）' }}</span>
+                      <div class="rc-pattern-actions">
+                        <button type="button" class="rc-btn" @click="unlockPatternInput = ''">清除</button>
+                        <button type="button" class="rc-btn rc-btn-primary" @click="saveUnlockPattern">保存图案</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="rc-host-line">
+                  <span class="rc-k2">免确认投屏</span>
+                  <label class="rc-auto-approve">
+                    <input v-model="autoApproveInput" type="checkbox" @change="saveAutoApprove" />
+                    <span>同账号控制时自动通过系统投屏授权（无需碰被控手机）</span>
+                  </label>
+                </div>
+                <div class="rc-host-actions">
+                  <button class="rc-btn" @click="rotateHostCode">换一个码</button>
+                  <button class="rc-btn" @click="copyHostAssist">复制协助码</button>
+                  <button class="rc-btn" @click="saveUnlockPin">保存锁屏密码</button>
+                </div>
+                <div class="rc-hint">同账号：对方在「控制电脑 → 同账号设备」里直接点你的设备即可；不同账号：把协助码发给对方，对方输入后需你在本机确认。</div>
+                <div class="rc-hint">锁屏密码 / 图案锁只保存在本机、不上传服务器：被控手机锁屏时，控制端点「解锁屏幕」或直接触摸会先自动上滑，有图案锁则自动绘制九宫格图案，否则输入锁屏密码解锁。</div>
+              </template>
+              <template v-else>
+                <div class="rc-host-qr">
+                  <img v-if="hostQrUrl" :src="hostQrUrl" alt="控制端扫码连接二维码" />
+                  <div v-else class="rc-hint">—（未检测到局域网 IP）</div>
+                </div>
+                <div class="rc-host-line"><span class="rc-k2">授权码</span><code class="rc-host-code">{{ hostCode || '—' }}</code></div>
+                <div v-if="hostIps.length > 1" class="rc-host-line">
+                  <span class="rc-k2">连接 IP</span>
+                  <select v-model="hostSelectedIp" class="rc-host-ipsel" title="手机用哪块网卡的 IP 连本机">
+                    <option v-for="ip in hostIps" :key="ip.address" :value="ip.address">
+                      {{ ip.address }}{{ ip.name ? ` · ${ip.name}` : '' }}{{ isVirtualNic(ip.name) ? '（虚拟网卡）' : '' }}
+                    </option>
+                  </select>
+                </div>
+                <div class="rc-host-line"><span class="rc-k2">控制端地址</span><code class="rc-host-addr">{{ hostPreferredIp ? `http://${hostPreferredIp}:${hostPort}/remote` : '—' }}</code></div>
+                <div class="rc-host-line"><span class="rc-k2">通道</span><span class="rc-host-mode">{{ hostMode === 'webrtc-capable' ? 'WebRTC 低延迟（本机界面已就绪）' : '待会话评估（连入时优先 WebRTC）' }}</span></div>
+                <div v-if="hostPortRule !== null" class="rc-host-line">
+                  <span class="rc-k2">防火墙</span>
+                  <span class="rc-host-mode">{{ hostPortRule ? `已放行 TCP ${hostPort}` : `未放行 TCP ${hostPort}（其它设备连不进来）` }}</span>
+                  <button v-if="!hostPortRule" class="rc-btn" :disabled="hostPortBusy" @click="openLanPort">{{ hostPortBusy ? '处理中…' : '开放端口' }}</button>
+                </div>
+                <div class="rc-host-actions">
+                  <button class="rc-btn" @click="rotateHostCode">换一个码</button>
+                  <button class="rc-btn" @click="copyHostInvite">复制邀请</button>
+                  <button class="rc-btn" @click="router.push('/settings?pane=lan')">管理</button>
+                </div>
+                <div class="rc-hint">手机扫码或打开地址即可连接；新设备首次连接需在本机点击确认（可信任免确认）。急停：Ctrl+Alt+Esc。</div>
+              </template>
             </template>
             <template v-else>
               <div class="rc-hint">remote-control 插件未启用（或当前无权限读取）。被控端管理仅在本机桌面端可用。</div>
@@ -110,7 +182,7 @@
           <div class="rc-waiting">
             <div class="rc-spinner"></div>
             <div class="rc-wait-title">正在等待被控端确认…</div>
-            <div class="rc-wait-sub">请在电脑上查看「远程控制」确认弹窗，点击允许</div>
+            <div class="rc-wait-sub">请在被控端设备上查看「远程控制」确认弹窗，点击允许</div>
             <div v-if="confirmLeft > 0" class="rc-wait-sub">还有 {{ confirmLeft }} 秒未确认将自动取消</div>
           </div>
           <button class="rc-btn" @click="abortPair">取消</button>
@@ -229,7 +301,7 @@
         </div>
         <!-- ★ 显示器切换前置（2026-12-17）：多屏是手机端最痛的入口，原来埋在 10 个按钮下方需下滑才够到，
              现提到抽屉最上方——「常用动作前置」（对标 ToDesk），多屏用户开抽屉第一眼即可切屏。 -->
-        <div v-if="phase === 'live' && linkKind !== 'android'" class="rc-sheet-row rc-sheet-row-first">
+        <div v-if="phase === 'live' && linkKind !== 'android' && hostKind !== 'android'" class="rc-sheet-row rc-sheet-row-first">
           <span class="rc-sheet-label">显示器</span>
           <button
             v-for="(d, i) in displays" :key="d.id" class="rc-chip"
@@ -255,6 +327,9 @@
           <button class="rc-act" @click="doAction(toggleAudio)">
             <b>{{ audioOn ? '🔊' : '🔇' }}</b><span>声音{{ audioOn ? '开' : '关' }}</span>
           </button>
+          <button class="rc-act" @click="doAction(unlockRemoteScreen)">
+            <b>🔓</b><span>解锁屏幕</span>
+          </button>
         </div>
         <div class="rc-sheet-subhead">显示 · 连接</div>
         <div class="rc-sheet-grid">
@@ -265,7 +340,7 @@
             <b>🖥</b><span>{{ immersive ? '退出全屏' : '全屏' }}</span>
           </button>
           <!-- 兼容模式掉下来后唯一能自愈的入口：被控端采集层在场就原地升回 WebRTC -->
-          <button v-if="linkKind !== 'android' && mode === 'jpeg'" class="rc-act" @click="doAction(retryWebRtc)">
+          <button v-if="linkKind !== 'android' && hostKind !== 'android' && mode === 'jpeg'" class="rc-act" @click="doAction(retryWebRtc)">
             <b>⚡</b><span>重试 WebRTC</span>
           </button>
           <button class="rc-act" @click="doAction(openDiag)">
@@ -276,7 +351,7 @@
           </button>
         </div>
         <!-- §4.4 快捷键行（桌面远控，默认收起）：把常用系统组合键收进可展开的一行，避免常驻占位 -->
-        <div v-if="phase === 'live' && linkKind !== 'android'" class="rc-sheet-row">
+        <div v-if="phase === 'live' && linkKind !== 'android' && hostKind !== 'android'" class="rc-sheet-row">
           <span class="rc-sheet-label">快捷键</span>
           <button class="rc-chip" @click="hotkeysOpen = !hotkeysOpen">{{ hotkeysOpen ? '收起' : '展开' }}</button>
           <template v-if="hotkeysOpen">
@@ -290,6 +365,14 @@
           <button class="rc-chip" @click="androidKey(187)">最近任务</button>
           <button class="rc-chip" @click="androidKey(24)">音量+</button>
           <button class="rc-chip" @click="androidKey(25)">音量-</button>
+        </div>
+        <div v-else-if="phase === 'live' && hostKind === 'android'" class="rc-sheet-row">
+          <span class="rc-sheet-label">手机按键</span>
+          <button class="rc-chip" @click="sendMobileKey('back')">返回</button>
+          <button class="rc-chip" @click="sendMobileKey('home')">Home</button>
+          <button class="rc-chip" @click="sendMobileKey('recents')">最近任务</button>
+          <button class="rc-chip" @click="sendMobileKey('volume_up')">音量+</button>
+          <button class="rc-chip" @click="sendMobileKey('volume_down')">音量-</button>
         </div>
         <div v-if="mode === 'jpeg' && linkKind !== 'android'" class="rc-sheet-row">
           <span class="rc-sheet-label">画质</span>
@@ -477,7 +560,8 @@ import { parseNetworkIpResponse, sortLanIps, pickDefaultLanIp, isVirtualNic, typ
 import {
   RC_PEERS_KEY, RC_LAST_HOST_KEY, normalizeRcHost, parseRcPeers, upsertRcPeer, peerLabel, type RcPeer,
 } from '../utils/rcPeers';
-import { api, API_BASE, buildRequestHeaders } from '../api/client';
+import { api, API_BASE, buildRequestHeaders, getToken } from '../api/client';
+import { rcDeviceIdentity } from '../utils/rcDeviceIdentity';
 import { useSettingsStore } from '../stores/settings';
 import AndroidMirrorStage from '../components/AndroidMirrorStage.vue';
 
@@ -566,6 +650,17 @@ let zoomTouchedByUser = false;
 function autoFitZoom(): void {
   if (zoomTouchedByUser) return;
   if (!native.w || !native.h || !viewport.w || !viewport.h) return;
+  // 手机被控端：必须整屏可见可点。默认「铺满(cover)+4%溢出」会把上下裁掉一截，
+  // 底部导航栏/状态栏点不到（实报「点不了」），手机会话默认改用「适应(contain)」。
+  if (hostKind.value === 'android') {
+    if (zoomMode.value !== 'fit') {
+      zoomMode.value = 'fit';
+      zoom.value = 1;
+      pan.x = 0;
+      pan.y = 0;
+    }
+    return;
+  }
   const srcRatio = native.w / native.h;
   const viewportRatio = viewport.w / viewport.h;
   const want: 'fit' | 'fill' = Math.abs(Math.log(srcRatio / viewportRatio)) > 0.25 ? 'fit' : 'fill';
@@ -704,7 +799,61 @@ const zoomLabel = computed(() => {
  *   几台常用机器也切不了。清单口径见 utils/rcPeers.ts，这里只管读写与联动。
  */
 const peers = ref<RcPeer[]>([]);
-const form = reactive({ host: window.location.origin, code: '' });
+/**
+ * 默认被控端地址：Web 端同源即被控端；移动端 WebView 的 origin 是 https://localhost（内嵌壳地址），
+ * 不能当被控端地址展示，留空让用户选同账号设备 / 填协助码 / 粘贴邀请地址。
+ */
+const defaultRcHost = /^https?:\/\/localhost(?::\d+)?$/i.test(window.location.origin)
+  && /^https?:\/\//i.test(String(API_BASE || ''))
+  ? ''
+  : window.location.origin;
+const form = reactive({ host: defaultRcHost, code: '' });
+/** 云端中继（账号登录）：同账号在线设备 + 跨账号协助码 */
+interface CloudDevice { deviceId: string; deviceName: string; platform?: string; kind?: string; online?: boolean; busy?: boolean }
+const cloudDevices = ref<CloudDevice[]>([]);
+const cloudLoggedIn = ref(false);
+const assistInput = ref('');
+/** 云端中继的服务器 origin（移动端 API_BASE 是绝对地址时取它的 origin，而非 WebView 的 localhost） */
+function cloudBase(): string {
+  const raw = String(API_BASE || '');
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      return new URL(raw).origin;
+    } catch {
+      /* fallthrough */
+    }
+  }
+  return window.location.origin;
+}
+async function loadCloudDevices(): Promise<void> {
+  cloudLoggedIn.value = !!getToken();
+  if (!cloudLoggedIn.value) {
+    cloudDevices.value = [];
+    return;
+  }
+  try {
+    const r = await api.get<CloudDevice[]>('/plugin/remote-control/devices');
+    if ('error' in r) {
+      cloudDevices.value = [];
+      return;
+    }
+    // 本机自己也会作为被控端在线：不能列进「同账号设备」里（点了会自己控自己，形成递归镜像）
+    const selfId = rcDeviceIdentity().deviceId;
+    cloudDevices.value = Array.isArray(r.data)
+      ? r.data.filter((d) => d && d.deviceId && d.deviceId !== selfId)
+      : [];
+  } catch {
+    cloudDevices.value = [];
+  }
+}
+function pairCloudDevice(deviceId: string): void {
+  void pair({ base: cloudBase(), targetDeviceId: deviceId });
+}
+function pairAssist(): void {
+  const code = assistInput.value.trim();
+  if (!code) return;
+  void pair({ base: cloudBase(), code });
+}
 /** 当前地址命中的已保存项（下拉高亮用；手敲别的地址时为 '' ） */
 const currentPeerHost = computed(() => {
   const key = normalizeRcHost(form.host).toLowerCase();
@@ -746,6 +895,8 @@ const setupTab = ref<'control' | 'host' | 'android'>('control');
  * 两者共用同一套会话壳（顶栏/侧栏/操作抽屉/只读条），只是数据面不同。
  */
 const linkKind = ref<'desktop' | 'android'>('desktop');
+/** 被控端类型（session.granted/resume 下发）：android = 手机被控端（言智移动端） */
+const hostKind = ref<'desktop' | 'android'>('desktop');
 const androidSerial = ref('');
 const androidName = ref('');
 const androidPick = ref('');
@@ -1053,12 +1204,15 @@ function onHostPaste(): void {
   setTimeout(adoptHostInput, 0);
 }
 
-async function pair(): Promise<void> {
-  adoptHostInput();
-  const code = form.code.trim();
+async function pair(opts?: { base?: string; code?: string; targetDeviceId?: string }): Promise<void> {
+  // 模板 @click="pair" 会把事件对象传进来：只有显式带 base/code/targetDeviceId 才按云端中继入口处理
+  const explicit = !!opts && typeof opts === 'object' && !(opts instanceof Event)
+    && ('base' in opts || 'code' in opts || 'targetDeviceId' in opts);
+  if (!explicit) adoptHostInput();
+  const code = explicit ? String(opts?.code || '').trim() : form.code.trim();
   // 开放模式（被控端 openMode=true）下允许空码发起；被控端没开时会回「授权码不正确」照常提示
   pairing.value = true;
-  base = normBase(form.host);
+  base = normBase(explicit ? String(opts?.base || '') : form.host);
   const id = loadIdentity(base);
   const ac = new AbortController();
   let timedOut = false;
@@ -1075,12 +1229,13 @@ async function pair(): Promise<void> {
     try {
       res = await fetch(apiOf(base, '/pair'), {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...buildRequestHeaders() },
         body: JSON.stringify({
           code,
           deviceId: id.deviceId,
           deviceToken: id.deviceToken,
           deviceName: deviceName(),
+          ...(explicit && opts?.targetDeviceId ? { targetDeviceId: opts.targetDeviceId } : {}),
         }),
         signal: ac.signal,
       });
@@ -1103,9 +1258,11 @@ async function pair(): Promise<void> {
       ElMessage.error({ message: `配对失败：被控端返回 HTTP ${res.status}`, duration: 6000 });
       return;
     }
-    try { localStorage.setItem(RC_LAST_HOST_KEY, base); } catch { /* 隐私模式忽略 */ }
-    // 被控端认了这次配对（含待确认）才记：地址 + 这次用的授权码，下次下拉直接选
-    rememberPeer(base);
+    if (!explicit) {
+      try { localStorage.setItem(RC_LAST_HOST_KEY, base); } catch { /* 隐私模式忽略 */ }
+      // 被控端认了这次配对（含待确认）才记：地址 + 这次用的授权码，下次下拉直接选
+      rememberPeer(base);
+    }
     const d = body.data || {};
     if (d.deviceToken) saveIdentity(base, d.deviceToken);
     if (d.status === 'granted' && d.token) {
@@ -1268,6 +1425,9 @@ function stopScan(): void {
 const hostTabLoading = ref(false);
 const hostLoaded = ref(false);
 const hostPluginEnabled = ref(false);
+/** 云端中继被控端（账号 JWT 接入，无本机 hostKey/局域网二维码） */
+const hostRelay = ref(false);
+let hostRelayRetry = 0;
 /** 轻量壳：本机能力服务与网页同源，不能再向远程后端取 hostkey/status */
 const hostUsesLocalCapabilities = ref(false);
 const hostCode = ref('');
@@ -1296,8 +1456,13 @@ const hostPreferredIp = computed(() => hostSelectedIp.value);
 watch(hostPreferredIp, () => void renderHostQr());
 let hostHostKey = '';
 
+function openControlTab(): void {
+  setupTab.value = 'control';
+  void loadCloudDevices();
+}
 function openHostTab(): void {
   setupTab.value = 'host';
+  hostRelayRetry = 0;
   if (!hostLoaded.value) void loadHostInfo();
 }
 
@@ -1336,13 +1501,18 @@ function androidKey(code: number): void {
   androidStageRef.value?.key(code);
 }
 
+/** 手机被控端导航/音量键（手机控手机 / 云端中继）：走 mobileKey 输入，由被控端无障碍层执行 */
+function sendMobileKey(key: 'back' | 'home' | 'recents' | 'volume_up' | 'volume_down'): void {
+  input({ action: 'mobileKey', key });
+}
+
 function onAndroidMeta(meta: { deviceName: string; width: number; height: number }): void {
   if (meta.deviceName) androidName.value = meta.deviceName;
   hasFrame.value = true;
 }
 
 async function loadHostInfo(): Promise<void> {
-  hostTabLoading.value = true;
+  if (!hostLoaded.value) hostTabLoading.value = true;
   try {
     // 设置可能还没从本地读回来（远控页常在新窗口里先于设置加载）：先补一次，
     // 否则下面排序/默认 IP 读到的都是默认值，用户选过的网卡会被当成没选。
@@ -1351,6 +1521,7 @@ async function loadHostInfo(): Promise<void> {
     if (local?.ok) {
       hostUsesLocalCapabilities.value = true;
       hostPluginEnabled.value = true;
+      hostRelay.value = false;
       hostHostKey = String(local.hostKey || '');
       hostCode.value = String(local.code || '');
       hostMode.value = String(local.mode || '');
@@ -1373,14 +1544,31 @@ async function loadHostInfo(): Promise<void> {
         // 排序 = 默认 IP 贯通：用户选过的置顶，其后物理网卡，最后虚拟网卡（与设置页同口径）
         hostIps.value = sortLanIps(ips, settingsStore.settings.defaultLanIp);
       }
-      if (key.status === 'fulfilled' && (key.value as any)?.data?.key) {
-        hostHostKey = String((key.value as any).data.key);
+      const hostKeyStr = key.status === 'fulfilled' && (key.value as any)?.data?.key
+        ? String((key.value as any).data.key)
+        : '';
+      hostHostKey = hostKeyStr;
+      if (hostKeyStr) {
+        hostRelay.value = false;
         const r = await fetch(`${API_BASE}/plugin/remote-control/status`, {
           headers: { ...buildRequestHeaders(), 'x-rc-host-key': hostHostKey },
         });
         const body = await r.json();
         if (!body?.error) {
           hostPluginEnabled.value = true;
+          hostCode.value = String(body?.data?.code?.current || '');
+          hostMode.value = String(body?.data?.mode || '');
+        }
+      } else if (getToken()) {
+        // 云端中继：没有本机 hostKey，用登录 JWT + 设备身份取自己的协助码与状态
+        const ident = rcDeviceIdentity();
+        const r = await fetch(`${API_BASE}/plugin/remote-control/status?deviceId=${encodeURIComponent(ident.deviceId)}`, {
+          headers: buildRequestHeaders(),
+        });
+        const body = await r.json();
+        if (!body?.error) {
+          hostPluginEnabled.value = true;
+          hostRelay.value = !!body?.data?.relay;
           hostCode.value = String(body?.data?.code?.current || '');
           hostMode.value = String(body?.data?.mode || '');
         }
@@ -1392,6 +1580,11 @@ async function loadHostInfo(): Promise<void> {
   }
   await renderHostQr();
   void refreshPortState();
+  // 云端中继：被控端 WS 可能刚连上还没拿到协助码 → 短轮询几次自愈（最多 5 次）
+  if (hostRelay.value && !hostCode.value && hostRelayRetry < 5) {
+    hostRelayRetry += 1;
+    window.setTimeout(() => { if (setupTab.value === 'host') void loadHostInfo(); }, 1500);
+  }
 }
 
 /**
@@ -1451,7 +1644,7 @@ async function openLanPort(): Promise<void> {
 }
 
 async function renderHostQr(): Promise<void> {  const ip = hostPreferredIp.value;
-  if (!ip || !hostCode.value) { hostQrUrl.value = ''; return; }
+  if (hostRelay.value || !ip || !hostCode.value) { hostQrUrl.value = ''; return; }
   try {
     hostQrUrl.value = await QRCode.toDataURL(`http://${ip}:${hostPort.value}/remote?code=${encodeURIComponent(hostCode.value)}`, { width: 220, margin: 1 });
   } catch { hostQrUrl.value = ''; }
@@ -1470,7 +1663,8 @@ async function rotateHostCode(): Promise<void> {
       await renderHostQr();
       return;
     }
-    const r = await api.post<any>('/plugin/remote-control/code/rotate');
+    const ident = hostRelay.value ? rcDeviceIdentity() : null;
+    const r = await api.post<any>(`/plugin/remote-control/code/rotate${ident ? `?deviceId=${encodeURIComponent(ident.deviceId)}` : ''}`);
     if ('error' in r) { ElMessage.error(r.error || '换码失败'); return; }
     hostCode.value = String(r?.data?.current || '');
     ElMessage.success('已生成新授权码（旧码立即失效）');
@@ -1485,6 +1679,10 @@ function copyHostInvite(): void {
   if (!ip || !hostCode.value) return;
   const text = `言智远程控制：浏览器打开 http://${ip}:${hostPort.value}/remote?code=${hostCode.value} 即可连接（首次需在本机点允许）`;
   navigator.clipboard.writeText(text).then(() => ElMessage.success('已复制邀请信息'));
+}
+function copyHostAssist(): void {
+  if (!hostCode.value) return;
+  navigator.clipboard.writeText(hostCode.value).then(() => ElMessage.success('已复制协助码'));
 }
 
 // 关闭按钮：桌面子窗口 window.close() 直接生效；浏览器里脚本打开的标签可关，
@@ -1501,6 +1699,7 @@ function resetToSetup(): void {
   endedReason.value = '';
   phase.value = 'setup';
   setupTab.value = 'control';
+  void loadCloudDevices();
 }
 
 // ---- WS ----
@@ -1594,10 +1793,12 @@ async function onWsMessage(msg: Record<string, unknown>): Promise<void> {
       sessionId = String(msg.sessionId || '');
       if (!sessionToken) sessionToken = String(msg.token || '');
       if (msg.deviceToken) saveIdentity(base, String(msg.deviceToken));
+      hostKind.value = msg.hostKind === 'android' ? 'android' : 'desktop';
       if (Array.isArray(msg.iceServers)) iceServers.value = msg.iceServers as RcIceServer[];
       const m = String(msg.mode || '') as 'webrtc' | 'jpeg';
       setMode(m);
       if (msg.screen) setScreen(msg.screen as ScreenRect, String(msg.screenSource || ''));
+      autoFitZoom();
       applyInputState(msg.input);
       if (m === 'webrtc') startWebRtc();
       // 几何没到手：自己退避要，别让用户面对「画面正常但点哪都没反应」
@@ -1607,6 +1808,7 @@ async function onWsMessage(msg: Record<string, unknown>): Promise<void> {
     }
     case 'session.resume':
       phase.value = 'live';
+      if (msg.hostKind) hostKind.value = msg.hostKind === 'android' ? 'android' : 'desktop';
       if (Array.isArray(msg.iceServers)) iceServers.value = msg.iceServers as RcIceServer[];
       {
         const m = String(msg.mode || '') as 'webrtc' | 'jpeg';
@@ -1615,6 +1817,7 @@ async function onWsMessage(msg: Record<string, unknown>): Promise<void> {
         applyInputState(msg.input);
         // 服务端会带上次已知几何；没有就自己退避要
         if (msg.screen) setScreen(msg.screen as ScreenRect, String(msg.screenSource || ''));
+        autoFitZoom();
         // 白名单直连/断线重连走 resume：WebRTC 也要补发 offer，否则画面永远起不来
         if (m === 'webrtc' && !videoRef.value?.srcObject) startWebRtc();
         if (screen.value.w <= 0) requestScreenSoon();
@@ -2449,6 +2652,72 @@ function doAction(fn: () => void): void {
   fn();
 }
 
+/** 被控端锁屏密码（仅存本机 localStorage，不上传服务器） */
+const RC_UNLOCK_PIN_KEY = 'rc_unlock_pin';
+const unlockPinInput = ref('');
+try { unlockPinInput.value = localStorage.getItem(RC_UNLOCK_PIN_KEY) || ''; } catch { /* ignore */ }
+/** 同账号直控免操作：是否自动通过系统投屏授权弹窗（默认开；关掉则每次需在被控端手动点「立即开始」） */
+const RC_AUTO_APPROVE_KEY = 'rc_auto_approve';
+const autoApproveInput = ref(true);
+try { autoApproveInput.value = localStorage.getItem(RC_AUTO_APPROVE_KEY) !== '0'; } catch { /* ignore */ }
+function saveAutoApprove(): void {
+  try {
+    localStorage.setItem(RC_AUTO_APPROVE_KEY, autoApproveInput.value ? '1' : '0');
+    ElMessage.success(autoApproveInput.value ? '已开启：同账号控制时自动通过系统投屏授权' : '已关闭：每次投屏需在被控端手动点「立即开始」');
+  } catch {
+    ElMessage.error('保存失败：本地存储不可用');
+  }
+}
+function saveUnlockPin(): void {
+  try {
+    const pin = unlockPinInput.value.trim();
+    if (pin) localStorage.setItem(RC_UNLOCK_PIN_KEY, pin);
+    else localStorage.removeItem(RC_UNLOCK_PIN_KEY);
+    ElMessage.success(pin ? '已保存锁屏密码（仅本机）' : '已清除锁屏密码');
+  } catch {
+    ElMessage.error('保存失败：本地存储不可用');
+  }
+}
+
+/** 被控端图案锁（1-9 顺序，仅存本机 localStorage，不上传服务器；至少 4 个点） */
+const RC_UNLOCK_PATTERN_KEY = 'rc_unlock_pattern';
+const unlockPatternInput = ref('');
+try { unlockPatternInput.value = (localStorage.getItem(RC_UNLOCK_PATTERN_KEY) || '').replace(/[^1-9]/g, ''); } catch { /* ignore */ }
+function tapPatternDot(n: number): void {
+  const d = String(n);
+  if (unlockPatternInput.value.includes(d) || unlockPatternInput.value.length >= 9) return;
+  unlockPatternInput.value += d;
+}
+function patternOrder(n: number): string {
+  const i = unlockPatternInput.value.indexOf(String(n));
+  return i >= 0 ? String(i + 1) : '';
+}
+function saveUnlockPattern(): void {
+  try {
+    const pat = unlockPatternInput.value.replace(/[^1-9]/g, '');
+    if (pat && pat.length < 4) {
+      ElMessage.warning('图案至少连接 4 个点');
+      return;
+    }
+    unlockPatternInput.value = pat;
+    if (pat) localStorage.setItem(RC_UNLOCK_PATTERN_KEY, pat);
+    else localStorage.removeItem(RC_UNLOCK_PATTERN_KEY);
+    ElMessage.success(pat ? `已保存图案锁（${pat.split('').join(' → ')}，仅本机）` : '已清除图案锁');
+  } catch {
+    ElMessage.error('保存失败：本地存储不可用');
+  }
+}
+
+/** 控制端「解锁屏幕」：被控手机会自动上滑（无密码锁屏直接解锁），再按本机保存的图案锁/锁屏密码解锁 */
+function unlockRemoteScreen(): void {
+  if (linkKind.value === 'android') {
+    ElMessage.info('当前是安卓镜像会话，不适用');
+    return;
+  }
+  send({ type: 'input', action: 'unlock' });
+  ElMessage.info('已发送解锁指令：被控手机将自动上滑并尝试绘制图案或输入锁屏密码');
+}
+
 // ---- 仿真鼠标控制器：4s 无操作变暗 ----
 /** 交互发生时：立即点亮控制器并重置变暗计时（拖动/点按/侧栏操作都会调） */
 function bumpCtrlActive(): void {
@@ -2995,10 +3264,18 @@ onMounted(() => {
   window.addEventListener('blur', onPageLeave);
   syncViewport();
   syncNativeFromScreen();
+  // App 壳（手机端）进入实时远控即隐藏系统状态栏/导航栏（RcImmersive）：
+  // 否则 WebView 可用高度比被控手机整屏少一条状态栏+导航栏，适应模式会在四周留黑边。
+  const isNativeShell = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } })
+    .Capacitor?.isNativePlatform?.() === true;
+  watch(phase, (p) => {
+    if (isNativeShell) setNativeImmersive(p === 'live');
+  }, { immediate: true });
   // 已保存的被控端优先于 location.origin（App 壳里 origin 是 localhost，填了也连不上）：
   // 默认取最近用过的那台，地址和授权码一起填好，打开就能直接点「连接」。
   // 旧版只存了地址的 rc:lastHost 由 parseRcPeers 迁移进来，不会丢。
   readPeers();
+  void loadCloudDevices();
   const lastPeer = peers.value[0];
   if (lastPeer) {
     form.host = lastPeer.host;
@@ -3013,8 +3290,13 @@ onMounted(() => {
     form.code = qc;
     void pair();
   }
+  // 「我的」页置顶直达卡：?tab=host → 直接打开「被连 · 本机」（看协助码 / 锁屏密码 / 免确认投屏）
+  const qt = route?.query?.tab;
+  if (phase.value === 'setup' && qt === 'host') openHostTab();
+  else if (phase.value === 'setup' && qt === 'android') openAndroidTab();
 });
 onBeforeUnmount(() => {
+  setNativeImmersive(false);
   stageRO?.disconnect();
   stageRO = null;
   document.removeEventListener('fullscreenchange', onFullscreenChange);
@@ -3052,6 +3334,7 @@ onBeforeUnmount(() => {
 .rc-host-addr { word-break: break-all; color: #c7d2e0; }
 .rc-host-mode { color: #c7d2e0; }
 .rc-host-ipsel { flex: 1; min-width: 0; background: #10151b; color: inherit; border: 1px solid #2a323e; border-radius: 8px; padding: 6px 8px; font-size: 13px; }
+.rc-unlock-pin { flex: 1; min-width: 0; padding: 6px 8px; font-size: 13px; }
 .rc-host-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .rc-host-actions .rc-btn { flex: 1; min-width: 96px; }
 .rc-brand { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
@@ -3068,6 +3351,15 @@ onBeforeUnmount(() => {
 .rc-btn-primary { background: #2f6bff; border-color: #2f6bff; }
 .rc-btn-primary:disabled { background: #2f6bff55; }
 .rc-hint { font-size: 12px; color: #6d7684; line-height: 1.6; }
+.rc-dev-list { display: flex; flex-direction: column; gap: 6px; }
+.rc-dev-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; text-align: left; border: 1px solid #2a323e; background: #1d242e; color: inherit; border-radius: 8px; padding: 10px 12px; font-size: 14px; cursor: pointer; }
+.rc-dev-item:disabled { opacity: 0.5; cursor: default; }
+.rc-dev-item:hover:not(:disabled) { border-color: #4c8dff; }
+.rc-dev-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-dev-meta { flex: none; font-size: 12px; color: #8a94a3; }
+.rc-assist-row { display: flex; gap: 8px; align-items: stretch; }
+.rc-assist-row .rc-input { flex: 1; min-width: 0; }
+.rc-assist-row .rc-btn { flex: none; }
 .rc-end-reason { background: #2a1f22; border: 1px solid #4a3038; color: #f0b6c2; border-radius: 8px; padding: 8px 12px; font-size: 13px; }
 .rc-waiting { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px 0 6px; }
 .rc-spinner { width: 34px; height: 34px; border-radius: 50%; border: 3px solid #2a323e; border-top-color: #4c8dff; animation: rc-spin 0.9s linear infinite; }
@@ -3119,6 +3411,18 @@ onBeforeUnmount(() => {
 /* 直通键盘隐藏 input（视觉上不可见，只为唤系统键盘收字符） */
 .rc-kb-input { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; z-index: -1; }
 .rc-tap-fx { position: absolute; z-index: 5; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; pointer-events: none; border: 2px solid rgba(124,178,255,0.95); box-shadow: 0 0 0 8px rgba(47,107,255,0.18); animation: rc-fx 0.36s ease-out forwards; }
+.rc-auto-approve { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--yz-text-primary, #e8ebf2); line-height: 1.5; cursor: pointer; }
+.rc-auto-approve input { width: 16px; height: 16px; flex: none; }
+/* 图案锁九宫格设置（被连·本机页）：3×3 点阵 + 顺序号 + 清除/保存 */
+.rc-host-line:has(.rc-pattern-box) { align-items: flex-start; }
+.rc-pattern-box { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
+.rc-pattern-grid { align-self: center; display: grid; grid-template-columns: repeat(3, 36px); grid-template-rows: repeat(3, 36px); gap: 6px; padding: 8px; border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; background: rgba(255,255,255,0.04); }
+.rc-pattern-dot { width: 36px; height: 36px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.28); background: rgba(255,255,255,0.06); color: var(--yz-text-primary, #e8ebf2); font-size: 13px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.rc-pattern-dot.on { border-color: #6d8cff; background: rgba(109,140,255,0.32); color: #fff; }
+.rc-pattern-side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.rc-pattern-seq { font-size: 12.5px; color: var(--yz-text-secondary, #9aa3b5); word-break: break-all; text-align: center; }
+.rc-pattern-actions { display: flex; gap: 8px; }
+.rc-pattern-actions .rc-btn { flex: 1; min-height: 40px; }
 .rc-tap-fx.right { border-color: rgba(255,196,120,0.95); box-shadow: 0 0 0 8px rgba(255,170,60,0.16); }
 @keyframes rc-fx { from { opacity: 1; transform: scale(0.55); } to { opacity: 0; transform: scale(1.35); } }
 

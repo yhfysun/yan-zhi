@@ -20,6 +20,8 @@ import {
   rcHostWsUrl,
   type RcLocalCapabilityInfo,
 } from '../utils/rcLocalEndpoint';
+import { getRcMobileHostBridge, type RcNativeHostBridge, type RcHostInputOp } from '../native/rc-host';
+import { rcDeviceIdentity } from '../utils/rcDeviceIdentity';
 
 /** 多显示器：主进程枚举的单屏信息（bounds 为虚拟屏物理像素，与注入坐标同系） */
 export interface RcDisplayInfo {
@@ -94,15 +96,49 @@ export interface RcHostSignalingOptions {
 export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
   const enabled = options.enabled !== false && !isChildWindow;
 
+  /**
+   * 手机被控端原生桥（2026-12-26 手机控手机）：注册且支持 = 本机是 Android 被控端。
+   * 桌面 / Web 恒 null，下面所有分支自动退回原 Electron 流程（行为不变）。
+   */
+  const mobileBridge: RcNativeHostBridge | null = (() => {
+    const b = getRcMobileHostBridge();
+    try {
+      return b && b.isSupported() ? b : null;
+    } catch {
+      return null;
+    }
+  })();
+
   const pluginEnabled = ref(false);
   const connected = ref(false);
   const displays = ref<RcDisplayInfo[]>([]);
   const captureDisplayId = ref('');
+  /** 云端中继模式（账号登录 + 被控端 JWT 接入；false = 桌面本机 LAN 直连） */
+  const relayMode = ref(false);
+  /** 被控端授权码/协助码（云端中继下由 /status 下发，供跨账号协助方输入） */
+  const assistCode = ref('');
   /** 跨公网 ICE 配置（rtc.start 下发；LAN 会话为空数组 = 纯 host candidate 直连） */
   const rtcIceServers = ref<{ urls: string[]; username?: string; credential?: string }[]>([]);
+  /**
+   * 当前 granted 会话（被控端卡片的真相源）：原来只有 Electron 托盘一条路
+   * （electron()?.rcSessionState），手机被控端没有 electronAPI，必须把这层状态露给组件。
+   */
+  const activeSession = ref<{ device: string; since: number; via: string } | null>(null);
+  /** 手机被控端：当前原生采集是否在跑（组件据此显示「采集中」角标） */
+  const mobileCapturing = ref(false);
+  /** 帧出口：原生桥每采一帧回调它，直接以二进制写进 host WS（服务端转发给控制端） */
+  let mobileFrameSink: ((frame: ArrayBuffer | Uint8Array) => void) | null = null;
 
   let hostKey = '';
   let ws: WebSocket | null = null;
+  /** 帧发送唯一走这条：通道断开/未 open 直接丢帧（不排队不重试——下一帧 100ms 后就来） */
+  const sendMobileFrame = (frame: ArrayBuffer | Uint8Array): void => {
+    if (!ws || ws.readyState !== 1) return;
+    try {
+      ws.send(frame);
+    } catch { /* 发送即丢，close 事件负责收尾停采 */ }
+  };
+  mobileFrameSink = sendMobileFrame;
   let hostApiBase = API_BASE;
   let usingLocalCapability = false;
   let endpointResolved = false;
@@ -178,10 +214,15 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
     try {
       await ensureEndpoint();
       await ensureHostKey();
-      if (!hostKey) return;
-      const res = await fetchJson('/plugin/remote-control/status', {
+      const ident = mobileBridge ? rcDeviceIdentity() : { deviceId: '', deviceName: '' };
+      const statusPath = mobileBridge && ident.deviceId
+        ? `/plugin/remote-control/status?deviceId=${encodeURIComponent(ident.deviceId)}`
+        : '/plugin/remote-control/status';
+      // 桌面本机 LAN 用 hostKey 标识；云端中继（手机）没有 hostKey，靠登录 JWT + deviceId
+      if (!hostKey && !mobileBridge) return;
+      const res = await fetchJson(statusPath, {
         method: 'GET',
-        headers: { 'x-rc-host-key': hostKey },
+        headers: hostKey ? { 'x-rc-host-key': hostKey } : {},
       });
       if (res.error) {
         pluginEnabled.value = false;
@@ -190,12 +231,14 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
       }
       const d = (res.data || {}) as Record<string, unknown>;
       pluginEnabled.value = true;
+      relayMode.value = d.relay === true;
+      assistCode.value = String((d.code as { current?: string } | undefined)?.current || '');
       syncSessionUi(d.session as Record<string, unknown> | null | undefined);
       // 采集层通道常驻：服务端按 hostConn.canCapture 决定会话模式，而 canCapture 只在
       // rtc.ready 之后才为真。等到「有会话/有待确认」才连的话，开放模式与白名单直连
       // （无确认弹窗、瞬时授予）永远落在 host 未就绪的那一刻 → 会话被定成 JPEG，
       // 只能靠事后升级。常驻一个隐藏窗口的 WS 成本可忽略（2026-10-31 两台 PC 实测）。
-      if (!connected.value) openHostWs();
+      if (!connected.value && (hostKey || relayMode.value)) openHostWs();
     } catch {
       pluginEnabled.value = false;
     }
@@ -209,11 +252,13 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
    * 以及 host WS 上的 session.started/ended（授权瞬间就推送，不用等下一轮 6s 轮询）。
    */
   function syncSessionUi(sess: Record<string, unknown> | null | undefined): void {
-    const api = electron();
-    if (!api) return;
     const device = String((sess as { device?: string })?.device || '');
     const since = Number((sess as { since?: number })?.since) || 0;
     const via = String((sess as { via?: string })?.via || '');
+    // 手机被控端卡片/状态：不依赖 electronAPI，先落响应式状态
+    activeSession.value = device ? { device, since, via } : null;
+    const api = electron();
+    if (!api) return;
     try {
       void api.rcSessionState?.(!!device, device, { since, via });
       if (device && device !== notifiedDevice) {
@@ -226,11 +271,28 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
     } catch { /* ignore */ }
   }
 
+  /** 手机被控端：自报 kind + 屏几何；旋转/分辨率变化后由服务端 screen.request 触发重发 */
+  function sendMobileHostKind(): void {
+    if (!ws || ws.readyState !== 1 || !mobileBridge) return;
+    try {
+      ws.send(JSON.stringify({ type: 'host.kind', kind: 'android', screen: mobileBridge.screen() }));
+    } catch { /* ignore */ }
+  }
+
   function openHostWs(): void {
     if (ws) return;
     let sock: WebSocket;
     try {
-      const path = `/plugin/remote-control/session/ws?role=host&key=${encodeURIComponent(hostKey)}`;
+      let path: string;
+      if (relayMode.value && mobileBridge) {
+        // 云端中继被控端：账号 JWT（wsUrl 自动带 ?token=）+ 设备身份，服务端按账号登记设备
+        const ident = rcDeviceIdentity();
+        const platform = /Android/i.test(typeof navigator !== 'undefined' ? navigator.userAgent : '') ? 'android' : 'mobile';
+        path = `/plugin/remote-control/session/ws?role=host&deviceId=${encodeURIComponent(ident.deviceId)}`
+          + `&deviceName=${encodeURIComponent(ident.deviceName)}&platform=${encodeURIComponent(platform)}`;
+      } else {
+        path = `/plugin/remote-control/session/ws?role=host&key=${encodeURIComponent(hostKey)}`;
+      }
       sock = new WebSocket(usingLocalCapability ? rcHostWsUrl(hostApiBase, path) : wsUrl(path));
     } catch {
       return;
@@ -238,9 +300,15 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
     ws = sock;
     sock.onopen = () => {
       connected.value = true;
-      try {
-        sock.send(JSON.stringify({ type: 'rtc.ready' }));
-      } catch { /* ignore */ }
+      if (mobileBridge) {
+        // 手机被控端：不发 rtc.ready（那不是 WebRTC 采集端），改自报类型 + 屏几何，
+        // 服务端据此把会话定在 jpeg 帧流通道，并等 stream.start 再拉起原生采集。
+        sendMobileHostKind();
+      } else {
+        try {
+          sock.send(JSON.stringify({ type: 'rtc.ready' }));
+        } catch { /* ignore */ }
+      }
       // 上次通道不在时暂存的确认结果，连上立刻补发
       flushDecisions();
       if (pendingStopAll) {
@@ -269,6 +337,11 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
       const opened = wsOpened;
       wsOpened = false;
       connected.value = false;
+      // 手机被控端：信令断了采集必须立刻停（token 侧会话已被服务端终结，继续推流=白耗电+隐私风险）
+      if (mobileBridge && mobileCapturing.value) {
+        mobileCapturing.value = false;
+        void Promise.resolve(mobileBridge.stopStream()).catch(() => undefined);
+      }
       if (pingTimer) {
         clearInterval(pingTimer);
         pingTimer = null;
@@ -277,7 +350,7 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
       // 没连上就断了 = 多半 host key 已失效（被控端/插件重启后 key 会换）：
       // 丢掉缓存，下一轮 6s 轮询重新取一次再连，否则会拿着旧 key 永远连不上，
       // 控制端的确认请求也就永远送不到确认弹窗（实报「请求了对方没反应」）。
-      if (!opened) hostKey = '';
+      if (!opened && !relayMode.value) hostKey = '';
       teardownPcs();
       rtcIceServers.value = [];
       // 会话随 host WS 断开全部结束（服务端同口径）→ 托盘状态立即校正
@@ -287,6 +360,10 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
   }
 
   function teardownWs(): void {
+    if (mobileBridge && mobileCapturing.value) {
+      mobileCapturing.value = false;
+      void Promise.resolve(mobileBridge.stopStream()).catch(() => undefined);
+    }
     if (ws) {
       try {
         ws.close();
@@ -297,13 +374,15 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
   }
 
   async function onMessage(msg: Record<string, unknown>): Promise<void> {
-    const type = String(msg.type || '');
-    switch (type) {
-      case 'host.hello':
-        // 鉴权通过的唯一确证：服务端先校验 host key 才会回 hello
-        wsOpened = true;
-        // 待确认会话随后逐条以 session.pending 下发，这里无需处理
-        break;
+      const type = String(msg.type || '');
+      switch (type) {
+        case 'host.hello':
+          // 鉴权通过的唯一确证：服务端先校验 host key 才会回 hello
+          wsOpened = true;
+          // 手机被控端：重连后补报类型与几何（服务端 hostConn 可能已重置）
+          if (mobileBridge) sendMobileHostKind();
+          // 待确认会话随后逐条以 session.pending 下发，这里无需处理
+          break;
       case 'session.pending':
         // 确认要走宿主 UI（采集窗口不可见），不能阻塞在这里等 —— 交给异步流程
         void handlePending(msg);
@@ -351,7 +430,64 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
         }
         break;
       }
-      case 'audio.state': {
+        case 'stream.start': {
+          // 手机被控端专属（服务端 grant / use.jpeg 时下发）：拉起原生 MediaProjection 采集
+          if (!mobileBridge) break;
+          void (async () => {
+            try {
+              await mobileBridge.startStream(
+                { fps: Number(msg.fps) || 10, scale: Number(msg.scale) || 1, quality: Number(msg.quality) || 60 },
+                (frame) => sendMobileFrame(frame),
+              );
+              mobileCapturing.value = true;
+              // 采集起来再补一次几何（授权后屏尺寸才权威）
+              sendMobileHostKind();
+            } catch (e) {
+              mobileCapturing.value = false;
+              notify('warning', `屏幕采集启动失败：${(e as Error)?.message || e}`);
+              if (ws && ws.readyState === 1) {
+                try {
+                  ws.send(JSON.stringify({ type: 'input.result', ok: false, message: `采集启动失败: ${(e as Error)?.message || e}` }));
+                } catch { /* ignore */ }
+              }
+            }
+          })();
+          break;
+        }
+        case 'stream.config': {
+          if (!mobileBridge || !mobileCapturing.value) break;
+          void mobileBridge
+            .configStream({ fps: Number(msg.fps) || 10, scale: Number(msg.scale) || 1, quality: Number(msg.quality) || 60 })
+            .catch(() => undefined);
+          break;
+        }
+        case 'stream.stop': {
+          if (!mobileBridge) break;
+          mobileCapturing.value = false;
+          void Promise.resolve(mobileBridge.stopStream()).catch(() => undefined);
+          break;
+        }
+        case 'input.op': {
+          // 服务端 toMobileInputOp 归一化后的触控动作；失败必须回执（input.result），绝不静默
+          if (!mobileBridge) break;
+          const op = (msg.op || {}) as RcHostInputOp;
+          void (async () => {
+            try {
+              const r = await mobileBridge.applyInput(op);
+              if (!r.ok && ws && ws.readyState === 1) {
+                ws.send(JSON.stringify({ type: 'input.result', ok: false, message: r.message || '手机侧执行失败' }));
+              }
+            } catch (e) {
+              if (ws && ws.readyState === 1) {
+                try {
+                  ws.send(JSON.stringify({ type: 'input.result', ok: false, message: (e as Error)?.message || '手机侧执行异常' }));
+                } catch { /* ignore */ }
+              }
+            }
+          })();
+          break;
+        }
+        case 'audio.state': {
         // 音频转发开关：启停音频轨道发送（轨道存在但不发数据；关闭≠销毁，重新打开免重协商）
         const conn = pcs.get(String(msg.sessionId || ''));
         const on = !!msg.on;
@@ -388,14 +524,18 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
           }
         })();
         break;
-      case 'displays.request':
-        // 控制端主动要清单：重新枚举后回推（原来只在协商完成时推一次，推丢就没了「显示器」入口）
-        void refreshDisplays().then(() => announceDisplays(String(msg.sessionId || '')));
-        break;
-      case 'screen.request':
-        // 控制端要画面几何：重新枚举后重发 rtc.screen（不再赌 answer 之后那一次不丢）
-        void refreshDisplays().then(() => sendScreenAndDisplays(String(msg.sessionId || '')));
-        break;
+        case 'displays.request':
+          // 控制端主动要清单：重新枚举后回推（原来只在协商完成时推一次，推丢就没了「显示器」入口）
+          void refreshDisplays().then(() => announceDisplays(String(msg.sessionId || '')));
+          break;
+        case 'screen.request':
+          // 控制端要画面几何：重新枚举后重发 rtc.screen（不再赌 answer 之后那一次不丢）
+          if (mobileBridge) {
+            sendMobileHostKind();
+            break;
+          }
+          void refreshDisplays().then(() => sendScreenAndDisplays(String(msg.sessionId || '')));
+          break;
       case 'display.select':
         // 控制端切换采集显示器：重新采集并 replaceTrack（无需重协商）
         void switchCaptureDisplay(String(msg.sessionId || ''), String(msg.displayId || ''));
@@ -466,6 +606,15 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
 
   /** 显示器枚举（仅 Electron 宿主）：填充弹窗下拉框并把默认选择钉在主屏 */
   async function refreshDisplays(): Promise<void> {
+    if (mobileBridge) {
+      // 手机被控端：单屏「显示器」，几何取原生桥（供确认弹窗与 displays.info 清单复用）
+      const s = mobileBridge.screen();
+      if (s.w > 0 && s.h > 0) {
+        displays.value = [{ id: 'mobile-0', label: '手机屏幕', primary: true, x: 0, y: 0, w: s.w, h: s.h }];
+        captureDisplayId.value = 'mobile-0';
+      }
+      return;
+    }
     const api = electron();
     if (!api?.rcDisplays) return;
     try {
@@ -866,6 +1015,19 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
     displays,
     captureDisplayId,
     rtcIceServers,
+    relayMode,
+    assistCode,
+    // 手机被控端状态与动作
+    mobileCapturing,
+    activeSession,
+    /** 被控端卡片/悬浮条的「断开全部」：直接走 host WS（无 electron 托盘可依赖） */
+    stopAll(): void {
+      if (ws && ws.readyState === 1) {
+        try {
+          ws.send(JSON.stringify({ type: 'session.stop', all: true }));
+        } catch { /* ignore */ }
+      }
+    },
     // 动作
     refreshDisplays,
     applyCaptureDisplay,

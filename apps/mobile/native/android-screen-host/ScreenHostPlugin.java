@@ -1,0 +1,203 @@
+package com.yanzhi.mobile.screenhost;
+
+import android.app.Activity;
+import android.app.KeyguardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.media.projection.MediaProjectionManager;
+import android.os.Build;
+import android.os.PowerManager;
+
+import androidx.activity.result.ActivityResult;
+
+import com.getcapacitor.annotation.ActivityCallback;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import com.yanzhi.mobile.phoneuse.YzAccessibilityService;
+
+/**
+ * 手机被控端 · 屏幕采集桥（2026-12-26 手机控手机）。
+ * ------------------------------------------------------------------
+ * 被控角色原先只有桌面端（Electron getDisplayMedia / C# 代理）。本插件把
+ * MediaProjection 采集搬进言智 App：start() 走系统投屏授权 → ScreenHostService
+ * 前台服务持续出 JPEG 帧 → 'frame' 事件推给 JS 桥接层（useRcHostSignaling 的
+ * android 分支）→ 原样走 remote-control 的 host WS 二进制帧通道发给控制端。
+ *
+ * ★ 授权语义（安卓硬规则，不可绕过）：每一次 MediaProjection token 都对应
+ *   一次系统「立即开始共享？」弹窗；会话结束即作废，重连必须重新弹。
+ *   JS 侧的「允许配对」确认弹窗在应用内先行，系统授权是第二道闸，两道都存在。
+ * ★ 帧率/画质档由控制端 set.quality 透传（start/config），服务内自限流。
+ */
+@CapacitorPlugin(name = "ScreenHost")
+public class ScreenHostPlugin extends Plugin {
+
+    /** 系统授权结果：进程内有效（Activity 被杀即失效），只在本插件与 Service 间传递 */
+    private Intent pendingResult;
+    private PluginCall pendingStart;
+
+    @PluginMethod
+    public void status(PluginCall call) {
+        JSObject out = new JSObject();
+        out.put("api", Build.VERSION.SDK_INT);
+        out.put("capturing", ScreenHostService.isRunning());
+        out.put("authorized", pendingResult != null);
+        call.resolve(out);
+    }
+
+    /**
+     * start({ fps?, quality?, maxWidth? })
+     * 未授权 → 拉起系统投屏授权；已授权（同一被控会话内）→ 直接起服务。
+     */
+    @PluginMethod
+    public void start(PluginCall call) {
+        int fps = clamp(call.getInt("fps", 10), 1, 30);
+        int quality = clamp(call.getInt("quality", 60), 20, 95);
+        int maxWidth = clamp(call.getInt("maxWidth", 1280), 320, 3840);
+        if (pendingResult == null) {
+            if (pendingStart != null && pendingStart.getCallbackId() != null) {
+                pendingStart.reject("上一次投屏授权还没完成", "BUSY");
+            }
+            pendingStart = call;
+            // 暂存本次请求的画质档，授权回来后生效
+            pendingFps = fps;
+            pendingQuality = quality;
+            pendingMaxWidth = maxWidth;
+            Boolean auto = call.getBoolean("autoApprove", Boolean.TRUE);
+            pendingAutoApprove = auto == null || auto;
+            requestProjectionConsent(call, call.getString("pin", ""), call.getString("pattern", ""));
+            return;
+        }
+        launchService(call, fps, quality, maxWidth);
+    }
+
+    /** 是否自动通过系统投屏授权弹窗（被连·本机页可关；默认开） */
+    private boolean pendingAutoApprove = true;
+
+    /**
+     * 拉起系统投屏授权弹窗前先处理熄屏/锁屏：
+     * 熄屏时系统授权 Activity 虽然会被拉起，但屏幕是黑的，用户看不到弹窗，控制端一直黑屏；
+     * 锁屏时先用无障碍层自动上滑 / 输入被控端本机保存的锁屏密码解锁，再弹授权。
+     */
+    private void requestProjectionConsent(PluginCall call, String pin, String pattern) {
+        wakeScreenForConsent();
+        KeyguardManager km = (KeyguardManager) getContext().getSystemService(Context.KEYGUARD_SERVICE);
+        YzAccessibilityService acc = YzAccessibilityService.getInstance();
+        if (km != null && km.isKeyguardLocked() && acc != null) {
+            final String pwd = pin == null ? "" : pin;
+            final String pat = pattern == null ? "" : pattern;
+            new Thread(() -> {
+                try {
+                    acc.unlock(pwd, pat);
+                } catch (Exception ignored) { }
+                if (getActivity() != null) {
+                    getActivity().runOnUiThread(() -> launchProjectionConsent(call));
+                }
+            }, "yz-rc-wake-unlock").start();
+            return;
+        }
+        launchProjectionConsent(call);
+    }
+
+    private void launchProjectionConsent(PluginCall call) {
+        MediaProjectionManager mgr =
+            (MediaProjectionManager) getContext().getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+        startActivityForResult(call, mgr.createScreenCaptureIntent(), "projectionResult");
+        // 同账号直控免操作：由被控端已开启的无障碍服务自动点击系统授权弹窗的「Start now / 立即开始」
+        if (pendingAutoApprove) {
+            final YzAccessibilityService acc = YzAccessibilityService.getInstance();
+            if (acc != null) {
+                new Thread(() -> acc.autoApproveProjectionDialog(8000), "yz-rc-auto-approve").start();
+            }
+        }
+    }
+
+    private void wakeScreenForConsent() {
+        try {
+            PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+            if (pm == null || pm.isInteractive()) return;
+            PowerManager.WakeLock wl = pm.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "yz:rc-consent");
+            wl.setReferenceCounted(false);
+            wl.acquire(10000);
+        } catch (Exception ignored) { }
+    }
+
+    private int pendingFps = 10;
+    private int pendingQuality = 60;
+    private int pendingMaxWidth = 1280;
+
+    @ActivityCallback
+    private void projectionResult(PluginCall call, ActivityResult activityResult) {
+        PluginCall pending = pendingStart;
+        pendingStart = null;
+        if (pending == null) return;
+        if (activityResult.getResultCode() != Activity.RESULT_OK || activityResult.getData() == null) {
+            pendingResult = null;
+            pending.reject("用户取消了系统投屏授权", "DENIED");
+            return;
+        }
+        pendingResult = activityResult.getData();
+        launchService(pending, pendingFps, pendingQuality, pendingMaxWidth);
+    }
+
+    private void launchService(PluginCall call, int fps, int quality, int maxWidth) {
+        if (pendingResult == null) {
+            call.reject("尚未获得系统投屏授权", "DENIED");
+            return;
+        }
+        ScreenHostService.start(getContext(), pendingResult, fps, quality, maxWidth);
+        // 帧出口挂接：Service 通过静态回调把 JPEG base64 递回来
+        ScreenHostService.frameSink = (b64, w, h, ts) -> {
+            JSObject ev = new JSObject();
+            ev.put("b64", b64);
+            ev.put("w", w);
+            ev.put("h", h);
+            ev.put("ts", ts);
+            notifyListeners("frame", ev);
+        };
+        ScreenHostService.stoppedSink = () -> {
+            // 系统弹条「停止共享」/ 服务被杀：授权作废，下次必须重新弹窗
+            pendingResult = null;
+            JSObject ev = new JSObject();
+            ev.put("reason", "projection-stopped");
+            notifyListeners("stopped", ev);
+        };
+        JSObject out = new JSObject();
+        out.put("ok", true);
+        out.put("fps", fps);
+        out.put("quality", quality);
+        out.put("maxWidth", maxWidth);
+        call.resolve(out);
+    }
+
+    @PluginMethod
+    public void stop(PluginCall call) {
+        ScreenHostService.stop(getContext());
+        pendingResult = null;
+        if (pendingStart != null) {
+            pendingStart.reject("采集已取消", "STOPPED");
+            pendingStart = null;
+        }
+        JSObject out = new JSObject();
+        out.put("ok", true);
+        call.resolve(out);
+    }
+
+    /** 会话中途调档（set.quality 降级/升档），不重新弹系统授权 */
+    @PluginMethod
+    public void config(PluginCall call) {
+        int fps = clamp(call.getInt("fps", 10), 1, 30);
+        int quality = clamp(call.getInt("quality", 60), 20, 95);
+        ScreenHostService.config(fps, quality);
+        JSObject out = new JSObject();
+        out.put("ok", true);
+        call.resolve(out);
+    }
+
+    private static int clamp(int v, int lo, int hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+}

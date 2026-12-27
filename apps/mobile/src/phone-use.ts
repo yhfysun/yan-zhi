@@ -24,6 +24,15 @@ interface PhoneUsePluginApi {
   stop(): Promise<void>;
   observe(options: { maxNodes?: number }): Promise<PhoneUseSnapshot>;
   tap(input: { ref?: string; x?: number; y?: number }): Promise<NativeActionResult>;
+  doubleTap(input: { x: number; y: number }): Promise<NativeActionResult>;
+  longPress(input: { x: number; y: number }): Promise<NativeActionResult>;
+  swipe(input: { x1: number; y1: number; x2: number; y2: number; duration?: number }): Promise<NativeActionResult>;
+  unlock(input?: { pin?: string; pattern?: string }): Promise<NativeActionResult>;
+  lockState(): Promise<{ locked: boolean; secure: boolean; interactive: boolean }>;
+  remoteInput(input: {
+    op: string; x?: number; y?: number; x1?: number; y1?: number; x2?: number; y2?: number;
+    duration?: number; text?: string; key?: string;
+  }): Promise<NativeActionResult>;
   typeText(input: { ref?: string; text: string }): Promise<NativeActionResult>;
   scroll(input: { ref?: string; direction: 'up' | 'down' | 'left' | 'right' }): Promise<NativeActionResult>;
   back(): Promise<NativeActionResult>;
@@ -64,6 +73,12 @@ export function registerAndroidPhoneUseDriver(): void {
     stop: () => PhoneUse.stop(),
     observe: (options) => PhoneUse.observe(options || {}),
     tap: (input) => PhoneUse.tap(input),
+    doubleTap: (input) => PhoneUse.doubleTap(input),
+    longPress: (input) => PhoneUse.longPress(input),
+    swipe: (input) => PhoneUse.swipe(input),
+    unlock: (input) => PhoneUse.unlock(input || {}),
+    lockState: () => PhoneUse.lockState(),
+    remoteInput: (input) => PhoneUse.remoteInput(input),
     typeText: (input) => PhoneUse.typeText(input),
     scroll: (input) => PhoneUse.scroll(input),
     back: () => PhoneUse.back(),

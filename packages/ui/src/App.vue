@@ -123,9 +123,10 @@
     <MobileNavDrawer v-if="!isShelllessRoute" v-model="mobileNavDrawerOpen" />
 
     <!-- 远程控制被控端伴生（remote-control 插件）：配对确认弹窗 + WebRTC 采集应答。
-         bare 路由（控制端页 /remote 本身、独立子窗口）不挂载。 -->
+         bare 路由（控制端页 /remote 本身、独立子窗口）不挂载；但手机被控端的 /remote 页
+         同时承载「被连·本机」协助码/锁屏密码，必须保持被控信令在线，故手机端例外挂载。 -->
     <!-- 远控外壳随 remote-control 插件进包（选择集驱动）；未选该插件时这个节点根本不存在 -->
-    <component :is="RcShellHost" v-if="!isShelllessRoute && RcShellHost" />
+    <component :is="RcShellHost" v-if="showRcShellHost && RcShellHost" />
 
     <!-- 智能体首次下载：必须先由应用内弹窗确认目录，不能直接弹系统目录框。 -->
     <el-dialog
@@ -191,6 +192,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { ArrowLeft } from '@element-plus/icons-vue';
 import AppStatusBar from './components/AppStatusBar.vue';
 import { activeMode } from './stores/mode';
+import { isRcMobileHostSupported } from './native/rc-host';
 import { officeAiSidebarCollapsed } from './stores/officeWorkbench';
 import { useAuthStore } from './stores/auth';
 import { useSettingsStore } from './stores/settings';
@@ -298,11 +300,25 @@ const showStatusBar = computed(() =>
  * 远程控制外壳组件（被控端悬浮/接管层）。
  * 来源是**打包期生成表**：未选 remote-control 插件的包，这一段是 undefined ——
  * 既不渲染、也不会把 RemoteControlHost 的 chunk 带进产物（verify-plugin-prune 断言）。
+ * 手机被控端（注册了原生 ScreenHost 桥）换用 hostMobile 槽（RcMobileHost.vue），
+ * 桌面 / Web 走原 host 槽，行为不变。
  */
-const RcShellHost =
-  SHELL_VIEW_LOADERS['remote-control']
-    ? defineAsyncComponent(SHELL_VIEW_LOADERS['remote-control'].host as () => Promise<never>)
-    : null;
+const rcShellLoader = isRcMobileHostSupported()
+  ? SHELL_VIEW_LOADERS['remote-control']?.hostMobile
+  : SHELL_VIEW_LOADERS['remote-control']?.host;
+const RcShellHost = rcShellLoader
+  ? defineAsyncComponent(rcShellLoader as () => Promise<never>)
+  : null;
+/**
+ * 手机被控端在 /remote 页（bare 路由）也要挂被控信令：移动端的「远程控制 → 被连·本机」
+ * 页要显示协助码/换码/锁屏密码，若按 bare 路由卸载，被控端一打开这页就离线、协助码消失。
+ * 桌面端 /remote 是控制端独立窗口，仍不挂被控端伴生。
+ */
+const showRcShellHost = computed(() => {
+  if (!RcShellHost) return false;
+  if (!isShelllessRoute.value) return true;
+  return route.name === 'remote' && isRcMobileHostSupported();
+});
 
 // 宠物伴星：把任务状态推给独立宠物窗（宠物窗自己加载 App.vue，内部会跳过）
 usePetBridge();
