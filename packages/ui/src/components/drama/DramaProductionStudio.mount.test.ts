@@ -168,6 +168,27 @@ describe('DramaProductionStudio · 两级导航', () => {
     expect(active[0].textContent).toContain('资产');
   });
 
+  it('作品内展示岗位卡流水线看板，点击岗位派活切到对应阶段', async () => {
+    const mounted = await mountStudio();
+    (mounted.host.querySelector('.ds-work') as HTMLElement).click();
+    await nextTick();
+
+    const cards = [...mounted.host.querySelectorAll('.dcb-card')];
+    expect(cards).toHaveLength(6);
+    expect(mounted.host.textContent).toContain('岗位流水线');
+    expect(mounted.host.textContent).toContain('派活');
+    // 桌面端走等距 3D 大楼布局：3 层楼 + 6 个岗位站
+    expect(mounted.host.querySelectorAll('.dcb-floor')).toHaveLength(3);
+    expect(mounted.host.querySelectorAll('.dcb-station')).toHaveLength(6);
+
+    const image = mounted.host.querySelector('[data-crew="image"]') as HTMLButtonElement;
+    expect(image).toBeTruthy();
+    image.click();
+    await nextTick();
+    const active = mounted.host.querySelector('.ds-stages button.is-active');
+    expect(active?.textContent).toContain('分集');
+  });
+
   it('the optional creative canvas opens inside the project and returns to the stage workspace', async () => {
     const mounted = await mountStudio();
     (mounted.host.querySelector('.ds-work') as HTMLElement).click();
