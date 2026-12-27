@@ -37,7 +37,9 @@ import { applyBuiltinSeed } from './db.js';
 // ★ 2026-10-26 P4（clip-mode 包化）：剪辑路由要用宿主的三样东西 ——
 //   鉴权中间件、会话硬删（删项目=删会话，必须走 lifecycle 唯一出口）、
 //   产物目录解析（hereDir 定位宿主资源，**不能**被复制进插件包，否则根目录算错）。
-import { authMiddleware } from './auth.js';
+import { authMiddleware, verifyWsToken } from './auth.js';
+import { getAuthMode } from './rbac.js';
+import { isHostedNetworkProfile } from './execution-profile.js';
 import { hardDeleteRow } from './services/conversation-lifecycle.js';
 import { resolveArtifactRoot, resolveArtifactDirFor, ensureArtifactDirFor } from './services/artifact-dir.js';
 import { modelPriorityOrderSql } from './services/model-ranking.js';
@@ -173,7 +175,8 @@ export {
   getRuntimeWindow, recordTokenSuccess, recordTokenOverflow,
   createLogger, pushPluginAudit, encrypt, decrypt, gitService,
   runCmd, lookupOnPath, tarPathArg, serverState,
-  authMiddleware, hardDeleteRow, resolveArtifactRoot, resolveArtifactDirFor, ensureArtifactDirFor, applyBuiltinSeed,
+  authMiddleware, verifyWsToken, getAuthMode, isHostedNetworkProfile,
+  hardDeleteRow, resolveArtifactRoot, resolveArtifactDirFor, ensureArtifactDirFor, applyBuiltinSeed,
   isPluginGranted, pluginAclBypassed, workspaceModuleGranted,
   listReadContracts, runReadContract,
   buildSpawnEnv, loadDevEnv, resolveToolExe,
@@ -201,7 +204,8 @@ export function injectServerHostBridge(): void {
     getRuntimeWindow, recordTokenSuccess, recordTokenOverflow,
     createLogger, pushPluginAudit, encrypt, decrypt, gitService,
     runCmd, lookupOnPath, tarPathArg, serverState,
-    authMiddleware, hardDeleteRow, resolveArtifactRoot, resolveArtifactDirFor, ensureArtifactDirFor, applyBuiltinSeed,
+    authMiddleware, verifyWsToken, getAuthMode, isHostedNetworkProfile,
+    hardDeleteRow, resolveArtifactRoot, resolveArtifactDirFor, ensureArtifactDirFor, applyBuiltinSeed,
     isPluginGranted, pluginAclBypassed, workspaceModuleGranted,
     llmJson, extractJson,
     listReadContracts, runReadContract,

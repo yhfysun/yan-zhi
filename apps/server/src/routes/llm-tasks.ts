@@ -34,7 +34,9 @@ import {
   getLatestGoalForConversation,
   listGoalBatches,
   listGoalEvents,
+  listGoalsForUser,
 } from '../services/goal-store.js';
+import { listWebWatches } from '../services/web-watch.js';
 import { buildGoalAudit, renderGoalAuditMarkdown } from '../services/goal-audit.js';
 import { buildExecutionGraph } from '../services/execution-graph.js';
 
@@ -227,6 +229,25 @@ router.get('/goals', (req: Request, res: Response) => {
   }
   const goal = getLatestGoalForConversation(conversationId);
   res.json({ data: goal });
+});
+
+// 目标追踪总览（2026-12-27）：当前用户的目标列表 + 网页变化监控，供「目标追踪」面板使用。
+router.get('/goals/overview', (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const goals = listGoalsForUser(userId, 30).map((g) => ({
+    id: g.id,
+    conversationId: g.conversationId,
+    objective: g.objective,
+    status: g.status,
+    currentBatch: g.currentBatch,
+    stallCount: g.stallCount,
+    lastError: g.lastError,
+    nextRunAt: g.nextRunAt,
+    createdAt: g.createdAt,
+    updatedAt: g.updatedAt,
+    completedAt: g.completedAt,
+  }));
+  res.json({ data: { goals, watches: listWebWatches(userId) } });
 });
 
 router.get('/goals/:id/audit', (req: Request, res: Response) => {

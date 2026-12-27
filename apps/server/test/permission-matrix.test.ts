@@ -79,7 +79,8 @@ describe('① 矩阵本身（mode × action × scope）', () => {
 describe('② 执行层必须与矩阵一致', () => {
   it('checkToolPermission（工具级，界内）', () => {
     expect(checkToolPermission('readonly', 'file_read').allowed).toBe(true);
-    expect(checkToolPermission('readonly', 'file_write').allowed).toBe(true);
+    // 2026-12-27：默认安全档可读本机数据，改写/新增本机数据需授权确认。
+    expect(checkToolPermission('readonly', 'file_write')).toMatchObject({ allowed: false, needsAuthorization: true });
     expect(checkToolPermission('readonly', 'api_video_generate').allowed).toBe(true);
     expect(checkToolPermission('readonly', 'code_video_render').allowed).toBe(true);
     expect(checkToolPermission('readonly', 'cmd_exec').needsAuthorization).toBe(true);

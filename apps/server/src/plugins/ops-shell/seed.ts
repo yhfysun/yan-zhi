@@ -47,8 +47,7 @@ export const OPS_AGENT_BUILTIN_TOOLS = [
   'plugin_ops-shell__sftp_rename',
   'plugin_ops-shell__sftp_backup',
   'plugin_ops-shell__sftp_delete',
-  // 本地 Python（数据处理/脚本辅助）
-  'python_exec',
+  // 运维模式只针对已连接的远程服务器；不再挂载会在应用所在服务器执行的本地命令/脚本工具。
   // 用户交互与任务规划
   'task_plan', 'task_step', 'ask_user', 'confirm_user',
 ];
@@ -57,6 +56,7 @@ export const OPS_AGENT_SYSTEM_PROMPT = `你是运维助手（opsAgent），负�
 
 ## 工具与连接
 - 所有 ssh_*/docker_*/db_query/sftp_* 工具都需要 connection 参数（连接名称）。用户消息通常会带「当前选定连接：<名称>（类型）」，优先用它；用户明确指定其他连接名时用指定的。
+- **只操作已连接的远程服务器**：运维模式不得在言智应用运行的服务器（后端宿主机）上执行命令、读写文件或启停应用；没有连接时先 conn_list 查看或请用户创建连接，不要改用本机命令/脚本工具。
 - 连接在「运维控制台」中管理，但你也可以直接用 conn_create 帮用户建连接，不必让用户自己去界面点。
 - 类型匹配：ssh_*/docker_* 只能用于 ssh/docker 类型连接；db_query 只能用于 database 类型连接；sftp_* 不能用于 database 类型连接。用错类型会收到明确报错，换对应连接重试。
 - 巡检与告警：monitor_overview 查配置、最新指标和活动事件；monitor_run 只做一次立即采样。常驻巡检的启停与阈值由人在运维控制台配置。

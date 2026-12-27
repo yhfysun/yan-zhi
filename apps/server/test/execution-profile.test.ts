@@ -104,7 +104,7 @@ describe('服务端执行域', () => {
     })).toMatchObject({ allowed: false, needsAuthorization: true });
     expect(checkToolPermission('readonly', 'office_create', 'hosted_network', {
       deviceCapabilities: { filesystem: true, shell: true },
-    })).toMatchObject({ allowed: true });
+    })).toMatchObject({ allowed: false, needsAuthorization: true });
     expect(checkToolPermission('readonly', 'office_read', 'hosted_network', {
       deviceCapabilities: { filesystem: true, shell: true },
     })).toMatchObject({ allowed: true });
@@ -113,7 +113,7 @@ describe('服务端执行域', () => {
     })).toMatchObject({ allowed: true });
     expect(checkToolPermission('readonly', 'novel_tuiwen', 'hosted_network', {
       deviceCapabilities: { filesystem: true, shell: true },
-    })).toMatchObject({ allowed: true });
+    })).toMatchObject({ allowed: false, needsAuthorization: true });
     expect(checkToolPermission('all', 'server_host_exec', 'hosted_network', {
       deviceCapabilities: { filesystem: true, shell: true, git: true },
     }).allowed).toBe(false);
@@ -122,7 +122,7 @@ describe('服务端执行域', () => {
     });
     expect(checkToolPermission('readonly', 'api_artifact_save', 'hosted_network', {
       deviceCapabilities: { filesystem: true },
-    })).toMatchObject({ allowed: true });
+    })).toMatchObject({ allowed: false, needsAuthorization: true });
     expect(checkToolPermission('readonly', 'api_scheduled_task_run', 'hosted_network')).toMatchObject({
       allowed: false,
     });

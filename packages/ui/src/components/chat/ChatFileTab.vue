@@ -520,7 +520,7 @@ async function menuDelete() {
       '删除确认', { confirmButtonText: '删除', confirmButtonClass: 'yz-confirm-danger', cancelButtonText: '取消', type: 'warning' },
     );
   } catch { return; }
-  const r = await api.post<{ ok: boolean }>('/workspace/delete', { path: joinAbs(m.row.relPath) });
+  const r = await api.post<{ ok: boolean }>('/workspace/delete', { path: joinAbs(m.row.relPath), confirm: true });
   if ('error' in r) { ElMessage.error(r.error); return; }
   ElMessage.success('已删除');
   await loadTree();

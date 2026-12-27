@@ -12,6 +12,7 @@ import {
   getExecutionProfile,
   hostedWorkspaceRootForUser,
   isHostedNetworkProfile,
+  localUserWorkspaceRootForUser,
   type ExecutionProfile,
 } from '../execution-profile.js';
 
@@ -26,7 +27,10 @@ export function allowedRootsForUser(
     roots.push(hostedWorkspaceRootForUser(userId));
   } else {
     const gw = (serverState.workspaceDir || '').trim();
-    if (gw) roots.push(gw);
+    // 全局工作目录只属于本机单用户（guest）；多用户部署下每个登录用户只看到自己的目录，
+    // 避免用户 A 通过共享工作目录读写/删除用户 B 的文件（2026-12-27）。
+    if (gw && (!userId || userId === 'guest')) roots.push(gw);
+    try { roots.push(localUserWorkspaceRootForUser(userId)); } catch { /* 路径解析失败不阻断 */ }
     // 用户的空间目录（绑定的真实目录 + 未绑定的服务端内部空间目录都算）
     try {
       const spaces = db.prepare('SELECT id, dir_path FROM space WHERE user_id = ?').all(userId) as Array<{ id: string; dir_path: string | null }>;

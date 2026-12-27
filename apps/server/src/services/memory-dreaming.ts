@@ -64,23 +64,28 @@ interface CandidateRow {
   metadata_json: string; use_count: number; created_at: number; last_used_at: number;
 }
 
+function isPermanentMemory(row: { metadata_json?: string | null }): boolean {
+  const meta = parseMeta(String(row.metadata_json || ''));
+  return meta?.neverDecay === true;
+}
+
 function scanCandidates(userId: string): CandidateRow[] {
   const now = Date.now();
   const dayMs = 86_400_000;
-  // session/daily：超 24h 且未消化（digested != 1）
+  // session/daily：超 24h 且未消化（digested != 1）；永久记忆（neverDecay）跳过整理
   const shortTerm = db.prepare(
     `SELECT id, type, agent_id, content, metadata_json, COALESCE(use_count,0) AS use_count, created_at, last_used_at
      FROM memory
      WHERE user_id = ? AND type IN ('session','daily') AND created_at < ?
-       AND (metadata_json IS NULL OR metadata_json NOT LIKE '%"digested":1%')
+       AND (metadata_json IS NULL OR (metadata_json NOT LIKE '%"digested":1%' AND metadata_json NOT LIKE '%"neverDecay":true%'))
      ORDER BY last_used_at DESC`,
   ).all(userId, now - dayMs) as CandidateRow[];
-  // agent/profile：从未使用且超 30 天（淘汰候选）
+  // agent/profile：从未使用且超 30 天（淘汰候选）；永久记忆不参与淘汰
   const stale = db.prepare(
     `SELECT id, type, agent_id, content, metadata_json, COALESCE(use_count,0) AS use_count, created_at, last_used_at
      FROM memory
      WHERE user_id = ? AND type = 'agent' AND COALESCE(use_count,0) = 0 AND created_at < ?
-       AND (metadata_json IS NULL OR metadata_json NOT LIKE '%"digested":1%')
+       AND (metadata_json IS NULL OR (metadata_json NOT LIKE '%"digested":1%' AND metadata_json NOT LIKE '%"neverDecay":true%'))
      ORDER BY last_used_at DESC`,
   ).all(userId, now - 30 * dayMs) as CandidateRow[];
   return [...shortTerm, ...stale].slice(0, MAX_CANDIDATES);
@@ -150,6 +155,11 @@ async function applyActions(userId: string, rows: CandidateRow[], actions: any[]
     const id = String(a.id);
     const row = byId.get(id)!;
     const action = String(a.action || 'keep');
+    // 永久记忆（neverDecay）不参与提升/合并/淘汰，只保留
+    if (isPermanentMemory(row)) {
+      if (!handled.has(id)) { markDigested(id, row, dreamRunId); stats.kept++; handled.add(id); }
+      continue;
+    }
     try {
       if (action === 'promote') {
         const content = String(a.content || row.content).trim();

@@ -257,7 +257,7 @@ async function duplicateNode(node: WsNode): Promise<{ ok: boolean; error?: strin
 }
 
 async function deleteNode(node: WsNode): Promise<{ ok: boolean; error?: string }> {
-  const r = await api.post('/workspace/delete', { path: node.path });
+  const r = await api.post('/workspace/delete', { path: node.path, confirm: true });
   if (!('data' in r)) return { ok: false, error: r.error || '删除失败' };
   if (selectedPath.value === node.path) selectedPath.value = '';
   await refresh();
@@ -349,7 +349,7 @@ async function deleteMany(nodes: WsNode[]): Promise<BatchDeleteResult> {
   const failed: BatchDeleteResult['failed'] = [];
   let deleted = 0;
   for (const node of nodes) {
-    const r = await api.post('/workspace/delete', { path: node.path });
+    const r = await api.post('/workspace/delete', { path: node.path, confirm: true });
     if (!('data' in r)) { failed.push({ name: node.name, error: r.error || '删除失败' }); continue; }
     deleted += 1;
     if (selectedPath.value === node.path) selectedPath.value = '';

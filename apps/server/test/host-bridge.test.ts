@@ -22,7 +22,8 @@ import {
  *  2026-10-25 P3 扩面：db 助手（dataDir/hasSqliteVec/消息摘要/任务类型）+ path-guard 整面 + exec-cmd 的 lookupOnPath
  *  2026-10-26 P4 扩面：authMiddleware / hardDeleteRow / resolveArtifactDirFor / ensureArtifactDirFor（clip-mode 包化） */
 const EXPECTED_EXPORTS = [
-  'applyBuiltinSeed', 'authMiddleware', 'ensureArtifactDirFor', 'hardDeleteRow', 'resolveArtifactRoot', 'resolveArtifactDirFor',
+  'applyBuiltinSeed', 'authMiddleware', 'verifyWsToken', 'getAuthMode', 'isHostedNetworkProfile',
+  'ensureArtifactDirFor', 'hardDeleteRow', 'resolveArtifactRoot', 'resolveArtifactDirFor',
   'COMMAND_TOOLS', 'allowedRootsFor', 'authorizeCommand', 'authorizeDangerTool', 'authorizeDir',
   'checkDangerousCommand', 'checkPathAccess', 'clearAuthorization', 'clearMessageSummaries',
   'collectPathArgs', 'commandExecutionScope', 'createLogger', 'dataDir', 'db', 'decrypt',

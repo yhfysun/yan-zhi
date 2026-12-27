@@ -270,6 +270,17 @@ export function wsUpgradeAuthorized(req: { url?: string; headers: Record<string,
   return !forwarded || isLoopbackAddress(forwarded);
 }
 
+/** 严格校验 WS upgrade 的 JWT（Authorization: Bearer 或 ?token= query）。
+ *  无效/缺失一律返回 null（不回落 guest）—— 供远控中继等需要「账号级身份」的链路使用。 */
+export function verifyWsToken(req: { url?: string; headers: Record<string, unknown> }): JwtPayload | null {
+  const m = /^Bearer\s+(.+)$/i.exec(String(req.headers.authorization || ''));
+  let queryToken = '';
+  try { queryToken = new URL(req.url || '', 'http://localhost').searchParams.get('token') || ''; } catch { /* 忽略 */ }
+  const token = m?.[1] || queryToken;
+  if (!token) return null;
+  return verifyJwt(token);
+}
+
 /** 从 WS upgrade 请求解析用户身份（chat-ws 建任务/注入消息的归属用）。
  *  guest 模式、无 token、token 无效 → 恒 guest（与全库 user_id 兼容）。 */
 export function resolveWsUserId(req: { url?: string; headers: Record<string, unknown> }): string {

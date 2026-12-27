@@ -610,7 +610,7 @@
                 <!-- 工具权限：窄屏不再单独占一个工具条按钮（用户拍板「权限放到加号按钮里面」），
                      桌面端工具条上仍保留独立的权限胶囊，此处是它的窄屏落点。
                      两侧写同一个 store.permissionMode，避免两种真相。 -->
-                <div class="plus-menu-item" :class="{ 'has-sub-open': hoverSub === 'perm' }" @mouseenter="openSubHover('perm', $event)" @click="openSub('perm', $event)">
+                <div v-if="hasLocalDataPermission" class="plus-menu-item" :class="{ 'has-sub-open': hoverSub === 'perm' }" @mouseenter="openSubHover('perm', $event)" @click="openSub('perm', $event)">
                   <span class="plus-menu-ic"><el-icon><Lock /></el-icon></span>
                   <div class="plus-menu-info">
                     <div class="plus-menu-label">工具权限</div>
@@ -950,7 +950,7 @@
           <!-- 上下文用量指示已收敛为工具条左下角的 ContextUsagePill 胶囊（Task 6）：
                原 2026-10-02 的 18px 用量环（hover tooltip）删除，同一信息不摆两个入口。 -->
           <!-- 会话级工具权限：选择值持久化到 conversation.permission_mode，后端按此裁剪/拦截写类工具 -->
-          <el-popover placement="top-end" :width="250" trigger="click" :show-arrow="false">
+          <el-popover v-if="hasLocalDataPermission" placement="top-end" :width="250" trigger="click" :show-arrow="false">
             <template #reference>
               <!-- ★ 2026-12-15：去掉常显文字，只留锁图标 + 三档颜色区分，
                    hover 用 title 显示完整档位名+说明（用户实报「权限的字不用这么长，用颜色区分 hover 显示」）。
@@ -1192,7 +1192,7 @@
 import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import type { Component } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { api } from '../../api/client';
+import { api, isCapacitor, isElectron } from '../../api/client';
 // 命令中枢（2026-10-16）：`/` 菜单的清单来自命令总线，不在本文件写死
 import type { CommandDef } from '@yan-zhi/core';
 import { useCommandsStore } from '../../stores/commands';
@@ -1537,17 +1537,20 @@ watch(() => [store.streaming, planTotal.value] as const, ([streaming, total]) =>
 // 原 'full'（全部放行）与 all 语义重复，2026-10-07 并入 all —— 存量 full 会话读出来即迁移为 all。
 type PermissionMode = 'readonly' | 'default' | 'all';
 const PERMISSION_OPTIONS: Array<{ value: PermissionMode; label: string; desc: string }> = [
-  // ★ 默认档沿用内部值 readonly（2026-09-27 默认安全档）；2026-12-24 起只严格审查命令执行类工具，
-  //   文件/办公/图片/视频/媒体/浏览器等正常业务工具直接可用，避免默认档把应用功能全部拦废。
-  { value: 'readonly', label: '安全（默认）', desc: '正常业务工具直接可用；执行命令/越界访问/危险操作需确认' },
-  { value: 'default', label: '标准权限', desc: '放行全部工具（含写文件/执行命令），适合可信任务' },
+  // ★ 默认档沿用内部值 readonly（2026-09-27 默认安全档）。
+  //   2026-12-27 用户口径：任务页权限控制的是**用户本机数据**（读/改写/新增）——
+  //   默认安全档可读本机数据，改写/新增/删除本机文件与执行命令需确认。
+  { value: 'readonly', label: '安全（默认）', desc: '可读取本机数据；改写/新增/删除本机文件与执行命令需确认' },
+  { value: 'default', label: '标准权限', desc: '工作目录内可读写本机数据；越界访问与执行命令需确认' },
   // all 档：全放行 + 路径守卫关闭 —— 跨目录访问/脚本执行不再逐次弹授权窗。
-  // 危险命令护栏（rm -rf / 格式化 / 强推…）是独立 P1 护栏，all 档下仍会单独确认。
-  { value: 'all', label: 'All（不确认）', desc: '全放行且不再弹授权确认：访问工作目录之外的路径、执行脚本/命令都直接执行' },
+  { value: 'all', label: 'All（不确认）', desc: '本机数据读写/新增/删除与命令执行均不再弹授权确认' },
 ];
 // Web 与桌面共用同一套会话权限选项。图片、文件、数据分析等 Web 工具由服务端
 // 受管工作区能力面直接提供，不再因为运行在 Web 就强迫会话保持只读。
 const permissionOptions = computed(() => PERMISSION_OPTIONS);
+// 只有能访问用户本机数据的客户端（个人版桌面 / 网络客户端壳 / 移动原生端）才显示权限选择；
+// 纯浏览器读不到用户本地文件，没有本机数据权限可选（2026-12-27 用户口径）。
+const hasLocalDataPermission = computed(() => isElectron || isCapacitor);
 const permissionLabel = computed(() =>
   permissionOptions.value.find((p) => p.value === store.permissionMode)?.label || '安全（默认）',
 );

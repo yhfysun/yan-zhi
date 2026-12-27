@@ -81,7 +81,7 @@ import { registerSecurityDiffTool } from './services/security-diff-tool.js';
 import { registerCodeVideoPreviewTool } from './services/code-video-preview-tool.js';
 import {
   emitConversationEvent, markOrphanTasksInterrupted, resumeWorkflowDeliveries,
-  flushRunningTaskSnapshots, autoResumeResumableTasks,
+  flushRunningTaskSnapshots, autoResumeResumableTasks, startTaskLeaseHeartbeat,
   pauseTasksForResourcePressure, resumeTasksAfterResourcePressure,
   getTasksPausedByResourcePressure,
 } from './llm-task-manager.js';
@@ -109,6 +109,9 @@ import taskTypeRoutes from './routes/task-types.js';
 //   （build/backend-routes.catalog.json），不在本段静态 import。详见 mountOptionalRoute。
 import mcpRoutes, { mcpOAuthCallbackRouter } from './routes/mcp.js';
 import mcpCredentialRoutes from './routes/mcp-credentials.js';
+import vaultRoutes from './routes/vault.js';
+import auditRoutes from './routes/audit.js';
+import webWatchRoutes from './routes/web-watch.js';
 import mcpAccessKeyRoutes from './routes/mcp-access-keys.js';
 import gatewayKeyRoutes from './routes/gateway-keys.js';
 import gatewayAdminRoutes from './routes/gateway-admin.js';
@@ -154,6 +157,7 @@ import ledgerRoutes from './routes/ledger.js';
 import calendarRoutes from './routes/calendar.js';
 import wellbeingRoutes from './routes/wellbeing.js';
 import contactsRoutes from './routes/contacts.js';
+import deviceLocationRoutes from './routes/device-location.js';
 import mailRoutes from './routes/mail.js';
 import reminderRoutes from './routes/reminders.js';
 import newsRoutes from './routes/news.js';
@@ -351,7 +355,9 @@ const HOSTED_BLOCKED_PLUGIN_IDS = new Set([
   'game-pilot',
   'embedded-mode',
   'sec-lab',
-  'remote-control',
+  // remote-control 不再整插件封禁：云端中继（账号级被控端发现 + 协助码）必须可经
+  // authMiddleware 访问；插件内部在 hosted 下禁用宿主机代理/剪贴板/文件能力，
+  // 被控端 WS 只接受账号 JWT（不接受 guest hostKey）。
   'android-mirror',
   'cicd-pipeline',
   'java-suite',
@@ -650,6 +656,9 @@ await mountOptionalRoute('automation', '/api/automation');
 app.use('/api/mcp-servers/oauth', mcpOAuthCallbackRouter);
 app.use('/api/mcp-servers', mcpRoutes);
 app.use('/api/mcp-credentials', mcpCredentialRoutes);
+app.use('/api/vault', vaultRoutes);
+app.use('/api/audit', auditRoutes);
+app.use('/api/web-watch', webWatchRoutes);
 app.use('/api/mcp-access-keys', mcpAccessKeyRoutes);
 app.use('/api/gateway-keys', gatewayKeyRoutes);
 app.use('/api/admin/gateway', gatewayAdminRoutes);
@@ -734,6 +743,7 @@ app.use('/api/ledger', ledgerRoutes);
 app.use('/api/calendar', calendarRoutes);
 app.use('/api/wellbeing', wellbeingRoutes);
 app.use('/api/contacts', contactsRoutes);
+app.use('/api/device-location', deviceLocationRoutes);
 app.use('/api/mail', mailRoutes);
 app.use('/api/reminders', reminderRoutes);
 app.use('/api/news', newsRoutes);
@@ -1380,12 +1390,15 @@ if (startupPeerNodes.length > 0) {
     }
     resumeWorkflowDeliveries();
   } catch (e) { logger.warn('[cleanup] 遗留运行回收/补投失败:', e); }
-  // 自动续跑热重载遗留的 resumable 任务（默认关，需 YZ_AUTORESUME_RESUMABLE=1；生产 interrupted 不自动重放）
+  // 自动续跑热重载遗留的 resumable 任务（默认开，YZ_AUTORESUME_RESUMABLE=0 可关；生产 interrupted 不自动重放）
   try {
     const resumed = autoResumeResumableTasks();
     if (resumed) logger.info(`[resume] 自动续跑热重载中断的任务 ${resumed} 条`);
   } catch (e) { logger.warn('[resume] 自动续跑异常:', e); }
 }
+
+// 活跃任务租约心跳（默认开，YZ_TASK_LEASE=0 可关）：长 LLM 调用期间持续续租，防止租约过期被其他节点接管。
+try { startTaskLeaseHeartbeat(); } catch (e) { logger.warn('[task-lease] 心跳启动失败:', e); }
 
 // 统一后台长任务恢复：重挂仍在运行的 Python/命令作业；浏览器下载因进程内句柄丢失收敛为 stalled。
 // 之后补投数据库中尚未交付的终态事件，保证服务在终态回调落地后崩溃也能在下次启动续上。

@@ -53,4 +53,19 @@ describe('定时任务 · Orca 式 precheck', () => {
     expect(manual.ok).toBe(false);
     expect(manual.error).toContain('缺少 agent_id');
   });
+
+  it('系统版本/探测/破坏性预检命令被安全守卫拒绝，不执行命令', async () => {
+    const probeTask = insertTask('st_precheck_probe', 'uname -a');
+    const probe = await runScheduledTask(probeTask);
+    expect(probe.ok).toBe(true);
+    expect(probe.error).toContain('安全守卫拒绝');
+    const updated = db.prepare('SELECT last_result, last_error FROM scheduled_task WHERE id = ?').get(probeTask.id) as any;
+    expect(updated.last_result).toBe('skipped_precheck');
+    expect(updated.last_error).toContain('系统版本');
+
+    const dangerTask = insertTask('st_precheck_danger', 'rm -rf /');
+    const danger = await runScheduledTask(dangerTask);
+    expect(danger.ok).toBe(true);
+    expect(danger.error).toContain('安全守卫拒绝');
+  });
 });
