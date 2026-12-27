@@ -11,6 +11,7 @@
       <div class="vocab-switch">
         <button type="button" :class="{ active: view === 'words' }" data-vocab-tab="words" :disabled="!activeBookId" @click="openWords">单词卡</button>
         <button type="button" :class="{ active: view === 'dictation' }" data-vocab-tab="dictation" :disabled="!activeBookId" @click="openDictation">听写</button>
+        <button type="button" :class="{ active: view === 'round' }" data-vocab-tab="round" :disabled="!activeBookId" @click="openRound">短轮次</button>
       </div>
     </header>
 
@@ -131,6 +132,89 @@
       </div>
     </div>
 
+    <!-- 短轮次：10 词一轮、每轮星星评分、错词一键重练 -->
+    <div v-else-if="view === 'round'" class="vocab-round" data-vocab-round>
+      <div v-if="roundLoading" class="vocab-empty">加载中…</div>
+      <div v-else-if="roundError" class="vocab-error">{{ roundError }}</div>
+      <template v-else-if="roundQuestions.length">
+        <div v-if="!roundResult" class="vocab-round-run">
+          <div class="vocab-dict-progress">
+            <span data-round-progress>第 {{ roundIndex + 1 }} / {{ roundQuestions.length }} 词 · 10 词一轮</span>
+            <button type="button" class="vocab-mini" :disabled="roundIndex <= 0" @click="roundIndex -= 1">上一题</button>
+            <button type="button" class="vocab-mini" :disabled="roundIndex >= roundQuestions.length - 1" @click="roundIndex += 1">下一题</button>
+          </div>
+          <div v-if="currentRoundQuestion" class="vocab-round-question" :data-round-kind="currentRoundQuestion.kind">
+            <template v-if="currentRoundQuestion.kind === 'choice'">
+              <b class="vocab-round-word">{{ currentRoundQuestion.prompt }}</b>
+              <span v-if="currentRoundQuestion.phonetic" class="vocab-phonetic">{{ currentRoundQuestion.phonetic }}</span>
+              <div class="vocab-round-options">
+                <button
+                  v-for="opt in currentRoundQuestion.options || []"
+                  :key="opt"
+                  type="button"
+                  class="vocab-mini"
+                  :class="{ active: roundPicks[currentRoundQuestion.qid] === opt }"
+                  @click="pickRoundOption(opt)"
+                >{{ opt }}</button>
+              </div>
+            </template>
+            <template v-else-if="currentRoundQuestion.kind === 'dictation'">
+              <button type="button" class="vocab-mini" data-round-play @click="playRoundAudio">🔊 播放单词</button>
+              <p class="vocab-hint">{{ currentRoundQuestion.hint }}</p>
+              <input
+                v-model="roundTyped[currentRoundQuestion.qid]"
+                type="text"
+                class="vocab-input"
+                placeholder="输入听到的单词"
+                data-round-input
+                autocomplete="off"
+              />
+            </template>
+            <template v-else>
+              <b class="vocab-round-word">{{ currentRoundQuestion.prompt }}</b>
+              <p v-if="currentRoundQuestion.gloss" class="vocab-hint">{{ currentRoundQuestion.gloss }}</p>
+              <p v-if="currentRoundQuestion.hint" class="vocab-hint">{{ currentRoundQuestion.hint }}</p>
+              <input
+                v-model="roundTyped[currentRoundQuestion.qid]"
+                type="text"
+                class="vocab-input"
+                placeholder="输入单词"
+                data-round-input
+                autocomplete="off"
+              />
+            </template>
+          </div>
+          <div class="vocab-dict-actions">
+            <button type="button" class="vocab-primary" data-round-submit @click="submitRound">交卷评分</button>
+            <button type="button" class="vocab-mini" @click="openRound">换一轮</button>
+          </div>
+        </div>
+
+        <div v-else class="vocab-round-result" data-round-result>
+          <div class="vocab-stars">{{ '★'.repeat(roundResult.stars) }}{{ '☆'.repeat(3 - roundResult.stars) }}</div>
+          <p>答对 {{ roundResult.correct }} / {{ roundResult.total }}（{{ roundResult.pct }}%）</p>
+          <ul class="vocab-result-list">
+            <li v-for="r in roundResult.results" :key="r.qid" :class="{ wrong: !r.correct }">
+              <b>{{ r.word }}</b>
+              <span v-if="r.expected">正确答案：{{ r.expected }}</span>
+              <em v-if="!r.correct">你答：{{ r.given || '（空）' }}</em>
+            </li>
+          </ul>
+          <div class="vocab-dict-actions">
+            <button
+              v-if="roundWrongQuestions.length"
+              type="button"
+              class="vocab-primary"
+              data-round-retry-wrong
+              @click="retryRoundWrong"
+            >只重练错词（{{ roundWrongQuestions.length }}）</button>
+            <button type="button" class="vocab-mini" @click="openRound">再来一轮</button>
+          </div>
+        </div>
+      </template>
+      <div v-else class="vocab-empty">当前没有到期复习词</div>
+    </div>
+
     <!-- 单词卡详情浮层 -->
     <div v-if="activeWord" class="vocab-card-mask" @click.self="activeWord = null">
       <div class="vocab-card" role="dialog" aria-label="单词卡详情" data-word-card>
@@ -201,7 +285,7 @@ interface DictationResult {
   results: Array<{ wordId: string; word: string; correct: boolean; expected: string; given: string; gloss: string }>;
 }
 
-const view = ref<'books' | 'words' | 'dictation'>('books');
+const view = ref<'books' | 'words' | 'dictation' | 'round'>('books');
 const books = ref<BookItem[]>([]);
 const activeBookId = ref('');
 const words = ref<WordItem[]>([]);
@@ -229,11 +313,44 @@ const ttsAvailable = ref(true);
 let dictTimer: ReturnType<typeof setTimeout> | null = null;
 let dictRunSeq = 0;
 
+// ── 短轮次（10 词一轮、星星评分、错词一键重练） ─────────────────────────────
+interface RoundQuestion {
+  kind: 'choice' | 'spelling' | 'dictation' | 'cloze';
+  qid: string;
+  wordId: string;
+  prompt?: string;
+  phonetic?: string | null;
+  options?: string[];
+  gloss?: string;
+  hint?: string;
+  audio?: string;
+}
+interface RoundResult {
+  correct: number;
+  total: number;
+  stars: number;
+  pct: number;
+  results: Array<{ qid: string; word: string; correct: boolean; expected: string; given: string | null }>;
+}
+const roundQuestions = ref<RoundQuestion[]>([]);
+const roundIndex = ref(0);
+const roundPicks = reactive<Record<string, string>>({});
+const roundTyped = reactive<Record<string, string>>({});
+const roundResult = ref<RoundResult | null>(null);
+const roundLoading = ref(false);
+const roundError = ref('');
+
 const currentBook = computed(() => books.value.find((b) => b.id === activeBookId.value) || null);
 const examDays = computed(() => (currentBook.value?.examAt ? daysLeft(currentBook.value.examAt) : null));
 const wrongWords = computed(() => {
   const wrongIds = new Set((dictResult.value?.results || []).filter((r) => !r.correct).map((r) => r.wordId));
   return dictWords.value.filter((w) => wrongIds.has(w.id));
+});
+const currentRoundQuestion = computed<RoundQuestion | null>(() => roundQuestions.value[roundIndex.value] || null);
+const roundWrongQuestions = computed(() => {
+  // review/submit 的结果按 qid 回传（不含 wordId），按题号映射回原题
+  const wrongQids = new Set((roundResult.value?.results || []).filter((r) => !r.correct).map((r) => r.qid));
+  return roundQuestions.value.filter((q) => wrongQids.has(q.qid));
 });
 
 function unwrap<T>(result: any): T {
@@ -488,6 +605,73 @@ function retryWrongOnly(): void {
   void playSequence(++dictRunSeq);
 }
 
+// ── 短轮次交互 ─────────────────────────────────────────────────────────────
+function resetRoundAnswers(): void {
+  for (const key of Object.keys(roundPicks)) delete roundPicks[key];
+  for (const key of Object.keys(roundTyped)) delete roundTyped[key];
+}
+
+async function openRound(): Promise<void> {
+  if (!activeBookId.value) return;
+  stopDictation();
+  view.value = 'round';
+  roundLoading.value = true;
+  roundError.value = '';
+  roundResult.value = null;
+  roundQuestions.value = [];
+  roundIndex.value = 0;
+  resetRoundAnswers();
+  try {
+    const res = unwrap<{ questions: RoundQuestion[] }>(await api.get('/learning/review?limit=10'));
+    roundQuestions.value = (res?.questions || []).slice(0, 10);
+  } catch (e: any) {
+    roundError.value = '加载短轮次失败：' + (e?.message || e);
+  } finally {
+    roundLoading.value = false;
+  }
+}
+
+function pickRoundOption(opt: string): void {
+  const q = currentRoundQuestion.value;
+  if (!q) return;
+  roundPicks[q.qid] = opt;
+}
+
+function playRoundAudio(): void {
+  const q = currentRoundQuestion.value;
+  if (q?.audio) void speak(q.audio);
+}
+
+function buildRoundAnswers() {
+  return roundQuestions.value.map((q) => (
+    q.kind === 'choice'
+      ? { qid: q.qid, kind: 'choice' as const, picked: roundPicks[q.qid] || '' }
+      : { qid: q.qid, kind: q.kind, typed: roundTyped[q.qid] || '' }
+  ));
+}
+
+async function submitRound(): Promise<void> {
+  if (!roundQuestions.value.length) return;
+  try {
+    const res = await api.post('/learning/review/submit', {
+      questions: roundQuestions.value,
+      answers: buildRoundAnswers(),
+    });
+    roundResult.value = unwrap<RoundResult>(res);
+  } catch (e: any) {
+    roundError.value = '提交短轮次失败：' + (e?.message || e);
+  }
+}
+
+function retryRoundWrong(): void {
+  const wrong = roundWrongQuestions.value;
+  if (!wrong.length) return;
+  roundQuestions.value = wrong.map((q) => ({ ...q }));
+  roundResult.value = null;
+  roundIndex.value = 0;
+  resetRoundAnswers();
+}
+
 onMounted(loadBooks);
 onBeforeUnmount(stopDictation);
 </script>
@@ -534,7 +718,11 @@ onBeforeUnmount(stopDictation);
 .state-learning { border-color: #d97706; }
 .state-mastered { border-color: #059669; background: rgba(5, 150, 105, .08); }
 .vocab-state-text { font-style: normal; font-size: 11px; opacity: .8; }
-.vocab-dict-setup, .vocab-dict-run, .vocab-dict-result { display: flex; flex-direction: column; gap: 10px; }
+.vocab-dict-setup, .vocab-dict-run, .vocab-dict-result, .vocab-round-run, .vocab-round-result { display: flex; flex-direction: column; gap: 10px; }
+.vocab-round-question { display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: 10px; border: 1px solid var(--color-border, #e2e5e9); background: var(--lv2-card, #fff); }
+.vocab-round-word { font-size: 18px; }
+.vocab-round-options { display: flex; flex-direction: column; gap: 6px; }
+.vocab-round-options .vocab-mini { text-align: left; min-height: 38px; }
 .vocab-dict-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; }
 .vocab-dict-row input { width: 62px; min-height: 32px; border-radius: 8px; border: 1px solid var(--color-border, #d6dae0); background: var(--lv2-card, #fff); color: inherit; padding: 0 8px; }
 .vocab-dict-progress { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; }

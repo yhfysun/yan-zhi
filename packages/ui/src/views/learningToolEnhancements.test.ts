@@ -21,6 +21,10 @@ describe('英语单词线前端接线', () => {
     expect(wb).toContain('data-dict-slow');
     expect(wb).toContain('data-dict-hint');
     expect(wb).toContain('只重练错词');
+    expect(wb).toContain('data-vocab-round');
+    expect(wb).toContain('data-round-submit');
+    expect(wb).toContain('10 词一轮');
+    expect(wb).toContain('/learning/review/submit');
     expect(wb).toContain('examAt');
     expect(wb).toContain('nativeSpeak');
   });

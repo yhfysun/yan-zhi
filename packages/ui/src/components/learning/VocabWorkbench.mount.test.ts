@@ -43,6 +43,12 @@ beforeEach(() => {
         { id: 'w2', word: 'book', phonetic: null, gloss: 'n. 书', example: null, box: 3, state: 'learning', remaining: 2, hint: '4 个字母' },
       ] } };
     }
+    if (url.startsWith('/learning/review')) {
+      return { data: { due: 2, questions: [
+        { kind: 'choice', qid: 'rq1', wordId: 'w1', prompt: 'apple', phonetic: '/ˈæpl/', options: ['n. 苹果', 'n. 书'] },
+        { kind: 'spelling', qid: 'rq2', wordId: 'w2', prompt: 'n. 书', gloss: 'n. 书', hint: 'b＿＿（4 个字母）' },
+      ] } };
+    }
     return { data: {} };
   });
   apiMock.post.mockImplementation(async (url: string) => {
@@ -50,6 +56,12 @@ beforeEach(() => {
       return { data: { correct: 1, total: 2, stars: 1, passed: false, pct: 50, results: [
         { wordId: 'w1', word: 'apple', correct: true, expected: 'apple', given: 'apple', gloss: 'n. 苹果' },
         { wordId: 'w2', word: 'book', correct: false, expected: 'book', given: 'bok', gloss: 'n. 书' },
+      ] } };
+    }
+    if (url === '/learning/review/submit') {
+      return { data: { correct: 1, total: 2, stars: 1, passed: false, pct: 50, results: [
+        { qid: 'rq1', word: 'apple', correct: true, expected: 'n. 苹果', given: 'n. 苹果' },
+        { qid: 'rq2', word: 'book', correct: false, expected: 'book', given: 'bok' },
       ] } };
     }
     return { data: { ok: true } };
@@ -104,6 +116,36 @@ describe('VocabWorkbench', () => {
     expect(card.querySelector('[data-word-speak]')).toBeTruthy();
     expect(card.textContent).toContain('dictation');
     expect(card.textContent).toContain('答错');
+  });
+
+  it('短轮次：10 词一轮 → 星星评分 → 错词一键重练', async () => {
+    const host = mount();
+    await vi.waitFor(() => expect(host.querySelector('[data-vocab-book="b1"]')).toBeTruthy());
+    (host.querySelector('[data-vocab-book="b1"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelector('[data-vocab-tab="round"]')).toBeTruthy());
+    (host.querySelector('[data-vocab-tab="round"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelector('[data-vocab-round]')).toBeTruthy());
+    expect(host.querySelector('[data-round-progress]')?.textContent).toContain('1 / 2 词');
+    expect(host.querySelector('[data-round-progress]')?.textContent).toContain('10 词一轮');
+    // 第 1 题：看词选义
+    const options = [...host.querySelectorAll('.vocab-round-options button')] as HTMLButtonElement[];
+    expect(options.length).toBe(2);
+    options[0].click();
+    await nextTick();
+    // 第 2 题：看义拼词
+    (host.querySelectorAll('.vocab-dict-progress button')[1] as HTMLButtonElement).click();
+    await nextTick();
+    expect(host.querySelector('[data-round-kind]')?.getAttribute('data-round-kind')).toBe('spelling');
+    (host.querySelector('[data-round-submit]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelector('[data-round-result]')).toBeTruthy());
+    expect(host.querySelector('[data-round-result]')?.textContent).toContain('答对 1 / 2');
+    expect(host.querySelector('[data-round-result]')?.textContent).toContain('★');
+    const retry = host.querySelector('[data-round-retry-wrong]') as HTMLButtonElement;
+    expect(retry.textContent).toContain('只重练错词（1）');
+    retry.click();
+    await nextTick();
+    expect(host.querySelector('[data-round-result]')).toBeNull();
+    expect(host.querySelector('[data-round-progress]')?.textContent).toContain('1 / 1 词');
   });
 
   it('听写闭环：选词/参数 → 提示阶梯 → 统一对答案 → 只重练错词', async () => {
