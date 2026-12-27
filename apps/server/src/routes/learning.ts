@@ -49,6 +49,8 @@ import {
 import {
   createAnnotation, listAnnotations, updateAnnotation, deleteAnnotation, promoteAnnotationToNote,
   listReadingStates, upsertReadingState, deleteReadingState, syncReadingState,
+  listBookmarks, createBookmark, updateBookmark, deleteBookmark,
+  addReadingStats, getReadingStats, getReadingBookMeta, upsertReadingBookMeta,
 } from '../learning/reading.js';
 import { listSystemVoices, pickSystemVoiceByLanguage, systemSpeak } from '../mcp/tts-sapi.js';
 import { getLearningV2BookSources, type LearningV2BookSource } from '@yan-zhi/shared';
@@ -679,6 +681,7 @@ router.post('/reading/annotations', (req, res) => {
       note: b?.note != null ? String(b.note) : '',
       color: b?.color != null ? String(b.color) : null,
       source: b?.source != null ? String(b.source) : undefined,
+      anchor: b?.anchor && typeof b.anchor === 'object' ? b.anchor : null,
     }) });
   } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
 });
@@ -704,6 +707,71 @@ router.post('/reading/annotations/:id/to-note', (req, res) => {
   try {
     const categoryName = req.body?.categoryName ? String(req.body.categoryName) : undefined;
     res.json({ data: promoteAnnotationToNote(userIdOf(req), String(req.params.id), categoryName) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// ── 阅读书签（位置 + 备注 + 颜色） / 阅读统计 / 来源元数据 ─────────────────
+router.get('/reading/bookmarks', (req, res) => {
+  try {
+    const bookId = String(req.query.bookId || '').trim();
+    if (!bookId) { res.status(400).json({ error: 'bookId 必填' }); return; }
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    res.json({ data: listBookmarks(userIdOf(req), bookId, q) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+router.post('/reading/bookmarks', (req, res) => {
+  try {
+    const b = req.body as any;
+    res.json({ data: createBookmark(userIdOf(req), {
+      bookId: String(b?.bookId || ''),
+      chapterIndex: Number(b?.chapterIndex) || 0,
+      scrollRatio: Number(b?.scrollRatio) || 0,
+      note: b?.note != null ? String(b.note) : '',
+      color: b?.color != null ? String(b.color) : null,
+    }) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+router.patch('/reading/bookmarks/:id', (req, res) => {
+  try {
+    const b = req.body as any;
+    res.json({ data: updateBookmark(userIdOf(req), String(req.params.id), {
+      note: b?.note !== undefined ? String(b.note) : undefined,
+      color: b?.color !== undefined ? (b.color == null ? null : String(b.color)) : undefined,
+    }) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+router.delete('/reading/bookmarks/:id', (req, res) => {
+  try {
+    deleteBookmark(userIdOf(req), String(req.params.id));
+    res.json({ data: { ok: true } });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+router.post('/reading/stats', (req, res) => {
+  try {
+    const b = req.body as any;
+    res.json({ data: addReadingStats(userIdOf(req), { seconds: b?.seconds, chars: b?.chars }) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+router.get('/reading/stats', (req, res) => {
+  try {
+    const days = Number(req.query.days) || 30;
+    res.json({ data: getReadingStats(userIdOf(req), days) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+router.get('/reading/book-meta/:bookId', (req, res) => {
+  try {
+    res.json({ data: getReadingBookMeta(userIdOf(req), String(req.params.bookId)) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+router.put('/reading/book-meta/:bookId', (req, res) => {
+  try {
+    const b = req.body as any;
+    res.json({ data: upsertReadingBookMeta(userIdOf(req), String(req.params.bookId), {
+      sourceKind: b?.sourceKind,
+      sourceUri: b?.sourceUri,
+      contentHash: b?.contentHash,
+      readonly: b?.readonly,
+    }) });
   } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
 });
 

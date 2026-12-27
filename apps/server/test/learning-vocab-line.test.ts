@@ -5,12 +5,15 @@ import {
   wordStateOf, remainingToMaster, dictationHint, isDictationCorrect, normalizeDictationAnswer,
   clampDictationRepeat, clampDictationIntervalSec, SRS_BOX_COUNT,
   srsApplySelfRating, srsApplyAnswer, normalizeSelfRating,
+  genMixedQuestions, wordFormCandidates, findConfusableWord,
 } from '../src/learning/srs';
 import {
   createCustomBook, listBookWords, getWordDetail, getDictationWords, submitDictation,
   setBookExamAt, listWordBooks, daysUntilExam, examReminderAt,
   dueExamReminders, drainExamReminders,
   getDailyPlan, setDailyPlanQuotas, getDailyPlanQuotas, submitDailyPlan,
+  setWordMark, getWordReport, createLearningBackup, listLearningBackups, restoreLearningBackup,
+  setDailyPlanReminder, dueLearningReminders, drainLearningReminders, ackLearningReminders,
 } from '../src/learning/service';
 
 const uid = `vocab-line-${Date.now()}`;
@@ -172,10 +175,15 @@ describe('单词卡详情 / 听写闭环 / 考试日', () => {
         : q.wordId === byWord.get('banana')!.id ? 'banana' : 'cherry';
       const w = byWord.get(word)!;
       const selfRating = word === 'apple' ? 'fuzzy' as const : word === 'banana' ? 'know' as const : 'forgot' as const;
-      if (q.kind === 'choice') {
-        return { qid: q.qid, kind: 'choice' as const, picked: word === 'cherry' ? 'n. 错的' : w.gloss, selfRating };
+      if (q.kind === 'choice' || q.kind === 'listening') {
+        return { qid: q.qid, kind: q.kind, picked: word === 'cherry' ? 'n. 错的' : w.gloss, selfRating };
       }
-      return { qid: q.qid, kind: q.kind, typed: word === 'cherry' ? 'wrong' : w.word, selfRating };
+      const typed = word === 'cherry'
+        ? 'wrong'
+        : q.kind === 'word_form'
+          ? (wordFormCandidates({ word: w.word, gloss: w.gloss })[0] || w.word)
+          : w.word;
+      return { qid: q.qid, kind: q.kind, typed, selfRating };
     });
     const result = submitDailyPlan(planUid, bookId, answers, plan.questions);
     expect(result.correct).toBe(2);
@@ -206,6 +214,90 @@ describe('单词卡详情 / 听写闭环 / 考试日', () => {
     // 配额边界钳制
     expect(setDailyPlanQuotas(planUid, bookId, { newWords: 999, review: -5, wrong: 7 }))
       .toEqual({ newWords: 50, review: 0, wrong: 7 });
+  });
+
+  it('混合题型：同一单词题型固定；词形变化与易混词纯函数', () => {
+    const words = [
+      { id: 'w1', word: 'adapt', phonetic: null, gloss: 'v. 适应', example: 'We adapt quickly.', box: 1, due_at: null },
+      { id: 'w2', word: 'adopt', phonetic: null, gloss: 'v. 收养', example: 'They adopt a cat.', box: 1, due_at: null },
+      { id: 'w3', word: 'address', phonetic: null, gloss: 'n. 地址', example: 'What is your address?', box: 1, due_at: null },
+    ];
+    const pool = words.map((w) => w.gloss);
+    const a = genMixedQuestions(words, pool, Math.random, 3);
+    const b = genMixedQuestions(words, pool, Math.random, 3);
+    const mapA = new Map(a.map((q) => [q.wordId, q.kind]));
+    const mapB = new Map(b.map((q) => [q.wordId, q.kind]));
+    for (const [id, kind] of mapA) expect(mapB.get(id)).toBe(kind);
+    expect(a.every((q) => ['choice', 'spelling', 'dictation', 'cloze', 'listening', 'word_form'].includes(q.kind))).toBe(true);
+    expect(wordFormCandidates({ word: 'adapt', gloss: 'v. 适应' })).toEqual(expect.arrayContaining(['adapts', 'adapted', 'adapting']));
+    expect(wordFormCandidates({ word: 'address', gloss: 'n. 地址' })).toContain('addresses');
+    expect(findConfusableWord(words[0], words)?.word).toBe('adopt');
+  });
+
+  it('星标/屏蔽/助记筛选 + 熟词僻义/易混词', () => {
+    const markUid = `${uid}-mark`;
+    const bookId = createCustomBook(markUid, '标记词单', [
+      { word: 'adapt', gloss: 'v. 适应', example: 'We adapt quickly.' },
+      { word: 'adopt', gloss: 'v. 收养' },
+      { word: 'address', gloss: 'n. 地址' },
+    ]);
+    setWordMark(markUid, bookId, 'adapt', { starred: true, note: 'adapt to 适应' });
+    setWordMark(markUid, bookId, 'adopt', { banned: true });
+    const starred = listBookWords(markUid, bookId, 0, 10, '', 'starred');
+    expect(starred.words.map((w) => w.word)).toEqual(['adapt']);
+    expect(starred.words[0].starred).toBe(true);
+    expect(starred.words[0].note).toBe('adapt to 适应');
+    expect(listBookWords(markUid, bookId, 0, 10, '', 'banned').words.map((w) => w.word)).toEqual(['adopt']);
+    expect(listBookWords(markUid, bookId, 0, 10, '', 'unlearned').total).toBe(3);
+    const adaptDetail = getWordDetail(markUid, bookId, 'adapt');
+    expect(adaptDetail.confusable?.word).toBe('adopt');
+    expect(adaptDetail.starred).toBe(true);
+    expect(getWordDetail(markUid, bookId, 'address').rareMeaning?.rare).toContain('演讲');
+    // 屏蔽词不进入学习包
+    const plan = getDailyPlan(markUid, bookId);
+    const adoptId = listBookWords(markUid, bookId, 0, 10).words.find((w) => w.word === 'adopt')!.id;
+    expect(plan.questions.some((q) => q.wordId === adoptId)).toBe(false);
+    expect(plan.available.newWords).toBe(2);
+  });
+
+  it('学习报告 / 备份快照合并恢复 / 每日固定提醒', () => {
+    const repUid = `${uid}-report`;
+    const bookId = createCustomBook(repUid, '报告词单', [
+      { word: 'apple', gloss: 'n. 苹果' },
+      { word: 'book', gloss: 'n. 书' },
+    ]);
+    const words = getDictationWords(repUid, bookId, 'all');
+    submitDictation(repUid, bookId, [
+      { wordId: words[0].id, answer: 'apple' },
+      { wordId: words[1].id, answer: 'bad' },
+    ]);
+    const report = getWordReport(repUid, bookId);
+    expect(report.totals.answers).toBe(2);
+    expect(report.totals.correct).toBe(1);
+    expect(report.byKind.find((k) => k.kind === 'dictation')?.pct).toBe(50);
+    expect(report.states.new + report.states.learning + report.states.mastered).toBe(2);
+    expect(report.last7d.length).toBe(7);
+    expect(report.last7d[6].count).toBe(2);
+
+    const snap = createLearningBackup(repUid);
+    expect(snap.counts.books).toBe(1);
+    expect(listLearningBackups(repUid)[0].id).toBe(snap.id);
+    db.prepare('DELETE FROM learning_word_answer WHERE user_id = ?').run(repUid);
+    db.prepare('DELETE FROM learning_word WHERE user_id = ?').run(repUid);
+    db.prepare('DELETE FROM word_book WHERE id = ?').run(bookId);
+    const restored = restoreLearningBackup(repUid, snap.id);
+    expect(restored.restored.books).toBe(1);
+    expect(restored.restored.words).toBeGreaterThanOrEqual(2);
+    expect(restored.restored.answers).toBe(2);
+    expect(listBookWords(repUid, bookId).total).toBe(2);
+
+    setDailyPlanReminder(repUid, bookId, { enabled: true, time: '00:00' });
+    const due = dueLearningReminders(Date.now()).filter((r) => r.userId === repUid);
+    expect(due.length).toBe(1);
+    expect(drainLearningReminders(Date.now()).filter((r) => r.userId === repUid).length).toBe(1);
+    expect(drainLearningReminders(Date.now()).filter((r) => r.userId === repUid).length).toBe(0);
+    db.prepare('UPDATE learning_daily_plan_pref SET last_reminded_on = NULL WHERE user_id = ? AND book_id = ?').run(repUid, bookId);
+    expect(ackLearningReminders(repUid, [`daily:${bookId}`])).toBe(1);
   });
 
   it('考试日：设置/清除 + 首页倒数 + 考前一晚提醒只消费一次', () => {

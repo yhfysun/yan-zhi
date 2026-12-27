@@ -406,6 +406,44 @@
       <div v-else class="vocab-empty">当前没有到期复习词</div>
     </div>
 
+    <!-- 学习报告：分题型正确率 / 近 7 天 / 三态统计 + 备份快照 -->
+    <div v-else-if="view === 'report'" class="vocab-report" data-vocab-report>
+      <div v-if="reportLoading" class="vocab-empty">加载中…</div>
+      <template v-else-if="report">
+        <div class="vocab-plan-summary">
+          <span>学习报告</span>
+          <b data-report-total>累计 {{ report.totals.answers }} 题 · 正确率 {{ report.totals.pct }}%</b>
+        </div>
+        <div class="vocab-report-states" data-report-states>
+          新词 {{ report.states.new }} · 学习中 {{ report.states.learning }} · 已掌握 {{ report.states.mastered }} · 到期 {{ report.dueCount }} · 错题 {{ report.wrongCount }}
+        </div>
+        <div v-if="report.byKind.length" class="vocab-report-kinds" data-report-kinds>
+          <div v-for="k in report.byKind" :key="k.kind" class="vocab-report-kind">
+            <span>{{ kindLabel(k.kind) }}</span>
+            <b>{{ k.correct }}/{{ k.total }}（{{ k.pct }}%）</b>
+            <i :style="{ width: `${k.pct}%` }"></i>
+          </div>
+        </div>
+        <p v-else class="vocab-hint">还没有分题型数据</p>
+        <div class="vocab-plan-upcoming" data-report-7d>
+          <b>近 7 天练习量</b>
+          <div class="vocab-plan-bars">
+            <div v-for="d in report.last7d" :key="d.date" class="vocab-plan-bar">
+              <span class="vocab-plan-bar-count">{{ d.count }}</span>
+              <i :style="{ height: `${Math.max(4, Math.min(36, d.count * 6))}px` }"></i>
+              <small>{{ d.date.slice(5) }}</small>
+            </div>
+          </div>
+        </div>
+        <div class="vocab-plan-actions">
+          <button type="button" class="vocab-mini" data-report-backup @click="createBackup">立即备份</button>
+          <button type="button" class="vocab-mini" data-report-restore :disabled="!backups.length" @click="restoreLatestBackup">恢复最近快照</button>
+        </div>
+        <p v-if="backupNote" class="vocab-hint" data-backup-note>{{ backupNote }}</p>
+      </template>
+      <div v-else class="vocab-empty">还没有学习记录</div>
+    </div>
+
     <!-- 单词卡详情浮层 -->
     <div v-if="activeWord" class="vocab-card-mask" @click.self="activeWord = null">
       <div class="vocab-card" role="dialog" aria-label="单词卡详情" data-word-card>
@@ -482,11 +520,29 @@ interface WordItem {
   box: number;
   state: 'new' | 'learning' | 'mastered';
   remaining: number;
+  starred?: boolean;
+  banned?: boolean;
+  note?: string;
   hint?: string;
 }
 interface WordDetail extends WordItem {
+  starred: boolean;
+  banned: boolean;
+  note: string;
+  rareMeaning?: { common: string; rare: string } | null;
+  confusable?: { word: string; gloss: string } | null;
   recentAnswers: Array<{ id: string; kind: string; correct: boolean; given: string | null; expected: string | null; selfRating?: string | null; createdAt: number }>;
 }
+interface WordReport {
+  bookId: string;
+  totals: { answers: number; correct: number; pct: number };
+  byKind: Array<{ kind: string; total: number; correct: number; pct: number }>;
+  last7d: Array<{ date: string; count: number }>;
+  states: { new: number; learning: number; mastered: number };
+  dueCount: number;
+  wrongCount: number;
+}
+interface BackupItem { id: string; createdAt: number; counts: Record<string, number> }
 interface DictationResult {
   correct: number;
   total: number;
@@ -495,7 +551,16 @@ interface DictationResult {
   results: Array<{ wordId: string; word: string; correct: boolean; expected: string; given: string; gloss: string }>;
 }
 
-const view = ref<'books' | 'words' | 'plan' | 'dictation' | 'round'>('books');
+const view = ref<'books' | 'words' | 'plan' | 'dictation' | 'round' | 'report'>('books');
+const wordFilter = ref('all');
+const WORD_FILTERS = [
+  { value: 'all', label: '全部' },
+  { value: 'starred', label: '星标' },
+  { value: 'wrong', label: '错题' },
+  { value: 'unlearned', label: '未学' },
+  { value: 'banned', label: '已屏蔽' },
+];
+const markBusy = ref(false);
 const books = ref<BookItem[]>([]);
 const activeBookId = ref('');
 const words = ref<WordItem[]>([]);
@@ -525,7 +590,7 @@ let dictRunSeq = 0;
 
 // ── 短轮次（10 词一轮、星星评分、错词一键重练） ─────────────────────────────
 interface RoundQuestion {
-  kind: 'choice' | 'spelling' | 'dictation' | 'cloze';
+  kind: 'choice' | 'spelling' | 'dictation' | 'cloze' | 'listening' | 'word_form';
   qid: string;
   wordId: string;
   prompt?: string;
@@ -560,6 +625,7 @@ interface DailyPlanView {
   bookId: string;
   date: string;
   quotas: { newWords: number; review: number; wrong: number };
+  reminder?: { enabled: boolean; time: string };
   available: { review: number; wrong: number; newWords: number };
   selected: { review: number; wrong: number; newWords: number };
   questions: DailyPlanQuestion[];
@@ -573,6 +639,7 @@ interface PlanFeedback {
   expected: string;
   gloss: string;
   explanation: string;
+  confusable?: { word: string; gloss: string } | null;
 }
 interface PlanAnswerPayload {
   qid: string;
@@ -598,6 +665,7 @@ interface DailyPlanResult {
     box: number;
     dueAt: number | null;
     bucket?: PlanBucket;
+    confusable?: { word: string; gloss: string } | null;
   }>;
 }
 
@@ -619,6 +687,13 @@ const planFeedback = ref<PlanFeedback | null>(null);
 const planAnswerMap = reactive<Record<string, PlanAnswerPayload>>({});
 const planResult = ref<DailyPlanResult | null>(null);
 const planSubmitting = ref(false);
+const planReminderEnabled = ref(false);
+const planReminderTime = ref('20:00');
+
+const report = ref<WordReport | null>(null);
+const reportLoading = ref(false);
+const backups = ref<BackupItem[]>([]);
+const backupNote = ref('');
 
 const currentBook = computed(() => books.value.find((b) => b.id === activeBookId.value) || null);
 const examDays = computed(() => (currentBook.value?.examAt ? daysLeft(currentBook.value.examAt) : null));
@@ -626,7 +701,7 @@ const currentPlanQuestion = computed<DailyPlanQuestion | null>(() => planQuestio
 const planAnswerReady = computed(() => {
   const q = currentPlanQuestion.value;
   if (!q) return false;
-  if (q.kind === 'choice') return !!planPicks[q.qid];
+  if (q.kind === 'choice' || q.kind === 'listening') return !!planPicks[q.qid];
   return !!String(planTyped[q.qid] || '').trim();
 });
 const wrongWords = computed(() => {
@@ -664,6 +739,18 @@ function selfRatingLabel(rating: string | null | undefined): string {
   return '';
 }
 
+function kindLabel(kind: string): string {
+  const map: Record<string, string> = {
+    choice: '英译汉',
+    spelling: '汉译英',
+    dictation: '听音拼写',
+    cloze: '例句填词',
+    listening: '听音选义',
+    word_form: '词形变化',
+  };
+  return map[kind] || kind;
+}
+
 function daysLeft(examAt: number): number {
   return Math.max(0, Math.ceil((examAt - Date.now()) / 86_400_000));
 }
@@ -687,7 +774,13 @@ async function loadBooks(): Promise<void> {
 
 function selectBook(id: string): void {
   activeBookId.value = id;
+  wordFilter.value = 'all';
   openWords();
+}
+
+function setWordFilter(value: string): void {
+  wordFilter.value = value;
+  void openWords();
 }
 
 function goBack(): void {
@@ -703,7 +796,8 @@ async function openWords(): Promise<void> {
   view.value = 'words';
   error.value = '';
   try {
-    const page = unwrap<{ words: WordItem[] }>(await api.get(`/learning/books/${encodeURIComponent(activeBookId.value)}/words?size=200`));
+    const filterQuery = wordFilter.value && wordFilter.value !== 'all' ? `&filter=${encodeURIComponent(wordFilter.value)}` : '';
+    const page = unwrap<{ words: WordItem[] }>(await api.get(`/learning/books/${encodeURIComponent(activeBookId.value)}/words?size=200${filterQuery}`));
     words.value = page?.words || [];
     const exam = currentBook.value?.examAt;
     examDateValue.value = exam ? new Date(exam).toISOString().slice(0, 10) : '';
@@ -718,6 +812,40 @@ async function openWord(w: WordItem): Promise<void> {
   } catch (e: any) {
     error.value = '加载单词卡失败：' + (e?.message || e);
   }
+}
+
+async function saveWordMark(patch: { starred?: boolean; banned?: boolean; note?: string }): Promise<void> {
+  if (!activeWord.value || markBusy.value) return;
+  markBusy.value = true;
+  error.value = '';
+  try {
+    const res = unwrap<{ starred: boolean; banned: boolean; note: string }>(await api.patch(
+      `/learning/books/${encodeURIComponent(activeBookId.value)}/words/${encodeURIComponent(activeWord.value.id)}/mark`,
+      patch,
+    ));
+    Object.assign(activeWord.value, res);
+    const item = words.value.find((w) => w.id === activeWord.value?.id);
+    if (item) Object.assign(item, res);
+  } catch (e: any) {
+    error.value = '保存单词标记失败：' + (e?.message || e);
+  } finally {
+    markBusy.value = false;
+  }
+}
+
+function toggleStar(): void {
+  if (!activeWord.value) return;
+  void saveWordMark({ starred: !activeWord.value.starred });
+}
+
+function toggleBan(): void {
+  if (!activeWord.value) return;
+  void saveWordMark({ banned: !activeWord.value.banned });
+}
+
+function saveWordNote(): void {
+  if (!activeWord.value) return;
+  void saveWordMark({ note: activeWord.value.note || '' });
 }
 
 async function onExamChange(event: Event): Promise<void> {
@@ -945,8 +1073,8 @@ function playRoundAudio(): void {
 
 function buildRoundAnswers() {
   return roundQuestions.value.map((q) => (
-    q.kind === 'choice'
-      ? { qid: q.qid, kind: 'choice' as const, picked: roundPicks[q.qid] || '' }
+    q.kind === 'choice' || q.kind === 'listening'
+      ? { qid: q.qid, kind: q.kind, picked: roundPicks[q.qid] || '' }
       : { qid: q.qid, kind: q.kind, typed: roundTyped[q.qid] || '' }
   ));
 }
@@ -996,6 +1124,10 @@ function applyPlanData(data: DailyPlanView): void {
     planQuotaReview.value = data.quotas.review;
     planQuotaWrong.value = data.quotas.wrong;
   }
+  if (data?.reminder) {
+    planReminderEnabled.value = !!data.reminder.enabled;
+    planReminderTime.value = data.reminder.time || '20:00';
+  }
 }
 
 async function openPlan(): Promise<void> {
@@ -1027,6 +1159,21 @@ async function savePlanQuotas(): Promise<void> {
     await openPlan();
   } catch (e: any) {
     error.value = '保存学习包配额失败：' + (e?.message || e);
+  }
+}
+
+async function savePlanReminder(): Promise<void> {
+  if (!activeBookId.value) return;
+  error.value = '';
+  try {
+    const res = unwrap<{ enabled: boolean; time: string }>(await api.put(
+      `/learning/books/${encodeURIComponent(activeBookId.value)}/daily-plan/reminder`,
+      { enabled: planReminderEnabled.value, time: planReminderTime.value || '20:00' },
+    ));
+    planReminderEnabled.value = !!res?.enabled;
+    planReminderTime.value = res?.time || planReminderTime.value;
+  } catch (e: any) {
+    error.value = '保存提醒失败：' + (e?.message || e);
   }
 }
 
@@ -1067,8 +1214,9 @@ function playPlanAudio(): void {
 async function checkPlanAnswer(): Promise<void> {
   const q = currentPlanQuestion.value;
   if (!q || !planAnswerReady.value) return;
-  const payload: PlanAnswerPayload = q.kind === 'choice'
-    ? { qid: q.qid, kind: 'choice', picked: planPicks[q.qid] || '' }
+  const isPick = q.kind === 'choice' || q.kind === 'listening';
+  const payload: PlanAnswerPayload = isPick
+    ? { qid: q.qid, kind: q.kind, picked: planPicks[q.qid] || '' }
     : { qid: q.qid, kind: q.kind, typed: planTyped[q.qid] || '' };
   error.value = '';
   try {
@@ -1121,6 +1269,55 @@ async function submitPlan(): Promise<void> {
     error.value = '提交学习包失败：' + (e?.message || e);
   } finally {
     planSubmitting.value = false;
+  }
+}
+
+// ── 学习报告 + 备份快照 ─────────────────────────────────────────────────────
+async function loadBackups(): Promise<void> {
+  try {
+    backups.value = unwrap<BackupItem[]>(await api.get('/learning/backup/snapshots')) || [];
+  } catch { backups.value = []; }
+}
+
+async function openReport(): Promise<void> {
+  if (!activeBookId.value) return;
+  stopDictation();
+  view.value = 'report';
+  reportLoading.value = true;
+  error.value = '';
+  backupNote.value = '';
+  try {
+    report.value = unwrap<WordReport>(await api.get(`/learning/books/${encodeURIComponent(activeBookId.value)}/report`));
+    await loadBackups();
+  } catch (e: any) {
+    error.value = '加载学习报告失败：' + (e?.message || e);
+  } finally {
+    reportLoading.value = false;
+  }
+}
+
+async function createBackup(): Promise<void> {
+  error.value = '';
+  try {
+    const res = unwrap<{ id: string; counts: Record<string, number> }>(await api.post('/learning/backup/snapshot', {}));
+    backupNote.value = `已备份：${res.counts?.words ?? 0} 词 / ${res.counts?.answers ?? 0} 条记录`;
+    await loadBackups();
+  } catch (e: any) {
+    error.value = '备份失败：' + (e?.message || e);
+  }
+}
+
+async function restoreLatestBackup(): Promise<void> {
+  const id = backups.value[0]?.id;
+  if (!id) return;
+  error.value = '';
+  try {
+    const res = unwrap<{ restored: Record<string, number> }>(await api.post('/learning/backup/restore', { id }));
+    backupNote.value = `已合并恢复：${res.restored?.words ?? 0} 词 / ${res.restored?.answers ?? 0} 条记录`;
+    report.value = unwrap<WordReport>(await api.get(`/learning/books/${encodeURIComponent(activeBookId.value)}/report`));
+    await loadBackups();
+  } catch (e: any) {
+    error.value = '恢复失败：' + (e?.message || e);
   }
 }
 
@@ -1229,6 +1426,27 @@ onBeforeUnmount(stopDictation);
 .vocab-plan-bar i { display: block; width: 14px; border-radius: 4px; background: var(--color-primary, #2563eb); opacity: .75; }
 .vocab-plan-bar small { font-size: 10px; color: var(--color-text-tertiary, #6b7280); }
 .vocab-plan-rate-tag { font-style: normal; font-size: 11px; color: var(--color-text-tertiary, #6b7280); }
+.vocab-filters { display: flex; gap: 6px; flex-wrap: wrap; }
+.vocab-star { font-size: 12px; color: #d97706; }
+.vocab-banned-tag { font-size: 10.5px; color: #b91c1c; border: 1px solid #fca5a5; border-radius: 999px; padding: 0 5px; }
+.vocab-chip.is-banned { opacity: .6; border-style: dotted; }
+.vocab-card-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.vocab-rare, .vocab-confusable { margin: 0; font-size: 12.5px; padding: 8px 10px; border-radius: 8px; background: rgba(245, 158, 11, .1); color: var(--color-text, #1f2328); }
+.vocab-confusable { background: rgba(220, 38, 38, .07); }
+.vocab-note { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
+.vocab-note textarea {
+  width: 100%; box-sizing: border-box; border-radius: 8px; border: 1px solid var(--color-border, #d6dae0);
+  padding: 8px; background: var(--lv2-card, #fff); color: inherit; font: inherit; resize: vertical;
+}
+.vocab-plan-options-review { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.vocab-plan-options-review span { font-size: 11.5px; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--color-border, #e2e5e9); }
+.vocab-plan-options-review span.correct { border-color: #059669; color: #059669; font-weight: 600; background: rgba(5, 150, 105, .08); }
+.vocab-report, .vocab-report-kinds { display: flex; flex-direction: column; gap: 10px; }
+.vocab-report-states { font-size: 12.5px; color: var(--color-text-secondary, #475569); }
+.vocab-report-kind { display: grid; grid-template-columns: 86px 1fr; gap: 4px 8px; align-items: center; font-size: 12px; }
+.vocab-report-kind b { font-weight: 600; text-align: right; }
+.vocab-report-kind i { grid-column: 1 / -1; display: block; height: 6px; border-radius: 999px; background: var(--color-primary, #2563eb); opacity: .65; }
+.vocab-plan-remind { gap: 6px; }
 @media (max-width: 600px) {
   .vocab-wb { padding: 10px; }
   .vocab-books { grid-template-columns: 1fr; }

@@ -6,6 +6,8 @@ import {
 import {
   createAnnotation, listAnnotations, updateAnnotation, deleteAnnotation, promoteAnnotationToNote,
   listReadingStates, upsertReadingState, syncReadingState, deleteReadingState,
+  listBookmarks, createBookmark, updateBookmark, deleteBookmark,
+  addReadingStats, getReadingStats, getReadingBookMeta, upsertReadingBookMeta,
 } from '../src/learning/reading';
 import { listNotes } from '../src/notes/service';
 import { listWordBooks as listVocabBooks } from '../src/learning/service';
@@ -133,6 +135,50 @@ describe('书架/阅读进度同步（并入学习云同步通道）', () => {
 
     deleteReadingState(uid, 'book-sync-2');
     expect(listReadingStates(uid).some((s) => s.bookId === 'book-sync-2')).toBe(false);
+  });
+});
+
+describe('阅读线 P0：书签 / 标注重定位锚点 / 统计 / 只读来源', () => {
+  it('书签增删改查 + 搜索 + 颜色', () => {
+    const b = createBookmark(uid, { bookId: 'book-bm-1', chapterIndex: 2, scrollRatio: 0.5, note: '关键转折', color: '#F59E0B' });
+    expect(b.color).toBe('#f59e0b');
+    expect(listBookmarks(uid, 'book-bm-1').length).toBe(1);
+    expect(listBookmarks(uid, 'book-bm-1', '转折').length).toBe(1);
+    expect(listBookmarks(uid, 'book-bm-1', '不存在').length).toBe(0);
+    const updated = updateBookmark(uid, b.id, { note: '改备注', color: '#2563EB' });
+    expect(updated.note).toBe('改备注');
+    expect(updated.color).toBe('#2563eb');
+    deleteBookmark(uid, b.id);
+    expect(listBookmarks(uid, 'book-bm-1').length).toBe(0);
+  });
+
+  it('标注保存文本锚点（CFI/段落/滚动比例）', () => {
+    const a = createAnnotation(uid, {
+      bookId: 'book-anchor-1', chapterIndex: 1, quote: 'A key sentence', note: '重点',
+      anchor: { chapterIndex: 1, paragraphIndex: 3, scrollRatio: 0.33, quote: 'A key sentence' },
+    });
+    expect(a.anchor?.paragraphIndex).toBe(3);
+    const list = listAnnotations(uid, 'book-anchor-1');
+    expect(list[0].anchor?.quote).toBe('A key sentence');
+  });
+
+  it('阅读统计按日累计并返回连续日期', () => {
+    const now = Date.now();
+    addReadingStats(uid, { seconds: 60, chars: 1200 }, now);
+    addReadingStats(uid, { seconds: 30, chars: 300 }, now);
+    const stats = getReadingStats(uid, 7, now);
+    expect(stats.length).toBe(7);
+    expect(stats[6].seconds).toBe(90);
+    expect(stats[6].chars).toBe(1500);
+  });
+
+  it('阅读来源元数据：只读标记与 hash 持久化', () => {
+    const meta = upsertReadingBookMeta(uid, 'book-meta-1', {
+      sourceKind: 'import', sourceUri: 'file:///demo.epub', contentHash: 'abc123', readonly: true,
+    });
+    expect(meta.sourceKind).toBe('import');
+    expect(meta.readonly).toBe(true);
+    expect(getReadingBookMeta(uid, 'book-meta-1')?.contentHash).toBe('abc123');
   });
 });
 

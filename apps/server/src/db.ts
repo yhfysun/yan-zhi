@@ -8049,11 +8049,49 @@ db.exec(`
     note TEXT NOT NULL DEFAULT '',
     color TEXT,
     source TEXT,
+    anchor_json TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_reading_annotation_user_book
     ON reading_annotation(user_id, book_id, chapter_index);
+
+  -- 书签（位置 + 备注 + 颜色）
+  CREATE TABLE IF NOT EXISTS reading_bookmark (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    book_id TEXT NOT NULL,
+    chapter_index INTEGER NOT NULL DEFAULT 0,
+    scroll_ratio REAL NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    color TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_reading_bookmark_user_book
+    ON reading_bookmark(user_id, book_id, chapter_index);
+
+  -- 阅读统计（按日聚合：时长/字数）
+  CREATE TABLE IF NOT EXISTS reading_stats_daily (
+    user_id TEXT NOT NULL,
+    date TEXT NOT NULL,
+    seconds INTEGER NOT NULL DEFAULT 0,
+    chars INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, date)
+  );
+
+  -- 阅读来源元数据（原位只读/本地导入/内置/书源）
+  CREATE TABLE IF NOT EXISTS reading_book_meta (
+    user_id TEXT NOT NULL,
+    book_id TEXT NOT NULL,
+    source_kind TEXT NOT NULL DEFAULT 'local',
+    source_uri TEXT,
+    content_hash TEXT,
+    readonly INTEGER NOT NULL DEFAULT 1,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, book_id)
+  );
 
   CREATE TABLE IF NOT EXISTS reading_state (
     user_id TEXT NOT NULL,
@@ -8095,6 +8133,7 @@ try { db.exec('ALTER TABLE learning_word_answer ADD COLUMN self_rating TEXT'); }
 try { db.exec('ALTER TABLE learning_daily_plan_pref ADD COLUMN remind_enabled INTEGER NOT NULL DEFAULT 0'); } catch {}
 try { db.exec("ALTER TABLE learning_daily_plan_pref ADD COLUMN remind_time TEXT NOT NULL DEFAULT '20:00'"); } catch {}
 try { db.exec('ALTER TABLE learning_daily_plan_pref ADD COLUMN last_reminded_on TEXT'); } catch {}
+try { db.exec('ALTER TABLE reading_annotation ADD COLUMN anchor_json TEXT'); } catch {}
 
 // ===== 任务（独立待办，从笔记解耦） =====
 // 任务已统一收敛到「任务看板」(board_issue)，旧 todo 模块已下线，不再建表。
@@ -8158,6 +8197,7 @@ try { db.exec('ALTER TABLE scheduled_task ADD COLUMN precheck_cmd TEXT'); } catc
 try { db.exec('ALTER TABLE scheduled_task ADD COLUMN precheck_timeout_ms INTEGER'); } catch {}
 try { db.exec('ALTER TABLE scheduled_task ADD COLUMN last_result TEXT'); } catch {}
 try { db.exec('ALTER TABLE scheduled_task ADD COLUMN last_error TEXT'); } catch {}
+try { db.exec('ALTER TABLE scheduled_task ADD COLUMN template_id TEXT'); } catch {}
 db.exec(`
   CREATE TABLE IF NOT EXISTS scheduled_task_group (
     id TEXT PRIMARY KEY,
