@@ -418,9 +418,10 @@ public class YzAccessibilityService extends AccessibilityService {
         long end = System.currentTimeMillis() + Math.max(1000, Math.min(12000, timeoutMs));
         String[] labels = new String[]{
             "start now", "start recording", "start casting", "allow",
-            "立即开始", "开始", "开始录制", "开始投射", "立即开始共享", "允许"
+            "立即开始", "开始", "开始录制", "开始投射", "立即开始共享", "立即共享", "允许"
         };
         long dialogSeenAt = 0;
+        boolean pressedEntireScreen = false;
         while (System.currentTimeMillis() < end) {
             try {
                 AccessibilityNodeInfo root = getRootInActiveWindow();
@@ -433,14 +434,34 @@ public class YzAccessibilityService extends AccessibilityService {
                         for (AccessibilityNodeInfo n : all) {
                             if (n == null) continue;
                             String t = (text(n.getText()) + " " + text(n.getContentDescription())).toLowerCase(Locale.ROOT);
-                            if (t.contains("recording or casting") || t.contains("开始录制") || t.contains("开始投射")
-                                || t.contains("投射或录制") || t.contains("start now") || t.contains("screen capture")) {
+                            if (t.contains("recording or casting") || t.contains("record or cast") || t.contains("screen capture")
+                                || t.contains("开始录制") || t.contains("开始投射") || t.contains("投射或录制")
+                                || t.contains("录制或投射") || t.contains("共享屏幕") || t.contains("屏幕录制")
+                                || t.contains("start now") || t.contains("screen recording")) {
                                 projectionDialog = true;
                                 break;
                             }
                         }
                         if (projectionDialog) {
                             if (dialogSeenAt == 0) dialogSeenAt = System.currentTimeMillis();
+                            // Android 14+ 应用选择器兜底：若仍出现「单个应用 / 整个屏幕」单选，先切到「整个屏幕」
+                            // （新版本已改用 DefaultDisplay 授权配置，系统直接弹整屏授权，不再出现此步）
+                            if (!pressedEntireScreen) {
+                                for (AccessibilityNodeInfo n : all) {
+                                    if (n == null) continue;
+                                    String t = text(n.getText()).trim().toLowerCase(Locale.ROOT);
+                                    String d = text(n.getContentDescription()).trim().toLowerCase(Locale.ROOT);
+                                    if ("整个屏幕".equals(t) || "整个荧幕".equals(t) || "entire screen".equals(t)
+                                        || "full screen".equals(t) || "整个屏幕".equals(d) || "entire screen".equals(d)) {
+                                        if (pressNode(n)) {
+                                            pressedEntireScreen = true;
+                                            sleepQuietly(300);
+                                            break;
+                                        }
+                                    }
+                                }
+                                if (pressedEntireScreen) continue;
+                            }
                             AccessibilityNodeInfo cancelNode = null;
                             for (AccessibilityNodeInfo n : all) {
                                 if (n == null) continue;
@@ -449,15 +470,23 @@ public class YzAccessibilityService extends AccessibilityService {
                                 String id = text(n.getViewIdResourceName());
                                 if (id.endsWith("/button1")) {
                                     if (pressNode(n)) return true;
+                                    continue;
                                 }
-                                String t = text(n.getText()).trim().toLowerCase(Locale.ROOT);
-                                String d = text(n.getContentDescription()).trim().toLowerCase(Locale.ROOT);
+                                String t = text(n.getText()).trim();
+                                String tl = t.toLowerCase(Locale.ROOT);
+                                String dl = text(n.getContentDescription()).trim().toLowerCase(Locale.ROOT);
+                                boolean positive = false;
                                 for (String label : labels) {
-                                    if (label.equals(t) || label.equals(d)) {
-                                        if (pressNode(n)) return true;
-                                    }
+                                    if (label.equals(tl) || label.equals(dl)) { positive = true; break; }
                                 }
-                                if ("cancel".equals(t) || "取消".equals(t) || id.endsWith("/button3")) cancelNode = n;
+                                // 中文 ROM 按钮文案常带后缀（如「开始录制或投射内容」「立即开始共享」），按前缀词兜底
+                                if (!positive && !tl.contains("取消") && !tl.isEmpty() && tl.length() <= 14
+                                    && (tl.contains("立即开始") || tl.contains("开始录制") || tl.contains("开始投射")
+                                        || tl.contains("开始共享") || tl.contains("立即共享") || tl.contains("开始屏幕"))) {
+                                    positive = true;
+                                }
+                                if (positive && pressNode(n)) return true;
+                                if ("cancel".equals(tl) || "取消".equals(tl) || id.endsWith("/button3")) cancelNode = n;
                             }
                             // 兜底：正向按钮不在无障碍树里时，按对话框几何位置点右侧确认键（与 Cancel 同一行）
                             if (dialogSeenAt > 0 && System.currentTimeMillis() - dialogSeenAt > 1500 && cancelNode != null) {

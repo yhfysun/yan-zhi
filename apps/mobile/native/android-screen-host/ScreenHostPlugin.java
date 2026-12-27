@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
@@ -109,7 +110,12 @@ public class ScreenHostPlugin extends Plugin {
     private void launchProjectionConsent(PluginCall call) {
         MediaProjectionManager mgr =
             (MediaProjectionManager) getContext().getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-        startActivityForResult(call, mgr.createScreenCaptureIntent(), "projectionResult");
+        // Android 14+ 默认弹「单个应用 / 整个屏幕」应用选择器：被控端只做整屏镜像，
+        // 显式声明 DefaultDisplay 配置可让系统直接弹经典整屏授权弹窗（不再出现单选应用）。
+        Intent consent = Build.VERSION.SDK_INT >= 34
+            ? mgr.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+            : mgr.createScreenCaptureIntent();
+        startActivityForResult(call, consent, "projectionResult");
         // 同账号直控免操作：由被控端已开启的无障碍服务自动点击系统授权弹窗的「Start now / 立即开始」
         if (pendingAutoApprove) {
             final YzAccessibilityService acc = YzAccessibilityService.getInstance();
