@@ -6,7 +6,7 @@
         <div class="rc-brand-row">
           <div class="rc-brand">
             <span class="rc-logo">言智 · 远程控制</span>
-            <span class="rc-sub">{{ setupTab === 'devices' ? '同一账号在线的手机 / 电脑，点一下直接连接' : setupTab === 'host' ? '本机作为被控端：同账号直接连，他人用授权码' : setupTab === 'android' ? '通过 USB / 无线调试镜像安卓设备' : '用授权码连接其他设备（局域网 / 跨账号协助）' }}</span>
+            <span class="rc-sub">{{ setupTab === 'devices' ? (authStore.authRequired ? '同一账号在线的手机 / 电脑，点一下直接连接' : '本机个人版无需登录，可用授权码连接设备') : setupTab === 'host' ? '本机作为被控端：同账号直接连，他人用授权码' : setupTab === 'android' ? '通过 USB / 无线调试镜像安卓设备' : '用授权码连接其他设备（局域网 / 跨账号协助）' }}</span>
           </div>
           <button v-if="phase !== 'pending'" class="rc-close" title="关闭页面" @click="closeRemotePage"><el-icon><Close /></el-icon></button>
         </div>
@@ -21,204 +21,224 @@
 
           <!-- ============ 同账号设备：快捷连接页 ============ -->
           <template v-if="setupTab === 'devices'">
-            <div class="rc-dev-head">
-              <div class="rc-dev-summary">
-                <span class="rc-dev-dot" :class="{ on: cloudLoggedIn }"></span>
-                <strong>{{ cloudLoggedIn ? '同账号在线设备' : '未登录账号' }}</strong>
-                <span v-if="cloudLoggedIn" class="rc-dev-count">{{ cloudDevices.length }} 台在线</span>
-              </div>
-              <button class="rc-btn rc-btn-sm" :disabled="cloudLoading" @click="refreshCloudDevices">
-                {{ cloudLoading ? '刷新中…' : '刷新' }}
-              </button>
-            </div>
-
-            <template v-if="!cloudLoggedIn">
-              <div class="rc-dev-empty">
-                <div class="rc-dev-empty-icon"><el-icon :size="28"><Monitor /></el-icon></div>
-                <strong>登录同一账号即可快捷连接</strong>
-                <span>控制端与被控端登录同一个言智账号并保持在线，手机和电脑都会出现在这里，点一下就能连。</span>
-                <button class="rc-btn rc-btn-primary" @click="router.push('/login')">去登录</button>
-              </div>
-            </template>
-            <template v-else-if="cloudLoading && !cloudDevices.length">
-              <div class="rc-dev-grid">
-                <span v-for="n in 2" :key="n" class="rc-dev-sk-card"></span>
-              </div>
-            </template>
-            <template v-else-if="cloudDevices.length">
-              <div class="rc-dev-grid">
-                <button
-                  v-for="d in cloudDevices" :key="d.deviceId" class="rc-dev-card"
-                  :class="{ 'is-busy': d.busy }"
-                  :disabled="pairing || d.busy" @click="pairCloudDevice(d.deviceId)"
-                >
-                  <span class="rc-dev-card-icon" :class="d.kind === 'android' ? 'is-phone' : 'is-pc'">
-                    <el-icon :size="22"><Iphone v-if="d.kind === 'android'" /><Monitor v-else /></el-icon>
-                  </span>
-                  <span class="rc-dev-card-main">
-                    <strong class="rc-dev-card-name">{{ d.deviceName }}</strong>
-                    <span class="rc-dev-card-meta">
-                      <i class="rc-dev-status-dot" :class="{ busy: d.busy }"></i>
-                      {{ deviceKindLabel(d) }} · {{ d.busy ? '正在被控制' : '在线' }}
-                    </span>
-                  </span>
-                  <span class="rc-dev-card-action">{{ pairing ? '连接中…' : (d.busy ? '使用中' : '连接') }}</span>
+            <div class="rc-pane">
+              <div class="rc-dev-head">
+                <div class="rc-dev-summary">
+                  <span class="rc-dev-dot" :class="{ on: cloudLoggedIn }"></span>
+                  <strong>{{ cloudLoggedIn ? '同账号在线设备' : (authStore.authRequired ? '未登录账号' : '本机个人版') }}</strong>
+                  <span v-if="cloudLoggedIn" class="rc-dev-count">{{ cloudDevices.length }} 台在线</span>
+                </div>
+                <button class="rc-btn rc-btn-sm" :disabled="cloudLoading" @click="refreshCloudDevices">
+                  {{ cloudLoading ? '刷新中…' : '刷新' }}
                 </button>
               </div>
-              <div class="rc-hint">同账号设备免确认直连：点一下即可开始控制，被控端会显示「远程控制中」并可随时断开。</div>
-            </template>
-            <template v-else>
-              <div class="rc-dev-empty">
-                <div class="rc-dev-empty-icon"><el-icon :size="28"><Monitor /></el-icon></div>
-                <strong>暂无同账号在线设备</strong>
-                <span>让另一台手机或电脑安装言智、登录同一账号并保持在线（打开言智或选择「后台运行」）；被控端上线后会自动出现在这里。</span>
-                <button class="rc-btn" @click="refreshCloudDevices">重新扫描</button>
-              </div>
-            </template>
+
+              <template v-if="!cloudLoggedIn">
+                <div class="rc-dev-empty">
+                  <div class="rc-dev-empty-icon"><el-icon :size="28"><Monitor /></el-icon></div>
+                  <strong>{{ authStore.authRequired ? '登录同一账号即可快捷连接' : '本机个人版无需登录' }}</strong>
+                  <span v-if="authStore.authRequired">控制端与被控端登录同一个言智账号并保持在线，手机和电脑都会出现在这里，点一下就能连。</span>
+                  <span v-else>个人版直接在本机运行，不连接账号云。两台设备请用「授权码连接」配对；需要同账号设备列表时再连接登录型后端。</span>
+                  <button v-if="authStore.authRequired" class="rc-btn rc-btn-primary" @click="router.push('/login')">去登录</button>
+                  <button v-else class="rc-btn rc-btn-primary" @click="openControlTab">用授权码连接</button>
+                </div>
+              </template>
+              <template v-else-if="cloudLoading && !cloudDevices.length">
+                <div class="rc-dev-grid">
+                  <span v-for="n in 2" :key="n" class="rc-dev-sk-card"></span>
+                </div>
+              </template>
+              <template v-else-if="cloudDevices.length">
+                <div class="rc-dev-grid">
+                  <button
+                    v-for="d in cloudDevices" :key="d.deviceId" class="rc-dev-card"
+                    :class="{ 'is-busy': d.busy }"
+                    :disabled="pairing || d.busy" @click="pairCloudDevice(d.deviceId)"
+                  >
+                    <span class="rc-dev-card-icon" :class="d.kind === 'android' ? 'is-phone' : 'is-pc'">
+                      <el-icon :size="22"><Iphone v-if="d.kind === 'android'" /><Monitor v-else /></el-icon>
+                    </span>
+                    <span class="rc-dev-card-main">
+                      <strong class="rc-dev-card-name">{{ d.deviceName }}</strong>
+                      <span class="rc-dev-card-meta">
+                        <i class="rc-dev-status-dot" :class="{ busy: d.busy }"></i>
+                        {{ deviceKindLabel(d) }} · {{ d.busy ? '正在被控制' : '在线' }}
+                      </span>
+                    </span>
+                    <span class="rc-dev-card-action">{{ pairing ? '连接中…' : (d.busy ? '使用中' : '连接') }}</span>
+                  </button>
+                </div>
+                <div class="rc-hint">同账号设备免确认直连：点一下即可开始控制，被控端会显示「远程控制中」并可随时断开。</div>
+              </template>
+              <template v-else>
+                <div class="rc-dev-empty">
+                  <div class="rc-dev-empty-icon"><el-icon :size="28"><Monitor /></el-icon></div>
+                  <strong>暂无同账号在线设备</strong>
+                  <span>让另一台手机或电脑安装言智、登录同一账号并保持在线（打开言智或选择「后台运行」）；被控端上线后会自动出现在这里。</span>
+                  <button class="rc-btn" @click="refreshCloudDevices">重新扫描</button>
+                </div>
+              </template>
+            </div>
           </template>
 
           <template v-else-if="setupTab === 'control'">
-            <label class="rc-label">被控端地址</label>
-            <select
-              v-if="peers.length" :value="currentPeerHost" class="rc-input rc-peer-sel"
-              title="已保存的被控端：选一个自动填好地址和授权码"
-              @change="pickPeer"
-            >
-              <option value="">＋ 手动输入新地址</option>
-              <option v-for="p in peers" :key="p.host" :value="p.host">{{ peerLabel(p) }}</option>
-            </select>
-            <input
-              v-model="form.host" class="rc-input" placeholder="http://192.168.1.100:3001（也可粘贴被控端邀请链接）"
-              spellcheck="false" @paste="onHostPaste" @change="adoptHostInput"
-            />
-            <label class="rc-label">授权码</label>
-            <input
-              v-model="form.code" class="rc-input rc-code" placeholder="被控端「设置 → 局域网」或插件页查看"
-              spellcheck="false" autocomplete="off" @keyup.enter="pair()" />
-                    <button class="rc-btn rc-btn-primary" :disabled="pairing || !form.host.trim()" @click="pair()">
-              {{ pairing ? '配对中…' : '连接' }}
-            </button>
-            <button v-if="isTouch" class="rc-btn" :disabled="pairing" @click="startScan">📷 扫码连接</button>
-            <div class="rc-hint">首次连接需要在被控端电脑上点击确认；可勾选「信任此设备」后免确认直连。</div>
-            <div class="rc-hint">跨公网：这里填被控端的公网地址（端口需放行或走内网穿透），并在被控端插件设置开启「允许非内网配对」。</div>
-            <template v-if="cloudLoggedIn">
-              <label class="rc-label">跨账号授权码（协助连接）</label>
-              <div class="rc-assist-row">
+            <div class="rc-pane">
+              <section class="rc-group">
+                <div class="rc-group-title">局域网 / 地址直连</div>
+                <label class="rc-label">被控端地址</label>
+                <select
+                  v-if="peers.length" :value="currentPeerHost" class="rc-input rc-peer-sel"
+                  title="已保存的被控端：选一个自动填好地址和授权码"
+                  @change="pickPeer"
+                >
+                  <option value="">＋ 手动输入新地址</option>
+                  <option v-for="p in peers" :key="p.host" :value="p.host">{{ peerLabel(p) }}</option>
+                </select>
                 <input
-                  v-model="assistInput" class="rc-input rc-code" placeholder="输入对方「被连 · 本机」页显示的授权码"
-                  spellcheck="false" autocomplete="off" @keyup.enter="pairAssist" />
-                <button class="rc-btn rc-btn-primary" :disabled="pairing || !assistInput.trim()" @click="pairAssist">
-                  {{ pairing ? '连接中…' : '协助连接' }}
+                  v-model="form.host" class="rc-input" placeholder="http://192.168.1.100:3001（也可粘贴被控端邀请链接）"
+                  spellcheck="false" @paste="onHostPaste" @change="adoptHostInput"
+                />
+                <label class="rc-label">授权码</label>
+                <input
+                  v-model="form.code" class="rc-input rc-code" placeholder="被控端「设置 → 局域网」或插件页查看"
+                  spellcheck="false" autocomplete="off" @keyup.enter="pair()" />
+                <button class="rc-btn rc-btn-primary" :disabled="pairing || !form.host.trim()" @click="pair()">
+                  {{ pairing ? '配对中…' : '连接' }}
                 </button>
-              </div>
-              <div class="rc-hint">对方在其「被连 · 本机」页查看授权码；首次连接需对方在本机确认。</div>
-            </template>
+                <button v-if="isTouch" class="rc-btn" :disabled="pairing" @click="startScan">扫码连接</button>
+                <div class="rc-hint">首次连接需要在被控端电脑上点击确认；可勾选「信任此设备」后免确认直连。</div>
+                <div class="rc-hint">跨公网：这里填被控端的公网地址（端口需放行或走内网穿透），并在被控端插件设置开启「允许非内网配对」。</div>
+              </section>
+              <section v-if="cloudLoggedIn" class="rc-group">
+                <div class="rc-group-title">跨账号协助</div>
+                <label class="rc-label">跨账号授权码（协助连接）</label>
+                <div class="rc-assist-row">
+                  <input
+                    v-model="assistInput" class="rc-input rc-code" placeholder="输入对方「被连 · 本机」页显示的授权码"
+                    spellcheck="false" autocomplete="off" @keyup.enter="pairAssist" />
+                  <button class="rc-btn rc-btn-primary" :disabled="pairing || !assistInput.trim()" @click="pairAssist">
+                    {{ pairing ? '连接中…' : '协助连接' }}
+                  </button>
+                </div>
+                <div class="rc-hint">对方在其「被连 · 本机」页查看授权码；首次连接需对方在本机确认。</div>
+              </section>
+            </div>
           </template>
 
           <template v-else-if="setupTab === 'android'">
-            <div v-if="androidLoading" class="rc-hint">正在检测设备…</div>
-            <template v-else-if="androidDevices.length">
-              <label class="rc-label">选择设备（USB / 无线调试）</label>
-              <select v-model="androidPick" class="rc-input rc-peer-sel">
-                <option v-for="d in androidDevices" :key="d.serial" :value="d.serial">
-                  {{ d.model || d.serial }}{{ d.state === 'device' ? '' : '（未授权）' }}
-                </option>
-              </select>
-              <button class="rc-btn rc-btn-primary" :disabled="!androidPick" @click="connectAndroid">开始镜像</button>
-              <button class="rc-btn" :disabled="androidLoading" @click="loadAndroidDevices">刷新设备</button>
-              <div class="rc-hint">画面直接嵌在本页：点按 = 点手机、拖动 = 滑动；返回 / Home / 最近任务在右侧「操作」抽屉里。</div>
-            </template>
-            <template v-else>
-              <div class="rc-hint">没有检测到安卓设备。请用 USB 连接并打开「USB 调试」，或先在终端完成无线调试配对。</div>
-              <button class="rc-btn" @click="loadAndroidDevices">重试</button>
-            </template>
+            <div class="rc-pane">
+              <section class="rc-group">
+                <div class="rc-group-title">安卓设备镜像</div>
+                <div v-if="androidLoading" class="rc-hint">正在检测设备…</div>
+                <template v-else-if="androidDevices.length">
+                  <label class="rc-label">选择设备（USB / 无线调试）</label>
+                  <select v-model="androidPick" class="rc-input rc-peer-sel">
+                    <option v-for="d in androidDevices" :key="d.serial" :value="d.serial">
+                      {{ d.model || d.serial }}{{ d.state === 'device' ? '' : '（未授权）' }}
+                    </option>
+                  </select>
+                  <button class="rc-btn rc-btn-primary" :disabled="!androidPick" @click="connectAndroid">开始镜像</button>
+                  <button class="rc-btn" :disabled="androidLoading" @click="loadAndroidDevices">刷新设备</button>
+                  <div class="rc-hint">画面直接嵌在本页：点按 = 点手机、拖动 = 滑动；返回 / Home / 最近任务在右侧「操作」抽屉里。</div>
+                </template>
+                <template v-else>
+                  <div class="rc-hint">{{ androidError || '没有检测到安卓设备。请在电脑上用 USB 连接手机并打开「USB 调试」，或先完成无线调试配对。' }}</div>
+                  <button v-if="!androidError" class="rc-btn" @click="loadAndroidDevices">重试</button>
+                  <button v-else class="rc-btn" @click="openControlTab">去授权码连接</button>
+                </template>
+              </section>
+            </div>
           </template>
 
           <template v-else>
-            <div v-if="hostTabLoading" class="rc-hint">加载中…</div>
-            <template v-else-if="hostPluginEnabled">
-              <template v-if="hostRelay">
-                <div class="rc-host-line"><span class="rc-k2">连接方式</span><span class="rc-host-mode">云端中继（同账号免确认，他人用授权码）</span></div>
-                <div class="rc-host-line"><span class="rc-k2">授权码</span><code class="rc-host-code">{{ hostCode || '—' }}</code></div>
-                <div class="rc-host-line">
-                  <span class="rc-k2">锁屏密码</span>
-                  <input
-                    v-model="unlockPinInput" type="password" class="rc-input rc-unlock-pin"
-                    placeholder="锁屏解锁密码（仅存本机，可留空）" autocomplete="off" spellcheck="false"
-                  />
-                </div>
-                <div class="rc-host-line">
-                  <span class="rc-k2">图案锁</span>
-                  <div class="rc-pattern-box">
-                    <div class="rc-pattern-grid" role="group" aria-label="九宫格图案锁">
-                      <button
-                        v-for="n in 9" :key="n" type="button" class="rc-pattern-dot"
-                        :class="{ on: unlockPatternInput.includes(String(n)) }"
-                        :aria-label="`第 ${n} 个点`"
-                        @click="tapPatternDot(n)"
-                      >{{ patternOrder(n) }}</button>
+            <div class="rc-pane">
+              <div v-if="hostTabLoading" class="rc-hint">加载中…</div>
+              <template v-else-if="hostPluginEnabled">
+                <template v-if="hostRelay">
+                  <div class="rc-host-line"><span class="rc-k2">连接方式</span><span class="rc-host-mode">云端中继（同账号免确认，他人用授权码）</span></div>
+                  <div class="rc-host-line"><span class="rc-k2">授权码</span><code class="rc-host-code">{{ hostCode || '—' }}</code></div>
+                  <div class="rc-host-line">
+                    <span class="rc-k2">锁屏密码</span>
+                    <div class="rc-pin-row">
+                      <input
+                        v-model="unlockPinInput" type="password" class="rc-input rc-unlock-pin"
+                        placeholder="锁屏解锁密码（仅存本机，可留空）" autocomplete="off" spellcheck="false"
+                      />
+                      <button type="button" class="rc-btn" @click="saveUnlockPin">保存</button>
                     </div>
-                    <div class="rc-pattern-side">
-                      <span class="rc-pattern-seq">{{ unlockPatternInput ? unlockPatternInput.split('').join(' → ') : '未设置（至少连 4 个点）' }}</span>
-                      <div class="rc-pattern-actions">
-                        <button type="button" class="rc-btn" @click="unlockPatternInput = ''">清除</button>
-                        <button type="button" class="rc-btn rc-btn-primary" @click="saveUnlockPattern">保存图案</button>
+                  </div>
+                  <div class="rc-host-line is-pattern">
+                    <span class="rc-k2">图案锁</span>
+                    <div class="rc-pattern-box">
+                      <div class="rc-pattern-grid" role="group" aria-label="九宫格图案锁">
+                        <button
+                          v-for="n in 9" :key="n" type="button" class="rc-pattern-dot"
+                          :class="{ on: unlockPatternInput.includes(String(n)) }"
+                          :aria-label="`第 ${n} 个点`"
+                          @click="tapPatternDot(n)"
+                        >{{ patternOrder(n) }}</button>
+                      </div>
+                      <div class="rc-pattern-side">
+                        <span class="rc-pattern-seq">{{ unlockPatternInput ? unlockPatternInput.split('').join(' → ') : '未设置（至少连 4 个点）' }}</span>
+                        <div class="rc-pattern-actions">
+                          <button type="button" class="rc-btn" @click="unlockPatternInput = ''">清除</button>
+                          <button type="button" class="rc-btn rc-btn-primary" @click="saveUnlockPattern">保存图案</button>
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
-                <div class="rc-host-line">
-                  <span class="rc-k2">免确认投屏</span>
-                  <label class="rc-auto-approve">
-                    <input v-model="autoApproveInput" type="checkbox" @change="saveAutoApprove" />
-                    <span>同账号控制时自动通过系统投屏授权（无需碰被控手机）</span>
-                  </label>
-                </div>
-                <div class="rc-host-line">
-                  <span class="rc-k2">后台保活</span>
-                  <button type="button" class="rc-btn" data-rc-keepalive @click="openKeepAlive">允许后台运行</button>
-                </div>
-                <div class="rc-host-actions">
-                  <button class="rc-btn" @click="rotateHostCode">换一个码</button>
-                  <button class="rc-btn" @click="copyHostAssist">复制授权码</button>
-                  <button class="rc-btn" @click="saveUnlockPin">保存锁屏密码</button>
-                </div>
-                <div class="rc-hint">同账号：对方在「控制电脑 → 同账号设备」里直接点你的设备即可；不同账号：把授权码发给对方，对方输入后需你在本机确认。</div>
-                <div class="rc-hint">锁屏密码 / 图案锁只保存在本机、不上传服务器：被控手机锁屏时，控制端点「解锁屏幕」或直接触摸会先自动上滑，有图案锁则自动绘制九宫格图案，否则输入锁屏密码解锁。</div>
+                  <div class="rc-host-line">
+                    <span class="rc-k2">免确认投屏</span>
+                    <label class="rc-auto-approve">
+                      <input v-model="autoApproveInput" type="checkbox" @change="saveAutoApprove" />
+                      <span>同账号控制时自动通过系统投屏授权（无需碰被控手机）</span>
+                    </label>
+                  </div>
+                  <div class="rc-host-line">
+                    <span class="rc-k2">后台保活</span>
+                    <button type="button" class="rc-btn" data-rc-keepalive @click="openKeepAlive">允许后台运行</button>
+                  </div>
+                  <div class="rc-host-actions">
+                    <button class="rc-btn" @click="rotateHostCode">换一个码</button>
+                    <button class="rc-btn" @click="copyHostAssist">复制授权码</button>
+                  </div>
+                  <div class="rc-hint">同账号：对方在「控制电脑 → 同账号设备」里直接点你的设备即可；不同账号：把授权码发给对方，对方输入后需你在本机确认。</div>
+                  <div class="rc-hint">锁屏密码 / 图案锁只保存在本机、不上传服务器：被控手机锁屏时，控制端点「解锁屏幕」或直接触摸会先自动上滑，有图案锁则自动绘制九宫格图案，否则输入锁屏密码解锁。</div>
+                </template>
+                <template v-else>
+                  <div class="rc-host-qr">
+                    <img v-if="hostQrUrl" :src="hostQrUrl" alt="控制端扫码连接二维码" />
+                    <div v-else class="rc-hint">—（未检测到局域网 IP）</div>
+                  </div>
+                  <div class="rc-host-line"><span class="rc-k2">授权码</span><code class="rc-host-code">{{ hostCode || '—' }}</code></div>
+                  <div v-if="hostIps.length > 1" class="rc-host-line">
+                    <span class="rc-k2">连接 IP</span>
+                    <select v-model="hostSelectedIp" class="rc-host-ipsel" title="手机用哪块网卡的 IP 连本机">
+                      <option v-for="ip in hostIps" :key="ip.address" :value="ip.address">
+                        {{ ip.address }}{{ ip.name ? ` · ${ip.name}` : '' }}{{ isVirtualNic(ip.name) ? '（虚拟网卡）' : '' }}
+                      </option>
+                    </select>
+                  </div>
+                  <div class="rc-host-line"><span class="rc-k2">控制端地址</span><code class="rc-host-addr">{{ hostPreferredIp ? `http://${hostPreferredIp}:${hostPort}/remote` : '—' }}</code></div>
+                  <div class="rc-host-line"><span class="rc-k2">通道</span><span class="rc-host-mode">{{ hostMode === 'webrtc-capable' ? 'WebRTC 低延迟（本机界面已就绪）' : '待会话评估（连入时优先 WebRTC）' }}</span></div>
+                  <div v-if="hostPortRule !== null" class="rc-host-line">
+                    <span class="rc-k2">防火墙</span>
+                    <span class="rc-host-mode">{{ hostPortRule ? `已放行 TCP ${hostPort}` : `未放行 TCP ${hostPort}（其它设备连不进来）` }}</span>
+                    <button v-if="!hostPortRule" class="rc-btn" :disabled="hostPortBusy" @click="openLanPort">{{ hostPortBusy ? '处理中…' : '开放端口' }}</button>
+                  </div>
+                  <div class="rc-host-actions">
+                    <button class="rc-btn" @click="rotateHostCode">换一个码</button>
+                    <button class="rc-btn" @click="copyHostInvite">复制邀请</button>
+                    <button class="rc-btn" @click="router.push('/settings?pane=lan')">管理</button>
+                  </div>
+                  <div class="rc-hint">手机扫码或打开地址即可连接；新设备首次连接需在本机点击确认（可信任免确认）。急停：Ctrl+Alt+Esc。</div>
+                </template>
               </template>
               <template v-else>
-                <div class="rc-host-qr">
-                  <img v-if="hostQrUrl" :src="hostQrUrl" alt="控制端扫码连接二维码" />
-                  <div v-else class="rc-hint">—（未检测到局域网 IP）</div>
-                </div>
-                <div class="rc-host-line"><span class="rc-k2">授权码</span><code class="rc-host-code">{{ hostCode || '—' }}</code></div>
-                <div v-if="hostIps.length > 1" class="rc-host-line">
-                  <span class="rc-k2">连接 IP</span>
-                  <select v-model="hostSelectedIp" class="rc-host-ipsel" title="手机用哪块网卡的 IP 连本机">
-                    <option v-for="ip in hostIps" :key="ip.address" :value="ip.address">
-                      {{ ip.address }}{{ ip.name ? ` · ${ip.name}` : '' }}{{ isVirtualNic(ip.name) ? '（虚拟网卡）' : '' }}
-                    </option>
-                  </select>
-                </div>
-                <div class="rc-host-line"><span class="rc-k2">控制端地址</span><code class="rc-host-addr">{{ hostPreferredIp ? `http://${hostPreferredIp}:${hostPort}/remote` : '—' }}</code></div>
-                <div class="rc-host-line"><span class="rc-k2">通道</span><span class="rc-host-mode">{{ hostMode === 'webrtc-capable' ? 'WebRTC 低延迟（本机界面已就绪）' : '待会话评估（连入时优先 WebRTC）' }}</span></div>
-                <div v-if="hostPortRule !== null" class="rc-host-line">
-                  <span class="rc-k2">防火墙</span>
-                  <span class="rc-host-mode">{{ hostPortRule ? `已放行 TCP ${hostPort}` : `未放行 TCP ${hostPort}（其它设备连不进来）` }}</span>
-                  <button v-if="!hostPortRule" class="rc-btn" :disabled="hostPortBusy" @click="openLanPort">{{ hostPortBusy ? '处理中…' : '开放端口' }}</button>
-                </div>
-                <div class="rc-host-actions">
-                  <button class="rc-btn" @click="rotateHostCode">换一个码</button>
-                  <button class="rc-btn" @click="copyHostInvite">复制邀请</button>
-                  <button class="rc-btn" @click="router.push('/settings?pane=lan')">管理</button>
-                </div>
-                <div class="rc-hint">手机扫码或打开地址即可连接；新设备首次连接需在本机点击确认（可信任免确认）。急停：Ctrl+Alt+Esc。</div>
+                <div class="rc-hint">remote-control 插件未启用（或当前无权限读取）。被控端管理仅在本机桌面端可用。</div>
+                <button class="rc-btn rc-btn-primary" @click="router.push('/plugins')">去插件管理启用</button>
               </template>
-            </template>
-            <template v-else>
-              <div class="rc-hint">remote-control 插件未启用（或当前无权限读取）。被控端管理仅在本机桌面端可用。</div>
-              <button class="rc-btn rc-btn-primary" @click="router.push('/plugins')">去插件管理启用</button>
-            </template>
+            </div>
           </template>
         </template>
 
@@ -614,6 +634,7 @@ import {
 import { api, API_BASE, buildRequestHeaders, getToken } from '../api/client';
 import { rcDeviceIdentity } from '../utils/rcDeviceIdentity';
 import { useSettingsStore } from '../stores/settings';
+import { useAuthStore } from '../stores/auth';
 import AndroidMirrorStage from '../components/AndroidMirrorStage.vue';
 import { getRcMobileHostBridge } from '../native/rc-host';
 
@@ -961,6 +982,7 @@ function pickPeer(e: Event): void {
 }
 const route = useRoute();
 const router = useRouter();
+const authStore = useAuthStore();
 // setup 阶段四页签：同账号设备（快捷连接）/ 授权码连接 / 被连·本机（二维码+授权码）/ 安卓镜像（本机直连手机）
 const setupTab = ref<'devices' | 'control' | 'host' | 'android'>(getToken() ? 'devices' : 'control');
 /**
@@ -975,6 +997,7 @@ const androidName = ref('');
 const androidPick = ref('');
 const androidDevices = ref<Array<{ serial: string; model?: string; state: string }>>([]);
 const androidLoading = ref(false);
+const androidError = ref('');
 const androidStageRef = ref<{ key: (code: number) => void; text: (value: string) => void }>();
 
 /**
@@ -1562,13 +1585,23 @@ function openAndroidTab(): void {
 
 async function loadAndroidDevices(): Promise<void> {
   androidLoading.value = true;
+  androidError.value = '';
   try {
     const r = await api.get<any>('/plugin/android-mirror/status');
+    if ('error' in r) {
+      androidDevices.value = [];
+      const msg = String(r.error || '');
+      androidError.value = /缺少这个功能|404|未启用|未安装/u.test(msg)
+        ? '当前版本未启用「安卓镜像」（需在桌面版或专业版用 USB / 无线调试连接安卓手机）。'
+        : `安卓镜像不可用：${msg || '未知错误'}`;
+      return;
+    }
     const list = (r as { data?: { devices?: Array<{ serial: string; model?: string; state: string }> } })?.data?.devices;
     androidDevices.value = Array.isArray(list) ? list.filter((d) => d && d.serial) : [];
     if (!androidPick.value && androidDevices.value.length) androidPick.value = androidDevices.value[0].serial;
-  } catch {
+  } catch (e) {
     androidDevices.value = [];
+    androidError.value = `安卓镜像不可用：${e instanceof Error ? e.message : '未知错误'}`;
   } finally {
     androidLoading.value = false;
   }
@@ -3447,6 +3480,11 @@ onBeforeUnmount(() => {
 .rc-host-mode { color: #c7d2e0; }
 .rc-host-ipsel { flex: 1; min-width: 0; background: #10151b; color: inherit; border: 1px solid #2a323e; border-radius: 8px; padding: 6px 8px; font-size: 13px; }
 .rc-unlock-pin { flex: 1; min-width: 0; padding: 6px 8px; font-size: 13px; }
+.rc-pin-row { display: flex; align-items: stretch; gap: 8px; flex: 1; min-width: 0; }
+.rc-pin-row .rc-btn { flex: none; padding-inline: 12px; }
+.rc-pane { display: flex; flex-direction: column; gap: 10px; }
+.rc-group { display: flex; flex-direction: column; gap: 10px; }
+.rc-group-title { font-size: 12px; font-weight: 600; color: #8a94a3; margin: 2px 0 -2px; letter-spacing: 0.02em; }
 .rc-host-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .rc-host-actions .rc-btn { flex: 1; min-width: 96px; }
 .rc-brand { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
@@ -3551,7 +3589,7 @@ onBeforeUnmount(() => {
 .rc-auto-approve { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--yz-text-primary, #e8ebf2); line-height: 1.5; cursor: pointer; }
 .rc-auto-approve input { width: 16px; height: 16px; flex: none; }
 /* 图案锁九宫格设置（被连·本机页）：3×3 点阵 + 顺序号 + 清除/保存 */
-.rc-host-line:has(.rc-pattern-box) { align-items: flex-start; }
+.rc-host-line.is-pattern { align-items: flex-start; }
 .rc-pattern-box { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
 .rc-pattern-grid { align-self: center; display: grid; grid-template-columns: repeat(3, 36px); grid-template-rows: repeat(3, 36px); gap: 6px; padding: 8px; border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; background: rgba(255,255,255,0.04); }
 .rc-pattern-dot { width: 36px; height: 36px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.28); background: rgba(255,255,255,0.06); color: var(--yz-text-primary, #e8ebf2); font-size: 13px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; }
@@ -3646,4 +3684,276 @@ onBeforeUnmount(() => {
 .rc-scan-video { width: 100%; max-width: 400px; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; background: #000; }
 .rc-scan-tip { font-size: 13px; color: #8a94a3; text-align: center; }
 .rc-scan-err { font-size: 12.5px; color: #f0b6c2; line-height: 1.6; text-align: center; }
+
+/* ===== 移动端（Android 壳）远程控制页：配置页 4 个页签 + 会话 HUD 统一重排 =====
+   铁律（mobile-design skill）：`.platform-mobile` 专属规则独立成块，不进 @media；
+   不使用 `:has()` 串联合法选择器；高频触控目标 ≥44px；内容交给页面滚动。 */
+.platform-mobile .rc-page { background: #0f141a; color: #e8edf5; }
+.platform-mobile .rc-setup {
+  align-items: stretch;
+  justify-content: flex-start;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 0;
+}
+.platform-mobile .rc-card {
+  width: 100%;
+  max-width: none;
+  min-height: 100%;
+  box-sizing: border-box;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 16px calc(28px + env(safe-area-inset-bottom, 0px));
+  gap: 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.platform-mobile .rc-brand-row { align-items: center; gap: 12px; margin-bottom: 2px; }
+.platform-mobile .rc-brand { flex: 1; min-width: 0; margin-bottom: 0; gap: 3px; }
+.platform-mobile .rc-logo { font-size: 19px; line-height: 1.25; }
+.platform-mobile .rc-sub { font-size: 12px; line-height: 1.45; color: #8a94a3; }
+.platform-mobile .rc-close {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  background: #171c23;
+  border-color: #262d38;
+  color: #c7d2e0;
+}
+/* 4 页签：等宽 44px 触控高度，滚动时吸顶，不换行不截断 */
+.platform-mobile .rc-tabs {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+  z-index: 6;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0 0 2px;
+  padding: 4px;
+  border-color: #262d38;
+  border-radius: 14px;
+  background: #171c23;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+.platform-mobile .rc-tab {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.15;
+  white-space: nowrap;
+  letter-spacing: 0;
+}
+.platform-mobile .rc-tab.active { background: #2f6bff; color: #fff; font-weight: 600; }
+.platform-mobile .rc-pane { gap: 12px; }
+.platform-mobile .rc-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid #242c36;
+  border-radius: 16px;
+  background: #171c23;
+}
+.platform-mobile .rc-group-title { margin: 0; font-size: 12.5px; color: #9aa6b6; }
+.platform-mobile .rc-label { margin-top: 0; font-size: 12.5px; font-weight: 600; color: #b7c3d2; }
+.platform-mobile .rc-input,
+.platform-mobile .rc-host-ipsel {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 14px;
+  border-color: #303a47;
+  border-radius: 12px;
+  background: #0f141a;
+  color: #eef2f8;
+  font-size: 16px;
+}
+.platform-mobile .rc-input::placeholder { color: #6f7b8b; }
+.platform-mobile .rc-peer-sel { min-height: 44px; padding: 10px 12px; font-size: 14px; border-radius: 12px; }
+.platform-mobile .rc-code {
+  min-height: 50px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 18px;
+  letter-spacing: 3px;
+  text-align: left;
+}
+.platform-mobile .rc-btn {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.platform-mobile .rc-btn-sm { width: auto; min-height: 44px; padding: 0 14px; font-size: 13px; flex: none; }
+.platform-mobile .rc-hint { font-size: 12.5px; line-height: 1.65; color: #7f8b9b; }
+.platform-mobile .rc-pane > .rc-hint { margin: 0 2px; }
+.platform-mobile .rc-assist-row { flex-direction: column; align-items: stretch; gap: 8px; }
+.platform-mobile .rc-assist-row .rc-input { width: 100%; }
+.platform-mobile .rc-assist-row .rc-btn { flex: none; width: 100%; }
+
+/* 同账号设备页签 */
+.platform-mobile .rc-dev-head { gap: 8px; margin: 0; padding: 0 2px; }
+.platform-mobile .rc-dev-summary { flex-wrap: wrap; gap: 6px; font-size: 13px; }
+.platform-mobile .rc-dev-summary strong { font-size: 15px; }
+.platform-mobile .rc-dev-count { font-size: 12.5px; }
+.platform-mobile .rc-dev-grid { gap: 10px; }
+.platform-mobile .rc-dev-card {
+  min-height: 76px;
+  padding: 14px;
+  gap: 12px;
+  border-color: #2a323e;
+  border-radius: 16px;
+  background: linear-gradient(180deg, #1a212b, #161c24);
+}
+.platform-mobile .rc-dev-card-icon { width: 46px; height: 46px; border-radius: 14px; }
+.platform-mobile .rc-dev-card-name { font-size: 15px; }
+.platform-mobile .rc-dev-card-meta { font-size: 12.5px; }
+.platform-mobile .rc-dev-card-action { padding: 9px 12px; border-radius: 10px; font-size: 13px; }
+.platform-mobile .rc-dev-empty { padding: 30px 8px 12px; gap: 10px; }
+.platform-mobile .rc-dev-empty-icon { width: 60px; height: 60px; border-radius: 18px; }
+.platform-mobile .rc-dev-empty strong { font-size: 16px; }
+.platform-mobile .rc-dev-empty span { max-width: 300px; font-size: 13px; line-height: 1.7; }
+.platform-mobile .rc-dev-empty .rc-btn { width: 100%; max-width: 240px; margin-top: 8px; }
+
+/* 被连 · 本机页签：每行变卡片，长文本/授权码/图案锁不再挤成一条 */
+.platform-mobile .rc-host-qr { padding: 4px 0 2px; }
+.platform-mobile .rc-host-qr img { width: min(64vw, 230px); height: auto; aspect-ratio: 1 / 1; padding: 10px; border-radius: 16px; }
+.platform-mobile .rc-host-line {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid #252e39;
+  border-radius: 14px;
+  background: #171c23;
+  font-size: 14px;
+}
+.platform-mobile .rc-host-line.is-pattern { align-items: stretch; }
+.platform-mobile .rc-k2 { width: auto; font-size: 12px; color: #8b96a6; }
+.platform-mobile .rc-host-code { font-size: 24px; letter-spacing: 4px; line-height: 1.3; text-align: left; word-break: break-all; user-select: all; }
+.platform-mobile .rc-host-addr { font-size: 14px; line-height: 1.5; word-break: break-all; }
+.platform-mobile .rc-host-mode { font-size: 13.5px; line-height: 1.5; color: #c7d2e0; }
+.platform-mobile .rc-pin-row { width: 100%; gap: 8px; }
+.platform-mobile .rc-pin-row .rc-btn { flex: none; width: auto; min-width: 84px; padding: 0 14px; }
+.platform-mobile .rc-auto-approve { min-height: 44px; align-items: flex-start; padding: 2px 0; font-size: 13px; line-height: 1.55; }
+.platform-mobile .rc-auto-approve input { width: 20px; height: 20px; margin-top: 1px; }
+.platform-mobile .rc-pattern-box { width: 100%; align-items: stretch; gap: 12px; }
+.platform-mobile .rc-pattern-grid {
+  grid-template-columns: repeat(3, 44px);
+  grid-template-rows: repeat(3, 44px);
+  gap: 8px;
+  padding: 10px;
+  border-radius: 16px;
+}
+.platform-mobile .rc-pattern-dot { width: 44px; height: 44px; font-size: 15px; }
+.platform-mobile .rc-pattern-seq { font-size: 13px; text-align: center; }
+.platform-mobile .rc-pattern-actions .rc-btn { min-height: 44px; }
+.platform-mobile .rc-host-actions { flex-direction: column; gap: 8px; margin-top: 2px; }
+.platform-mobile .rc-host-actions .rc-btn { flex: none; width: 100%; min-width: 0; }
+
+/* 结束 / 等待确认 / 扫码浮层 */
+.platform-mobile .rc-end-reason { padding: 12px 14px; border-radius: 12px; font-size: 13.5px; }
+.platform-mobile .rc-waiting { padding: 40px 0 16px; gap: 12px; }
+.platform-mobile .rc-wait-title { font-size: 16px; }
+.platform-mobile .rc-wait-sub { font-size: 13px; line-height: 1.6; }
+.platform-mobile .rc-scan { padding: 12px; }
+.platform-mobile .rc-scan-box { padding: 14px; gap: 12px; border-radius: 18px; }
+.platform-mobile .rc-scan-box .rc-btn { width: 100%; }
+.platform-mobile .rc-scan-tip { font-size: 13px; line-height: 1.55; }
+
+/* 会话中 HUD：操作抽屉改底部表格，侧栏/顶栏/面板全部满足 44px 触控 */
+.platform-mobile .rc-sheet,
+.platform-mobile .rc-sheet.touch {
+  left: 8px;
+  right: 8px;
+  top: auto;
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  transform: none;
+  width: auto;
+  max-height: 68vh;
+  padding: 14px;
+  border-radius: 20px;
+  background: rgba(16, 21, 28, 0.97);
+  box-shadow: 0 -10px 36px rgba(0, 0, 0, 0.5);
+  z-index: 28;
+}
+.platform-mobile .rc-sheet-head { margin-bottom: 8px; padding: 0; font-size: 16px; }
+.platform-mobile .rc-panel-x {
+  width: 44px;
+  height: 44px;
+  margin: -6px -8px -6px 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  font-size: 16px;
+}
+.platform-mobile .rc-sheet-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.platform-mobile .rc-act { min-height: 64px; padding: 10px 4px; gap: 5px; border-radius: 14px; font-size: 12px; }
+.platform-mobile .rc-act b { font-size: 20px; }
+.platform-mobile .rc-sheet-subhead { margin: 12px 2px 6px; font-size: 12px; }
+.platform-mobile .rc-sheet-row { gap: 8px; margin-top: 10px; padding-top: 10px; }
+.platform-mobile .rc-sheet-label { width: 100%; margin-bottom: 2px; font-size: 12px; }
+.platform-mobile .rc-chip {
+  min-height: 44px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12.5px;
+}
+.platform-mobile .rc-sidebar { right: 6px; gap: 4px; padding: 5px; border-radius: 16px; }
+.platform-mobile .rc-sbtn { width: 54px; min-height: 48px; padding: 6px 0; justify-content: center; border-radius: 12px; }
+.platform-mobile .rc-sbtn-ic { font-size: 18px; }
+.platform-mobile .rc-sbtn-lb { font-size: 10px; }
+.platform-mobile .rc-topbar { padding: 8px 10px; gap: 6px; padding-right: 56px; }
+.platform-mobile .rc-topback { width: 44px; height: 44px; }
+.platform-mobile .rc-select { min-height: 40px; padding: 6px 8px; font-size: 12.5px; }
+.platform-mobile .rc-status { min-width: 0; font-size: 12px; }
+.platform-mobile .rc-readonly {
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  padding: 10px 12px;
+  border-radius: 16px;
+}
+.platform-mobile .rc-readonly button { min-height: 44px; padding: 0 16px; font-size: 13px; }
+.platform-mobile .rc-panel,
+.platform-mobile .rc-panel-wide {
+  left: 8px;
+  right: 8px;
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  width: auto;
+  max-height: 78vh;
+  overflow-y: auto;
+  transform: none;
+  padding: 14px;
+  border-radius: 20px;
+  z-index: 30;
+}
+.platform-mobile .rc-panel-head { margin-bottom: 10px; font-size: 16px; }
+.platform-mobile .rc-panel-text { min-height: 110px; padding: 10px 12px; border-radius: 12px; font-size: 16px; }
+.platform-mobile .rc-panel-actions { gap: 8px; margin-top: 10px; }
+.platform-mobile .rc-panel-actions .rc-btn { flex: 1 1 140px; min-height: 44px; }
+.platform-mobile .rc-file-drop { padding: 18px 12px; border-radius: 14px; font-size: 14px; }
+.platform-mobile .rc-file-item { padding: 8px 2px; font-size: 13.5px; }
+.platform-mobile .rc-file-item .rc-tbtn { min-height: 44px; padding: 0 14px; border-radius: 10px; }
+.platform-mobile .rc-geo-overlay { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); padding: 10px 14px; font-size: 13px; }
+.platform-mobile .rc-vmctrl { right: 70px; width: 68px; padding: 8px 0 6px; gap: 6px; }
+.platform-mobile .rc-vm-wheel { width: 32px; height: 38px; }
+.platform-mobile .rc-vm-prec { min-height: 36px; padding: 0 8px; font-size: 10.5px; }
+.platform-mobile .rc-play-btn { width: 84px; height: 84px; font-size: 34px; }
 </style>
