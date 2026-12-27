@@ -107,7 +107,7 @@
                   <span>{{ source.issuer }}<template v-if="source.date"> · {{ source.date }}</template></span>
                   <p>{{ source.usedFor }}</p>
                 </div>
-                <a :href="source.url" target="_blank" rel="noopener noreferrer">
+                <a :href="source.url" rel="noopener noreferrer" @click.prevent="openSource(source.url, source.title)">
                   查看原文 <ExternalLink :size="14" />
                 </a>
               </li>
@@ -128,6 +128,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { ExternalLink, X } from 'lucide-vue-next';
 import type { LearningV2EventDetail } from '@yan-zhi/shared';
+import { openUrlInApp } from '../../../utils/open-url-in-app';
 
 const props = defineProps<{
   event: LearningV2EventDetail | null;
@@ -170,6 +171,11 @@ const sourcesHeading = '始末来源';
 
 function sourceLabel(sourceId: string): string {
   return sourceTitles.value.get(sourceId) ?? sourceId;
+}
+
+/** 查看原文：Android 原生壳在 App 内打开（自带返回键回到本档案），其它端回退新标签页 */
+function openSource(url: string, title: string): void {
+  openUrlInApp(url, title);
 }
 
 function focusableElements(): HTMLElement[] {

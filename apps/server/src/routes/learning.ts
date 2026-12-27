@@ -12,6 +12,8 @@ import {
   listErrors, addError,
   listBookWords, deleteCustomBook,
   getWordDetail, getDictationWords, submitDictation, setBookExamAt,
+  getDailyPlan, setDailyPlanQuotas, submitDailyPlan, setDailyPlanReminder,
+  setWordMark, getWordReport, createLearningBackup, listLearningBackups, restoreLearningBackup,
   getLearningContext, getCourses, getSubjects,
   checkDrillAnswer, checkReviewAnswer,
   listLessonProgress, updateLessonProgress,
@@ -184,21 +186,37 @@ router.delete('/books/:bookId', (req, res) => {
   } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
 });
 
-// GET /api/learning/books/:bookId/words —— 词书全量词汇浏览（?page=&size=&q=，分页+搜索）
+// GET /api/learning/books/:bookId/words —— 词书全量词汇浏览（?page=&size=&q=&filter=starred|wrong|unlearned|banned）
 router.get('/books/:bookId/words', (req, res) => {
   try {
     const page = Number(req.query.page ?? 0) || 0;
     const size = Number(req.query.size ?? 50) || 50;
     const q = typeof req.query.q === 'string' ? req.query.q : '';
-    res.json({ data: listBookWords(userIdOf(req), String(req.params.bookId), page, size, q) });
+    const filter = typeof req.query.filter === 'string' ? req.query.filter : '';
+    res.json({ data: listBookWords(userIdOf(req), String(req.params.bookId), page, size, q, filter) });
   } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
 });
 
-// GET /api/learning/books/:bookId/words/:wordId —— 单词卡详情（发音/音标/释义/例句/最近答题/距掌握）
+// GET /api/learning/books/:bookId/words/:wordId —— 单词卡详情（发音/音标/释义/例句/最近答题/距掌握/熟词僻义/易混词）
 router.get('/books/:bookId/words/:wordId', (req, res) => {
   try {
     res.json({ data: getWordDetail(userIdOf(req), String(req.params.bookId), String(req.params.wordId)) });
   } catch (e) { res.status(404).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// PATCH /api/learning/books/:bookId/words/:wordId/mark —— 星标 / 屏蔽 / 助记笔记
+router.patch('/books/:bookId/words/:wordId/mark', (req, res) => {
+  try {
+    const body = req.body as { starred?: boolean; banned?: boolean; note?: string };
+    res.json({ data: setWordMark(userIdOf(req), String(req.params.bookId), String(req.params.wordId), body || {}) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// GET /api/learning/books/:bookId/report —— 单词学习报告（分题型正确率 / 近 7 天 / 三态统计）
+router.get('/books/:bookId/report', (req, res) => {
+  try {
+    res.json({ data: getWordReport(userIdOf(req), String(req.params.bookId)) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
 });
 
 // GET /api/learning/books/:bookId/dictation?size=10|20|all —— 听写选词
@@ -225,6 +243,64 @@ router.patch('/books/:bookId/exam', (req, res) => {
     const raw = req.body?.examAt;
     const examAt = raw === null || raw === '' || raw === undefined ? null : Number(raw);
     res.json({ data: setBookExamAt(userIdOf(req), String(req.params.bookId), examAt) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// GET /api/learning/books/:bookId/daily-plan —— 今日学习包（到期复习 + 错题 + 新词按配额组合）
+router.get('/books/:bookId/daily-plan', (req, res) => {
+  try {
+    res.json({ data: getDailyPlan(userIdOf(req), String(req.params.bookId)) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// PUT /api/learning/books/:bookId/daily-plan/config —— 调整学习包配额 { newWords?, review?, wrong? }
+router.put('/books/:bookId/daily-plan/config', (req, res) => {
+  try {
+    const body = req.body as { newWords?: number; new?: number; review?: number; wrong?: number };
+    res.json({ data: setDailyPlanQuotas(userIdOf(req), String(req.params.bookId), body || {}) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// PUT /api/learning/books/:bookId/daily-plan/reminder —— 每日固定复习提醒 { enabled?, time? }
+router.put('/books/:bookId/daily-plan/reminder', (req, res) => {
+  try {
+    const body = req.body as { enabled?: boolean; time?: string };
+    res.json({ data: setDailyPlanReminder(userIdOf(req), String(req.params.bookId), body || {}) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// POST /api/learning/books/:bookId/daily-plan/submit —— 交卷（服务端判分 + 自评三档更新 SRS）
+router.post('/books/:bookId/daily-plan/submit', (req, res) => {
+  try {
+    const body = req.body as { questions?: unknown; answers?: unknown };
+    if (!Array.isArray(body.questions) || !Array.isArray(body.answers)) {
+      res.status(400).json({ error: 'questions 与 answers 必为数组' });
+      return;
+    }
+    res.json({
+      data: submitDailyPlan(
+        userIdOf(req), String(req.params.bookId),
+        body.answers as DrillAnswer[],
+        body.questions as Parameters<typeof submitDailyPlan>[3],
+      ),
+    });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// ── 学习数据备份快照（自动每 6 小时最多一份 + 手动 + 合并恢复） ───────────────
+router.post('/backup/snapshot', (req, res) => {
+  try { res.json({ data: createLearningBackup(userIdOf(req)) }); }
+  catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+router.get('/backup/snapshots', (req, res) => {
+  try { res.json({ data: listLearningBackups(userIdOf(req)) }); }
+  catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+router.post('/backup/restore', (req, res) => {
+  try {
+    const id = String(req.body?.id || '');
+    if (!id) { res.status(400).json({ error: 'id 必填' }); return; }
+    res.json({ data: restoreLearningBackup(userIdOf(req), id) });
   } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
 });
 
@@ -288,7 +364,7 @@ router.post('/answer/check', (req, res) => {
     const body = req.body as { question?: unknown; answer?: unknown; bookId?: unknown; review?: unknown };
     const question = body.question as Parameters<typeof checkDrillAnswer>[2] | undefined;
     const answer = body.answer as DrillAnswer | undefined;
-    if (!question || !answer || !['choice', 'spelling', 'dictation', 'cloze'].includes(String(question.kind))
+    if (!question || !answer || !['choice', 'spelling', 'dictation', 'cloze', 'listening', 'word_form'].includes(String(question.kind))
       || typeof question.qid !== 'string' || typeof question.wordId !== 'string') {
       res.status(400).json({ error: 'question 与 answer 必填，且题型有效' });
       return;

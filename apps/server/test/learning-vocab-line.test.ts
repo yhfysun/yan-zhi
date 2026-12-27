@@ -1,13 +1,16 @@
-// 英语单词线回归（2026-12-27）：三态标签 / 单词卡详情 / 听写闭环 / 考试日倒数与提醒。
+// 英语单词线回归（2026-12-27）：三态标签 / 单词卡详情 / 听写闭环 / 考试日倒数与提醒 / 每日学习包与自评。
 import { describe, it, expect } from 'vitest';
+import { db } from '../src/db';
 import {
   wordStateOf, remainingToMaster, dictationHint, isDictationCorrect, normalizeDictationAnswer,
   clampDictationRepeat, clampDictationIntervalSec, SRS_BOX_COUNT,
+  srsApplySelfRating, srsApplyAnswer, normalizeSelfRating,
 } from '../src/learning/srs';
 import {
   createCustomBook, listBookWords, getWordDetail, getDictationWords, submitDictation,
   setBookExamAt, listWordBooks, daysUntilExam, examReminderAt,
   dueExamReminders, drainExamReminders,
+  getDailyPlan, setDailyPlanQuotas, getDailyPlanQuotas, submitDailyPlan,
 } from '../src/learning/service';
 
 const uid = `vocab-line-${Date.now()}`;
@@ -104,6 +107,105 @@ describe('单词卡详情 / 听写闭环 / 考试日', () => {
     expect(detail.state).toBe('mastered');
     expect(detail.remaining).toBe(0);
     expect(detail.mastered).toBe(true);
+  });
+
+  it('自评三档 SRS：认识/模糊/忘了按答题结果调整盒与下次复习时间', () => {
+    const now = 1_700_000_000_000;
+    const day = 86_400_000;
+    // 认识：答对升盒；答错但自认认识保留原盒
+    expect(srsApplySelfRating(2, true, 'know', now)).toEqual({ box: 3, dueAt: now + 7 * day });
+    expect(srsApplySelfRating(3, false, 'know', now)).toEqual({ box: 3, dueAt: now + 7 * day });
+    // 模糊：答对保持原盒、答错降一盒，间隔取该盒间隔一半（向上取整，至少 1 天）
+    expect(srsApplySelfRating(3, true, 'fuzzy', now)).toEqual({ box: 3, dueAt: now + 4 * day });
+    expect(srsApplySelfRating(3, false, 'fuzzy', now)).toEqual({ box: 2, dueAt: now + 2 * day });
+    expect(srsApplySelfRating(1, true, 'fuzzy', now)).toEqual({ box: 1, dueAt: now + day });
+    // 忘了：无论对错回盒 1 次日重来
+    expect(srsApplySelfRating(5, true, 'forgot', now)).toEqual({ box: 1, dueAt: now + day });
+    // 无自评走原规则
+    expect(srsApplyAnswer(2, true, null, now)).toEqual({ box: 3, dueAt: now + 7 * day });
+    expect(srsApplyAnswer(2, false, undefined, now)).toEqual({ box: 1, dueAt: now + day });
+    expect(normalizeSelfRating(' KNOW ')).toBe('know');
+    expect(normalizeSelfRating('fuzzy')).toBe('fuzzy');
+    expect(normalizeSelfRating('unknown')).toBeNull();
+  });
+
+  it('每日学习包：按配额组合到期复习/错题/新词，交卷后按自评更新 SRS 并记完成状态', () => {
+    const planUid = `${uid}-plan`;
+    const bookId = createCustomBook(planUid, '学习包词单', [
+      { word: 'apple', gloss: 'n. 苹果', example: 'An apple a day.' },
+      { word: 'banana', gloss: 'n. 香蕉' },
+      { word: 'cherry', gloss: 'n. 樱桃' },
+      { word: 'date', gloss: 'n. 枣' },
+      { word: 'elder', gloss: 'n. 长者' },
+    ]);
+    const words = getDictationWords(planUid, bookId, 'all');
+    const byWord = new Map(words.map((w) => [w.word, w]));
+
+    // apple 连对 3 次到 box4，再把 due_at 改到过去 → 到期复习
+    for (let i = 0; i < 3; i += 1) {
+      submitDictation(planUid, bookId, [{ wordId: byWord.get('apple')!.id, answer: 'apple' }]);
+    }
+    db.prepare('UPDATE learning_word SET due_at = ? WHERE user_id = ? AND book_id = ? AND word = ?')
+      .run(Date.now() - 60_000, planUid, bookId, 'apple');
+    // banana 最近一次答错 → 错题（未到期）
+    submitDictation(planUid, bookId, [{ wordId: byWord.get('banana')!.id, answer: 'banan' }]);
+    // cherry/date/elder 未练 → 新词
+
+    expect(getDailyPlanQuotas(planUid, bookId)).toEqual({ newWords: 10, review: 20, wrong: 10 });
+    expect(setDailyPlanQuotas(planUid, bookId, { newWords: 1, review: 1, wrong: 1 }))
+      .toEqual({ newWords: 1, review: 1, wrong: 1 });
+
+    const plan = getDailyPlan(planUid, bookId);
+    expect(plan.quotas).toEqual({ newWords: 1, review: 1, wrong: 1 });
+    expect(plan.available).toEqual({ review: 1, wrong: 1, newWords: 3 });
+    expect(plan.selected).toEqual({ review: 1, wrong: 1, newWords: 1 });
+    expect(plan.totalWords).toBe(3);
+    expect(plan.questions.length).toBe(3);
+    expect(new Set(plan.questions.map((q) => q.bucket))).toEqual(new Set(['review', 'wrong', 'new']));
+    expect(plan.upcoming7d.length).toBe(7);
+    expect(plan.upcoming7d[0].count).toBe(1);
+    expect(plan.completedToday).toBe(false);
+
+    // 答题：apple 答对自评模糊；banana 答对自评认识；cherry 答错自评忘了
+    const answers = plan.questions.map((q) => {
+      const word = q.wordId === byWord.get('apple')!.id ? 'apple'
+        : q.wordId === byWord.get('banana')!.id ? 'banana' : 'cherry';
+      const w = byWord.get(word)!;
+      const selfRating = word === 'apple' ? 'fuzzy' as const : word === 'banana' ? 'know' as const : 'forgot' as const;
+      if (q.kind === 'choice') {
+        return { qid: q.qid, kind: 'choice' as const, picked: word === 'cherry' ? 'n. 错的' : w.gloss, selfRating };
+      }
+      return { qid: q.qid, kind: q.kind, typed: word === 'cherry' ? 'wrong' : w.word, selfRating };
+    });
+    const result = submitDailyPlan(planUid, bookId, answers, plan.questions);
+    expect(result.correct).toBe(2);
+    expect(result.total).toBe(3);
+    expect(result.results.map((r) => r.selfRating)).toEqual(
+      plan.questions.map((q) => (q.wordId === byWord.get('apple')!.id ? 'fuzzy' : q.wordId === byWord.get('banana')!.id ? 'know' : 'forgot')),
+    );
+
+    const apple = getWordDetail(planUid, bookId, byWord.get('apple')!.id);
+    expect(apple.box).toBe(4); // 模糊 + 答对：保持原盒
+    expect(apple.recentAnswers[0].selfRating).toBe('fuzzy');
+    expect(apple.dueAt!).toBeGreaterThan(Date.now() + 6.9 * 86_400_000);
+    const banana = getWordDetail(planUid, bookId, byWord.get('banana')!.id);
+    expect(banana.box).toBe(2); // 认识 + 答对：从 1 升到 2
+    expect(banana.recentAnswers[0].selfRating).toBe('know');
+    const cherry = getWordDetail(planUid, bookId, byWord.get('cherry')!.id);
+    expect(cherry.box).toBe(1); // 忘了：回盒 1
+    expect(cherry.recentAnswers[0].selfRating).toBe('forgot');
+    expect(cherry.dueAt!).toBeLessThan(Date.now() + 1.1 * 86_400_000);
+
+    const after = getDailyPlan(planUid, bookId);
+    expect(after.completedToday).toBe(true);
+    // 交卷后：apple/banana/cherry 都未到期；cherry 最近一次答错 → 错题；date/elder 仍未练
+    expect(after.available.review).toBe(0);
+    expect(after.available.wrong).toBe(1);
+    expect(after.available.newWords).toBe(2);
+
+    // 配额边界钳制
+    expect(setDailyPlanQuotas(planUid, bookId, { newWords: 999, review: -5, wrong: 7 }))
+      .toEqual({ newWords: 50, review: 0, wrong: 7 });
   });
 
   it('考试日：设置/清除 + 首页倒数 + 考前一晚提醒只消费一次', () => {

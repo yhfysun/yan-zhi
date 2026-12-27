@@ -7996,10 +7996,48 @@ db.exec(`
     correct INTEGER NOT NULL DEFAULT 0,
     given TEXT,
     expected TEXT,
+    self_rating TEXT,
     created_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_learning_word_answer_user_word
     ON learning_word_answer(user_id, book_id, word_id, created_at DESC);
+
+  -- 每日学习包配额（按用户 × 词书保存；缺省走 DEFAULT_DAILY_PLAN_QUOTAS）
+  CREATE TABLE IF NOT EXISTS learning_daily_plan_pref (
+    user_id TEXT NOT NULL,
+    book_id TEXT NOT NULL,
+    new_quota INTEGER NOT NULL DEFAULT 10,
+    review_quota INTEGER NOT NULL DEFAULT 20,
+    wrong_quota INTEGER NOT NULL DEFAULT 10,
+    remind_enabled INTEGER NOT NULL DEFAULT 0,
+    remind_time TEXT NOT NULL DEFAULT '20:00',
+    last_reminded_on TEXT,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, book_id)
+  );
+
+  -- 单词星标 / 屏蔽 / 助记笔记（按用户 × 词书 × 词保存，内置词未作答也有行）
+  CREATE TABLE IF NOT EXISTS learning_word_mark (
+    user_id TEXT NOT NULL,
+    book_id TEXT NOT NULL,
+    word_id TEXT NOT NULL,
+    word TEXT NOT NULL,
+    starred INTEGER NOT NULL DEFAULT 0,
+    banned INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, book_id, word_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_learning_word_mark_user ON learning_word_mark(user_id, book_id);
+
+  -- 英语学习数据自动/手动备份快照
+  CREATE TABLE IF NOT EXISTS learning_backup_snapshot (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_learning_backup_user ON learning_backup_snapshot(user_id, created_at DESC);
 
   -- 阅读标注（划线/批注）与书架/进度同步状态
   CREATE TABLE IF NOT EXISTS reading_annotation (
@@ -8052,6 +8090,11 @@ db.exec(`
     updated_at INTEGER NOT NULL
   );
 `);
+// 旧库补列：答后自评三档（know/fuzzy/forgot）
+try { db.exec('ALTER TABLE learning_word_answer ADD COLUMN self_rating TEXT'); } catch {}
+try { db.exec('ALTER TABLE learning_daily_plan_pref ADD COLUMN remind_enabled INTEGER NOT NULL DEFAULT 0'); } catch {}
+try { db.exec("ALTER TABLE learning_daily_plan_pref ADD COLUMN remind_time TEXT NOT NULL DEFAULT '20:00'"); } catch {}
+try { db.exec('ALTER TABLE learning_daily_plan_pref ADD COLUMN last_reminded_on TEXT'); } catch {}
 
 // ===== 任务（独立待办，从笔记解耦） =====
 // 任务已统一收敛到「任务看板」(board_issue)，旧 todo 模块已下线，不再建表。

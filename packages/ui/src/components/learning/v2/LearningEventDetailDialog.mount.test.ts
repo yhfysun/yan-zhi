@@ -74,6 +74,25 @@ describe('LearningEventDetailDialog', () => {
     expect(document.activeElement?.getAttribute('aria-label')).toContain('关闭事件档案');
   });
 
+  it('opens source inside the app on native shell (YzWebViewer) instead of external browser', async () => {
+    const opened: Array<{ url: string; title?: string }> = [];
+    (window as unknown as { Capacitor?: unknown }).Capacitor = {
+      isNativePlatform: () => true,
+      Plugins: { YzWebViewer: { open: (opts: { url: string; title?: string }) => { opened.push(opts); return Promise.resolve(); } } },
+    };
+    try {
+      await mount(true);
+      const link = document.body.querySelector(
+        '[data-learning-event-dialog] a[href="https://www.zunyihy.cn/n181/index.html"]',
+      ) as HTMLElement | null;
+      expect(link).toBeTruthy();
+      link?.click();
+      expect(opened).toEqual([{ url: 'https://www.zunyihy.cn/n181/index.html', title: '遵义会议伟大转折' }]);
+    } finally {
+      delete (window as unknown as { Capacitor?: unknown }).Capacitor;
+    }
+  });
+
   it('closes with Escape without closing the lesson', async () => {
     const { closed } = await mount(true);
 

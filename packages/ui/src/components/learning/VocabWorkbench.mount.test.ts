@@ -7,6 +7,7 @@ const apiMock = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
   patch: vi.fn(),
+  put: vi.fn(),
 }));
 vi.mock('../../api/client', () => ({ api: apiMock }));
 vi.mock('../../utils/nativeTts', () => ({
@@ -22,9 +23,27 @@ beforeEach(() => {
   apiMock.get.mockReset();
   apiMock.post.mockReset();
   apiMock.patch.mockReset();
+  apiMock.put.mockReset();
+  apiMock.put.mockImplementation(async (_url: string, body: any) => ({ data: body }));
   apiMock.get.mockImplementation(async (url: string) => {
     if (url === '/learning/books') {
       return { data: [{ id: 'b1', name: 'CET4', wordCount: 120, levelCount: 6, dueCount: 3, examAt }] };
+    }
+    if (url === '/learning/books/b1/daily-plan') {
+      return { data: {
+        bookId: 'b1',
+        date: '2026-12-27',
+        quotas: { newWords: 10, review: 20, wrong: 10 },
+        available: { review: 1, wrong: 1, newWords: 1 },
+        selected: { review: 1, wrong: 1, newWords: 1 },
+        questions: [
+          { kind: 'choice', qid: 'pq1', wordId: 'w1', prompt: 'apple', phonetic: '/ˈæpl/', options: ['n. 苹果', 'n. 书'], bucket: 'review' },
+          { kind: 'spelling', qid: 'pq2', wordId: 'w2', prompt: 'n. 书', gloss: 'n. 书', hint: 'b＿＿（4 个字母）', bucket: 'new' },
+        ],
+        totalWords: 2,
+        upcoming7d: [{ date: '2026-12-27', count: 1 }, { date: '2026-12-28', count: 2 }],
+        completedToday: false,
+      } };
     }
     if (url.startsWith('/learning/books/b1/words/w1')) {
       return { data: { id: 'w1', word: 'apple', phonetic: '/ˈæpl/', gloss: 'n. 苹果', example: 'An apple.', box: 1, state: 'new', remaining: 4,
@@ -51,7 +70,19 @@ beforeEach(() => {
     }
     return { data: {} };
   });
-  apiMock.post.mockImplementation(async (url: string) => {
+  apiMock.post.mockImplementation(async (url: string, body?: any) => {
+    if (url === '/learning/answer/check') {
+      if (body?.question?.qid === 'pq1') {
+        return { data: { correct: body?.answer?.picked === 'n. 苹果', word: 'apple', expected: 'n. 苹果', gloss: 'n. 苹果', explanation: '答对了。apple：n. 苹果' } };
+      }
+      return { data: { correct: false, word: 'book', expected: 'book', gloss: 'n. 书', explanation: '正确拼写是「book」，意思是「n. 书」。' } };
+    }
+    if (url.includes('/daily-plan/submit')) {
+      return { data: { correct: 1, total: 2, stars: 1, passed: false, pct: 50, results: [
+        { qid: 'pq1', wordId: 'w1', word: 'apple', correct: true, expected: 'n. 苹果', given: 'n. 苹果', gloss: 'n. 苹果', selfRating: 'know', box: 2, dueAt: Date.now() + 86_400_000, bucket: 'review' },
+        { qid: 'pq2', wordId: 'w2', word: 'book', correct: false, expected: 'book', given: 'bok', gloss: 'n. 书', selfRating: 'forgot', box: 1, dueAt: Date.now() + 86_400_000, bucket: 'new' },
+      ] } };
+    }
     if (url.includes('/dictation/submit')) {
       return { data: { correct: 1, total: 2, stars: 1, passed: false, pct: 50, results: [
         { wordId: 'w1', word: 'apple', correct: true, expected: 'apple', given: 'apple', gloss: 'n. 苹果' },
@@ -146,6 +177,70 @@ describe('VocabWorkbench', () => {
     await nextTick();
     expect(host.querySelector('[data-round-result]')).toBeNull();
     expect(host.querySelector('[data-round-progress]')?.textContent).toContain('1 / 1 词');
+  });
+
+  it('每日学习包：配额/未来 7 天 → 答题判题 → 三档自评 → 提交结果', async () => {
+    const host = mount();
+    await vi.waitFor(() => expect(host.querySelector('[data-vocab-book="b1"]')).toBeTruthy());
+    (host.querySelector('[data-vocab-book="b1"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelector('[data-vocab-tab="plan"]')).toBeTruthy());
+    (host.querySelector('[data-vocab-tab="plan"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelector('[data-vocab-plan]')).toBeTruthy());
+    await vi.waitFor(() => expect(host.querySelector('[data-plan-selected]')?.textContent).toContain('复习 1 · 错题 1 · 新词 1'));
+    expect(host.querySelector('[data-plan-upcoming]')?.textContent).toContain('未来 7 天复习量');
+
+    (host.querySelector('[data-plan-start]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelector('[data-plan-progress]')?.textContent).toContain('1 / 2 词'));
+    expect(host.querySelector('.vocab-plan-bucket')?.textContent).toContain('到期复习');
+
+    // 第 1 题：看词选义 → 判题反馈 → 自评「认识」
+    const options = [...host.querySelectorAll('[data-plan-option]')] as HTMLButtonElement[];
+    options[0].click();
+    await nextTick();
+    (host.querySelector('[data-plan-check]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelector('[data-plan-feedback]')).toBeTruthy());
+    expect(host.querySelector('[data-plan-feedback]')?.textContent).toContain('答对了');
+    expect(host.querySelector('[data-plan-rate="know"]')).toBeTruthy();
+    expect(host.querySelector('[data-plan-rate="fuzzy"]')).toBeTruthy();
+    expect(host.querySelector('[data-plan-rate="forgot"]')).toBeTruthy();
+    (host.querySelector('[data-plan-rate="know"]') as HTMLButtonElement).click();
+    await nextTick();
+    expect(host.querySelector('[data-plan-progress]')?.textContent).toContain('2 / 2 词');
+
+    // 第 2 题：看义拼词 → 答错 → 自评「忘了」→ 自动提交
+    const input = host.querySelector('[data-plan-input]') as HTMLInputElement;
+    input.value = 'bok';
+    input.dispatchEvent(new Event('input'));
+    await nextTick();
+    (host.querySelector('[data-plan-check]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelector('[data-plan-feedback]')?.textContent).toContain('答错了'));
+    (host.querySelector('[data-plan-rate="forgot"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelector('[data-plan-result]')).toBeTruthy());
+    expect(host.querySelector('[data-plan-result]')?.textContent).toContain('答对 1 / 2');
+    expect(host.querySelector('[data-plan-result]')?.textContent).toContain('自评：认识');
+    expect(host.querySelector('[data-plan-result]')?.textContent).toContain('自评：忘了');
+    const submitCall = apiMock.post.mock.calls.find(([url]) => String(url).includes('/daily-plan/submit'));
+    expect(submitCall?.[1]?.answers?.[0]?.selfRating).toBe('know');
+    expect(submitCall?.[1]?.answers?.[1]?.selfRating).toBe('forgot');
+  });
+
+  it('每日学习包配额可调：保存后 PUT 配置并重新拉取学习包', async () => {
+    const host = mount();
+    await vi.waitFor(() => expect(host.querySelector('[data-vocab-book="b1"]')).toBeTruthy());
+    (host.querySelector('[data-vocab-book="b1"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelector('[data-vocab-tab="plan"]')).toBeTruthy());
+    (host.querySelector('[data-vocab-tab="plan"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelector('[data-plan-quota="new"]')).toBeTruthy());
+    const quotaInput = host.querySelector('[data-plan-quota="new"]') as HTMLInputElement;
+    quotaInput.value = '5';
+    quotaInput.dispatchEvent(new Event('input'));
+    await nextTick();
+    (host.querySelector('[data-plan-save-quota]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(apiMock.put).toHaveBeenCalled());
+    expect(apiMock.put.mock.calls[0][1]).toMatchObject({ newWords: 5, review: 20, wrong: 10 });
+    await vi.waitFor(() => expect(
+      apiMock.get.mock.calls.filter(([url]) => url === '/learning/books/b1/daily-plan').length,
+    ).toBeGreaterThanOrEqual(2));
   });
 
   it('听写闭环：选词/参数 → 提示阶梯 → 统一对答案 → 只重练错词', async () => {

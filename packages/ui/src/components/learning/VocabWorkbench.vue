@@ -10,6 +10,7 @@
       </div>
       <div class="vocab-switch">
         <button type="button" :class="{ active: view === 'words' }" data-vocab-tab="words" :disabled="!activeBookId" @click="openWords">单词卡</button>
+        <button type="button" :class="{ active: view === 'plan' }" data-vocab-tab="plan" :disabled="!activeBookId" @click="openPlan">学习包</button>
         <button type="button" :class="{ active: view === 'dictation' }" data-vocab-tab="dictation" :disabled="!activeBookId" @click="openDictation">听写</button>
         <button type="button" :class="{ active: view === 'round' }" data-vocab-tab="round" :disabled="!activeBookId" @click="openRound">短轮次</button>
       </div>
@@ -59,6 +60,130 @@
         </button>
       </div>
       <div v-if="words.length === 0" class="vocab-empty">词表为空</div>
+    </div>
+
+    <!-- 每日学习包：到期复习 + 错题 + 新词按配额组合；答后自评三档 -->
+    <div v-else-if="view === 'plan'" class="vocab-plan" data-vocab-plan>
+      <div v-if="planLoading" class="vocab-empty">加载中…</div>
+      <template v-else>
+        <!-- 配置与开始 -->
+        <div v-if="!planStarted && !planResult" class="vocab-plan-setup">
+          <div class="vocab-plan-summary" data-plan-summary>
+            <span>今日学习包</span>
+            <b data-plan-selected>复习 {{ planSelected.review }} · 错题 {{ planSelected.wrong }} · 新词 {{ planSelected.newWords }}</b>
+            <em v-if="planCompletedToday" data-plan-done>今日已完成</em>
+          </div>
+          <div class="vocab-plan-quotas">
+            <label>新词 <input v-model.number="planQuotaNew" type="number" min="0" max="50" data-plan-quota="new" /></label>
+            <label>复习 <input v-model.number="planQuotaReview" type="number" min="0" max="100" data-plan-quota="review" /></label>
+            <label>错题 <input v-model.number="planQuotaWrong" type="number" min="0" max="50" data-plan-quota="wrong" /></label>
+            <button type="button" class="vocab-mini" data-plan-save-quota @click="savePlanQuotas">保存配额</button>
+          </div>
+          <p class="vocab-hint">按配额组合「到期复习」「错题」「未练新词」，一次开始；答题后可自评认识/模糊/忘了，调整下次复习时间。</p>
+          <div class="vocab-plan-actions">
+            <button type="button" class="vocab-primary" data-plan-start :disabled="planQuestions.length === 0" @click="startPlan">开始学习包</button>
+            <button type="button" class="vocab-mini" @click="openPlan">刷新</button>
+          </div>
+          <div v-if="planQuestions.length === 0" class="vocab-empty" data-plan-empty>今天没有新词，也没有到期复习</div>
+          <div v-if="planUpcoming.length" class="vocab-plan-upcoming" data-plan-upcoming>
+            <b>未来 7 天复习量</b>
+            <div class="vocab-plan-bars">
+              <div v-for="d in planUpcoming" :key="d.date" class="vocab-plan-bar">
+                <span class="vocab-plan-bar-count">{{ d.count }}</span>
+                <i :style="{ height: `${Math.max(4, Math.min(36, d.count * 6))}px` }"></i>
+                <small>{{ d.date.slice(5) }}</small>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 答题与自评 -->
+        <div v-else-if="planStarted && !planResult" class="vocab-plan-run" data-plan-run>
+          <div class="vocab-dict-progress">
+            <span data-plan-progress>第 {{ planIndex + 1 }} / {{ planQuestions.length }} 词</span>
+            <em v-if="currentPlanQuestion" class="vocab-plan-bucket">{{ bucketLabel(currentPlanQuestion.bucket) }}</em>
+          </div>
+          <div v-if="currentPlanQuestion" class="vocab-round-question" :data-plan-kind="currentPlanQuestion.kind">
+            <template v-if="currentPlanQuestion.kind === 'choice'">
+              <b class="vocab-round-word">{{ currentPlanQuestion.prompt }}</b>
+              <span v-if="currentPlanQuestion.phonetic" class="vocab-phonetic">{{ currentPlanQuestion.phonetic }}</span>
+              <div class="vocab-round-options">
+                <button
+                  v-for="opt in currentPlanQuestion.options || []"
+                  :key="opt"
+                  type="button"
+                  class="vocab-mini"
+                  :class="{ active: planPicks[currentPlanQuestion.qid] === opt }"
+                  :disabled="planChecked"
+                  data-plan-option
+                  @click="pickPlanOption(opt)"
+                >{{ opt }}</button>
+              </div>
+            </template>
+            <template v-else-if="currentPlanQuestion.kind === 'dictation'">
+              <button type="button" class="vocab-mini" data-plan-play @click="playPlanAudio">🔊 播放单词</button>
+              <p class="vocab-hint">{{ currentPlanQuestion.hint }}</p>
+              <input
+                v-model="planTyped[currentPlanQuestion.qid]"
+                type="text"
+                class="vocab-input"
+                placeholder="输入听到的单词"
+                data-plan-input
+                autocomplete="off"
+                :disabled="planChecked"
+              />
+            </template>
+            <template v-else>
+              <b class="vocab-round-word">{{ currentPlanQuestion.prompt }}</b>
+              <p v-if="currentPlanQuestion.gloss" class="vocab-hint">{{ currentPlanQuestion.gloss }}</p>
+              <p v-if="currentPlanQuestion.hint" class="vocab-hint">{{ currentPlanQuestion.hint }}</p>
+              <input
+                v-model="planTyped[currentPlanQuestion.qid]"
+                type="text"
+                class="vocab-input"
+                placeholder="输入单词"
+                data-plan-input
+                autocomplete="off"
+                :disabled="planChecked"
+              />
+            </template>
+          </div>
+
+          <div v-if="planChecked && planFeedback" class="vocab-plan-feedback" :class="{ correct: planFeedback.correct, wrong: !planFeedback.correct }" data-plan-feedback>
+            <b>{{ planFeedback.correct ? '答对了' : '答错了' }}</b>
+            <span v-if="!planFeedback.correct">正确答案：{{ planFeedback.expected }}</span>
+            <p>{{ planFeedback.explanation }}</p>
+            <div class="vocab-plan-rate" data-plan-rate-row>
+              <span>这道题你觉得自己：</span>
+              <button type="button" class="vocab-mini" data-plan-rate="know" :disabled="planSubmitting" @click="ratePlan('know')">认识</button>
+              <button type="button" class="vocab-mini" data-plan-rate="fuzzy" :disabled="planSubmitting" @click="ratePlan('fuzzy')">模糊</button>
+              <button type="button" class="vocab-mini" data-plan-rate="forgot" :disabled="planSubmitting" @click="ratePlan('forgot')">忘了</button>
+            </div>
+          </div>
+          <div v-else class="vocab-dict-actions">
+            <button type="button" class="vocab-primary" data-plan-check :disabled="!planAnswerReady" @click="checkPlanAnswer">确认本题</button>
+            <button type="button" class="vocab-mini" @click="resetPlan">返回学习包</button>
+          </div>
+        </div>
+
+        <!-- 结果 -->
+        <div v-else-if="planResult" class="vocab-plan-result" data-plan-result>
+          <div class="vocab-stars">{{ '★'.repeat(planResult.stars) }}{{ '☆'.repeat(3 - planResult.stars) }}</div>
+          <p>答对 {{ planResult.correct }} / {{ planResult.total }}（{{ planResult.pct }}%）</p>
+          <ul class="vocab-result-list">
+            <li v-for="r in planResult.results" :key="r.qid" :class="{ wrong: !r.correct }">
+              <b>{{ r.word }}</b>
+              <span>{{ r.gloss }}</span>
+              <em v-if="!r.correct">你答：{{ r.given || '（空）' }} · 正确答案：{{ r.expected }}</em>
+              <small v-if="r.selfRating" class="vocab-plan-rate-tag">自评：{{ selfRatingLabel(r.selfRating) }}</small>
+            </li>
+          </ul>
+          <div class="vocab-dict-actions">
+            <button type="button" class="vocab-primary" data-plan-again @click="openPlan">再来一组</button>
+            <button type="button" class="vocab-mini" @click="openWords">看单词卡</button>
+          </div>
+        </div>
+      </template>
     </div>
 
     <!-- 听写闭环 -->
@@ -240,7 +365,7 @@
           <b>最近答题记录</b>
           <ul v-if="(activeWord.recentAnswers || []).length">
             <li v-for="a in activeWord.recentAnswers || []" :key="a.id" :class="{ wrong: !a.correct }">
-              {{ a.kind }} · {{ a.correct ? '答对' : `答错（你：${a.given || '空'}）` }} · {{ formatTime(a.createdAt) }}
+              {{ a.kind }} · {{ a.correct ? '答对' : `答错（你：${a.given || '空'}）` }}<template v-if="a.selfRating"> · 自评 {{ selfRatingLabel(a.selfRating) }}</template> · {{ formatTime(a.createdAt) }}
             </li>
           </ul>
           <p v-else class="vocab-hint">还没有答题记录</p>
@@ -275,7 +400,7 @@ interface WordItem {
   hint?: string;
 }
 interface WordDetail extends WordItem {
-  recentAnswers: Array<{ id: string; kind: string; correct: boolean; given: string | null; expected: string | null; createdAt: number }>;
+  recentAnswers: Array<{ id: string; kind: string; correct: boolean; given: string | null; expected: string | null; selfRating?: string | null; createdAt: number }>;
 }
 interface DictationResult {
   correct: number;
@@ -285,7 +410,7 @@ interface DictationResult {
   results: Array<{ wordId: string; word: string; correct: boolean; expected: string; given: string; gloss: string }>;
 }
 
-const view = ref<'books' | 'words' | 'dictation' | 'round'>('books');
+const view = ref<'books' | 'words' | 'plan' | 'dictation' | 'round'>('books');
 const books = ref<BookItem[]>([]);
 const activeBookId = ref('');
 const words = ref<WordItem[]>([]);
@@ -340,8 +465,85 @@ const roundResult = ref<RoundResult | null>(null);
 const roundLoading = ref(false);
 const roundError = ref('');
 
+// ── 每日学习包 + 自评三档（2026-12-27 英语线 P0） ───────────────────────────
+type PlanBucket = 'review' | 'wrong' | 'new';
+type SelfRating = 'know' | 'fuzzy' | 'forgot';
+interface DailyPlanQuestion extends RoundQuestion {
+  bucket: PlanBucket;
+}
+interface DailyPlanView {
+  bookId: string;
+  date: string;
+  quotas: { newWords: number; review: number; wrong: number };
+  available: { review: number; wrong: number; newWords: number };
+  selected: { review: number; wrong: number; newWords: number };
+  questions: DailyPlanQuestion[];
+  totalWords: number;
+  upcoming7d: Array<{ date: string; count: number }>;
+  completedToday: boolean;
+}
+interface PlanFeedback {
+  correct: boolean;
+  word: string;
+  expected: string;
+  gloss: string;
+  explanation: string;
+}
+interface PlanAnswerPayload {
+  qid: string;
+  kind: RoundQuestion['kind'];
+  picked?: string;
+  typed?: string;
+  selfRating?: SelfRating;
+}
+interface DailyPlanResult {
+  correct: number;
+  total: number;
+  stars: number;
+  pct: number;
+  results: Array<{
+    qid: string;
+    wordId: string;
+    word: string;
+    correct: boolean;
+    expected: string;
+    given: string | null;
+    gloss: string;
+    selfRating: SelfRating | null;
+    box: number;
+    dueAt: number | null;
+    bucket?: PlanBucket;
+  }>;
+}
+
+const planLoading = ref(false);
+const planQuotaNew = ref(10);
+const planQuotaReview = ref(20);
+const planQuotaWrong = ref(10);
+const planQuestions = ref<DailyPlanQuestion[]>([]);
+const planSelected = ref({ review: 0, wrong: 0, newWords: 0 });
+const planAvailable = ref({ review: 0, wrong: 0, newWords: 0 });
+const planUpcoming = ref<Array<{ date: string; count: number }>>([]);
+const planCompletedToday = ref(false);
+const planStarted = ref(false);
+const planIndex = ref(0);
+const planPicks = reactive<Record<string, string>>({});
+const planTyped = reactive<Record<string, string>>({});
+const planChecked = ref(false);
+const planFeedback = ref<PlanFeedback | null>(null);
+const planAnswerMap = reactive<Record<string, PlanAnswerPayload>>({});
+const planResult = ref<DailyPlanResult | null>(null);
+const planSubmitting = ref(false);
+
 const currentBook = computed(() => books.value.find((b) => b.id === activeBookId.value) || null);
 const examDays = computed(() => (currentBook.value?.examAt ? daysLeft(currentBook.value.examAt) : null));
+const currentPlanQuestion = computed<DailyPlanQuestion | null>(() => planQuestions.value[planIndex.value] || null);
+const planAnswerReady = computed(() => {
+  const q = currentPlanQuestion.value;
+  if (!q) return false;
+  if (q.kind === 'choice') return !!planPicks[q.qid];
+  return !!String(planTyped[q.qid] || '').trim();
+});
 const wrongWords = computed(() => {
   const wrongIds = new Set((dictResult.value?.results || []).filter((r) => !r.correct).map((r) => r.wordId));
   return dictWords.value.filter((w) => wrongIds.has(w.id));
@@ -362,6 +564,19 @@ function stateLabel(state: string): string {
   if (state === 'mastered') return '已掌握';
   if (state === 'learning') return '学习中';
   return '新词';
+}
+
+function bucketLabel(bucket: PlanBucket): string {
+  if (bucket === 'review') return '到期复习';
+  if (bucket === 'wrong') return '错题';
+  return '新词';
+}
+
+function selfRatingLabel(rating: string | null | undefined): string {
+  if (rating === 'know') return '认识';
+  if (rating === 'fuzzy') return '模糊';
+  if (rating === 'forgot') return '忘了';
+  return '';
 }
 
 function daysLeft(examAt: number): number {
@@ -393,6 +608,7 @@ function selectBook(id: string): void {
 function goBack(): void {
   stopDictation();
   if (view.value === 'dictation' && dictationStarted.value) { resetDictation(); return; }
+  if (view.value === 'plan' && (planStarted.value || planResult.value)) { void resetPlan(); return; }
   view.value = 'books';
 }
 
@@ -672,6 +888,157 @@ function retryRoundWrong(): void {
   resetRoundAnswers();
 }
 
+// ── 每日学习包交互 ──────────────────────────────────────────────────────────
+function resetPlanState(): void {
+  planStarted.value = false;
+  planIndex.value = 0;
+  planChecked.value = false;
+  planFeedback.value = null;
+  planResult.value = null;
+  for (const key of Object.keys(planPicks)) delete planPicks[key];
+  for (const key of Object.keys(planTyped)) delete planTyped[key];
+  for (const key of Object.keys(planAnswerMap)) delete planAnswerMap[key];
+}
+
+function applyPlanData(data: DailyPlanView): void {
+  planQuestions.value = Array.isArray(data?.questions) ? data.questions : [];
+  planSelected.value = data?.selected || { review: 0, wrong: 0, newWords: 0 };
+  planAvailable.value = data?.available || { review: 0, wrong: 0, newWords: 0 };
+  planUpcoming.value = Array.isArray(data?.upcoming7d) ? data.upcoming7d : [];
+  planCompletedToday.value = !!data?.completedToday;
+  if (data?.quotas) {
+    planQuotaNew.value = data.quotas.newWords;
+    planQuotaReview.value = data.quotas.review;
+    planQuotaWrong.value = data.quotas.wrong;
+  }
+}
+
+async function openPlan(): Promise<void> {
+  if (!activeBookId.value) return;
+  stopDictation();
+  view.value = 'plan';
+  error.value = '';
+  resetPlanState();
+  planLoading.value = true;
+  try {
+    const data = unwrap<DailyPlanView>(await api.get(`/learning/books/${encodeURIComponent(activeBookId.value)}/daily-plan`));
+    applyPlanData(data);
+  } catch (e: any) {
+    error.value = '加载学习包失败：' + (e?.message || e);
+  } finally {
+    planLoading.value = false;
+  }
+}
+
+async function savePlanQuotas(): Promise<void> {
+  if (!activeBookId.value) return;
+  error.value = '';
+  try {
+    unwrap(await api.put(`/learning/books/${encodeURIComponent(activeBookId.value)}/daily-plan/config`, {
+      newWords: clamp(planQuotaNew.value, 0, 50),
+      review: clamp(planQuotaReview.value, 0, 100),
+      wrong: clamp(planQuotaWrong.value, 0, 50),
+    }));
+    await openPlan();
+  } catch (e: any) {
+    error.value = '保存学习包配额失败：' + (e?.message || e);
+  }
+}
+
+function maybeSpeakPlan(): void {
+  const q = currentPlanQuestion.value;
+  if (q?.kind === 'dictation' && q.audio) void speak(q.audio);
+}
+
+function startPlan(): void {
+  if (!planQuestions.value.length) return;
+  planStarted.value = true;
+  planResult.value = null;
+  planIndex.value = 0;
+  planChecked.value = false;
+  planFeedback.value = null;
+  for (const key of Object.keys(planPicks)) delete planPicks[key];
+  for (const key of Object.keys(planTyped)) delete planTyped[key];
+  for (const key of Object.keys(planAnswerMap)) delete planAnswerMap[key];
+  maybeSpeakPlan();
+}
+
+function resetPlan(): void {
+  resetPlanState();
+  void openPlan();
+}
+
+function pickPlanOption(opt: string): void {
+  const q = currentPlanQuestion.value;
+  if (!q || planChecked.value) return;
+  planPicks[q.qid] = opt;
+}
+
+function playPlanAudio(): void {
+  const q = currentPlanQuestion.value;
+  if (q?.audio) void speak(q.audio);
+}
+
+async function checkPlanAnswer(): Promise<void> {
+  const q = currentPlanQuestion.value;
+  if (!q || !planAnswerReady.value) return;
+  const payload: PlanAnswerPayload = q.kind === 'choice'
+    ? { qid: q.qid, kind: 'choice', picked: planPicks[q.qid] || '' }
+    : { qid: q.qid, kind: q.kind, typed: planTyped[q.qid] || '' };
+  error.value = '';
+  try {
+    const feedback = unwrap<PlanFeedback>(await api.post('/learning/answer/check', {
+      bookId: activeBookId.value,
+      question: q,
+      answer: payload,
+      review: false,
+    }));
+    planAnswerMap[q.qid] = payload;
+    planFeedback.value = feedback;
+    planChecked.value = true;
+  } catch (e: any) {
+    error.value = '判题失败：' + (e?.message || e);
+  }
+}
+
+async function ratePlan(rating: SelfRating): Promise<void> {
+  const q = currentPlanQuestion.value;
+  if (!q || !planChecked.value || planSubmitting.value) return;
+  const current = planAnswerMap[q.qid] || { qid: q.qid, kind: q.kind };
+  planAnswerMap[q.qid] = { ...current, selfRating: rating };
+  if (planIndex.value >= planQuestions.value.length - 1) {
+    await submitPlan();
+    return;
+  }
+  planIndex.value += 1;
+  planChecked.value = false;
+  planFeedback.value = null;
+  maybeSpeakPlan();
+}
+
+async function submitPlan(): Promise<void> {
+  if (planSubmitting.value) return;
+  const answers = planQuestions.value
+    .map((q) => planAnswerMap[q.qid])
+    .filter((a): a is PlanAnswerPayload => !!a);
+  if (!answers.length) return;
+  planSubmitting.value = true;
+  error.value = '';
+  try {
+    planResult.value = unwrap<DailyPlanResult>(await api.post(
+      `/learning/books/${encodeURIComponent(activeBookId.value)}/daily-plan/submit`,
+      { questions: planQuestions.value, answers },
+    ));
+    planStarted.value = false;
+    planCompletedToday.value = true;
+    await loadBooks();
+  } catch (e: any) {
+    error.value = '提交学习包失败：' + (e?.message || e);
+  } finally {
+    planSubmitting.value = false;
+  }
+}
+
 onMounted(loadBooks);
 onBeforeUnmount(stopDictation);
 </script>
@@ -747,8 +1114,40 @@ onBeforeUnmount(stopDictation);
 .vocab-history { border-top: 1px solid var(--color-border, #e2e5e9); padding-top: 10px; font-size: 12.5px; }
 .vocab-history ul { list-style: none; padding: 0; margin: 6px 0 0; display: flex; flex-direction: column; gap: 4px; }
 .vocab-history li.wrong { color: #b91c1c; }
+.vocab-plan, .vocab-plan-setup, .vocab-plan-run, .vocab-plan-result { display: flex; flex-direction: column; gap: 10px; }
+.vocab-plan-summary {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--color-border, #e2e5e9); background: var(--lv2-card, #fff); font-size: 13px;
+}
+.vocab-plan-summary b { font-weight: 600; }
+.vocab-plan-summary em { font-style: normal; font-size: 11.5px; font-weight: 600; color: #059669; }
+.vocab-plan-quotas { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; }
+.vocab-plan-quotas label { display: inline-flex; align-items: center; gap: 4px; }
+.vocab-plan-quotas input {
+  width: 58px; min-height: 34px; border-radius: 8px; border: 1px solid var(--color-border, #d6dae0);
+  padding: 0 8px; background: var(--lv2-card, #fff); color: inherit;
+}
+.vocab-plan-actions, .vocab-plan-rate { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.vocab-plan-bucket {
+  font-style: normal; font-size: 11.5px; font-weight: 600; color: var(--color-primary, #2563eb);
+  border: 1px solid var(--color-primary, #2563eb); border-radius: 999px; padding: 2px 8px;
+}
+.vocab-plan-feedback { padding: 10px 12px; border-radius: 10px; font-size: 12.5px; }
+.vocab-plan-feedback.correct { background: rgba(5, 150, 105, .08); }
+.vocab-plan-feedback.wrong { background: rgba(220, 38, 38, .08); }
+.vocab-plan-feedback p { margin: 4px 0 8px; color: var(--color-text-secondary, #475569); }
+.vocab-plan-rate > span { font-size: 12px; color: var(--color-text-tertiary, #6b7280); }
+.vocab-plan-upcoming { border-top: 1px solid var(--color-border, #e2e5e9); padding-top: 10px; font-size: 12.5px; }
+.vocab-plan-bars { display: flex; align-items: flex-end; gap: 8px; margin-top: 8px; }
+.vocab-plan-bar { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 30px; }
+.vocab-plan-bar-count { font-size: 11px; color: var(--color-text-secondary, #475569); }
+.vocab-plan-bar i { display: block; width: 14px; border-radius: 4px; background: var(--color-primary, #2563eb); opacity: .75; }
+.vocab-plan-bar small { font-size: 10px; color: var(--color-text-tertiary, #6b7280); }
+.vocab-plan-rate-tag { font-style: normal; font-size: 11px; color: var(--color-text-tertiary, #6b7280); }
 @media (max-width: 600px) {
   .vocab-wb { padding: 10px; }
   .vocab-books { grid-template-columns: 1fr; }
+  .vocab-plan .vocab-mini, .vocab-plan .vocab-primary, .vocab-plan input { min-height: 44px; }
+  .vocab-plan-quotas input { width: 68px; }
 }
 </style>
