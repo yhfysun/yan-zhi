@@ -2,7 +2,7 @@
   <div class="cs-root">
     <!-- 相机实时扫码 -->
     <div v-if="mode === 'camera'" class="cs-cam">
-      <video ref="videoRef" class="cs-video" playsinline muted></video>
+      <video ref="videoRef" class="cs-video" playsinline muted @click="focusAt($event)"></video>
       <div class="cs-frame"><span class="cs-corner c1"></span><span class="cs-corner c2"></span><span class="cs-corner c3"></span><span class="cs-corner c4"></span></div>
       <div class="cs-tip">{{ scanTip }}</div>
       <button v-if="hasTorch" class="cs-torch" @click="toggleTorch">{{ torchOn ? '关灯' : '手电' }}</button>
@@ -34,6 +34,7 @@ import { PictureFilled } from '@element-plus/icons-vue';
 import jsQR from 'jsqr';
 import { api } from '../../api/client';
 import { extractContactVision } from '../../utils/contact-vision';
+import { enableContinuousFocus, rearCameraConstraints, tapPointInVideo, triggerSingleFocus } from '../../utils/camera-focus';
 
 const emit = defineEmits<{ (e: 'result', payload: { text?: string; fields?: any; source: string }): void }>();
 
@@ -65,7 +66,7 @@ async function startCamera() {
   status.value = '正在开启相机…';
   try {
     stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'environment', advanced: [{ focusMode: 'continuous' } as unknown as MediaTrackConstraintSet] },
+      video: rearCameraConstraints(),
     });
   } catch (e: any) {
     status.value = '相机不可用';
@@ -79,12 +80,14 @@ async function startCamera() {
   if (!video) { stopCamera(); return; }
   video.srcObject = stream;
   try { await video.play(); } catch { /* 需手势时忽略 */ }
+  void enableContinuousFocus(stream);
   const track = stream.getVideoTracks()[0];
   const caps: any = track?.getCapabilities?.() || {};
   hasTorch.value = !!caps.torch;
-  status.value = '扫描中…';
+  status.value = '扫描中… 轻点画面可对焦';
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  let lastFocusAt = Date.now();
   timer = window.setInterval(() => {
     if (busy || mode.value !== 'camera' || !video || !video.videoWidth || !ctx) return;
     const w = 480; const h = Math.max(1, Math.round((video.videoHeight / video.videoWidth) * w));
@@ -92,8 +95,17 @@ async function startCamera() {
     ctx.drawImage(video, 0, 0, w, h);
     const img = ctx.getImageData(0, 0, w, h);
     const found = jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
-    if (found?.data) { busy = true; done(found.data, 'qr'); }
-  }, 250);
+    if (found?.data) { busy = true; done(found.data, 'qr'); return; }
+    if (Date.now() - lastFocusAt > 1200) {
+      lastFocusAt = Date.now();
+      void triggerSingleFocus(stream);
+    }
+  }, 150);
+}
+
+/** 轻点取景画面：按点击位置触发一次对焦 */
+function focusAt(ev: MouseEvent): void {
+  void triggerSingleFocus(stream, tapPointInVideo(ev, videoRef.value));
 }
 
 function stopCamera() {

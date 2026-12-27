@@ -390,9 +390,21 @@ public class YzAccessibilityService extends AccessibilityService {
             }
         }
         if (target == null) return fail("没有找到输入框");
+        String text = value == null ? "" : value;
         Bundle args = new Bundle();
-        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value == null ? "" : value);
-        return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) ? ok("文字已写入") : fail("输入框拒绝写入");
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+        if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return ok("文字已写入");
+        // 兜底：部分 WebView/自绘输入框拒绝 ACTION_SET_TEXT，改用剪贴板粘贴（仅本次远控文本）
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("yanzhi-remote", text));
+                if (target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) {
+                    if (target.performAction(AccessibilityNodeInfo.ACTION_PASTE)) return ok("文字已粘贴写入");
+                }
+            }
+        } catch (Exception ignored) { }
+        return fail("输入框拒绝写入（已尝试剪贴板粘贴）");
     }
 
     /**

@@ -17,11 +17,24 @@ const SERVICE_BLOCK_RE = /<service\s+android:name="\.screenhost\.ScreenHostServi
 const PERMISSIONS = [
   'android.permission.FOREGROUND_SERVICE',
   'android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION',
+  'android.permission.RECEIVE_BOOT_COMPLETED',
+  'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
 ];
 const SERVICE_XML = `<service
             android:name=".screenhost.ScreenHostService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        `;
+const RECEIVER_BLOCK_RE = /<receiver\s+android:name="\.screenhost\.BootReceiver"[\s\S]*?<\/receiver>\s*/g;
+const RECEIVER_XML = `<receiver
+            android:name=".screenhost.BootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
         `;
 
 function copySources() {
@@ -41,6 +54,16 @@ function patchManifest() {
     if (serviceCount > 1) xml = xml.replace(SERVICE_BLOCK_RE, '');
     if (!xml.includes('</application>')) throw new Error('AndroidManifest.xml 未找到 </application>');
     xml = xml.replace('</application>', `${SERVICE_XML}    </application>`);
+    changed = true;
+  }
+  const receiverCount = (xml.match(RECEIVER_BLOCK_RE) || []).length;
+  if (receiverCount === 0) {
+    if (!xml.includes('</application>')) throw new Error('AndroidManifest.xml 未找到 </application>');
+    xml = xml.replace('</application>', `${RECEIVER_XML}    </application>`);
+    changed = true;
+  } else if (receiverCount > 1) {
+    xml = xml.replace(RECEIVER_BLOCK_RE, '');
+    xml = xml.replace('</application>', `${RECEIVER_XML}    </application>`);
     changed = true;
   }
   for (const permission of PERMISSIONS) {

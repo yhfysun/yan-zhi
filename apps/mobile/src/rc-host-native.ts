@@ -22,6 +22,8 @@ interface ScreenHostPluginApi {
   stop(): Promise<{ ok: boolean }>;
   addListener(ev: 'frame', cb: (data: ScreenHostFrameEvent) => void): Promise<{ remove: () => void }>;
   addListener(ev: 'stopped', cb: (data: { reason: string }) => void): Promise<{ remove: () => void }>;
+  addListener(ev: 'consent-pending', cb: (data: { message?: string }) => void): Promise<{ remove: () => void }>;
+  openBatterySettings(): Promise<{ ok: boolean; fallback?: boolean }>;
 }
 
 const ScreenHost = registerPlugin<ScreenHostPluginApi>('ScreenHost');
@@ -250,5 +252,18 @@ export function registerRcMobileHost(): void {
       }
     },
     applyInput: (op) => applyOp(op),
+    async requestKeepAlive() {
+      try {
+        const r = await ScreenHost.openBatterySettings();
+        return {
+          ok: !!r?.ok,
+          message: r?.fallback
+            ? '已打开应用详情，请在电池/后台管理里允许后台运行'
+            : '请在电池优化设置中选择「不优化 / 允许后台运行」',
+        };
+      } catch (e) {
+        return { ok: false, message: (e as Error)?.message || '无法打开电池优化设置' };
+      }
+    },
   });
 }

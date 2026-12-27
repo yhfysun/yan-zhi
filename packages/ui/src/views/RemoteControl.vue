@@ -6,7 +6,7 @@
         <div class="rc-brand-row">
           <div class="rc-brand">
             <span class="rc-logo">言智 · 远程控制</span>
-            <span class="rc-sub">{{ setupTab === 'host' ? '本机作为被控端：同账号直接连，他人用协助码' : '用这台手机控制另一台手机 / 电脑' }}</span>
+            <span class="rc-sub">{{ setupTab === 'host' ? '本机作为被控端：同账号直接连，他人用授权码' : '用这台手机控制另一台手机 / 电脑' }}</span>
           </div>
           <button v-if="phase !== 'pending'" class="rc-close" title="关闭页面" @click="closeRemotePage"><el-icon><Close /></el-icon></button>
         </div>
@@ -56,16 +56,16 @@
             <div class="rc-hint">首次连接需要在被控端电脑上点击确认；可勾选「信任此设备」后免确认直连。</div>
             <div class="rc-hint">跨公网：这里填被控端的公网地址（端口需放行或走内网穿透），并在被控端插件设置开启「允许非内网配对」。</div>
             <template v-if="cloudLoggedIn">
-              <label class="rc-label">远程协助码（跨账号）</label>
+              <label class="rc-label">跨账号授权码（协助连接）</label>
               <div class="rc-assist-row">
                 <input
-                  v-model="assistInput" class="rc-input rc-code" placeholder="输入对方的协助码"
+                  v-model="assistInput" class="rc-input rc-code" placeholder="输入对方「被连 · 本机」页显示的授权码"
                   spellcheck="false" autocomplete="off" @keyup.enter="pairAssist" />
                 <button class="rc-btn rc-btn-primary" :disabled="pairing || !assistInput.trim()" @click="pairAssist">
                   {{ pairing ? '连接中…' : '协助连接' }}
                 </button>
               </div>
-              <div class="rc-hint">对方在其「被连 · 本机」页查看协助码；首次连接需对方在本机确认。</div>
+              <div class="rc-hint">对方在其「被连 · 本机」页查看授权码；首次连接需对方在本机确认。</div>
             </template>
           </template>
 
@@ -92,8 +92,8 @@
             <div v-if="hostTabLoading" class="rc-hint">加载中…</div>
             <template v-else-if="hostPluginEnabled">
               <template v-if="hostRelay">
-                <div class="rc-host-line"><span class="rc-k2">连接方式</span><span class="rc-host-mode">云端中继（同账号免确认，他人用协助码）</span></div>
-                <div class="rc-host-line"><span class="rc-k2">协助码</span><code class="rc-host-code">{{ hostCode || '—' }}</code></div>
+                <div class="rc-host-line"><span class="rc-k2">连接方式</span><span class="rc-host-mode">云端中继（同账号免确认，他人用授权码）</span></div>
+                <div class="rc-host-line"><span class="rc-k2">授权码</span><code class="rc-host-code">{{ hostCode || '—' }}</code></div>
                 <div class="rc-host-line">
                   <span class="rc-k2">锁屏密码</span>
                   <input
@@ -128,12 +128,16 @@
                     <span>同账号控制时自动通过系统投屏授权（无需碰被控手机）</span>
                   </label>
                 </div>
+                <div class="rc-host-line">
+                  <span class="rc-k2">后台保活</span>
+                  <button type="button" class="rc-btn" data-rc-keepalive @click="openKeepAlive">允许后台运行</button>
+                </div>
                 <div class="rc-host-actions">
                   <button class="rc-btn" @click="rotateHostCode">换一个码</button>
-                  <button class="rc-btn" @click="copyHostAssist">复制协助码</button>
+                  <button class="rc-btn" @click="copyHostAssist">复制授权码</button>
                   <button class="rc-btn" @click="saveUnlockPin">保存锁屏密码</button>
                 </div>
-                <div class="rc-hint">同账号：对方在「控制电脑 → 同账号设备」里直接点你的设备即可；不同账号：把协助码发给对方，对方输入后需你在本机确认。</div>
+                <div class="rc-hint">同账号：对方在「控制电脑 → 同账号设备」里直接点你的设备即可；不同账号：把授权码发给对方，对方输入后需你在本机确认。</div>
                 <div class="rc-hint">锁屏密码 / 图案锁只保存在本机、不上传服务器：被控手机锁屏时，控制端点「解锁屏幕」或直接触摸会先自动上滑，有图案锁则自动绘制九宫格图案，否则输入锁屏密码解锁。</div>
               </template>
               <template v-else>
@@ -192,8 +196,8 @@
       <!-- 扫码浮层：摄像头取景解码（jsQR），对准被控端设置页二维码即可直达连接 -->
       <div v-if="scanning" class="rc-scan" @click.self="stopScan">
         <div class="rc-scan-box">
-          <video ref="scanVideoRef" class="rc-scan-video" autoplay playsinline muted></video>
-          <div class="rc-scan-tip">对准被控端「设置 → 局域网」的二维码</div>
+          <video ref="scanVideoRef" class="rc-scan-video" autoplay playsinline muted @click="focusScanAt($event)"></video>
+          <div class="rc-scan-tip">对准被控端「设置 → 局域网」的二维码 · 轻点画面可重新对焦</div>
           <div v-if="scanError" class="rc-scan-err">{{ scanError }}</div>
           <button class="rc-btn" @click="stopScan">取消</button>
         </div>
@@ -553,6 +557,7 @@ import type { CSSProperties } from 'vue';
 import { ElMessage } from 'element-plus';
 import QRCode from 'qrcode';
 import jsQR from 'jsqr';
+import { enableContinuousFocus, rearCameraConstraints, tapPointInVideo, triggerSingleFocus } from '../utils/camera-focus';
 import { parseRcScanPayload, normalizeHostInput } from '../utils/rcScan';
 import { describeConnectError } from '../utils/rcError';
 import { RemoteGestureRecognizer, joystickVector, type RemoteGestureEvent } from '../utils/remote-gesture';
@@ -564,6 +569,7 @@ import { api, API_BASE, buildRequestHeaders, getToken } from '../api/client';
 import { rcDeviceIdentity } from '../utils/rcDeviceIdentity';
 import { useSettingsStore } from '../stores/settings';
 import AndroidMirrorStage from '../components/AndroidMirrorStage.vue';
+import { getRcMobileHostBridge } from '../native/rc-host';
 
 type Phase = 'setup' | 'pending' | 'live' | 'ended';
 interface ScreenRect { x: number; y: number; w: number; h: number }
@@ -1359,13 +1365,10 @@ async function startScan(): Promise<void> {
   scanning.value = true;
   await nextTick();
   try {
-    // advanced.focusMode: 显式请求连续自动对焦 —— 部分设备取景默认不对焦到二维码距离，
-    // 不支持该约束的设备会整条忽略 advanced 项（不会导致取流失败），无副作用
+    // 分辨率 + 连续自动对焦（见 utils/camera-focus.ts）：仅写 advanced 在部分 Android WebView 不生效，
+    // 取流后还会按设备 capabilities 用 applyConstraints 再下发一次，并定时/点按重对焦。
     scanStream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        facingMode: 'environment',
-        advanced: [{ focusMode: 'continuous' } as unknown as MediaTrackConstraintSet],
-      },
+      video: rearCameraConstraints(),
     });
   } catch (e) {
     scanError.value = `相机不可用：${(e as Error)?.message || e}。也可以用系统相机扫二维码（会直接打开本页并自动连接）。`;
@@ -1379,9 +1382,11 @@ async function startScan(): Promise<void> {
   }
   video.srcObject = scanStream;
   try { await video.play(); } catch { /* 个别浏览器需要手势，浮层里有取景画面即可 */ }
-  // 解码循环：降采样到 480 宽提帧率，250ms 一帧足够（二维码是静态的）
+  void enableContinuousFocus(scanStream);
+  // 解码循环：降采样到 480 宽提帧率；持续解不出时每 ~1.2s 触发一次单次对焦（部分机型不会自己重新对焦）
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  let lastFocusAt = Date.now();
   scanTimer = window.setInterval(() => {
     if (!scanning.value || !video.videoWidth || !ctx) return;
     const w = 480;
@@ -1391,8 +1396,20 @@ async function startScan(): Promise<void> {
     ctx.drawImage(video, 0, 0, w, h);
     const img = ctx.getImageData(0, 0, w, h);
     const found = jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
-    if (found?.data) onScanPayload(found.data);
-  }, 250);
+    if (found?.data) {
+      onScanPayload(found.data);
+      return;
+    }
+    if (Date.now() - lastFocusAt > 1200) {
+      lastFocusAt = Date.now();
+      void triggerSingleFocus(scanStream);
+    }
+  }, 150);
+}
+
+/** 轻点取景画面：按点击位置触发一次对焦 */
+function focusScanAt(ev: MouseEvent): void {
+  void triggerSingleFocus(scanStream, tapPointInVideo(ev, scanVideoRef.value));
 }
 
 function onScanPayload(text: string): void {
@@ -1682,7 +1699,7 @@ function copyHostInvite(): void {
 }
 function copyHostAssist(): void {
   if (!hostCode.value) return;
-  navigator.clipboard.writeText(hostCode.value).then(() => ElMessage.success('已复制协助码'));
+  navigator.clipboard.writeText(hostCode.value).then(() => ElMessage.success('已复制授权码'));
 }
 
 // 关闭按钮：桌面子窗口 window.close() 直接生效；浏览器里脚本打开的标签可关，
@@ -2666,6 +2683,20 @@ function saveAutoApprove(): void {
     ElMessage.success(autoApproveInput.value ? '已开启：同账号控制时自动通过系统投屏授权' : '已关闭：每次投屏需在被控端手动点「立即开始」');
   } catch {
     ElMessage.error('保存失败：本地存储不可用');
+  }
+}
+async function openKeepAlive(): Promise<void> {
+  const bridge = getRcMobileHostBridge();
+  if (!bridge?.requestKeepAlive) {
+    ElMessage.info('当前环境不支持后台保活引导；请在系统设置中允许言智后台运行');
+    return;
+  }
+  try {
+    const r = await bridge.requestKeepAlive();
+    if (r.ok) ElMessage.success(r.message || '已打开电池优化设置');
+    else ElMessage.warning(r.message || '无法打开电池优化设置');
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '打开电池优化设置失败');
   }
 }
 function saveUnlockPin(): void {

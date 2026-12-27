@@ -52,6 +52,15 @@ describe('普通用户设置页权限收敛', () => {
     expect(settingRow).toContain('is-label-less');
   });
 
+  it('移动端登录页可切换/恢复本机内嵌后端，不会卡在云端登录页', () => {
+    const loginSource = readFileSync(resolve(__dirname, 'Login.vue'), 'utf8');
+    expect(loginSource).toContain('恢复本机内嵌后端');
+    expect(loginSource).toContain('function restoreLocalBackend()');
+    expect(loginSource).toContain('const showServerBase = isShellMode || isCapacitor');
+    expect(loginSource).toContain('setMobileApiBase(serverBase.value)');
+    expect(loginSource).toContain('getMobileApiBase()');
+  });
+
   it('普通用户不触发管理型初始化请求和短信验证码轮询', () => {
     expect(source).toContain('if (canViewSystemSettings.value) {\n    void loadLanIps();');
     expect(source).toContain('if (!canViewSystemSettings.value) return;\n  await toolsStore.loadMarketplaceConfig();');

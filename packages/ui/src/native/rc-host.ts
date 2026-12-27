@@ -59,6 +59,8 @@ export interface RcNativeHostBridge {
   stopStream(): Promise<void>;
   /** 注入一条触控动作；失败带 message（信令层据此回 input.result） */
   applyInput(op: RcHostInputOp): Promise<{ ok: boolean; message?: string }>;
+  /** 后台保活引导（Android 打开电池优化设置；其他平台不提供） */
+  requestKeepAlive?(): Promise<{ ok: boolean; message?: string }>;
 }
 
 let bridge: RcNativeHostBridge | null = null;

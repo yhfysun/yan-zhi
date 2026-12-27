@@ -5,8 +5,13 @@ import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.media.projection.MediaProjectionManager;
+import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
+import android.provider.Settings;
+import android.widget.Toast;
 
 import androidx.activity.result.ActivityResult;
 
@@ -110,6 +115,43 @@ public class ScreenHostPlugin extends Plugin {
             final YzAccessibilityService acc = YzAccessibilityService.getInstance();
             if (acc != null) {
                 new Thread(() -> acc.autoApproveProjectionDialog(8000), "yz-rc-auto-approve").start();
+            }
+        }
+        // 授权兜底引导：1.8s 后仍未通过（无无障碍/自动点击失败）→ Toast + consent-pending 事件
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (pendingStart == null || pendingResult != null) return;
+            try {
+                Toast.makeText(getContext(), "请在被控手机上点「立即开始 / 允许」完成投屏授权", Toast.LENGTH_LONG).show();
+            } catch (Exception ignored) { }
+            JSObject ev = new JSObject();
+            ev.put("message", "请在被控手机上点「立即开始 / 允许」完成投屏授权");
+            notifyListeners("consent-pending", ev);
+        }, 1800);
+    }
+
+    /** 后台保活引导：打开系统「忽略电池优化」授权页（Android 原生不支持静默设置） */
+    @PluginMethod
+    public void openBatterySettings(PluginCall call) {
+        try {
+            Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+            intent.setData(Uri.parse("package:" + getContext().getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject out = new JSObject();
+            out.put("ok", true);
+            call.resolve(out);
+        } catch (Exception e) {
+            try {
+                Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                fallback.setData(Uri.parse("package:" + getContext().getPackageName()));
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(fallback);
+                JSObject out = new JSObject();
+                out.put("ok", true);
+                out.put("fallback", true);
+                call.resolve(out);
+            } catch (Exception ex) {
+                call.reject("无法打开电池优化设置：" + ex.getMessage());
             }
         }
     }
