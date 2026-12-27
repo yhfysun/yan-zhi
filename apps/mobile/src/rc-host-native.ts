@@ -4,8 +4,9 @@
 // packages/ui 的 RcNativeHostBridge，供 useRcHostSignaling 的手机分支调用。
 // 只有 Android 原生壳注册；桌面 / Web 不注册 → 被控端信令层保持原 Electron 路径。
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Filesystem, Directory } from '@capacitor/filesystem';
 import { registerRcMobileHostBridge, mobileMaxWidthFor, getPhoneUseDriver } from '@yan-zhi/ui';
-import type { RcHostInputOp, RcHostStreamConfig } from '@yan-zhi/ui';
+import type { RcHostInputOp, RcHostStreamConfig, RcHostFiles } from '@yan-zhi/ui';
 import { isPhoneUseSupported } from './phone-use';
 
 interface ScreenHostFrameEvent {
@@ -207,6 +208,118 @@ function streamCfg(cfg: RcHostStreamConfig) {
   };
 }
 
+/** 云端中继文件收发（被控端侧）：落手机应用私有目录 Directory.Data/rc-files，不碰共享存储 */
+const RC_FILES_DIR = 'rc-files';
+/** 与 server RC_RELAY_FILE_MAX_BYTES 同口径（手机整读整写的安全上限） */
+const RC_FILES_MAX_BYTES = 30 * 1024 * 1024;
+/** 上传中每个文件的累计字节（按 base64 长度估算，End 时清掉） */
+const rcPutSizes = new Map<string, number>();
+
+/** 文件名收口：取 basename、去控制字符/路径分隔符、去掉前导点、截长（与 server sanitizeRemoteFileName 对齐） */
+function rcSafeFileName(name: string): string {
+  const base = String(name || '').split(/[\\/]/).pop() || '';
+  const cleaned = base.replace(/[\u0000-\u001f<>:"|?*]/g, '_').replace(/^\.+/, '').trim();
+  if (!cleaned) return '';
+  return cleaned.slice(0, 120);
+}
+
+async function rcEnsureDir(): Promise<void> {
+  try {
+    await Filesystem.mkdir({ path: RC_FILES_DIR, directory: Directory.Data, recursive: true });
+  } catch {
+    /* 目录已存在 */
+  }
+}
+
+const rcFiles: RcHostFiles = {
+  async list() {
+    await rcEnsureDir();
+    let entries: Array<{ name: string; type?: string }> = [];
+    try {
+      const r = await Filesystem.readdir({ path: RC_FILES_DIR, directory: Directory.Data });
+      entries = (r.files || []) as unknown as Array<{ name: string; type?: string }>;
+    } catch {
+      entries = [];
+    }
+    const out: Array<{ name: string; size: number; mtime: number }> = [];
+    for (const e of entries) {
+      if (!e?.name || e.type === 'directory') continue;
+      try {
+        const st = await Filesystem.stat({ path: `${RC_FILES_DIR}/${e.name}`, directory: Directory.Data });
+        if (st.type === 'directory') continue;
+        out.push({ name: e.name, size: Number(st.size) || 0, mtime: Number(st.mtime) || 0 });
+      } catch {
+        /* 单个文件 stat 失败不影响整体清单 */
+      }
+    }
+    out.sort((a, b) => b.mtime - a.mtime);
+    return out.slice(0, 200);
+  },
+  async putBegin(name: string, size: number) {
+    const safe = rcSafeFileName(name);
+    if (!safe) return { ok: false, message: '文件名不合法' };
+    if (size > RC_FILES_MAX_BYTES) return { ok: false, message: `文件超过上限（${Math.round(RC_FILES_MAX_BYTES / 1024 / 1024)}MB）` };
+    try {
+      await rcEnsureDir();
+      // 同名直接截断覆盖（空文件建立落点，后续 appendFile 追加分块）
+      await Filesystem.writeFile({ path: `${RC_FILES_DIR}/${safe}`, data: '', directory: Directory.Data, recursive: true });
+      rcPutSizes.set(safe, 0);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, message: (e as Error)?.message || '无法创建文件' };
+    }
+  },
+  async putChunk(name: string, base64: string) {
+    const safe = rcSafeFileName(name);
+    if (!safe) return { ok: false, message: '文件名不合法' };
+    const next = (rcPutSizes.get(safe) || 0) + Math.floor((String(base64 || '').length * 3) / 4);
+    if (next > RC_FILES_MAX_BYTES) return { ok: false, message: `文件超过上限（${Math.round(RC_FILES_MAX_BYTES / 1024 / 1024)}MB）` };
+    try {
+      await Filesystem.appendFile({ path: `${RC_FILES_DIR}/${safe}`, data: String(base64 || ''), directory: Directory.Data });
+      rcPutSizes.set(safe, next);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, message: (e as Error)?.message || '写入失败' };
+    }
+  },
+  async putEnd(name: string) {
+    const safe = rcSafeFileName(name);
+    if (!safe) return { ok: false, message: '文件名不合法' };
+    rcPutSizes.delete(safe);
+    try {
+      const st = await Filesystem.stat({ path: `${RC_FILES_DIR}/${safe}`, directory: Directory.Data });
+      return { ok: true, size: Number(st.size) || 0 };
+    } catch (e) {
+      return { ok: false, message: (e as Error)?.message || '保存失败' };
+    }
+  },
+  async putAbort(name: string) {
+    const safe = rcSafeFileName(name);
+    if (!safe) return;
+    rcPutSizes.delete(safe);
+    try {
+      await Filesystem.deleteFile({ path: `${RC_FILES_DIR}/${safe}`, directory: Directory.Data });
+    } catch {
+      /* 本来就不存在 */
+    }
+  },
+  async read(name: string) {
+    const safe = rcSafeFileName(name);
+    if (!safe) return { ok: false, message: '文件名不合法' };
+    try {
+      const st = await Filesystem.stat({ path: `${RC_FILES_DIR}/${safe}`, directory: Directory.Data });
+      if (st.type !== 'file') return { ok: false, message: '文件不存在' };
+      if (Number(st.size) > RC_FILES_MAX_BYTES) return { ok: false, message: `文件超过上限（${Math.round(RC_FILES_MAX_BYTES / 1024 / 1024)}MB）` };
+      const r = await Filesystem.readFile({ path: `${RC_FILES_DIR}/${safe}`, directory: Directory.Data });
+      const data = typeof r.data === 'string' ? r.data : '';
+      if (!data) return { ok: false, message: '文件内容为空或读取失败' };
+      return { ok: true, data, size: Number(st.size) || 0 };
+    } catch (e) {
+      return { ok: false, message: (e as Error)?.message || '读取失败' };
+    }
+  },
+};
+
 export function registerRcMobileHost(): void {
   if (!isPhoneUseSupported() || !Capacitor.isNativePlatform()) return;
   registerRcMobileHostBridge({
@@ -265,5 +378,6 @@ export function registerRcMobileHost(): void {
         return { ok: false, message: (e as Error)?.message || '无法打开电池优化设置' };
       }
     },
+    files: rcFiles,
   });
 }

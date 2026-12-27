@@ -46,6 +46,25 @@ export interface RcHostInputOp {
   key?: string;
 }
 
+export interface RcHostFileEntry {
+  name: string;
+  size: number;
+  mtime: number;
+}
+
+/**
+ * 被控端文件收发（云端中继模式）：落在被控端自己的应用私有目录（手机为 Directory.Data/rc-files）。
+ * 服务端只做 WS 中转、不落盘（服务器与手机不是同一台机器）；协议见 remote-control.ts 的 file.* 消息。
+ */
+export interface RcHostFiles {
+  list(): Promise<RcHostFileEntry[]>;
+  putBegin(name: string, size: number): Promise<{ ok: boolean; message?: string }>;
+  putChunk(name: string, base64: string): Promise<{ ok: boolean; message?: string }>;
+  putEnd(name: string): Promise<{ ok: boolean; size?: number; message?: string }>;
+  putAbort(name: string): Promise<void>;
+  read(name: string): Promise<{ ok: boolean; data?: string; size?: number; message?: string }>;
+}
+
 export interface RcNativeHostBridge {
   /** 仅 Android 原生环境为 true（桌面/Web 恒 false → 主流程走原有桌面采集） */
   isSupported(): boolean;
@@ -61,6 +80,8 @@ export interface RcNativeHostBridge {
   applyInput(op: RcHostInputOp): Promise<{ ok: boolean; message?: string }>;
   /** 后台保活引导（Android 打开电池优化设置；其他平台不提供） */
   requestKeepAlive?(): Promise<{ ok: boolean; message?: string }>;
+  /** 文件收发（云端中继）：提供则 host.kind 上报 files:true，服务端才放行 /file/* 走 host WS */
+  files?: RcHostFiles;
 }
 
 let bridge: RcNativeHostBridge | null = null;

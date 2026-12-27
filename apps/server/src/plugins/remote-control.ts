@@ -201,6 +201,26 @@ export function sanitizeRemoteFileName(name: string): string {
 /** 远控文件单体积上限（字节） */
 export const RC_FILE_MAX_BYTES = 500 * 1024 * 1024;
 
+/**
+ * 云端中继（hosted）文件单体积上限：服务器不落盘、文件全部经被控端 WS 中转，
+ * 被控端在手机上整读整写（30MB 级），远小于桌面本机 500MB 的磁盘直写口径。
+ */
+export const RC_RELAY_FILE_MAX_BYTES = 30 * 1024 * 1024;
+/** 云端中继文件分块大小（原始字节；base64 后约 171KB/块） */
+const HOST_FILE_CHUNK_BYTES = 128 * 1024;
+/** 云端中继文件单步（begin/chunk/end/list/get）超时 */
+const HOST_FILE_STEP_TIMEOUT_MS = 20_000;
+
+/** 云端中继文件收发：被控端（手机）侧回包消息类型（服务器 ⇄ host WS） */
+export const HOST_FILE_REPLY_TYPES = [
+  'file.list.res',
+  'file.put.ack',
+  'file.put.done',
+  'file.get.res',
+  'file.get.chunk',
+  'file.get.end',
+] as const;
+
 /** 剪贴板文本长度上限（字节，防一次注入撑爆管道） */
 export const RC_CLIPBOARD_MAX_CHARS = 100_000;
 
@@ -556,8 +576,10 @@ interface HostConn {
   platform: string;
   /** 手机被控端上报的屏幕几何（物理像素，x/y 恒 0）；断开即随连接作废 */
   screen: { x: number; y: number; w: number; h: number } | null;
-  /** 云端中继被控端：账号级 JWT 鉴权；宿主机本机代理/剪贴板/文件能力一律禁用 */
+  /** 云端中继被控端：账号级 JWT 鉴权；宿主机本机代理/剪贴板能力一律禁用 */
   relay: boolean;
+  /** 被控端文件收发能力（host.kind 上报 files:true）：cloud hosted 下 /file/* 走 host WS 中转 */
+  files: boolean;
 }
 
 const IDLE_CHECK_MS = 30_000;
@@ -906,6 +928,184 @@ export const remoteControlModule: PluginModule = {
     const notifyHost = (s: RcSession, data: Record<string, unknown>): void => {
       const h = hostOf(s);
       if (h) sendWsJson(h.ws, data);
+    };
+
+    // ---- 云端中继文件传输：服务器不落盘，文件经被控端 WS 中转（手机应用私有目录）----
+    // hosted 网络版里服务器和手机不是同一台机器，receiveDir()（服务器宿主目录）对手机毫无意义，
+    // 所以 /file/* 在 hosted 下改走 host WS 文件消息：
+    //   服务端 → 被控端：file.list.req / file.put.begin|chunk|end|abort / file.get.req
+    //   被控端 → 服务端：file.list.res / file.put.ack / file.put.done / file.get.res|chunk|end
+    // 每个操作一个 inbox（reqId 关联）：被控端回包按 reqId 投递，停等 ACK 不压缓冲。
+    interface HostFileInboxSink {
+      hostId: string;
+      push: (msg: Record<string, unknown>) => void;
+    }
+    const hostFileInboxes = new Map<string, HostFileInboxSink>();
+    interface HostFileInbox {
+      reqId: string;
+      send: (msg: Record<string, unknown>) => void;
+      next: (timeoutMs?: number) => Promise<Record<string, unknown>>;
+      dispose: () => void;
+    }
+    const openHostFileInbox = (host: HostConn): HostFileInbox => {
+      const reqId = `fh_${crypto.randomBytes(6).toString('hex')}`;
+      const queue: Record<string, unknown>[] = [];
+      let waiter: { resolve: (m: Record<string, unknown>) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
+      const inbox: HostFileInbox = {
+        reqId,
+        send: (msg) => sendWsJson(host.ws, { ...msg, reqId }),
+        next: (timeoutMs = HOST_FILE_STEP_TIMEOUT_MS) => {
+          if (queue.length) return Promise.resolve(queue.shift() as Record<string, unknown>);
+          return new Promise<Record<string, unknown>>((resolve, reject) => {
+            const timer = setTimeout(() => {
+              if (waiter?.timer === timer) waiter = null;
+              reject(new Error('被控端响应超时，请检查手机端网络后重试'));
+            }, timeoutMs);
+            if (typeof timer.unref === 'function') timer.unref();
+            waiter = { resolve, reject, timer };
+          });
+        },
+        dispose: () => {
+          hostFileInboxes.delete(reqId);
+          if (waiter) {
+            clearTimeout(waiter.timer);
+            waiter = null;
+          }
+        },
+      };
+      hostFileInboxes.set(reqId, {
+        hostId: host.id,
+        push: (msg) => {
+          if (waiter) {
+            const w = waiter;
+            waiter = null;
+            clearTimeout(w.timer);
+            w.resolve(msg);
+          } else {
+            queue.push(msg);
+          }
+        },
+      });
+      return inbox;
+    };
+
+    /** 校验被控端具备文件中转能力（hosted + Android + host.kind files:true） */
+    const relayFileHostOf = (s: RcSession): { host: HostConn | null; error: string } => {
+      const host = hostOf(s);
+      if (!host) return { host: null, error: '被控端已离线' };
+      if (host.kind !== 'android' || !host.files) {
+        return { host: null, error: '当前被控端不支持文件传输（请升级言智 App 后重试）' };
+      }
+      return { host, error: '' };
+    };
+
+    const relayHostFileList = async (host: HostConn): Promise<Array<{ name: string; size: number; mtime: number }>> => {
+      const inbox = openHostFileInbox(host);
+      try {
+        inbox.send({ type: 'file.list.req' });
+        const res = await inbox.next();
+        if (res.ok !== true) throw new Error(String(res.error || '被控端读取目录失败'));
+        const list = Array.isArray(res.data) ? (res.data as Record<string, unknown>[]) : [];
+        return list
+          .map((x) => ({
+            name: sanitizeRemoteFileName(String(x?.name || '')),
+            size: Number(x?.size) || 0,
+            mtime: Number(x?.mtime) || 0,
+          }))
+          .filter((x) => !!x.name)
+          .slice(0, 200);
+      } finally {
+        inbox.dispose();
+      }
+    };
+
+    const relayHostFilePut = async (
+      host: HostConn,
+      name: string,
+      declaredSize: number,
+      source: AsyncIterable<Buffer | Uint8Array | string>,
+    ): Promise<{ size: number }> => {
+      if (declaredSize > RC_RELAY_FILE_MAX_BYTES) {
+        throw new Error(`文件超过上限（${Math.round(RC_RELAY_FILE_MAX_BYTES / 1024 / 1024)}MB）`);
+      }
+      const inbox = openHostFileInbox(host);
+      let begun = false;
+      try {
+        inbox.send({ type: 'file.put.begin', name, size: declaredSize });
+        const ack0 = await inbox.next();
+        if (ack0.ok !== true) throw new Error(String(ack0.error || '被控端拒绝接收文件'));
+        begun = true;
+        let seq = 0;
+        let total = 0;
+        const sendChunk = async (chunk: Buffer): Promise<void> => {
+          inbox.send({ type: 'file.put.chunk', seq, data: chunk.toString('base64') });
+          seq += 1;
+          const ack = await inbox.next();
+          if (ack.ok !== true) throw new Error(String(ack.error || '被控端写入失败'));
+        };
+        let acc: Buffer = Buffer.alloc(0);
+        for await (const part of source) {
+          const buf = Buffer.isBuffer(part) ? part : Buffer.from(part as Uint8Array | string);
+          total += buf.length;
+          if (total > RC_RELAY_FILE_MAX_BYTES) {
+            throw new Error(`文件超过上限（${Math.round(RC_RELAY_FILE_MAX_BYTES / 1024 / 1024)}MB）`);
+          }
+          acc = acc.length ? Buffer.concat([acc, buf]) : buf;
+          while (acc.length >= HOST_FILE_CHUNK_BYTES) {
+            await sendChunk(acc.subarray(0, HOST_FILE_CHUNK_BYTES));
+            acc = acc.subarray(HOST_FILE_CHUNK_BYTES);
+          }
+        }
+        if (acc.length) await sendChunk(acc);
+        inbox.send({ type: 'file.put.end' });
+        const done = await inbox.next();
+        if (done.ok !== true) throw new Error(String(done.error || '被控端保存失败'));
+        return { size: total };
+      } catch (e) {
+        if (begun) {
+          try {
+            inbox.send({ type: 'file.put.abort' });
+          } catch {
+            /* ignore */
+          }
+        }
+        throw e;
+      } finally {
+        inbox.dispose();
+      }
+    };
+
+    const relayHostFileGet = async (host: HostConn, name: string): Promise<Buffer> => {
+      const inbox = openHostFileInbox(host);
+      try {
+        inbox.send({ type: 'file.get.req', name });
+        const res = await inbox.next();
+        if (res.ok !== true) throw new Error(String(res.error || '文件不存在'));
+        const declared = Number(res.size) || 0;
+        if (declared > RC_RELAY_FILE_MAX_BYTES) {
+          throw new Error(`文件超过上限（${Math.round(RC_RELAY_FILE_MAX_BYTES / 1024 / 1024)}MB）`);
+        }
+        const parts: Buffer[] = [];
+        let received = 0;
+        for (;;) {
+          const msg = await inbox.next();
+          if (msg.type === 'file.get.chunk') {
+            const buf = Buffer.from(String(msg.data || ''), 'base64');
+            received += buf.length;
+            if (received > RC_RELAY_FILE_MAX_BYTES) {
+              throw new Error(`文件超过上限（${Math.round(RC_RELAY_FILE_MAX_BYTES / 1024 / 1024)}MB）`);
+            }
+            parts.push(buf);
+          } else if (msg.type === 'file.get.end') {
+            if (msg.ok !== true) throw new Error(String(msg.error || '被控端读取失败'));
+            return Buffer.concat(parts, received);
+          } else {
+            throw new Error('被控端返回了未知的文件消息');
+          }
+        }
+      } finally {
+        inbox.dispose();
+      }
     };
 
     const endSession = async (s: RcSession, reason: string): Promise<void> => {
@@ -1531,6 +1731,8 @@ export const remoteControlModule: PluginModule = {
           const kind = String(msg.kind || '');
           if (kind !== 'android') break;
           host.kind = 'android';
+          // 文件收发能力：老包不上报 files → false（/file/* 明确拒绝而不是干等超时）
+          host.files = msg.files === true;
           const w = Math.round(Number((msg.screen as Record<string, unknown> | undefined)?.w) || 0);
           const h = Math.round(Number((msg.screen as Record<string, unknown> | undefined)?.h) || 0);
           if (w > 0 && h > 0 && w <= 16384 && h <= 16384) {
@@ -1665,6 +1867,17 @@ export const remoteControlModule: PluginModule = {
           }
           break;
         }
+        case 'file.list.res':
+        case 'file.put.ack':
+        case 'file.put.done':
+        case 'file.get.res':
+        case 'file.get.chunk':
+        case 'file.get.end': {
+          // 云端中继文件回包：按 reqId 投递给发起方（校验 host 归属，别的连接不能冒领）
+          const inbox = hostFileInboxes.get(String(msg.reqId || ''));
+          if (inbox && inbox.hostId === host.id) inbox.push(msg);
+          break;
+        }
         case 'ping':
           sendWsJson(host.ws, { type: 'pong', t: msg.t ?? 0 });
           break;
@@ -1745,6 +1958,7 @@ export const remoteControlModule: PluginModule = {
           platform: String(query.platform || '').slice(0, 32),
           screen: null,
           relay,
+          files: false,
         };
         hosts.set(hostId, host);
         if (relay) {
@@ -2245,7 +2459,32 @@ export const remoteControlModule: PluginModule = {
       // POST /file/upload?token=&name= —— body 为 application/octet-stream 原始流
       r.post('/file/upload', (req, res) => {
         if (hosted) {
-          res.json({ error: '云端中继模式不支持文件传输' });
+          // 云端中继：服务器不落盘，分块转给被控端（手机应用私有接收目录），停等 ACK 流控
+          const s = sessionByFileToken(req);
+          if (!s) {
+            res.json({ error: '会话不存在或已结束' });
+            return;
+          }
+          const { host, error } = relayFileHostOf(s);
+          if (!host) {
+            res.json({ error });
+            return;
+          }
+          const name = sanitizeRemoteFileName(String(fileParams(req).name || ''));
+          const lenHeader = Number((req as { headers?: Record<string, unknown> }).headers?.['content-length'] || 0);
+          if (lenHeader > RC_RELAY_FILE_MAX_BYTES) {
+            res.json({ error: `文件超过上限（${Math.round(RC_RELAY_FILE_MAX_BYTES / 1024 / 1024)}MB）` });
+            return;
+          }
+          void (async () => {
+            try {
+              const { size } = await relayHostFilePut(host, name, lenHeader, req as unknown as AsyncIterable<Buffer>);
+              await audit('file-upload', { sessionId: s.id, device: s.deviceName, name, size, via: 'relay' });
+              res.json({ data: { name, size, dir: '手机接收目录' } });
+            } catch (e) {
+              res.json({ error: (e as Error)?.message || '上传失败' });
+            }
+          })();
           return;
         }
         const s = sessionByFileToken(req);
@@ -2322,7 +2561,24 @@ export const remoteControlModule: PluginModule = {
       // GET /file/list?token= —— 列接收目录（只暴露这一个目录，可下载的也只有这里）
       r.get('/file/list', (req, res) => {
         if (hosted) {
-          res.json({ error: '云端中继模式不支持文件传输' });
+          const s = sessionByFileToken(req);
+          if (!s) {
+            res.json({ error: '会话不存在或已结束' });
+            return;
+          }
+          const { host, error } = relayFileHostOf(s);
+          if (!host) {
+            res.json({ error });
+            return;
+          }
+          void (async () => {
+            try {
+              const list = await relayHostFileList(host);
+              res.json({ data: list });
+            } catch (e) {
+              res.json({ error: (e as Error)?.message || '读取目录失败' });
+            }
+          })();
           return;
         }
         const s = sessionByFileToken(req);
@@ -2349,7 +2605,36 @@ export const remoteControlModule: PluginModule = {
       // GET /file/download?token=&name= —— 只允许接收目录内的普通文件
       r.get('/file/download', (req, res) => {
         if (hosted) {
-          res.json({ error: '云端中继模式不支持文件传输' });
+          const s = sessionByFileToken(req);
+          if (!s) {
+            res.json({ error: '会话不存在或已结束' });
+            return;
+          }
+          const { host, error } = relayFileHostOf(s);
+          if (!host) {
+            res.json({ error });
+            return;
+          }
+          const name = sanitizeRemoteFileName(String(fileParams(req).name || ''));
+          void (async () => {
+            try {
+              const buf = await relayHostFileGet(host, name);
+              const rs = res as unknown as {
+                setHeader?: (k: string, v: string) => void;
+                end?: (d: Buffer) => void;
+              };
+              if (typeof rs.setHeader === 'function') {
+                rs.setHeader('content-type', 'application/octet-stream');
+                rs.setHeader('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name)}`);
+                rs.setHeader('content-length', String(buf.length));
+              }
+              if (typeof rs.end === 'function') rs.end(buf);
+              else res.json({ data: { name, size: buf.length } });
+              await audit('file-download', { sessionId: s.id, device: s.deviceName, name, size: buf.length, via: 'relay' });
+            } catch (e) {
+              res.json({ error: (e as Error)?.message || '下载失败' });
+            }
+          })();
           return;
         }
         const s = sessionByFileToken(req);

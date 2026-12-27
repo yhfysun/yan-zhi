@@ -50,4 +50,6 @@ export type {
   RcHostScreen,
   RcHostStreamConfig,
   RcHostInputOp,
+  RcHostFiles,
+  RcHostFileEntry,
 } from '../native/rc-host';

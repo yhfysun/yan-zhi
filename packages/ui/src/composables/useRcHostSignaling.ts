@@ -23,6 +23,25 @@ import {
 import { getRcMobileHostBridge, type RcNativeHostBridge, type RcHostInputOp } from '../native/rc-host';
 import { rcDeviceIdentity } from '../utils/rcDeviceIdentity';
 
+/** 云端中继文件分块（被控端侧）：与服务端 HOST_FILE_CHUNK_BYTES 同口径 */
+const RC_HOST_FILE_CHUNK_BYTES = 128 * 1024;
+
+function rcBytesToBase64(bytes: Uint8Array): string {
+  let bin = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    bin += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + step)) as unknown as number[]);
+  }
+  return btoa(bin);
+}
+
+function rcBase64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
 /** 多显示器：主进程枚举的单屏信息（bounds 为虚拟屏物理像素，与注入坐标同系） */
 export interface RcDisplayInfo {
   id: string;
@@ -139,6 +158,15 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
     } catch { /* 发送即丢，close 事件负责收尾停采 */ }
   };
   mobileFrameSink = sendMobileFrame;
+  /** 云端中继文件上传：服务端分块暂存态 reqId → 文件名/声明大小 */
+  const activeFilePuts = new Map<string, { name: string; size: number }>();
+  /** 回一条 JSON 到 host WS（通道不在时静默丢弃：由服务端分步超时兜底） */
+  const sendHostJson = (msg: Record<string, unknown>): void => {
+    if (!ws || ws.readyState !== 1) return;
+    try {
+      ws.send(JSON.stringify(msg));
+    } catch { /* ignore */ }
+  };
   let hostApiBase = API_BASE;
   let usingLocalCapability = false;
   let endpointResolved = false;
@@ -276,7 +304,13 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
   function sendMobileHostKind(): void {
     if (!ws || ws.readyState !== 1 || !mobileBridge) return;
     try {
-      ws.send(JSON.stringify({ type: 'host.kind', kind: 'android', screen: mobileBridge.screen() }));
+      ws.send(JSON.stringify({
+        type: 'host.kind',
+        kind: 'android',
+        screen: mobileBridge.screen(),
+        // 文件收发能力：被控端提供 files 桥才上报（老包没有 → 服务端 /file/* 明确拒绝而非空等超时）
+        files: !!mobileBridge.files,
+      }));
     } catch { /* ignore */ }
   }
 
@@ -471,6 +505,127 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
           if (!mobileBridge) break;
           mobileCapturing.value = false;
           void Promise.resolve(mobileBridge.stopStream()).catch(() => undefined);
+          break;
+        }
+        case 'file.list.req': {
+          // 云端中继文件：控制端 /file/list → 服务端转成 file.list.req → 被控端列应用私有接收目录
+          const reqId = String(msg.reqId || '');
+          const files = mobileBridge?.files;
+          if (!files) {
+            sendHostJson({ type: 'file.list.res', reqId, ok: false, error: '当前被控端不支持文件传输' });
+            break;
+          }
+          void (async () => {
+            try {
+              const list = await files.list();
+              sendHostJson({ type: 'file.list.res', reqId, ok: true, data: list });
+            } catch (e) {
+              sendHostJson({ type: 'file.list.res', reqId, ok: false, error: (e as Error)?.message || '读取目录失败' });
+            }
+          })();
+          break;
+        }
+        case 'file.put.begin': {
+          const reqId = String(msg.reqId || '');
+          const files = mobileBridge?.files;
+          const name = String(msg.name || '');
+          const size = Number(msg.size) || 0;
+          if (!files) {
+            sendHostJson({ type: 'file.put.ack', reqId, ok: false, error: '当前被控端不支持文件传输' });
+            break;
+          }
+          void (async () => {
+            try {
+              const r = await files.putBegin(name, size);
+              if (r.ok) activeFilePuts.set(reqId, { name, size });
+              sendHostJson({ type: 'file.put.ack', reqId, ok: !!r.ok, ...(r.ok ? {} : { error: r.message || '无法创建文件' }) });
+            } catch (e) {
+              sendHostJson({ type: 'file.put.ack', reqId, ok: false, error: (e as Error)?.message || '无法创建文件' });
+            }
+          })();
+          break;
+        }
+        case 'file.put.chunk': {
+          const reqId = String(msg.reqId || '');
+          const files = mobileBridge?.files;
+          const put = activeFilePuts.get(reqId);
+          if (!files || !put) {
+            sendHostJson({ type: 'file.put.ack', reqId, seq: msg.seq, ok: false, error: '上传会话不存在（可能已超时中断）' });
+            break;
+          }
+          void (async () => {
+            try {
+              const r = await files.putChunk(put.name, String(msg.data || ''));
+              sendHostJson({ type: 'file.put.ack', reqId, seq: msg.seq, ok: !!r.ok, ...(r.ok ? {} : { error: r.message || '写入失败' }) });
+            } catch (e) {
+              sendHostJson({ type: 'file.put.ack', reqId, seq: msg.seq, ok: false, error: (e as Error)?.message || '写入失败' });
+            }
+          })();
+          break;
+        }
+        case 'file.put.end': {
+          const reqId = String(msg.reqId || '');
+          const files = mobileBridge?.files;
+          const put = activeFilePuts.get(reqId);
+          activeFilePuts.delete(reqId);
+          if (!files || !put) {
+            sendHostJson({ type: 'file.put.done', reqId, ok: false, error: '上传会话不存在（可能已超时中断）' });
+            break;
+          }
+          void (async () => {
+            try {
+              const r = await files.putEnd(put.name);
+              sendHostJson({
+                type: 'file.put.done',
+                reqId,
+                ok: !!r.ok,
+                ...(r.size !== undefined ? { size: r.size } : {}),
+                ...(r.ok ? {} : { error: r.message || '保存失败' }),
+              });
+            } catch (e) {
+              sendHostJson({ type: 'file.put.done', reqId, ok: false, error: (e as Error)?.message || '保存失败' });
+            }
+          })();
+          break;
+        }
+        case 'file.put.abort': {
+          const reqId = String(msg.reqId || '');
+          const put = activeFilePuts.get(reqId);
+          activeFilePuts.delete(reqId);
+          if (put && mobileBridge?.files) {
+            void Promise.resolve(mobileBridge.files.putAbort(put.name)).catch(() => undefined);
+          }
+          break;
+        }
+        case 'file.get.req': {
+          const reqId = String(msg.reqId || '');
+          const files = mobileBridge?.files;
+          if (!files) {
+            sendHostJson({ type: 'file.get.res', reqId, ok: false, error: '当前被控端不支持文件传输' });
+            break;
+          }
+          void (async () => {
+            try {
+              const r = await files.read(String(msg.name || ''));
+              if (!r.ok || typeof r.data !== 'string') {
+                sendHostJson({ type: 'file.get.res', reqId, ok: false, error: r.message || '文件不存在' });
+                return;
+              }
+              const bytes = rcBase64ToBytes(r.data);
+              sendHostJson({ type: 'file.get.res', reqId, ok: true, size: bytes.byteLength });
+              let seq = 0;
+              for (let off = 0; off < bytes.byteLength; off += RC_HOST_FILE_CHUNK_BYTES) {
+                const part = bytes.subarray(off, Math.min(off + RC_HOST_FILE_CHUNK_BYTES, bytes.byteLength));
+                sendHostJson({ type: 'file.get.chunk', reqId, seq, data: rcBytesToBase64(part) });
+                seq += 1;
+                // 让出事件循环，避免长循环把 WS 发送缓冲堆满、卡住采集/输入回执
+                if (seq % 8 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+              }
+              sendHostJson({ type: 'file.get.end', reqId, ok: true });
+            } catch (e) {
+              sendHostJson({ type: 'file.get.res', reqId, ok: false, error: (e as Error)?.message || '读取失败' });
+            }
+          })();
           break;
         }
         case 'input.op': {
