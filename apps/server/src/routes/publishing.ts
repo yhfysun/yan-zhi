@@ -7,7 +7,10 @@ import {
   preflightPublishTarget,
   queuePublishTarget,
   refreshPublishTarget,
+  retryFailedTargetsForContent,
+  retryPublishTarget,
 } from '../services/publishing/orchestrator.js';
+import { clipUrl } from '../services/publishing/url-clip.js';
 import {
   createPublishAccount,
   createPublishContent,
@@ -19,6 +22,7 @@ import {
   listPublishContents,
   listPublishMetrics,
   setPublishTargetBackToPending,
+  updatePublishContentBody,
   updatePublishTargetAccount,
   updatePublishTargetVariant,
 } from '../services/publishing/store.js';
@@ -182,6 +186,8 @@ router.post('/contents', (req: Request, res: Response) => {
       tags: typeof body.tags === 'string' ? body.tags : '',
       mediaPaths: Array.isArray(body.mediaPaths) ? body.mediaPaths.map(String) : [],
       collection: typeof body.collection === 'string' ? body.collection : null,
+      sourceType: typeof body.sourceType === 'string' ? body.sourceType : null,
+      sourceUrl: typeof body.sourceUrl === 'string' ? body.sourceUrl : null,
       targets: targets.map((raw: any) => ({
         platform: String(raw?.platform || ''),
         accountId: raw?.accountId ? String(raw.accountId) : null,
@@ -192,6 +198,82 @@ router.post('/contents', (req: Request, res: Response) => {
       })),
     });
     res.status(201).json({ data: content });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// POST /contents/clip —— url_clip 采集翻新：贴网页链接 → 正文转 Markdown → 建内容包（走现有发布链路）
+router.post('/contents/clip', async (req: Request, res: Response) => {
+  try {
+    const url = String(req.body?.url || '').trim();
+    if (!url) { res.status(400).json({ error: 'url 必填' }); return; }
+    const clipped = await clipUrl(url);
+    const platforms: string[] = Array.isArray(req.body?.platforms) && req.body.platforms.length
+      ? req.body.platforms.map((p: unknown) => String(p || '').trim().toLowerCase()).filter(Boolean)
+      : ['wechat'];
+    const content = createPublishContent(req.user!.userId, {
+      title: clipped.title,
+      content: clipped.markdown,
+      tags: '',
+      mediaPaths: [],
+      sourceType: 'url_clip',
+      sourceUrl: clipped.sourceUrl,
+      targets: platforms.map((platform) => ({ platform })),
+    });
+    res.status(201).json({ data: { content, clipped: { title: clipped.title, excerpt: clipped.excerpt, sourceUrl: clipped.sourceUrl } } });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// PATCH /contents/:id —— 内容包编辑器保存（标题/正文/标签/媒体）
+router.patch('/contents/:id', (req: Request, res: Response) => {
+  try {
+    const body = req.body || {};
+    const content = updatePublishContentBody(req.user!.userId, req.params.id, {
+      title: body.title !== undefined ? String(body.title) : undefined,
+      content: body.content !== undefined ? String(body.content) : undefined,
+      tags: body.tags !== undefined ? String(body.tags) : undefined,
+      mediaPaths: Array.isArray(body.mediaPaths) ? body.mediaPaths.map(String) : undefined,
+      collection: body.collection !== undefined ? (body.collection == null ? null : String(body.collection)) : undefined,
+    });
+    res.json({ data: content });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// GET /matrix —— 平台 × 状态 × 草稿链接矩阵（发布中心 UI 用）
+router.get('/matrix', (req: Request, res: Response) => {
+  try {
+    const contents = listPublishContents(req.user!.userId, Number(req.query.limit) || 200);
+    const rows = contents.flatMap((content) => content.targets.map((target) => ({
+      contentId: content.id,
+      title: content.title,
+      sourceType: content.sourceType || 'manual',
+      sourceUrl: content.sourceUrl || null,
+      platform: target.platform,
+      channel: target.channel,
+      status: target.status,
+      targetId: target.id,
+      remoteRef: target.remoteRef,
+      platformUrl: target.platformUrl,
+      lastErrorCode: target.lastErrorCode,
+      lastErrorMessage: target.lastErrorMessage,
+      updatedAt: target.updatedAt,
+    })));
+    res.json({ data: rows });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// POST /contents/:id/retry-failed —— 只重放失败项（平台 × 状态矩阵的单项/批量重试）
+router.post('/contents/:id/retry-failed', async (req: Request, res: Response) => {
+  try {
+    const results = await retryFailedTargetsForContent(req.user!.userId, req.params.id);
+    res.json({ data: { retried: results.length, results } });
   } catch (error) {
     sendError(res, error);
   }
@@ -296,6 +378,19 @@ router.post('/targets/:id/query', async (req: Request, res: Response) => {
   try {
     const target = await refreshPublishTarget(req.user!.userId, req.params.id);
     res.json({ data: target });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// POST /targets/:id/retry —— 失败单项重试（只允许 failed / needs_user_action / retry_wait）
+router.post('/targets/:id/retry', async (req: Request, res: Response) => {
+  try {
+    const result = await retryPublishTarget(req.user!.userId, req.params.id);
+    res.status(result.queued ? 202 : 409).json({
+      data: { target: result.target, queued: result.queued, preflight: result.preflight },
+      ...(result.queued ? {} : { error: result.preflight.errors.map((item) => item.message).join('；') || '目标未能入队' }),
+    });
   } catch (error) {
     sendError(res, error);
   }

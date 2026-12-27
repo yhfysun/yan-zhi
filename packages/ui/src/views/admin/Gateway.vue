@@ -19,6 +19,10 @@
             <span>{{ accounts.length }} 个客户</span>
             <span>可用余额 {{ money(summary.available) }}</span>
             <span>已消费 {{ money(summary.spent) }}</span>
+            <span v-if="contractorSavings" data-contractor-savings>
+              分包节省估算 {{ money(contractorSavings.savedCny) }}
+              <small>（子任务 {{ contractorSavings.subAgentCalls }} 次 / {{ shortNumber(contractorSavings.subAgentTokens) }} tokens，对比主模型估算 {{ money(contractorSavings.hypotheticalCny) }}）</small>
+            </span>
           </div>
           <el-button type="primary" :icon="Plus" @click="openAccountCreate">新建 API 客户</el-button>
         </div>
@@ -428,6 +432,7 @@ import { Copy, Plus, RefreshCw } from 'lucide-vue-next';
 import type { ModelPricing } from '@yan-zhi/shared';
 import {
   gatewayAdminApi,
+  type ContractorSavingsView,
   type GatewayAccount,
   type GatewayAccountEntry,
   type GatewayAdminKey,
@@ -449,6 +454,7 @@ const entries = ref<GatewayAccountEntry[]>([]);
 const models = ref<GatewayPriceModel[]>([]);
 const prices = ref<GatewayModelPrice[]>([]);
 const platforms = ref<Array<{ id: string; name: string }>>([]);
+const contractorSavings = ref<ContractorSavingsView | null>(null);
 
 const accountDialog = ref(false);
 const accountEditing = ref<GatewayAccount | null>(null);
@@ -551,18 +557,20 @@ function pricingLines(pricing: ModelPricing): string[] {
 async function reload(): Promise<void> {
   loading.value = true;
   try {
-    const [nextAccounts, nextKeys, nextModels, nextPrices, platformRes] = await Promise.all([
+    const [nextAccounts, nextKeys, nextModels, nextPrices, platformRes, savings] = await Promise.all([
       gatewayAdminApi.accounts(),
       gatewayAdminApi.keys(),
       gatewayAdminApi.models(),
       gatewayAdminApi.prices(),
       api.get<Array<{ id: string; name: string }>>('/platforms'),
+      gatewayAdminApi.contractorSavings().catch(() => null),
     ]);
     accounts.value = nextAccounts;
     keys.value = nextKeys;
     models.value = nextModels;
     prices.value = nextPrices;
     platforms.value = 'data' in platformRes ? platformRes.data : [];
+    contractorSavings.value = savings;
   } catch (error: any) {
     ElMessage.error(error?.message || '加载模型网关数据失败');
   } finally {

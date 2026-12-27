@@ -6,6 +6,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { authMiddleware } from '../auth.js';
 import { verifyPairToken } from '../services/verification-codes.js';
 import { upsertDevice, listDevices, localIdentity } from '../services/devices.js';
+import { shellBridgeCoverage } from '../services/device-execution.js';
 
 const router = Router();
 
@@ -52,6 +53,11 @@ router.post('/hello', pairOrAuth, (req: Request, res: Response) => {
   } catch (e: any) {
     res.status(400).json({ error: e?.message || '设备登记失败' });
   }
+});
+
+/** GET /api/devices/shell-bridge —— 壳端能力桥覆盖矩阵（模式 × 能力 × 工具）。 */
+router.get('/shell-bridge', authMiddleware, (_req: Request, res: Response) => {
+  res.json({ data: shellBridgeCoverage() });
 });
 
 /** GET /api/devices —— 设备列表（本机视角）。 */

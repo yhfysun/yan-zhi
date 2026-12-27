@@ -156,3 +156,68 @@ export function judgeAnswer(q: DrillQuestion, a: DrillAnswer, wordById: Map<stri
   if (a.kind === 'choice') return false;
   return String(a.typed || '').trim().toLowerCase() === w.word.trim().toLowerCase();
 }
+
+// ── 单词卡三态 / 听写闭环（2026-12-27 网盘与工具包调研融入） ──────────────────
+
+/** 已掌握阈值：Leitner 盒 5 即视为已掌握 */
+export const WORD_MASTERED_BOX = SRS_BOX_COUNT;
+
+export type WordState = 'new' | 'learning' | 'mastered';
+
+/** box → 三态标签（颜色/形状/文字由前端按此 key 做三重编码） */
+export function wordStateOf(box: number): WordState {
+  const safe = Number.isFinite(box) ? Math.round(box) : 1;
+  if (safe >= WORD_MASTERED_BOX) return 'mastered';
+  if (safe <= 1) return 'new';
+  return 'learning';
+}
+
+/** 距已掌握还差几次答对（每答对一次升一盒） */
+export function remainingToMaster(box: number): number {
+  const safe = Number.isFinite(box) ? Math.round(box) : 1;
+  return Math.max(0, WORD_MASTERED_BOX - Math.max(1, safe));
+}
+
+/** 听写参数边界：每词 1–3 遍、间隔 3–15 秒（前后端共用同一口径） */
+export const DICTATION_REPEAT_MIN = 1;
+export const DICTATION_REPEAT_MAX = 3;
+export const DICTATION_INTERVAL_MIN_SEC = 3;
+export const DICTATION_INTERVAL_MAX_SEC = 15;
+
+export function clampDictationRepeat(value: unknown): number {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return 1;
+  return Math.min(DICTATION_REPEAT_MAX, Math.max(DICTATION_REPEAT_MIN, n));
+}
+
+export function clampDictationIntervalSec(value: unknown): number {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return 5;
+  return Math.min(DICTATION_INTERVAL_MAX_SEC, Math.max(DICTATION_INTERVAL_MIN_SEC, n));
+}
+
+/** 听写判分：忽略大小写、首尾空格与连字符/撇号差异 */
+export function normalizeDictationAnswer(value: unknown): string {
+  return String(value ?? '').trim().toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ');
+}
+
+export function isDictationCorrect(input: unknown, expected: unknown): boolean {
+  const a = normalizeDictationAnswer(input).replace(/[-']/g, '');
+  const b = normalizeDictationAnswer(expected).replace(/[-']/g, '');
+  return !!b && a === b;
+}
+
+/**
+ * 听写提示阶梯：step 0 = 字母数；step 1 = 首字母；step 2 = 前半段字母。
+ * 只露提示、不泄完整单词。
+ */
+export function dictationHint(word: string, step: number): string {
+  const clean = String(word || '').trim();
+  if (!clean) return '';
+  const letters = [...clean];
+  const level = Math.max(0, Math.min(2, Math.round(Number(step) || 0)));
+  if (level === 0) return `${letters.length} 个字母`;
+  if (level === 1) return `${letters[0]}${'＿'.repeat(Math.max(0, letters.length - 1))}（${letters.length} 个字母）`;
+  const visible = Math.max(1, Math.ceil(letters.length / 2));
+  return `${letters.slice(0, visible).join('')}${'＿'.repeat(Math.max(0, letters.length - visible))}（${letters.length} 个字母）`;
+}

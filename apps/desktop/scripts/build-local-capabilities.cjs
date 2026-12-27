@@ -38,6 +38,9 @@ export function isWithinRoot(child, root) {
   return rel === '' || (!!rel && !rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
+export function verifyWsToken() { return null; }
+export function isHostedNetworkProfile() { return false; }
+
 export const serverState = { workspaceDir: '' };
 export async function llmJson() {
   return {

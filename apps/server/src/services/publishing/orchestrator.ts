@@ -6,14 +6,18 @@ import { WechatOfficialPublishAdapter } from './adapters/wechat-official.js';
 import { WeiboPublishAdapter } from './adapters/weibo.js';
 import { PublishAdapterError } from './adapters/common.js';
 import { defaultPublishOAuthService } from './oauth.js';
+import { relayContentMedia } from './media-relay.js';
 import {
   approvePublishTarget,
   getPublishAccountWithCredentials,
+  getPublishContent,
   getPublishTarget,
   getPublishTargetContext,
   recordPublishAttempt,
   recordPublishMetric,
+  resetPublishTargetForRetry,
   transitionPublishTarget,
+  updatePublishContentBody,
   listPublishAccounts,
 } from './store.js';
 import type {
@@ -167,7 +171,8 @@ export async function publishTargetNow(
     throw new PublishAdapterError(`目标状态应为 queued，当前为 ${target.status}`, { code: 'TARGET_NOT_QUEUED' });
   }
 
-  const { adapter, context } = await buildAdapterContext(userId, targetId);
+  const { adapter, context: builtContext } = await buildAdapterContext(userId, targetId);
+  let context = builtContext;
   if (!opts.fromQueued) {
     const preflight = await adapter.validate(context);
     if (!preflight.ok) return targetAfterPreflightFailure(userId, target, preflight);
@@ -176,11 +181,53 @@ export async function publishTargetNow(
 
   const startedAt = Date.now();
   target = transitionPublishTarget(userId, targetId, 'uploading', { incrementAttempt: true });
+  // media_relay：正文图片转存到目标平台图床，替换 URL 并回写内容哈希
+  if (adapter.uploadMedia && String(context.content.content || '').trim()) {
+    try {
+      const relay = await relayContentMedia({
+        content: String(context.content.content || ''),
+        upload: (media) => adapter.uploadMedia!({ ...context, target }, media),
+      });
+      if (relay.relayed.length) {
+        const updated = updatePublishContentBody(userId, context.content.id, { content: relay.content });
+        context = { ...context, content: updated };
+      }
+      if (relay.relayed.length || relay.skipped.length) {
+        recordPublishAttempt({
+          userId,
+          targetId,
+          action: 'media_relay',
+          status: relay.skipped.length && !relay.relayed.length ? 'failed' : 'success',
+          platformCode: 'MEDIA_RELAY',
+          message: `转存 ${relay.relayed.length} 张图片，跳过 ${relay.skipped.length} 张`,
+          evidence: sanitizeEvidence(relay) as Record<string, unknown>,
+          startedAt,
+          finishedAt: Date.now(),
+        });
+      }
+    } catch (error) {
+      logger.warn(`[publishing] target=${targetId} media_relay 失败: ${(error as Error)?.message || error}`);
+    }
+  }
+  const contentSha = String(context.content.contentHash || '');
+  // ★ 草稿关联更新（2026-12-27，对标 Wechat Converter）：内容修订后重推，
+  //   若平台适配器支持更新远端草稿且内容哈希已变化，则更新已有草稿而不是新建第二份。
+  const updatingRemote = !!(
+    target.remoteRef
+    && adapter.updateRemote
+    && target.remoteContentSha
+    && target.remoteContentSha !== contentSha
+  );
   try {
-    const result = await adapter.publish({ ...context, target });
+    const result = updatingRemote
+      ? await adapter.updateRemote!({ ...context, target }, target.remoteRef!)
+      : await adapter.publish({ ...context, target });
+    const remoteRef = result.remoteRef ?? target.remoteRef ?? null;
     let next = transitionPublishTarget(userId, targetId, 'submitted', {
       platformContentId: result.platformContentId,
       platformUrl: result.platformUrl || null,
+      remoteRef,
+      remoteContentSha: contentSha,
       submittedAt: Date.now(),
       errorCode: null,
       errorMessage: null,
@@ -200,11 +247,13 @@ export async function publishTargetNow(
     recordPublishAttempt({
       userId,
       targetId,
-      action: 'publish',
+      action: updatingRemote ? 'update_draft' : 'publish',
       status: 'success',
       platformCode: result.platformContentId,
-      message: `已提交，平台 ID：${result.platformContentId}`,
-      evidence: sanitizeEvidence(result.raw) as Record<string, unknown>,
+      message: updatingRemote
+        ? `已更新远端草稿并提交，平台 ID：${result.platformContentId}`
+        : `已提交，平台 ID：${result.platformContentId}`,
+      evidence: sanitizeEvidence({ ...result.raw, remoteRef: remoteRef || undefined }) as Record<string, unknown>,
       startedAt,
       finishedAt: Date.now(),
     });
@@ -222,7 +271,7 @@ export async function publishTargetNow(
     recordPublishAttempt({
       userId,
       targetId,
-      action: 'publish',
+      action: updatingRemote ? 'update_draft' : 'publish',
       status: 'failed',
       platformCode: err.platformCode || err.code,
       message: err.message,
@@ -351,6 +400,35 @@ export async function refreshPublishTarget(userId: string, targetId: string): Pr
 
 export function approveTargetForPublishing(userId: string, targetId: string): PublishTargetRecord {
   return approvePublishTarget(userId, targetId);
+}
+
+/** 失败单项重试：重置为 approved 后重新入队（保留 remote_ref，内容修订仍走更新草稿） */
+export async function retryPublishTarget(
+  userId: string,
+  targetId: string,
+): Promise<{ target: PublishTargetRecord; queued: boolean; preflight: PreflightResult }> {
+  resetPublishTargetForRetry(userId, targetId);
+  return await queuePublishTarget(userId, targetId);
+}
+
+/** 内容级批量重试：只重放失败项，已成功/审核中/已发布目标不动 */
+export async function retryFailedTargetsForContent(
+  userId: string,
+  contentId: string,
+): Promise<Array<{ targetId: string; platform: string; ok: boolean; error?: string }>> {
+  const content = getPublishContent(userId, contentId);
+  if (!content) throw new PublishAdapterError('发布内容不存在', { code: 'CONTENT_NOT_FOUND' });
+  const failed = content.targets.filter((t) => ['failed', 'needs_user_action', 'retry_wait'].includes(t.status));
+  const out: Array<{ targetId: string; platform: string; ok: boolean; error?: string }> = [];
+  for (const t of failed) {
+    try {
+      const result = await retryPublishTarget(userId, t.id);
+      out.push({ targetId: t.id, platform: t.platform, ok: result.queued });
+    } catch (error) {
+      out.push({ targetId: t.id, platform: t.platform, ok: false, error: String((error as Error)?.message || error) });
+    }
+  }
+  return out;
 }
 
 export function publishingAccountSummary(userId: string): Record<string, Array<{ id: string; label: string }>> {

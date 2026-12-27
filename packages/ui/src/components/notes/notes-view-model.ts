@@ -25,6 +25,9 @@ export interface NoteViewItem {
   planAt: number | null;
   remindAt: number | null;
   remindDone: boolean;
+  deletedAt?: number | null;
+  /** 私密笔记标记（需本地口令解锁查看） */
+  locked?: boolean;
   createdAt: number;
   updatedAt: number;
 }

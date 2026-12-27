@@ -1,0 +1,566 @@
+<template>
+  <section class="vocab-wb" data-vocab-workbench>
+    <header class="vocab-head">
+      <button v-if="view !== 'books'" type="button" class="vocab-back" data-vocab-back @click="goBack">返回</button>
+      <div class="vocab-title">
+        <b>{{ currentBook?.name || '英语单词' }}</b>
+        <small v-if="currentBook && examDays !== null" data-exam-countdown>
+          距考试 {{ examDays }} 天
+        </small>
+      </div>
+      <div class="vocab-switch">
+        <button type="button" :class="{ active: view === 'words' }" data-vocab-tab="words" :disabled="!activeBookId" @click="openWords">单词卡</button>
+        <button type="button" :class="{ active: view === 'dictation' }" data-vocab-tab="dictation" :disabled="!activeBookId" @click="openDictation">听写</button>
+      </div>
+    </header>
+
+    <div v-if="error" class="vocab-error">{{ error }}</div>
+
+    <!-- 词书首页：考试日倒数 + 词书列表 -->
+    <div v-if="view === 'books'" class="vocab-books" data-vocab-books>
+      <div v-if="loading" class="vocab-empty">加载中…</div>
+      <button
+        v-for="book in books"
+        :key="book.id"
+        type="button"
+        class="vocab-book"
+        :data-vocab-book="book.id"
+        @click="selectBook(book.id)"
+      >
+        <span class="vocab-book-name">{{ book.name }}</span>
+        <span class="vocab-book-meta">{{ book.wordCount }} 词 · {{ book.levelCount }} 关 · 到期 {{ book.dueCount }}</span>
+        <span v-if="book.examAt" class="vocab-book-exam" data-exam-countdown>考试倒数 {{ daysLeft(book.examAt) }} 天</span>
+      </button>
+      <div v-if="!loading && books.length === 0" class="vocab-empty">还没有词书</div>
+    </div>
+
+    <!-- 单词卡列表：三态标签（颜色 + 形状 + 文字） -->
+    <div v-else-if="view === 'words'" class="vocab-words" data-vocab-words>
+      <div class="vocab-exam-row">
+        <label>考试日</label>
+        <input type="date" :value="examDateValue" data-vocab-exam-input @change="onExamChange" />
+        <button v-if="currentBook?.examAt" type="button" class="vocab-mini" @click="clearExam">清除</button>
+      </div>
+      <div class="vocab-chip-grid">
+        <button
+          v-for="w in words"
+          :key="w.id"
+          type="button"
+          class="vocab-chip"
+          :class="`state-${w.state}`"
+          :data-vocab-word="w.word"
+          :data-state="w.state"
+          @click="openWord(w)"
+        >
+          <i class="vocab-shape" aria-hidden="true"></i>
+          <span class="vocab-chip-word">{{ w.word }}</span>
+          <em class="vocab-state-text">{{ stateLabel(w.state) }}</em>
+        </button>
+      </div>
+      <div v-if="words.length === 0" class="vocab-empty">词表为空</div>
+    </div>
+
+    <!-- 听写闭环 -->
+    <div v-else-if="view === 'dictation'" class="vocab-dictation" data-vocab-dictation>
+      <div v-if="!dictationStarted" class="vocab-dict-setup">
+        <div class="vocab-dict-row">
+          <span>选词数量</span>
+          <button
+            v-for="opt in DICT_SIZE_OPTIONS"
+            :key="String(opt.value)"
+            type="button"
+            class="vocab-mini"
+            :class="{ active: dictSize === opt.value }"
+            :data-dict-size="String(opt.value)"
+            @click="dictSize = opt.value"
+          >{{ opt.label }}</button>
+        </div>
+        <div class="vocab-dict-row">
+          <span>每词遍数</span>
+          <input v-model.number="dictRepeat" type="number" min="1" max="3" data-dict-repeat />
+          <span>间隔（秒）</span>
+          <input v-model.number="dictInterval" type="number" min="3" max="15" data-dict-interval />
+        </div>
+        <button type="button" class="vocab-primary" data-dict-start @click="startDictation()">开始听写</button>
+        <p class="vocab-hint">支持锁屏/后台继续：原生 TTS 会在后台依次报词；无 TTS 时显示单词文本提示。</p>
+      </div>
+
+      <div v-else class="vocab-dict-run">
+        <div class="vocab-dict-progress">
+          <span>第 {{ dictIndex + 1 }} / {{ dictWords.length }} 词</span>
+          <button type="button" class="vocab-mini" data-dict-slow @click="playCurrent(true)">慢速</button>
+          <button type="button" class="vocab-mini" data-dict-replay @click="playCurrent(false)">重播</button>
+          <button type="button" class="vocab-mini" data-dict-hint @click="revealHint">提示</button>
+        </div>
+        <div class="vocab-dict-current" data-dict-current>
+          <span v-if="!ttsAvailable" class="vocab-dict-text">{{ dictWords[dictIndex]?.word }}</span>
+          <span v-else>🔊 听音拼写</span>
+        </div>
+        <p v-if="dictHint" class="vocab-hint" data-dict-hint-text>{{ dictHint }}</p>
+        <input
+          v-model="dictInputs[dictWords[dictIndex]?.id || '']"
+          type="text"
+          class="vocab-input"
+          placeholder="输入听到的单词"
+          data-dict-input
+          autocomplete="off"
+          @keyup.enter="nextWord"
+        />
+        <div class="vocab-dict-actions">
+          <button type="button" class="vocab-mini" @click="nextWord">下一个</button>
+          <button type="button" class="vocab-primary" data-dict-submit @click="submitDictation">统一对答案</button>
+        </div>
+      </div>
+
+      <div v-if="dictResult" class="vocab-dict-result" data-dict-result>
+        <div class="vocab-stars">{{ '★'.repeat(dictResult.stars) }}{{ '☆'.repeat(3 - dictResult.stars) }}</div>
+        <p>答对 {{ dictResult.correct }} / {{ dictResult.total }}（{{ dictResult.pct }}%）</p>
+        <ul class="vocab-result-list">
+          <li v-for="r in dictResult.results" :key="r.wordId" :class="{ wrong: !r.correct }">
+            <b>{{ r.word }}</b>
+            <span>{{ r.gloss }}</span>
+            <em v-if="!r.correct">你答：{{ r.given || '（空）' }}</em>
+          </li>
+        </ul>
+        <div class="vocab-dict-actions">
+          <button v-if="wrongWords.length" type="button" class="vocab-primary" data-dict-retry-wrong @click="retryWrongOnly">
+            只重练错词（{{ wrongWords.length }}）
+          </button>
+          <button type="button" class="vocab-mini" @click="resetDictation">重新选词</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 单词卡详情浮层 -->
+    <div v-if="activeWord" class="vocab-card-mask" @click.self="activeWord = null">
+      <div class="vocab-card" role="dialog" aria-label="单词卡详情" data-word-card>
+        <header class="vocab-card-head">
+          <div>
+            <h3>{{ activeWord.word }}</h3>
+            <span v-if="activeWord.phonetic" class="vocab-phonetic">{{ activeWord.phonetic }}</span>
+          </div>
+          <button type="button" class="vocab-mini" aria-label="关闭单词卡" @click="activeWord = null">关闭</button>
+        </header>
+        <div class="vocab-card-tags">
+          <span class="vocab-chip" :class="`state-${activeWord.state}`">
+            <i class="vocab-shape" aria-hidden="true"></i>{{ stateLabel(activeWord.state) }}
+          </span>
+          <span class="vocab-remaining" data-word-remaining>
+            距已掌握还差 {{ activeWord.remaining }} 次
+          </span>
+        </div>
+        <button type="button" class="vocab-mini" data-word-speak @click="speak(activeWord.word)">🔊 发音</button>
+        <p class="vocab-gloss" data-word-gloss>{{ activeWord.gloss }}</p>
+        <p v-if="activeWord.example" class="vocab-example">{{ activeWord.example }}</p>
+        <div class="vocab-history">
+          <b>最近答题记录</b>
+          <ul v-if="(activeWord.recentAnswers || []).length">
+            <li v-for="a in activeWord.recentAnswers || []" :key="a.id" :class="{ wrong: !a.correct }">
+              {{ a.kind }} · {{ a.correct ? '答对' : `答错（你：${a.given || '空'}）` }} · {{ formatTime(a.createdAt) }}
+            </li>
+          </ul>
+          <p v-else class="vocab-hint">还没有答题记录</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { api } from '../../api/client';
+import { nativeSpeak, nativeStopTts } from '../../utils/nativeTts';
+
+interface BookItem {
+  id: string;
+  name: string;
+  wordCount: number;
+  levelCount: number;
+  dueCount: number;
+  examAt: number | null;
+}
+interface WordItem {
+  id: string;
+  word: string;
+  phonetic: string | null;
+  gloss: string;
+  example: string | null;
+  box: number;
+  state: 'new' | 'learning' | 'mastered';
+  remaining: number;
+  hint?: string;
+}
+interface WordDetail extends WordItem {
+  recentAnswers: Array<{ id: string; kind: string; correct: boolean; given: string | null; expected: string | null; createdAt: number }>;
+}
+interface DictationResult {
+  correct: number;
+  total: number;
+  stars: number;
+  pct: number;
+  results: Array<{ wordId: string; word: string; correct: boolean; expected: string; given: string; gloss: string }>;
+}
+
+const view = ref<'books' | 'words' | 'dictation'>('books');
+const books = ref<BookItem[]>([]);
+const activeBookId = ref('');
+const words = ref<WordItem[]>([]);
+const activeWord = ref<WordDetail | null>(null);
+const loading = ref(false);
+const error = ref('');
+const examDateValue = ref('');
+
+const DICT_SIZE_OPTIONS: Array<{ value: number | 'all'; label: string }> = [
+  { value: 10, label: '10 词' },
+  { value: 20, label: '20 词' },
+  { value: 'all', label: '全部' },
+];
+const dictSize = ref<number | 'all'>(10);
+const dictRepeat = ref(1);
+const dictInterval = ref(5);
+const dictationStarted = ref(false);
+const dictWords = ref<WordItem[]>([]);
+const dictInputs = reactive<Record<string, string>>({});
+const dictIndex = ref(0);
+const dictHint = ref('');
+const dictHintStep = ref(0);
+const dictResult = ref<DictationResult | null>(null);
+const ttsAvailable = ref(true);
+let dictTimer: ReturnType<typeof setTimeout> | null = null;
+let dictRunSeq = 0;
+
+const currentBook = computed(() => books.value.find((b) => b.id === activeBookId.value) || null);
+const examDays = computed(() => (currentBook.value?.examAt ? daysLeft(currentBook.value.examAt) : null));
+const wrongWords = computed(() => {
+  const wrongIds = new Set((dictResult.value?.results || []).filter((r) => !r.correct).map((r) => r.wordId));
+  return dictWords.value.filter((w) => wrongIds.has(w.id));
+});
+
+function unwrap<T>(result: any): T {
+  if (result?.error) throw new Error(String(result.error));
+  return (result?.data ?? result) as T;
+}
+
+function stateLabel(state: string): string {
+  if (state === 'mastered') return '已掌握';
+  if (state === 'learning') return '学习中';
+  return '新词';
+}
+
+function daysLeft(examAt: number): number {
+  return Math.max(0, Math.ceil((examAt - Date.now()) / 86_400_000));
+}
+
+function formatTime(ms: number): string {
+  try { return new Date(ms).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }); }
+  catch { return ''; }
+}
+
+async function loadBooks(): Promise<void> {
+  loading.value = true;
+  error.value = '';
+  try {
+    books.value = unwrap<BookItem[]>(await api.get('/learning/books')) || [];
+  } catch (e: any) {
+    error.value = '加载词书失败：' + (e?.message || e);
+  } finally {
+    loading.value = false;
+  }
+}
+
+function selectBook(id: string): void {
+  activeBookId.value = id;
+  openWords();
+}
+
+function goBack(): void {
+  stopDictation();
+  if (view.value === 'dictation' && dictationStarted.value) { resetDictation(); return; }
+  view.value = 'books';
+}
+
+async function openWords(): Promise<void> {
+  if (!activeBookId.value) return;
+  stopDictation();
+  view.value = 'words';
+  error.value = '';
+  try {
+    const page = unwrap<{ words: WordItem[] }>(await api.get(`/learning/books/${encodeURIComponent(activeBookId.value)}/words?size=200`));
+    words.value = page?.words || [];
+    const exam = currentBook.value?.examAt;
+    examDateValue.value = exam ? new Date(exam).toISOString().slice(0, 10) : '';
+  } catch (e: any) {
+    error.value = '加载单词失败：' + (e?.message || e);
+  }
+}
+
+async function openWord(w: WordItem): Promise<void> {
+  try {
+    activeWord.value = unwrap<WordDetail>(await api.get(`/learning/books/${encodeURIComponent(activeBookId.value)}/words/${encodeURIComponent(w.id)}`));
+  } catch (e: any) {
+    error.value = '加载单词卡失败：' + (e?.message || e);
+  }
+}
+
+async function onExamChange(event: Event): Promise<void> {
+  const value = (event.target as HTMLInputElement).value;
+  if (!value) return;
+  const examAt = new Date(`${value}T08:00:00`).getTime();
+  try {
+    unwrap(await api.patch(`/learning/books/${encodeURIComponent(activeBookId.value)}/exam`, { examAt }));
+    await loadBooks();
+  } catch (e: any) {
+    error.value = '设置考试日失败：' + (e?.message || e);
+  }
+}
+
+async function clearExam(): Promise<void> {
+  try {
+    unwrap(await api.patch(`/learning/books/${encodeURIComponent(activeBookId.value)}/exam`, { examAt: null }));
+    await loadBooks();
+  } catch (e: any) {
+    error.value = '清除考试日失败：' + (e?.message || e);
+  }
+}
+
+// ── TTS：原生优先（锁屏/后台可继续），回落 WebView speechSynthesis ───────────
+async function speak(text: string, slow = false): Promise<boolean> {
+  const native = await nativeSpeak(text, 'en-US');
+  if (native) return true;
+  try {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = 'en-US';
+      utter.rate = slow ? 0.6 : 1;
+      window.speechSynthesis.speak(utter);
+      return true;
+    }
+  } catch { /* fallthrough */ }
+  return false;
+}
+
+function stopDictation(): void {
+  dictRunSeq += 1;
+  if (dictTimer) { clearTimeout(dictTimer); dictTimer = null; }
+  try { nativeStopTts(); } catch { /* ignore */ }
+  try { if (typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel(); } catch { /* ignore */ }
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, Math.round(Number(value) || min)));
+}
+
+async function openDictation(): Promise<void> {
+  if (!activeBookId.value) return;
+  view.value = 'dictation';
+  resetDictation();
+  error.value = '';
+  try {
+    const res = unwrap<{ words: WordItem[] }>(await api.get(`/learning/books/${encodeURIComponent(activeBookId.value)}/dictation?size=all`));
+    words.value = res?.words || [];
+  } catch (e: any) {
+    error.value = '加载听写词表失败：' + (e?.message || e);
+  }
+}
+
+function resetDictation(): void {
+  stopDictation();
+  dictationStarted.value = false;
+  dictResult.value = null;
+  dictWords.value = [];
+  dictIndex.value = 0;
+  dictHint.value = '';
+  dictHintStep.value = 0;
+  for (const key of Object.keys(dictInputs)) delete dictInputs[key];
+}
+
+async function startDictation(targetWords?: WordItem[]): Promise<void> {
+  stopDictation();
+  const pool = targetWords || words.value;
+  if (!pool.length) {
+    try {
+      const res = unwrap<{ words: WordItem[] }>(await api.get(`/learning/books/${encodeURIComponent(activeBookId.value)}/dictation?size=${dictSize.value}`));
+      dictWords.value = res?.words || [];
+    } catch (e: any) {
+      error.value = '加载听写词表失败：' + (e?.message || e);
+      return;
+    }
+  } else if (targetWords) {
+    dictWords.value = [...targetWords];
+  } else {
+    dictWords.value = dictSize.value === 'all' ? [...pool] : pool.slice(0, Number(dictSize.value));
+  }
+  if (!dictWords.value.length) { error.value = '没有可听写的单词'; return; }
+  dictResult.value = null;
+  dictIndex.value = 0;
+  dictHint.value = '';
+  dictHintStep.value = 0;
+  for (const key of Object.keys(dictInputs)) delete dictInputs[key];
+  dictationStarted.value = true;
+  const seq = ++dictRunSeq;
+  await playSequence(seq);
+}
+
+/** 自动报词：每词 1–3 遍、间隔 3–15 秒（锁屏/后台依赖原生 TTS 继续） */
+async function playSequence(seq: number): Promise<void> {
+  const repeat = clamp(dictRepeat.value, 1, 3);
+  const intervalMs = clamp(dictInterval.value, 3, 15) * 1000;
+  const word = dictWords.value[dictIndex.value];
+  if (!word) return;
+  for (let i = 0; i < repeat; i += 1) {
+    if (seq !== dictRunSeq) return;
+    const ok = await speak(word.word, false);
+    if (seq !== dictRunSeq) return;
+    ttsAvailable.value = ok;
+    if (i < repeat - 1) {
+      await new Promise<void>((resolve) => { dictTimer = setTimeout(resolve, intervalMs); });
+    }
+  }
+  if (seq !== dictRunSeq) return;
+  if (dictIndex.value < dictWords.value.length - 1) {
+    dictTimer = setTimeout(() => {
+      if (seq !== dictRunSeq) return;
+      dictIndex.value += 1;
+      dictHint.value = '';
+      dictHintStep.value = 0;
+      void playSequence(seq);
+    }, intervalMs);
+  }
+}
+
+function playCurrent(slow: boolean): void {
+  const word = dictWords.value[dictIndex.value];
+  if (!word) return;
+  void speak(word.word, slow).then((ok) => { ttsAvailable.value = ok; });
+}
+
+function nextWord(): void {
+  if (dictIndex.value < dictWords.value.length - 1) {
+    dictIndex.value += 1;
+    dictHint.value = '';
+    dictHintStep.value = 0;
+    void playSequence(++dictRunSeq);
+  }
+}
+
+/** 提示阶梯：字母数 → 首字母 → 前半段字母 */
+function revealHint(): void {
+  const word = dictWords.value[dictIndex.value];
+  if (!word) return;
+  const letters = [...word.word];
+  const step = dictHintStep.value;
+  if (step === 0) {
+    dictHint.value = `${letters.length} 个字母`;
+  } else if (step === 1) {
+    dictHint.value = `${letters[0]}${'＿'.repeat(Math.max(0, letters.length - 1))}`;
+  } else {
+    const visible = Math.max(1, Math.ceil(letters.length / 2));
+    dictHint.value = `${letters.slice(0, visible).join('')}${'＿'.repeat(Math.max(0, letters.length - visible))}`;
+  }
+  dictHintStep.value = Math.min(2, step + 1);
+}
+
+async function submitDictation(): Promise<void> {
+  stopDictation();
+  const items = dictWords.value.map((w) => ({ wordId: w.id, answer: dictInputs[w.id] || '' }));
+  try {
+    dictResult.value = unwrap<DictationResult>(await api.post(
+      `/learning/books/${encodeURIComponent(activeBookId.value)}/dictation/submit`,
+      { items },
+    ));
+    dictationStarted.value = false;
+  } catch (e: any) {
+    error.value = '提交听写失败：' + (e?.message || e);
+  }
+}
+
+function retryWrongOnly(): void {
+  const wrong = wrongWords.value;
+  if (!wrong.length) return;
+  dictWords.value = wrong.map((w) => ({ ...w }));
+  dictResult.value = null;
+  dictIndex.value = 0;
+  dictHint.value = '';
+  dictHintStep.value = 0;
+  for (const key of Object.keys(dictInputs)) delete dictInputs[key];
+  dictationStarted.value = true;
+  void playSequence(++dictRunSeq);
+}
+
+onMounted(loadBooks);
+onBeforeUnmount(stopDictation);
+</script>
+
+<style scoped>
+.vocab-wb { display: flex; flex-direction: column; gap: 12px; padding: 14px; color: var(--color-text, #1f2328); }
+.vocab-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.vocab-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.vocab-title b { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vocab-title small { color: var(--color-primary, #2563eb); font-weight: 600; }
+.vocab-switch { display: flex; gap: 6px; }
+.vocab-switch button, .vocab-mini, .vocab-back {
+  min-height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--color-border, #d6dae0);
+  background: var(--lv2-card, #fff); color: inherit; cursor: pointer; font-size: 12.5px;
+}
+.vocab-switch button.active, .vocab-mini.active { border-color: var(--color-primary, #2563eb); color: var(--color-primary, #2563eb); font-weight: 600; }
+.vocab-mini:disabled, .vocab-switch button:disabled { opacity: .45; cursor: not-allowed; }
+.vocab-primary {
+  min-height: 38px; padding: 0 14px; border-radius: 8px; border: 0; cursor: pointer;
+  background: var(--color-primary, #2563eb); color: #fff; font-weight: 600; font-size: 13px;
+}
+.vocab-error { padding: 8px 10px; border-radius: 8px; background: rgba(220, 38, 38, .1); color: #b91c1c; font-size: 12.5px; }
+.vocab-empty { padding: 18px; text-align: center; color: var(--color-text-tertiary, #6b7280); font-size: 13px; }
+.vocab-books { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+.vocab-book {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px; text-align: left;
+  border: 1px solid var(--color-border, #e2e5e9); border-radius: 10px; background: var(--lv2-card, #fff); color: inherit; cursor: pointer;
+}
+.vocab-book-name { font-weight: 600; font-size: 14px; }
+.vocab-book-meta { font-size: 11.5px; color: var(--color-text-tertiary, #6b7280); }
+.vocab-book-exam { font-size: 11.5px; color: #b45309; font-weight: 600; }
+.vocab-exam-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.vocab-exam-row input { min-height: 32px; border-radius: 8px; border: 1px solid var(--color-border, #d6dae0); padding: 0 8px; background: var(--lv2-card, #fff); color: inherit; }
+.vocab-chip-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.vocab-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid var(--color-border, #d6dae0); background: var(--lv2-card, #fff); color: inherit; cursor: pointer; font-size: 12.5px;
+}
+.vocab-shape { width: 9px; height: 9px; display: inline-block; flex: none; }
+.state-new .vocab-shape { border-radius: 50%; border: 2px solid #64748b; }
+.state-learning .vocab-shape { background: #d97706; transform: rotate(45deg); border-radius: 1px; }
+.state-mastered .vocab-shape { background: #059669; clip-path: polygon(50% 0, 100% 100%, 0 100%); border-radius: 0; }
+.state-new { border-style: dashed; }
+.state-learning { border-color: #d97706; }
+.state-mastered { border-color: #059669; background: rgba(5, 150, 105, .08); }
+.vocab-state-text { font-style: normal; font-size: 11px; opacity: .8; }
+.vocab-dict-setup, .vocab-dict-run, .vocab-dict-result { display: flex; flex-direction: column; gap: 10px; }
+.vocab-dict-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; }
+.vocab-dict-row input { width: 62px; min-height: 32px; border-radius: 8px; border: 1px solid var(--color-border, #d6dae0); background: var(--lv2-card, #fff); color: inherit; padding: 0 8px; }
+.vocab-dict-progress { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; }
+.vocab-dict-current { padding: 18px; border-radius: 10px; border: 1px dashed var(--color-border, #cbd5e1); text-align: center; font-size: 16px; font-weight: 600; }
+.vocab-input { min-height: 40px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--color-border, #d6dae0); background: var(--lv2-card, #fff); color: inherit; font-size: 15px; }
+.vocab-hint { margin: 0; font-size: 12px; color: var(--color-text-tertiary, #6b7280); }
+.vocab-dict-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.vocab-stars { font-size: 24px; color: #f59e0b; letter-spacing: 2px; }
+.vocab-result-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.vocab-result-list li { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; padding: 6px 8px; border-radius: 8px; background: rgba(5, 150, 105, .08); }
+.vocab-result-list li.wrong { background: rgba(220, 38, 38, .08); }
+.vocab-result-list em { font-style: normal; color: #b91c1c; font-size: 11.5px; }
+.vocab-card-mask { position: fixed; inset: 0; z-index: 3200; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, .45); }
+.vocab-card { width: min(440px, 100%); max-height: 86vh; overflow: auto; padding: 18px; border-radius: 14px; background: var(--lv2-card, #fff); color: var(--color-text, #1f2328); display: flex; flex-direction: column; gap: 10px; }
+.vocab-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.vocab-card-head h3 { margin: 0; font-size: 22px; }
+.vocab-phonetic { font-size: 13px; color: var(--color-text-tertiary, #6b7280); }
+.vocab-card-tags { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.vocab-remaining { font-size: 12px; color: #b45309; font-weight: 600; }
+.vocab-gloss { margin: 0; font-size: 15px; font-weight: 600; }
+.vocab-example { margin: 0; font-size: 13px; color: var(--color-text-secondary, #475569); }
+.vocab-history { border-top: 1px solid var(--color-border, #e2e5e9); padding-top: 10px; font-size: 12.5px; }
+.vocab-history ul { list-style: none; padding: 0; margin: 6px 0 0; display: flex; flex-direction: column; gap: 4px; }
+.vocab-history li.wrong { color: #b91c1c; }
+@media (max-width: 600px) {
+  .vocab-wb { padding: 10px; }
+  .vocab-books { grid-template-columns: 1fr; }
+}
+</style>

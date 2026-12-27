@@ -1,7 +1,7 @@
 // 笔记业务唯一实现（docs/笔记功能方案-2026-11-14.md §1/§2）。
 // 分类唯一索引幂等、删分类迁移、收藏/置顶分离、提醒 drain+ack 幂等 —— 全部规则收口在这一个文件，
 // 路由（routes/notes.ts）与智能体工具（notes/tools.ts）都只做编排，禁止各自复算。
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { db } from '../db.js';
 import {
   NOTE_BUILTIN_DICTIONARIES,
@@ -21,6 +21,8 @@ export interface NoteCategoryItem {
   id: string;
   name: string;
   parentId: string | null;
+  /** 分类颜色标签（#rrggbb，可空） */
+  color: string | null;
   path: string[];
   depth: number;
   sort: number;
@@ -44,6 +46,10 @@ export interface NoteItem {
   planAt: number | null;
   remindAt: number | null;
   remindDone: boolean;
+  /** 软删时间（进回收站后非空） */
+  deletedAt: number | null;
+  /** 私密笔记标记（需本地口令解锁后才返回正文） */
+  locked: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -65,6 +71,8 @@ interface NoteRowRaw {
   remind_at: number | null;
   remind_done: number;
   occurred_at: number | null;
+  deleted_at?: number | null;
+  locked?: number | null;
   created_at: number;
   updated_at: number;
   category_name?: string | null;
@@ -93,9 +101,17 @@ function rowToItem(r: NoteRowRaw): NoteItem {
     planAt: r.plan_at,
     remindAt: r.remind_at,
     remindDone: Number(r.remind_done) === 1,
+    deletedAt: r.deleted_at ?? null,
+    locked: Number(r.locked) === 1,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
+}
+
+/** 私密笔记在列表/详情里隐藏正文与模板数据，只暴露锁定标记 */
+function maskLocked(item: NoteItem): NoteItem {
+  if (!item.locked) return item;
+  return { ...item, content: '', data: {} };
 }
 
 function parseJson<T>(value: string | null | undefined, fallback: T): T {
@@ -114,35 +130,43 @@ function json(value: unknown): string {
 // ── 分类 ─────────────────────────────────────────────────────────────────────
 
 /** 幂等创建：UNIQUE(user_id, name) 兜底，INSERT OR IGNORE 后查回（并发下不炸） */
-export function ensureCategory(userId: string, name: string, parentId: string | null = null): NoteCategoryItem {
+export function ensureCategory(userId: string, name: string, parentId: string | null = null, color: string | null = null): NoteCategoryItem {
   const trimmed = String(name || '').trim().slice(0, 40);
   if (!trimmed) throw new Error('分类名不能为空');
   if (parentId) assertCategoryParent(userId, parentId);
-  db.prepare('INSERT OR IGNORE INTO note_category (id, user_id, name, parent_id, sort, created_at) VALUES (?, ?, ?, ?, 0, ?)')
-    .run(uid('nc_'), userId, trimmed, parentId || null, Date.now());
-  const row = db.prepare('SELECT id, name, parent_id, sort FROM note_category WHERE user_id = ? AND name = ?')
-    .get(userId, trimmed) as { id: string; name: string; parent_id: string | null; sort: number };
+  db.prepare('INSERT OR IGNORE INTO note_category (id, user_id, name, parent_id, color, sort, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)')
+    .run(uid('nc_'), userId, trimmed, parentId || null, normalizeColor(color), Date.now());
+  const row = db.prepare('SELECT id, name, parent_id, color, sort FROM note_category WHERE user_id = ? AND name = ?')
+    .get(userId, trimmed) as { id: string; name: string; parent_id: string | null; color: string | null; sort: number };
   return categoryItemFromRow(userId, row);
+}
+
+/** 颜色标签规范化：只接受 #rrggbb 或 null（拒绝任意 CSS 注入） */
+function normalizeColor(value: unknown): string | null {
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+  return /^#[0-9a-fA-F]{6}$/.test(raw) ? raw.toLowerCase() : null;
 }
 
 function countNotesInCategory(userId: string, categoryId: string): number {
   const ids = categoryAndDescendants(userId, categoryId);
   if (!ids.length) return 0;
   const r = db.prepare(
-    `SELECT COUNT(*) AS c FROM note WHERE user_id = ? AND category_id IN (${ids.map(() => '?').join(',')})`,
+    `SELECT COUNT(*) AS c FROM note WHERE user_id = ? AND deleted_at IS NULL AND category_id IN (${ids.map(() => '?').join(',')})`,
   ).get(userId, ...ids) as { c: number };
   return r.c;
 }
 
 export function listCategories(userId: string): NoteCategoryItem[] {
-  const rows = db.prepare('SELECT id, name, parent_id, sort FROM note_category WHERE user_id = ? ORDER BY sort ASC, created_at ASC').all(userId) as Array<{ id: string; name: string; parent_id: string | null; sort: number }>;
-  const uncategorized = (db.prepare('SELECT COUNT(*) AS c FROM note WHERE user_id = ? AND category_id IS NULL').get(userId) as { c: number }).c;
+  const rows = db.prepare('SELECT id, name, parent_id, color, sort FROM note_category WHERE user_id = ? ORDER BY sort ASC, created_at ASC').all(userId) as Array<{ id: string; name: string; parent_id: string | null; color: string | null; sort: number }>;
+  const uncategorized = (db.prepare('SELECT COUNT(*) AS c FROM note WHERE user_id = ? AND deleted_at IS NULL AND category_id IS NULL').get(userId) as { c: number }).c;
   return rows.map((r) => categoryItemFromRow(userId, r))
     // 「未分类」是虚拟分类（category_id IS NULL），不在表里 —— 统一追加在末尾，前端直接渲染
     .concat([{
       id: '__none__',
       name: '未分类',
       parentId: null,
+      color: null,
       path: ['未分类'],
       depth: 0,
       sort: Number.MAX_SAFE_INTEGER,
@@ -152,18 +176,29 @@ export function listCategories(userId: string): NoteCategoryItem[] {
 
 function categoryItemFromRow(
   userId: string,
-  row: { id: string; name: string; parent_id: string | null; sort: number },
+  row: { id: string; name: string; parent_id: string | null; color?: string | null; sort: number },
 ): NoteCategoryItem {
   const path = categoryPath(userId, row.id);
   return {
     id: row.id,
     name: row.name,
     parentId: row.parent_id,
+    color: row.color ?? null,
     path,
     depth: Math.max(0, path.length - 1),
     sort: row.sort,
     count: countNotesInCategory(userId, row.id),
   };
+}
+
+/** 设置/清除分类颜色标签 */
+export function updateCategoryColor(userId: string, id: string, color: string | null): NoteCategoryItem {
+  const row = db.prepare('SELECT id FROM note_category WHERE id = ? AND user_id = ?').get(id, userId) as { id: string } | undefined;
+  if (!row) throw new Error('分类不存在');
+  db.prepare('UPDATE note_category SET color = ? WHERE id = ? AND user_id = ?').run(normalizeColor(color), id, userId);
+  const updated = db.prepare('SELECT id, name, parent_id, color, sort FROM note_category WHERE id = ? AND user_id = ?')
+    .get(id, userId) as { id: string; name: string; parent_id: string | null; color: string | null; sort: number };
+  return categoryItemFromRow(userId, updated);
 }
 
 function categoryPath(userId: string, categoryId: string): string[] {
@@ -195,8 +230,8 @@ export function renameCategory(userId: string, id: string, name: string): NoteCa
   const dup = db.prepare('SELECT id FROM note_category WHERE user_id = ? AND name = ? AND id != ?').get(userId, trimmed, id) as { id: string } | undefined;
   if (dup) throw new Error(`分类「${trimmed}」已存在`);
   db.prepare('UPDATE note_category SET name = ? WHERE id = ? AND user_id = ?').run(trimmed, id, userId);
-  const updatedRow = db.prepare('SELECT id, name, parent_id, sort FROM note_category WHERE id = ? AND user_id = ?')
-    .get(id, userId) as { id: string; name: string; parent_id: string | null; sort: number };
+  const updatedRow = db.prepare('SELECT id, name, parent_id, color, sort FROM note_category WHERE id = ? AND user_id = ?')
+    .get(id, userId) as { id: string; name: string; parent_id: string | null; color: string | null; sort: number };
   return categoryItemFromRow(userId, updatedRow);
 }
 
@@ -215,8 +250,8 @@ export function deleteCategory(userId: string, id: string): void {
 
 /** 移动目录到新父级；拒绝把自己或后代设为父级。 */
 export function moveCategory(userId: string, id: string, parentId: string | null): NoteCategoryItem {
-  const row = db.prepare('SELECT id, name, parent_id, sort FROM note_category WHERE id = ? AND user_id = ?')
-    .get(id, userId) as { id: string; name: string; parent_id: string | null; sort: number } | undefined;
+  const row = db.prepare('SELECT id, name, parent_id, color, sort FROM note_category WHERE id = ? AND user_id = ?')
+    .get(id, userId) as { id: string; name: string; parent_id: string | null; color: string | null; sort: number } | undefined;
   if (!row) throw new Error('分类不存在');
   if (parentId) {
     assertCategoryParent(userId, parentId);
@@ -262,7 +297,7 @@ const LIST_LIMIT = 500;
 
 export function listNotes(userId: string, opts: NoteListOpts = {}): NoteItem[] {
   const args: unknown[] = [userId];
-  let where = 'n.user_id = ?';
+  let where = 'n.user_id = ? AND n.deleted_at IS NULL';
   if (opts.kind) { where += ' AND n.kind = ?'; args.push(opts.kind === 'plan' ? 'plan' : 'note'); }
   if (opts.starred || opts.categoryId === 'starred') { where += ' AND n.starred = 1'; }
   if (opts.categoryId && opts.categoryId !== 'starred') {
@@ -288,7 +323,7 @@ export function listNotes(userId: string, opts: NoteListOpts = {}): NoteItem[] {
     `SELECT n.*, c.name AS category_name FROM note n LEFT JOIN note_category c ON c.id = n.category_id
      WHERE ${where} ORDER BY ${order} LIMIT ${LIST_LIMIT}`,
   ).all(...args) as NoteRowRaw[];
-  return rows.map(rowToItem);
+  return rows.map((row) => maskLocked(rowToItem(row)));
 }
 
 export interface NoteCreateInput {
@@ -390,7 +425,7 @@ export interface NotePatch {
 }
 
 export function updateNote(userId: string, id: string, patch: NotePatch): NoteItem {
-  const row = db.prepare('SELECT id FROM note WHERE id = ? AND user_id = ?').get(id, userId) as { id: string } | undefined;
+  const row = db.prepare('SELECT id FROM note WHERE id = ? AND user_id = ? AND deleted_at IS NULL').get(id, userId) as { id: string } | undefined;
   if (!row) throw new Error('笔记不存在');
   const sets: string[] = [];
   const args: unknown[] = [];
@@ -558,7 +593,7 @@ const projectedUsers = new Set<string>();
 
 function ensureDomainProjections(userId: string): void {
   if (projectedUsers.has(userId)) return;
-  const rows = db.prepare('SELECT id FROM note WHERE user_id = ?').all(userId) as Array<{ id: string }>;
+  const rows = db.prepare('SELECT id FROM note WHERE user_id = ? AND deleted_at IS NULL').all(userId) as Array<{ id: string }>;
   const rebuild = db.transaction(() => {
     for (const row of rows) syncNoteDomainProjections(userId, row.id);
   });
@@ -568,7 +603,7 @@ function ensureDomainProjections(userId: string): void {
 
 /** 收藏切换（重要维度）：返回切换后的状态 */
 export function toggleStar(userId: string, id: string): boolean {
-  const row = db.prepare('SELECT starred FROM note WHERE id = ? AND user_id = ?').get(id, userId) as { starred: number } | undefined;
+  const row = db.prepare('SELECT starred FROM note WHERE id = ? AND user_id = ? AND deleted_at IS NULL').get(id, userId) as { starred: number } | undefined;
   if (!row) throw new Error('笔记不存在');
   const next = Number(row.starred) === 1 ? 0 : 1;
   db.prepare('UPDATE note SET starred = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(next, Date.now(), id, userId);
@@ -577,27 +612,141 @@ export function toggleStar(userId: string, id: string): boolean {
 
 /** 置顶切换（常用维度） */
 export function togglePin(userId: string, id: string): boolean {
-  const row = db.prepare('SELECT pinned FROM note WHERE id = ? AND user_id = ?').get(id, userId) as { pinned: number } | undefined;
+  const row = db.prepare('SELECT pinned FROM note WHERE id = ? AND user_id = ? AND deleted_at IS NULL').get(id, userId) as { pinned: number } | undefined;
   if (!row) throw new Error('笔记不存在');
   const next = Number(row.pinned) === 1 ? 0 : 1;
   db.prepare('UPDATE note SET pinned = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(next, Date.now(), id, userId);
   return next === 1;
 }
 
+/** 软删除：进回收站（30 天内可恢复）；同时清掉领域投影避免统计/提醒继续引用 */
 export function deleteNote(userId: string, id: string): void {
   const remove = db.transaction(() => {
-    const r = db.prepare('DELETE FROM note WHERE id = ? AND user_id = ?').run(id, userId);
+    const nowMs = Date.now();
+    const r = db.prepare('UPDATE note SET deleted_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL')
+      .run(nowMs, nowMs, id, userId);
     if (r.changes === 0) throw new Error('笔记不存在');
     clearNoteDomainProjections(id);
   });
   remove();
 }
 
-export function getNote(userId: string, id: string): NoteItem | null {
+export const NOTE_TRASH_RETENTION_DAYS = 30;
+
+/** 清理超过保留期的回收站笔记（惰性调用，不依赖后台任务） */
+export function purgeExpiredTrash(userId: string, retentionDays = NOTE_TRASH_RETENTION_DAYS): number {
+  const cutoff = Date.now() - Math.max(1, retentionDays) * 86_400_000;
+  const rows = db.prepare('SELECT id FROM note WHERE user_id = ? AND deleted_at IS NOT NULL AND deleted_at < ?')
+    .all(userId, cutoff) as Array<{ id: string }>;
+  for (const row of rows) {
+    clearNoteDomainProjections(row.id);
+    db.prepare('DELETE FROM note WHERE id = ? AND user_id = ?').run(row.id, userId);
+  }
+  return rows.length;
+}
+
+/** 回收站列表（按删除时间倒序） */
+export function listTrashNotes(userId: string): NoteItem[] {
+  purgeExpiredTrash(userId);
+  const rows = db.prepare(
+    `SELECT n.*, c.name AS category_name FROM note n LEFT JOIN note_category c ON c.id = n.category_id
+     WHERE n.user_id = ? AND n.deleted_at IS NOT NULL ORDER BY n.deleted_at DESC LIMIT ${LIST_LIMIT}`,
+  ).all(userId) as NoteRowRaw[];
+  return rows.map(rowToItem);
+}
+
+/** 从回收站恢复 */
+export function restoreNote(userId: string, id: string): NoteItem {
+  const row = db.prepare('SELECT id FROM note WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL')
+    .get(id, userId) as { id: string } | undefined;
+  if (!row) throw new Error('回收站中不存在该笔记');
+  const nowMs = Date.now();
+  const restore = db.transaction(() => {
+    db.prepare('UPDATE note SET deleted_at = NULL, updated_at = ? WHERE id = ? AND user_id = ?').run(nowMs, id, userId);
+    syncNoteDomainProjections(userId, id);
+  });
+  restore();
+  return getNote(userId, id)!;
+}
+
+/** 永久删除（仅回收站中的笔记） */
+export function purgeNote(userId: string, id: string): void {
+  const remove = db.transaction(() => {
+    const r = db.prepare('DELETE FROM note WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL').run(id, userId);
+    if (r.changes === 0) throw new Error('回收站中不存在该笔记');
+    clearNoteDomainProjections(id);
+  });
+  remove();
+}
+
+export function getNote(userId: string, id: string, opts: { includeDeleted?: boolean } = {}): NoteItem | null {
   const row = db.prepare(
-    'SELECT n.*, c.name AS category_name FROM note n LEFT JOIN note_category c ON c.id = n.category_id WHERE n.id = ? AND n.user_id = ?',
+    `SELECT n.*, c.name AS category_name FROM note n LEFT JOIN note_category c ON c.id = n.category_id
+     WHERE n.id = ? AND n.user_id = ?${opts.includeDeleted ? '' : ' AND n.deleted_at IS NULL'}`,
   ).get(id, userId) as NoteRowRaw | undefined;
   return row ? rowToItem(row) : null;
+}
+
+/** 对外详情：私密笔记默认只返回锁定壳，解锁需显式调用 unlockNote */
+export function getNoteForView(userId: string, id: string, opts: { includeDeleted?: boolean } = {}): NoteItem | null {
+  const note = getNote(userId, id, opts);
+  return note ? maskLocked(note) : null;
+}
+
+// ── 私密笔记 / 应用锁（本地口令，仅存加盐哈希；不上云、不加第三方） ──────────
+
+function hashNoteLockPassword(password: string, salt: string): string {
+  return scryptSync(password, salt, 32).toString('hex');
+}
+
+export function hasNoteLockPassword(userId: string): boolean {
+  return !!db.prepare('SELECT 1 FROM note_lock WHERE user_id = ?').get(userId);
+}
+
+export function setNoteLockPassword(userId: string, password: string): void {
+  const pwd = String(password || '');
+  if (pwd.length < 4) throw new Error('应用锁口令至少 4 位');
+  const salt = randomBytes(16).toString('hex');
+  const hash = hashNoteLockPassword(pwd, salt);
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO note_lock (user_id, password_hash, salt, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET password_hash = excluded.password_hash, salt = excluded.salt, updated_at = excluded.updated_at`,
+  ).run(userId, hash, salt, now, now);
+}
+
+export function verifyNoteLockPassword(userId: string, password: string): boolean {
+  const row = db.prepare('SELECT password_hash, salt FROM note_lock WHERE user_id = ?').get(userId) as
+    | { password_hash: string; salt: string } | undefined;
+  if (!row) return false;
+  const actual = Buffer.from(hashNoteLockPassword(String(password || ''), row.salt), 'hex');
+  const expected = Buffer.from(row.password_hash, 'hex');
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+export function clearNoteLockPassword(userId: string, password: string): void {
+  if (!verifyNoteLockPassword(userId, password)) throw new Error('口令不正确');
+  db.prepare('UPDATE note SET locked = 0, updated_at = ? WHERE user_id = ? AND locked = 1').run(Date.now(), userId);
+  db.prepare('DELETE FROM note_lock WHERE user_id = ?').run(userId);
+}
+
+/** 设置/取消私密标记：开启前必须已设置应用锁口令 */
+export function setNoteLocked(userId: string, id: string, locked: boolean): NoteItem {
+  const note = getNote(userId, id);
+  if (!note) throw new Error('笔记不存在');
+  if (locked && !hasNoteLockPassword(userId)) throw new Error('请先设置应用锁口令');
+  db.prepare('UPDATE note SET locked = ?, updated_at = ? WHERE id = ? AND user_id = ?')
+    .run(locked ? 1 : 0, Date.now(), id, userId);
+  return getNote(userId, id)!;
+}
+
+/** 本地口令解锁：只返回解锁后的展示内容，不改动锁定标记 */
+export function unlockNote(userId: string, id: string, password: string): NoteItem {
+  const note = getNote(userId, id);
+  if (!note) throw new Error('笔记不存在');
+  if (!note.locked) return note;
+  if (!verifyNoteLockPassword(userId, password)) throw new Error('口令不正确');
+  return note;
 }
 
 export function toggleTaskDone(userId: string, id: string): NoteItem {
@@ -1143,7 +1292,7 @@ function toReminderText(n: NoteItem): string {
 export function dueReminders(nowMs = Date.now()): ReminderItem[] {
   const rows = db.prepare(
     `SELECT n.*, c.name AS category_name FROM note n LEFT JOIN note_category c ON c.id = n.category_id
-     WHERE n.remind_at IS NOT NULL AND n.remind_at <= ? AND n.remind_done = 0
+     WHERE n.deleted_at IS NULL AND n.remind_at IS NOT NULL AND n.remind_at <= ? AND n.remind_done = 0
      ORDER BY n.remind_at ASC LIMIT 20`,
   ).all(nowMs) as NoteRowRaw[];
   return rows.map(rowToReminder);
@@ -1157,7 +1306,7 @@ export function drainReminders(nowMs = Date.now()): ReminderItem[] {
   const take = db.transaction((): ReminderItem[] => {
     const rows = db.prepare(
       `SELECT n.*, c.name AS category_name FROM note n LEFT JOIN note_category c ON c.id = n.category_id
-       WHERE n.remind_at IS NOT NULL AND n.remind_at <= ? AND n.remind_done = 0
+       WHERE n.deleted_at IS NULL AND n.remind_at IS NOT NULL AND n.remind_at <= ? AND n.remind_done = 0
        ORDER BY n.remind_at ASC LIMIT 20`,
     ).all(nowMs) as NoteRowRaw[];
     if (rows.length === 0) return [];

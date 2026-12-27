@@ -42,6 +42,10 @@ export const LOCAL_API_BASE = localApiBase();
 export const isLocalClient = isElectron || isCapacitor;
 
 // 移动端支持用户配置远程后端地址（方案 A：连远程节点）；未配置时走内嵌本地后端（方案 B）
+// ★ 常量必须先于 `mobileRemoteBase = getMobileApiBase()` 初始化：否则模块求值期访问
+//   后声明的 const 落入 TDZ，getMobileApiBase 的 try/catch 会吞掉 ReferenceError 返回 ''，
+//   表现为移动端填了后端服务地址却始终走 127.0.0.1:3001 内嵌后端。
+const MOBILE_API_BASE_KEY = 'mobile_api_base';
 const mobileRemoteBase = getMobileApiBase();
 
 // ===== 全局后端地址（轻量壳/任意端连远程后端） =====
@@ -181,8 +185,6 @@ export function withMediaAuthQuery(url: string): string {
   if (!query) return url;
   return `${url}${url.includes('?') ? '&' : '?'}${query.slice(1)}`;
 }
-
-const MOBILE_API_BASE_KEY = 'mobile_api_base';
 
 /** 当前配置的移动端远程后端地址；未配置返回 ''（走 APK 内嵌本地后端） */
 export function getMobileApiBase(): string {
@@ -357,6 +359,7 @@ function friendlyHttpError(status: number, raw?: unknown): string {
 export async function apiFetch<T = any>(
   path: string,
   options: RequestInit = {},
+  opts: { retry?: boolean } = {},
 ): Promise<{ data: T } | ApiError> {
   const token = getToken();
   const headers: Record<string, string> = {
@@ -381,7 +384,7 @@ export async function apiFetch<T = any>(
 
   for (;;) {
     const outcome = await fetchOnce<T>(path, options, headers);
-    if (outcome.status === 0 && idempotent && networkAttempt < GET_RETRY_DELAYS_MS.length) {
+    if (opts.retry !== false && outcome.status === 0 && idempotent && networkAttempt < GET_RETRY_DELAYS_MS.length) {
       await new Promise((r) => setTimeout(r, GET_RETRY_DELAYS_MS[networkAttempt]));
       networkAttempt += 1;
       continue;

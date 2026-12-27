@@ -127,6 +127,8 @@ function rowToContent(row: any): PublishContentRecord {
     mediaPaths: parseJson<string[]>(row.media_paths_json, []).map(String).filter(Boolean),
     collection: row.collection ? String(row.collection) : null,
     contentHash: String(row.content_hash || ''),
+    sourceType: row.source_type ? String(row.source_type) : null,
+    sourceUrl: row.source_url ? String(row.source_url) : null,
     createdAt: Number(row.created_at) || 0,
     updatedAt: Number(row.updated_at) || 0,
   };
@@ -159,6 +161,8 @@ function rowToTarget(row: any): PublishTargetRecord {
     publishedAt: finiteInt(row.published_at),
     platformContentId: row.platform_content_id ? String(row.platform_content_id) : null,
     platformUrl: row.platform_url ? String(row.platform_url) : null,
+    remoteRef: row.remote_ref ? String(row.remote_ref) : null,
+    remoteContentSha: row.remote_content_sha ? String(row.remote_content_sha) : null,
     lastErrorCode: row.last_error_code ? String(row.last_error_code) : null,
     lastErrorMessage: row.last_error_message ? String(row.last_error_message) : null,
     legacySource: Number(row.legacy_source) === 1,
@@ -612,6 +616,47 @@ export function getPublishContent(userId: string, contentId: string): PublishCon
   };
 }
 
+/** 更新内容包正文/标题/标签（媒体转存回写或链接采集编辑器保存）；同步重算内容哈希 */
+export function updatePublishContentBody(
+  userId: string,
+  contentId: string,
+  patch: { title?: string; content?: string; tags?: string; mediaPaths?: string[]; collection?: string | null },
+): PublishContentWithTargets {
+  const row = contentRow(contentId, userId);
+  if (!row) throw new Error('发布内容不存在');
+  const current = rowToContent(row);
+  const title = patch.title !== undefined ? String(patch.title).trim() : current.title;
+  if (!title) throw new Error('title 不能为空');
+  const content = patch.content !== undefined ? String(patch.content) : current.content;
+  const tags = patch.tags !== undefined ? String(patch.tags) : current.tags;
+  const mediaPaths = patch.mediaPaths !== undefined ? patch.mediaPaths.map(String).filter(Boolean) : current.mediaPaths;
+  const collection = patch.collection !== undefined ? patch.collection : current.collection;
+  const hash = contentHash({ title, content, tags, mediaPaths, collection });
+  const now = Date.now();
+  db.prepare(
+    `UPDATE publish_content SET title = ?, content = ?, tags = ?, media_paths_json = ?,
+       collection = ?, content_hash = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+  ).run(title, content, tags, JSON.stringify(mediaPaths), collection, hash, now, contentId, userId);
+  return getPublishContent(userId, contentId)!;
+}
+
+/** 失败单项重试：把 failed / needs_user_action / retry_wait 重置为 approved（保留远端草稿关联） */
+export function resetPublishTargetForRetry(userId: string, targetId: string): PublishTargetRecord {
+  const row = targetRow(targetId, userId);
+  if (!row) throw new Error('发布目标不存在');
+  const status = String(row.status || '');
+  if (!['failed', 'needs_user_action', 'retry_wait'].includes(status)) {
+    throw new Error(`当前状态 ${status} 不能重试（只重放失败项）`);
+  }
+  const now = Date.now();
+  db.prepare(
+    `UPDATE publish_target SET status = 'approved', last_error_code = NULL, last_error_message = NULL, updated_at = ?
+     WHERE id = ? AND user_id = ?`,
+  ).run(now, targetId, userId);
+  syncLegacyFromTarget(targetId);
+  return rowToTarget(targetRow(targetId, userId));
+}
+
 export function listPublishContents(userId: string, limit = 200): PublishContentWithTargets[] {
   syncAllLegacyRows(userId);
   const rows = db.prepare(
@@ -648,6 +693,8 @@ export function createPublishContent(
     tags?: string | null;
     mediaPaths?: string[] | null;
     collection?: string | null;
+    sourceType?: string | null;
+    sourceUrl?: string | null;
     targets?: Array<{
       platform: string;
       accountId?: string | null;
@@ -675,8 +722,8 @@ export function createPublishContent(
   db.prepare(`
     INSERT INTO publish_content (
       id, user_id, conversation_id, title, content, tags, media_paths_json,
-      collection, content_hash, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      collection, content_hash, source_type, source_url, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     userId,
@@ -687,6 +734,8 @@ export function createPublishContent(
     JSON.stringify(mediaPaths),
     input.collection || null,
     hash,
+    input.sourceType || null,
+    input.sourceUrl || null,
     now,
     now,
   );
@@ -859,6 +908,8 @@ export function transitionPublishTarget(
   patch: {
     platformContentId?: string | null;
     platformUrl?: string | null;
+    remoteRef?: string | null;
+    remoteContentSha?: string | null;
     errorCode?: string | null;
     errorMessage?: string | null;
     submittedAt?: number | null;
@@ -879,6 +930,8 @@ export function transitionPublishTarget(
       status = ?, attempt_count = ?,
       platform_content_id = COALESCE(?, platform_content_id),
       platform_url = COALESCE(?, platform_url),
+      remote_ref = COALESCE(?, remote_ref),
+      remote_content_sha = COALESCE(?, remote_content_sha),
       last_error_code = ?, last_error_message = ?,
       submitted_at = COALESCE(?, submitted_at),
       published_at = COALESCE(?, published_at),
@@ -889,6 +942,8 @@ export function transitionPublishTarget(
     nextAttempt,
     patch.platformContentId ?? null,
     patch.platformUrl ?? null,
+    patch.remoteRef ?? null,
+    patch.remoteContentSha ?? null,
     patch.errorCode ?? null,
     patch.errorMessage ? String(patch.errorMessage).slice(0, 1000) : null,
     patch.submittedAt ?? null,

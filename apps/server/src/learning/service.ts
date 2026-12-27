@@ -5,6 +5,8 @@ import { db } from '../db.js';
 import {
   srsAdvance, srsDemote, isDue, levelCountFor, levelSlice, starsFor,
   genDrillQuestions, judgeAnswer, type SrsWordRow, type DrillQuestion, type DrillAnswer,
+  wordStateOf, remainingToMaster, isDictationCorrect, normalizeDictationAnswer,
+  dictationHint, type WordState,
 } from './srs.js';
 import { BUILTIN_WORDBOOKS } from './data/wordbooks.js';
 import { buildLearningContextSummary, buildSubjectLearningContextSummary } from './context.js';
@@ -53,7 +55,22 @@ export type WordBookView = {
   maxLevelCleared: number;
   /** 该词书当前到期词数（>0 时关卡地图亮复习角标，对标 Duolingo 金色节点衰减提醒） */
   dueCount: number;
+  /** 考试日（毫秒时间戳，按用户设置；未设置为 null） */
+  examAt: number | null;
 };
+
+/** 考试日倒数：距考试还剩几天（向上取整，过期返回 0） */
+export function daysUntilExam(examAt: number | null, now = Date.now()): number | null {
+  if (examAt == null) return null;
+  if (examAt <= now) return 0;
+  return Math.ceil((examAt - now) / 86_400_000);
+}
+
+/** 考前一晚提醒时间：考试日前一天 20:00（本地时区） */
+export function examReminderAt(examAt: number): number {
+  const d = new Date(examAt);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1, 20, 0, 0, 0).getTime();
+}
 
 /** 内置词书登记（幂等 + 名称自愈）：词表来自内容包不进库，word_book 只存一行目录（user_id NULL=共享）。
  *  DO UPDATE 刷新 name —— 早期版本建过同名 id 的目录行（如「CET4 高频核心 · 示例」），
@@ -99,12 +116,15 @@ export function listWordBooks(userId: string): WordBookView[] {
     const due = db.prepare(
       'SELECT COUNT(*) AS c FROM learning_word WHERE user_id = ? AND book_id = ? AND (due_at IS NULL OR due_at <= ?)',
     ).get(userId, r.id, Date.now()) as { c: number };
+    const exam = db.prepare('SELECT exam_at FROM word_book_exam WHERE user_id = ? AND book_id = ?')
+      .get(userId, r.id) as { exam_at: number | null } | undefined;
     return {
       id: r.id, name: r.name, kind: r.kind as WordBookView['kind'],
       course: r.course, level: r.level, subject: r.subject,
       wordCount: wc, levelCount: levelCountFor(wc),
       maxLevelCleared: maxClearedLevel(userId, r.id),
       dueCount: due.c,
+      examAt: exam?.exam_at ?? null,
     };
   });
 }
@@ -192,39 +212,276 @@ export function deleteCustomBook(userId: string, bookId: string): void {
 }
 
 // ── 词书全量词汇浏览（修"看不全"：点进词书只能闯关，没有地方通读整本词表） ─────
-export type BookWordRow = { word: string; phonetic: string | null; gloss: string; example: string | null };
+export type BookWordRow = {
+  id: string;
+  word: string;
+  phonetic: string | null;
+  gloss: string;
+  example: string | null;
+  box: number;
+  dueAt: number | null;
+  state: WordState;
+  remaining: number;
+};
 export type BookWordsPage = { total: number; page: number; size: number; words: BookWordRow[] };
 
+function toBookWordRow(w: SrsWordRow): BookWordRow {
+  return {
+    id: w.id,
+    word: w.word,
+    phonetic: w.phonetic ?? null,
+    gloss: w.gloss,
+    example: w.example ?? null,
+    box: w.box,
+    dueAt: w.due_at ?? null,
+    state: wordStateOf(w.box),
+    remaining: remainingToMaster(w.box),
+  };
+}
+
 /** 分页 + 搜索读一本书的词汇表。builtin 走内容包内存过滤（不落库）；custom/downloaded 走 DB。
- *  搜索同时命中单词与释义（中英都可搜）。 */
+ *  搜索同时命中单词与释义（中英都可搜）。每词带 box 映射的三态标签与距掌握进度。 */
 export function listBookWords(userId: string, bookId: string, page = 0, size = 50, q = ''): BookWordsPage {
   const book = db.prepare('SELECT kind FROM word_book WHERE id = ? AND (user_id IS NULL OR user_id = ?)')
     .get(bookId, userId) as { kind: string } | undefined;
   if (!book) throw new Error('词书不存在或无权访问');
   const kw = q.trim().toLowerCase();
-  let all: BookWordRow[];
-  if (book.kind === 'custom' || book.kind === 'downloaded') {
-    if (kw) {
-      const like = `%${kw}%`;
-      all = db.prepare(
-        `SELECT word, phonetic, gloss, example FROM learning_word
-         WHERE user_id = ? AND book_id = ? AND (LOWER(word) LIKE ? OR LOWER(gloss) LIKE ?) ORDER BY ord ASC, created_at ASC`,
-      ).all(userId, bookId, like, like) as unknown as BookWordRow[];
-    } else {
-      all = db.prepare(
-        'SELECT word, phonetic, gloss, example FROM learning_word WHERE user_id = ? AND book_id = ? ORDER BY ord ASC, created_at ASC',
-      ).all(userId, bookId) as unknown as BookWordRow[];
-    }
-  } else {
-    const pack = BUILTIN_WORDBOOKS.find((b) => b.id === bookId);
-    if (!pack) throw new Error('词书不存在或无权访问');
-    all = pack.words
-      .filter((w) => !kw || w.word.toLowerCase().includes(kw) || w.gloss.toLowerCase().includes(kw))
-      .map((w) => ({ word: w.word, phonetic: w.phonetic ?? null, gloss: w.gloss, example: w.example ?? null }));
+  let all = wordsOfBook(userId, bookId).map(toBookWordRow);
+  if (kw) {
+    all = all.filter((w) => w.word.toLowerCase().includes(kw) || w.gloss.toLowerCase().includes(kw));
   }
   const safeSize = Math.max(1, Math.min(200, Math.floor(size) || 50));
   const safePage = Math.max(0, Math.floor(page) || 0);
   return { total: all.length, page: safePage, size: safeSize, words: all.slice(safePage * safeSize, (safePage + 1) * safeSize) };
+}
+
+// ── 单词卡详情 / 听写闭环 / 考试日（2026-12-27） ─────────────────────────────
+
+export type WordAnswerRecord = {
+  id: string;
+  kind: string;
+  correct: boolean;
+  given: string | null;
+  expected: string | null;
+  createdAt: number;
+};
+
+export type WordDetailView = BookWordRow & {
+  recentAnswers: WordAnswerRecord[];
+  mastered: boolean;
+};
+
+/** 单词卡详情：发音/音标/释义/例句 + 最近答题记录 + 距已掌握还差 N 次 */
+export function getWordDetail(userId: string, bookId: string, wordIdOrWord: string): WordDetailView {
+  const words = wordsOfBook(userId, bookId);
+  if (!words.length) {
+    const book = db.prepare('SELECT id FROM word_book WHERE id = ? AND (user_id IS NULL OR user_id = ?)').get(bookId, userId);
+    if (!book) throw new Error('词书不存在或无权访问');
+  }
+  const target = words.find((w) => w.id === wordIdOrWord || w.word === wordIdOrWord);
+  if (!target) throw new Error('单词不存在或无权访问');
+  const rows = db.prepare(
+    `SELECT id, kind, correct, given, expected, created_at FROM learning_word_answer
+     WHERE user_id = ? AND book_id = ? AND (word_id = ? OR word = ?)
+     ORDER BY created_at DESC LIMIT 10`,
+  ).all(userId, bookId, target.id, target.word) as Array<{
+    id: string; kind: string; correct: number; given: string | null; expected: string | null; created_at: number;
+  }>;
+  const base = toBookWordRow(target);
+  return {
+    ...base,
+    mastered: base.state === 'mastered',
+    recentAnswers: rows.map((r) => ({
+      id: r.id,
+      kind: r.kind,
+      correct: Number(r.correct) === 1,
+      given: r.given,
+      expected: r.expected,
+      createdAt: r.created_at,
+    })),
+  };
+}
+
+function recordWordAnswer(input: {
+  userId: string;
+  bookId: string;
+  wordId: string;
+  word: string;
+  kind: string;
+  correct: boolean;
+  given?: string | null;
+  expected?: string | null;
+  now: number;
+}): void {
+  db.prepare(
+    `INSERT INTO learning_word_answer (id, user_id, book_id, word_id, word, kind, correct, given, expected, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    `lwa_${input.now.toString(36)}_${Math.random().toString(36).slice(2, 10)}`,
+    input.userId, input.bookId, input.wordId, input.word, input.kind,
+    input.correct ? 1 : 0, input.given ?? null, input.expected ?? null, input.now,
+  );
+}
+
+export type DictationWordView = BookWordRow & { hint: string };
+
+/** 听写选词：10 / 20 / 全部（all 或 0）；返回词条 + 首档提示（字母数） */
+export function getDictationWords(userId: string, bookId: string, size: number | 'all' = 10): DictationWordView[] {
+  const words = wordsOfBook(userId, bookId);
+  if (!words.length) {
+    const book = db.prepare('SELECT id FROM word_book WHERE id = ? AND (user_id IS NULL OR user_id = ?)').get(bookId, userId);
+    if (!book) throw new Error('词书不存在或无权访问');
+  }
+  const all = words.map((w) => ({ ...toBookWordRow(w), hint: dictationHint(w.word, 0) }));
+  if (size === 'all') return all.slice(0, 2000);
+  const n = Math.max(1, Math.min(200, Math.floor(Number(size)) || 10));
+  return all.slice(0, n);
+}
+
+export type DictationSubmitItem = { wordId?: string; word?: string; answer?: string };
+
+export type DictationSubmitResult = {
+  correct: number;
+  total: number;
+  stars: number;
+  passed: boolean;
+  pct: number;
+  results: Array<{ wordId: string; word: string; correct: boolean; expected: string; given: string; gloss: string }>;
+};
+
+/** 听写统一对答案：服务端握答案判分、更新 SRS、记答题历史；返回错词供「只重练错词」 */
+export function submitDictation(
+  userId: string,
+  bookId: string,
+  items: DictationSubmitItem[],
+): DictationSubmitResult {
+  const words = wordsOfBook(userId, bookId);
+  if (!words.length) {
+    const book = db.prepare('SELECT id FROM word_book WHERE id = ? AND (user_id IS NULL OR user_id = ?)').get(bookId, userId);
+    if (!book) throw new Error('词书不存在或无权访问');
+  }
+  const byId = new Map(words.map((w) => [w.id, w]));
+  const byWord = new Map(words.map((w) => [w.word.toLowerCase(), w]));
+  const now = Date.now();
+  const results: DictationSubmitResult['results'] = [];
+  let correct = 0;
+  const tx = db.transaction(() => {
+    for (const item of items) {
+      const w = byId.get(String(item.wordId || ''))
+        || byWord.get(String(item.word || '').toLowerCase())
+        || byWord.get(String(item.wordId || '').toLowerCase());
+      if (!w) continue;
+      const given = String(item.answer ?? '');
+      const ok = isDictationCorrect(given, w.word);
+      if (ok) correct += 1;
+      results.push({ wordId: w.id, word: w.word, correct: ok, expected: w.word, given, gloss: w.gloss });
+      const cur = db.prepare('SELECT id, box FROM learning_word WHERE user_id = ? AND book_id = ? AND word = ?')
+        .get(userId, bookId, w.word) as { id: string; box: number } | undefined;
+      const next = ok ? srsAdvance(cur?.box ?? w.box, now) : srsDemote(now);
+      if (cur) {
+        db.prepare('UPDATE learning_word SET box = ?, due_at = ? WHERE id = ?').run(next.box, next.dueAt, cur.id);
+      } else {
+        const packWord = BUILTIN_WORDBOOKS.find((b) => b.id === bookId)?.words.find((x) => x.word === w.word);
+        const ord = packWord ? BUILTIN_WORDBOOKS.find((b) => b.id === bookId)!.words.indexOf(packWord) : 0;
+        db.prepare(
+          `INSERT INTO learning_word (id, user_id, book_id, word, phonetic, gloss, example, box, due_at, ord, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(`lw_${now.toString(36)}_${Math.random().toString(36).slice(2, 10)}`, userId, bookId,
+          w.word, w.phonetic ?? null, w.gloss, w.example ?? null, next.box, next.dueAt, ord, now);
+      }
+      recordWordAnswer({
+        userId, bookId, wordId: w.id, word: w.word, kind: 'dictation',
+        correct: ok, given: normalizeDictationAnswer(given) || null, expected: w.word, now,
+      });
+    }
+    db.prepare(
+      'INSERT INTO learning_session (id, user_id, mode, scene_id, score, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).run(
+      `ls_${now.toString(36)}_${Math.random().toString(36).slice(2, 10)}`,
+      userId, 'dictation', bookId, results.length ? Math.round((correct / results.length) * 100) : 0, now, now,
+    );
+  });
+  tx();
+  const scored = starsFor(correct, Math.max(1, results.length));
+  return {
+    correct,
+    total: results.length,
+    stars: scored.stars,
+    passed: scored.passed,
+    pct: scored.pct,
+    results,
+  };
+}
+
+/** 设置/清除考试日（按用户覆盖，内置词书不串用户） */
+export function setBookExamAt(userId: string, bookId: string, examAt: number | null): { bookId: string; examAt: number | null } {
+  const book = db.prepare('SELECT id FROM word_book WHERE id = ? AND (user_id IS NULL OR user_id = ?)').get(bookId, userId);
+  if (!book) throw new Error('词书不存在或无权访问');
+  const now = Date.now();
+  if (examAt == null) {
+    db.prepare('DELETE FROM word_book_exam WHERE user_id = ? AND book_id = ?').run(userId, bookId);
+    return { bookId, examAt: null };
+  }
+  if (!Number.isFinite(examAt) || examAt <= 0) throw new Error('examAt 必须是合法时间戳');
+  db.prepare(
+    `INSERT INTO word_book_exam (user_id, book_id, exam_at, reminded_at, updated_at) VALUES (?, ?, ?, NULL, ?)
+     ON CONFLICT(user_id, book_id) DO UPDATE SET exam_at = excluded.exam_at, reminded_at = NULL, updated_at = excluded.updated_at`,
+  ).run(userId, bookId, Math.round(examAt), now);
+  return { bookId, examAt: Math.round(examAt) };
+}
+
+export interface ExamReminderRow {
+  userId: string;
+  bookId: string;
+  bookName: string;
+  examAt: number;
+  remindAt: number;
+}
+
+function examReminderRows(nowMs: number): ExamReminderRow[] {
+  const rows = db.prepare(
+    `SELECT e.user_id, e.book_id, e.exam_at, e.reminded_at, b.name AS book_name
+     FROM word_book_exam e JOIN word_book b ON b.id = e.book_id
+     WHERE e.exam_at IS NOT NULL AND e.reminded_at IS NULL`,
+  ).all() as Array<{ user_id: string; book_id: string; exam_at: number; reminded_at: number | null; book_name: string }>;
+  return rows
+    .map((r) => ({
+      userId: r.user_id,
+      bookId: r.book_id,
+      bookName: r.book_name,
+      examAt: r.exam_at,
+      remindAt: examReminderAt(r.exam_at),
+    }))
+    .filter((r) => r.remindAt <= nowMs && nowMs < r.examAt);
+}
+
+/** 到期考试提醒（只读，不标记） */
+export function dueExamReminders(nowMs = Date.now()): ExamReminderRow[] {
+  return examReminderRows(nowMs);
+}
+
+/** 消费考试提醒（取走即标记，幂等） */
+export function drainExamReminders(nowMs = Date.now()): ExamReminderRow[] {
+  const rows = examReminderRows(nowMs);
+  if (!rows.length) return [];
+  const now = Date.now();
+  for (const r of rows) {
+    db.prepare('UPDATE word_book_exam SET reminded_at = ? WHERE user_id = ? AND book_id = ?')
+      .run(now, r.userId, r.bookId);
+  }
+  return rows;
+}
+
+/** 显式确认考试提醒 */
+export function ackExamReminders(userId: string, ids: string[]): number {
+  let acked = 0;
+  for (const id of ids) {
+    const bookId = String(id).replace(/^exam:/, '');
+    if (!bookId) continue;
+    acked += db.prepare('UPDATE word_book_exam SET reminded_at = ? WHERE user_id = ? AND book_id = ? AND reminded_at IS NULL')
+      .run(Date.now(), userId, bookId).changes;
+  }
+  return acked;
 }
 
 // ── 关卡与闯关 ──────────────────────────────────────────────────────────────
@@ -331,6 +588,11 @@ export function submitDrill(
         qid: q.qid, word: w.word, correct: ok, expected: q.kind === 'choice' ? w.gloss : w.word,
         given: a ? String(q.kind === 'choice' ? (a.picked ?? '') : (a.typed ?? '')) || null : null,
       });
+      recordWordAnswer({
+        userId, bookId, wordId: w.id, word: w.word, kind: q.kind, correct: ok,
+        given: a ? String(q.kind === 'choice' ? (a.picked ?? '') : (a.typed ?? '')) : null,
+        expected: q.kind === 'choice' ? w.gloss : w.word, now,
+      });
       touched.set(w.id, ok);
     }
   }
@@ -403,10 +665,14 @@ export function getReviewDrill(userId: string, limit = 10): { questions: DrillQu
 export function submitReviewDrill(userId: string, answers: DrillAnswer[], questions: DrillQuestion[]): DrillSubmitResult {
   const now = Date.now();
   const wordById = new Map<string, SrsWordRow>();
+  const bookIdByWord = new Map<string, string>();
   for (const q of questions) {
-    const row = db.prepare('SELECT id, word, phonetic, gloss, example, box, due_at FROM learning_word WHERE id = ? AND user_id = ?')
-      .get(q.wordId, userId) as SrsWordRow | undefined;
-    if (row) wordById.set(q.wordId, row);
+    const row = db.prepare('SELECT id, word, phonetic, gloss, example, box, due_at, book_id FROM learning_word WHERE id = ? AND user_id = ?')
+      .get(q.wordId, userId) as (SrsWordRow & { book_id?: string }) | undefined;
+    if (row) {
+      wordById.set(q.wordId, row);
+      if (row.book_id) bookIdByWord.set(q.wordId, row.book_id);
+    }
   }
   let correct = 0;
   const results: DrillSubmitResult['results'] = [];
@@ -419,6 +685,11 @@ export function submitReviewDrill(userId: string, answers: DrillAnswer[], questi
     results.push({
       qid: q.qid, word: w.word, correct: ok, expected: q.kind === 'choice' ? w.gloss : w.word,
       given: a ? String(q.kind === 'choice' ? (a.picked ?? '') : (a.typed ?? '')) || null : null,
+    });
+    recordWordAnswer({
+      userId, bookId: bookIdByWord.get(q.wordId) || '', wordId: w.id, word: w.word, kind: q.kind,
+      correct: ok, given: a ? String(q.kind === 'choice' ? (a.picked ?? '') : (a.typed ?? '')) : null,
+      expected: q.kind === 'choice' ? w.gloss : w.word, now,
     });
   }
   const { stars, passed, pct } = starsFor(correct, questions.length);

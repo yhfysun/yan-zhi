@@ -10,6 +10,28 @@
       <el-icon class="pq-refresh" title="刷新" @click="load"><Refresh /></el-icon>
     </div>
 
+    <div class="pq-clip-row" data-publish-clip>
+      <el-input
+        v-model="clipUrl"
+        size="small"
+        placeholder="贴网页链接，采集正文转 Markdown 进发布内容包"
+        clearable
+        data-clip-url
+      />
+      <el-button size="small" type="primary" :loading="clipping" data-clip-submit @click="clipFromUrl">采集翻新</el-button>
+    </div>
+
+    <div v-if="matrixRows.length" class="pq-matrix" data-publish-matrix>
+      <span class="pq-matrix-title">平台 × 状态 × 草稿</span>
+      <div v-for="row in matrixRows" :key="row.targetId" class="pq-matrix-row">
+        <b>{{ platformLabel(row.platform) }}</b>
+        <em :class="`s-${row.status}`">{{ targetStatusLabel(row.status) }}</em>
+        <a v-if="row.platformUrl" :href="row.platformUrl" target="_blank" rel="noopener noreferrer">草稿链接</a>
+        <span v-else-if="row.remoteRef" class="pq-remote-ref">草稿 {{ row.remoteRef }}</span>
+        <span v-else class="pq-remote-ref">暂无链接</span>
+      </div>
+    </div>
+
     <div v-if="loading" class="pq-empty">加载中…</div>
     <div v-else-if="items.length === 0" class="pq-empty">
       <p>队列为空</p>
@@ -173,6 +195,14 @@
                 :loading="busyTarget === t.id"
                 @click="resetTarget(t)"
               >重新编辑</el-button>
+              <el-button
+                v-if="canRetryTarget(t.status)"
+                size="small"
+                type="warning"
+                :loading="busyTarget === t.id"
+                data-retry-target
+                @click="retryTarget(t)"
+              >重试失败项</el-button>
             </div>
 
             <div v-if="t.lastErrorMessage" class="pq-target-error">
@@ -306,7 +336,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Delete, Link, Refresh } from '@element-plus/icons-vue';
 import { api, API_BASE } from '../../api/client';
@@ -346,6 +376,7 @@ interface PublishTarget {
   status: TargetStatus;
   platformContentId: string | null;
   platformUrl: string | null;
+  remoteRef?: string | null;
   lastErrorCode: string | null;
   lastErrorMessage: string | null;
 }
@@ -388,6 +419,8 @@ const counts = ref({ pending: 0, approved: 0 });
 const loading = ref(false);
 const dispatching = ref('');
 const busyTarget = ref('');
+const clipUrl = ref('');
+const clipping = ref(false);
 const savingAccount = ref(false);
 const accountDialog = ref(false);
 const variantDrafts = reactive<Record<string, VariantDraft>>({});
@@ -484,6 +517,19 @@ function canResetTarget(status: TargetStatus): boolean {
   return status === 'needs_user_action' || status === 'failed' || status === 'unknown';
 }
 
+function canRetryTarget(status: TargetStatus): boolean {
+  return status === 'failed' || status === 'needs_user_action' || status === 'retry_wait';
+}
+
+const matrixRows = computed(() => items.value.flatMap((item) => (item.targets || []).map((target) => ({
+  targetId: target.id,
+  title: item.title,
+  platform: target.platform,
+  status: target.status,
+  platformUrl: target.platformUrl,
+  remoteRef: target.remoteRef,
+}))));
+
 function syncVariantDrafts(): void {
   const keep = new Set<string>();
   for (const item of items.value) {
@@ -574,6 +620,36 @@ async function targetAction(
     await load();
   } finally {
     busyTarget.value = '';
+  }
+}
+
+async function retryTarget(target: PublishTarget): Promise<void> {
+  busyTarget.value = target.id;
+  try {
+    const result = unwrap<any>(await api.post(`/publishing/targets/${target.id}/retry`, {}));
+    ElMessage.success(result?.queued ? '失败项已重新入队' : '重试已提交');
+    await load();
+  } catch (error: any) {
+    ElMessage.error(error?.message || '重试失败');
+    await load();
+  } finally {
+    busyTarget.value = '';
+  }
+}
+
+async function clipFromUrl(): Promise<void> {
+  const url = clipUrl.value.trim();
+  if (!url) { ElMessage.warning('请先贴网页链接'); return; }
+  clipping.value = true;
+  try {
+    const result = unwrap<any>(await api.post('/publishing/contents/clip', { url }));
+    ElMessage.success(`已采集：${result?.clipped?.title || '内容已进入内容包'}`);
+    clipUrl.value = '';
+    await load();
+  } catch (error: any) {
+    ElMessage.error(error?.message || '采集失败');
+  } finally {
+    clipping.value = false;
   }
 }
 
@@ -1052,4 +1128,26 @@ onMounted(load);
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.pq-clip-row {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.pq-clip-row :deep(.el-input) { flex: 1; }
+.pq-matrix {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border, #e2e5e9);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.pq-matrix-title { width: 100%; font-weight: 600; color: var(--color-text-secondary, #6b7280); }
+.pq-matrix-row { display: inline-flex; align-items: center; gap: 6px; }
+.pq-matrix-row em { font-style: normal; }
+.pq-matrix-row a { color: var(--color-primary, #2563eb); }
+.pq-remote-ref { color: var(--color-text-tertiary, #6b7280); }
 </style>

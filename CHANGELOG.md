@@ -5,12 +5,23 @@
 ## [Unreleased]
 
 ### Added
+- **英语单词线前端与听写闭环（2026-12-27）**：新增 `VocabWorkbench` 并接入英语总览入口——词书首页展示考试日倒数，词表按 `box` 映射「新词 / 学习中 / 已掌握」三态（颜色 + 形状 + 文字三重编码）；单词卡详情展示发音、音标、释义、例句、最近答题记录与「距已掌握还差 N 次」；听写闭环支持选 10/20/全部词、每词 1–3 遍与 3–15 秒间隔、慢速/重播、提示阶梯（字母数→首字母→前半段）、统一对答案后一键只重练错词，移动端优先原生 TTS（锁屏/后台继续）；新增答题历史表 `learning_word_answer`、词书考试日 `word_book_exam` 与考前一晚提醒（并入 `/api/reminders` 聚合通道）。服务端新增单词卡详情、听写选词/交卷、考试日设置接口。
+- **阅读线增强（离线词典 / 标注即笔记 / 书架同步）**：新增 StarDict（`.ifo/.idx/.dict(.dz)`）与未加密 MDX 离线词典导入与划词查询，阅读器选中英文单词即出释义并可一键收进「生词本」自定义词书；新增 `reading_annotation` 划线/批注表，阅读器侧栏可查看标注并「沉淀到笔记」（复用 `notes/service.createNote`）；书架与阅读进度新增 `reading_state` 表与 `/api/learning/library/state` 读写/批量同步接口，并入学习数据云同步通道，较旧设备回写不覆盖新进度。
+- **发布中心增强（media_relay / 失败单项重试 / url_clip / publish_dispatch）**：新增 `media_relay` 图片转存管线（正文图片/本地路径 → 下载校验 → 目标平台图床 `uploadMedia` → URL 替换 → 内容哈希回写，公众号接入 `media/uploadimg`）；新增失败单项重试接口与 UI（平台 × 状态 × 草稿链接矩阵，只重放 `failed / needs_user_action / retry_wait` 目标）；新增 `url_clip` 网页链接正文提取转 Markdown 入内容包（`/api/publishing/contents/clip`）与内容包编辑保存接口；新增 `publish_dispatch` 工具封装（`targets[]` + `mode: draft|update-draft`，仍走确定性入队、不新起 LLM 会话）。
+- **笔记增强（私密锁 / 扫描入笔记 / 导出）**：笔记新增 `locked` 私密标记与本地应用锁口令（加盐 scrypt 哈希存 `note_lock`，不上云），列表/详情隐藏锁定正文，需口令解锁查看，私密笔记拒绝导出；新增 `POST /api/notes/scan` 拍照/选图走既有 OCR 栈生成文本 + 原图附件并自动建笔记；新增 Markdown / PDF / 长图导出（Playwright 渲染优先，不可用时回退可打印 HTML），笔记页提供扫描、私密、导出入口。
+- **可选增强补齐（2026-12-27）**：① 记忆注入分层对齐——新增 `formatMemoryInjectionLayers`，动态段固定按「摘要（命中主题概览 L1）→ 正文（本轮相关记忆 L2）」拼接，配合稳定前缀的指针（记忆地图 L0）形成 指针→摘要→正文 三层；② 网关管理页新增「分包节省估算」——按同会话主模型均价折算子任务 token，展示节省金额/子任务次数/tokens（`GET /api/admin/gateway/contractor-savings`）；③ 新增 `scripts/ygeo-benchmark.ts`（`pnpm bench:ygeo`）同口径回归基准，12 个 YGeo-Pipe 用例输出冷启动 ms、完成 token 与 pass rate；④ 壳端能力桥补齐音乐/媒体运行时安装/嵌入式串口等工具映射与模式覆盖矩阵（`GET /api/devices/shell-bridge`），新增 `sandbox_worker` 独立隔离执行 worker（显式 `YZ_ISOLATED_WORKER=1` + 宿主 Docker 才启用，容器无网络/非 root/只读根/资源配额，未启用 fail-closed）。
+- **发布中心草稿关联更新（remote_ref）**：`publish_target` 新增 `remote_ref` / `remote_content_sha`；公众号发布回写草稿 `media_id`，内容修订后重推时若平台适配器支持 `updateRemote` 则更新已有草稿（`draft/update`）再提交，不再新建第二份重复草稿；发布尝试记录 `update_draft` 动作并保留远端引用。
+- **通讯录设备最近位置共享（GPS/基站信号，不是号段库）**：设备端在用户授权后上报自己最近的 GPS / 基站（Cell-ID、信号强度 dBm、运营商、网络类型）/ Wi-Fi 位置与电量，服务端只保留最近一次快照；通讯录联系人按手机号匹配到已开启共享的设备后可查看该快照（含精度、来源、上报时间），非通讯录号码与关闭共享的设备一律拒绝查询。Android 新增 `YzDeviceSignal` 原生插件（读取系统最近位置、运营商/网络/信号/服务小区/电量，需位置权限），移动端桥接后共享 UI 自动使用；桌面/Web 退回浏览器定位。入口：通讯录「共享我的位置」与联系人卡片位置按钮。
+- **笔记回收站与分类颜色标签**：笔记删除改为软删进回收站（保留 30 天，可恢复或永久删除，超期自动清理，回收站入口在笔记页左栏）；分类新增 `#rrggbb` 颜色标签（点击色点循环切换，非法值归一化拒绝）；删除/恢复/永久删除与回收站列表均通过 `notes/service` 统一校验归属。
+- **记忆永久层（neverDecay）**：记忆元数据标记 `neverDecay: true` 后跳过召回时间衰减、结局反馈降权与 dreaming 的整理/淘汰，用于用户身份与长期偏好类记忆；未标记记忆行为不变。
+- **远程控制新增手机被控端（手机控手机·局域网直连 + 云端中继 + 锁屏解锁）**：remote-control 插件新增 `android` host 角色——被控手机经 `MediaProjection` 采 JPEG 帧走 host WS 二进制通道（服务端原样转发，控制端零改动复用桌面 JPEG 兼容通道），输入由服务端 `toMobileInputOp` 纯函数转触控语义后经无障碍手势注入（复用 PhoneUse 护栏：敏感页拦截/黑名单包/急停/预算）；新增 Android 原生 `ScreenHost` 插件与前台服务（每次会话必弹系统投屏授权、停止即作废 token、旋转自愈）、移动端配对确认弹窗（缺省拒绝/仅观看/允许并操作 + 信任设备）与「远程控制中」常驻状态条。支持两种连接方式：① 局域网直连（手机 A 内嵌 server 3001，手机 B 开 `/remote`）；② 云端中继——两台手机登录同一言智后端后，被控端以账号 JWT + 设备标识常驻接入，控制端可按「同账号设备」免确认直控，或凭对方的协助码进行跨账号远程协助（需被控端本机确认）；被控端列表按账号隔离、支持信任设备白名单，云端中继模式禁用宿主机代理/剪贴板/文件能力。被控手机锁屏时支持自动解锁：控制端「解锁屏幕」或任意远程触摸会先由无障碍层自动执行上滑手势（无密码锁屏直接解锁），有密码锁屏时输入被控端本机保存的锁屏密码（仅存本机、不上传服务器）并在数字键盘上逐位点击解锁；被控端「远程控制」页可设置/清除该密码。
 - **多媒体工作室创作画布与 AI 动画**：视频节点接入通用 `api_video_generate`（云端 / 本机 ComfyUI），支持首尾帧、模型 / 时长 / 分辨率配置与 480P/720P 样片→1080P 正片升级血缘；新增一句话自动生成可编辑画布（`canvas_build`），AI 动画导演可直接落画布。
 - **图片处理与语音输入**：图片处理新增圈选区域 + 一句话的 AI 局部重绘（局部裁剪重绘、羽化蒙版贴回、非破坏式派生）；创作画布与局部重绘面板支持语音输入，画布非输入状态可按住空格说话。
 - **CNC Studio 3MF 网格适配器**：导入 `.3mf` 后可检查对象拓扑、退化面/孤立顶点和圆柱孔，清理重复顶点或按 `holeId` 调整孔径并生成派生作业；新增 `threemf_inspect`、`threemf_repair`、`threemf_resize_holes` 本机工具，保留切片器元数据与组件变换，托管网络版禁用。
 - **桌面专业软件适配器插件**：新增 Pro 桌面可选插件，以无 shell 的真实命令行探测并调用本机 Inkscape（SVG 查询与 PNG/PDF/EPS/PS/SVG 导出）和 Blender（`.blend` 检查、静帧渲染、GLB 导出），固定禁用 Blender 自动执行、校验真实非空产物；内置精选目录仅记录来源与操作，不抓取 CLI-Hub，也不自动安装软件。
 
 ### Fixed
+- **手机被控端熄屏/切页稳定性**：修复 Android 14 上屏幕状态变化（熄屏/旋转）对同一 `MediaProjection` 重复 `createVirtualDisplay` 触发 `SecurityException` 导致被控 App 进程崩溃的问题，尺寸变化改用 `resize + setSurface`；手机端 `/remote` 页保持被控信令在线，打开「被连 · 本机」查看协助码不再离线；无密码锁屏或未设锁屏时熄屏状态点「解锁屏幕」可直接唤醒屏幕；普通登录账号在「我的 → 设置」也能看到「远程控制」入口（此前仅超管可见），并隐藏列表里的本机自己、拒绝自控请求。
 - **桌面安装包启动完整性**：slim 与轻量壳登记语音伴随后台模块，轻量壳本机能力运行时补齐 `llmJson` 宿主桥导出，避免安装包启动时缺模块或语音规划链路直接失败。
 
 ## [0.1.2] - 2026-12-24
@@ -32,6 +43,7 @@
 - **Web 普通成员工具面与受管 Python 沙箱**：Web 不再只保留“只读”残血入口，所有登录成员都可直接使用图片理解/OCR、上传文件、Word/Excel/PPT/PDF 转 Markdown 与 Office 结构化解析、文件读写、Python/表格数据分析、数据产物与图表生成、受控生图等工具；服务器共享 Python venv 补齐 pandas/numpy/openpyxl/xlsxwriter/Pillow/python-docx/python-pptx/pypdf/pdfplumber/reportlab/lxml/matplotlib/PyMuPDF，并由 `YZ_PYTHON` 指向该环境。`python_exec` / `py_save_exec` 在 Linux 服务端通过 `bubblewrap` 执行，只挂载当前用户受管工作区、无网络、系统目录只读、清空宿主环境变量，并由 `prlimit` 限制内存/单文件大小/文件句柄数。没有连接本机壳时，这些工具在当前用户的 `DATA_DIR/hosted-workspaces/<userId>` 受管目录内运行，不再因 `hosted_network` 被整体降成只读；任意宿主机 `cmd_exec`、插件代码执行与其他跨租户能力仍保持硬隔离。
 
 ### Changed
+- **权限与工具边界整理（2026-12-27）**：任务页权限改为控制用户本机数据的读/改写/新增——默认安全档可读本机数据，改写/新增/删除本机文件与执行命令需授权；网络客户端经壳端读写本机文件同受控，纯浏览器不显示本机权限选择。运维模式只允许操作已连接的远程服务器（SSH/Docker/数据库/SFTP），移除运维/发布助手的本地 `python_exec` / `cmd_exec` / 文件工具并在执行层拦截宿主机能力。后台任务预检命令经安全守卫拒绝系统版本/探测/进程服务/破坏性命令，并固定在各用户独立沙箱目录执行；多用户本机部署不再共享全局工作目录。文件删除增加归属校验（越权 403）与显式确认（未确认 428）；插件启停/配置/卸载在多用户模式下仅管理员可调用。
 - **智造设计路径 B 结构化几何真正下发**：平面效果图导出同时生成纯墙线/门窗 SVG（网关几何控制）与干净户型线稿 `cleanPlanSvg`（保留房间名、房间底色、家具图案与墙门窗，去掉轴号/轴线、尺寸链、门窗编号、房间面积、图签和家具名）；发给模型的参考图由 `cleanPlanSvg` 栅格化。提示词整体改为合法 JSON `yanzhi.design.render_request`（含 rooms/openings/furniture、材质、镜头、门扇朝向与门锁规则），并随 `geometry` JSON 经 `/api/design/ai-render` 透传到本机网关。前端移除 mask 合成，直接展示/保存模型原图；右侧新增「查看参考线稿」预览；网页会话连接测试只允许纯文本模型并在切换失败时发送前中止，避免误用 `nano-banana` 消耗出图额度。
 - **服务器后端完整版与部署手册**：推广页新增「服务器后端 · 完整版（Linux x64 · 仅后台）」入口与安装手册，并直接提供 Linux x64 完整包与 SHA-256 校验下载；部署流程改为随包内置 Python（含 Pillow/edge-tts 等依赖），首次部署自动补齐 Playwright Chromium 与 ffmpeg/ffprobe，`code_video_render` 可在服务器上发现 Playwright Chromium 并输出受管工作区内的 MP4。
 - **默认安全档只严审命令执行工具**：`readonly`（界面显示「安全（默认）」）不再拦截文件读写、办公文档、图片/视频/音频媒体、浏览器、电脑操作、录屏与子智能体委派等正常业务工具；只对 `cmd_exec`、`python_exec`、`py_save_exec`、`codex_exec`、`sandbox_exec`、`code_verify`、`code_diagnostics`、`api_custom_tool_execute` 以及 `custom_` / `mcp_` / `wf_` 外部来源工具做运行时授权确认，权限说明不再注入模型提示词。托管 Web 端同时放行视频/语音/音乐/代码动画等正常媒体工具（产物仍限当前用户受管工作区）。

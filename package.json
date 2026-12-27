@@ -18,6 +18,7 @@
     "learning:content:export": "pnpm --filter @yan-zhi/server content:export",
     "learning:content:verify": "pnpm --filter @yan-zhi/server content:verify",
     "build:web": "pnpm --filter @yan-zhi/web build",
+    "bench:ygeo": "pnpm --filter @yan-zhi/server exec tsx ../../scripts/ygeo-benchmark.ts",
     "build:web:design": "node scripts/build-design-web.cjs",
     "design:templates:generate": "node scripts/run-design-template-generation.mjs",
     "design:templates:promote": "pnpm --filter @yan-zhi/server exec tsx ../../scripts/promote-reviewed-template-assets.ts",

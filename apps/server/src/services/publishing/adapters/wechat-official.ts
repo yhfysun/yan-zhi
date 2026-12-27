@@ -236,12 +236,12 @@ export class WechatOfficialPublishAdapter implements PublishAdapter {
     }
   }
 
-  async publish(context: PublishAdapterContext): Promise<PublishSubmitResult> {
+  private async uploadCover(context: PublishAdapterContext): Promise<string> {
     if (!context.coverPath) throw new PublishAdapterError('缺少公众号封面图', { code: 'COVER_REQUIRED' });
     const cover = await fileStat(context.coverPath);
     if (!cover) throw new PublishAdapterError(`封面文件不存在：${context.coverPath}`, { code: 'COVER_NOT_FOUND' });
     const coverBytes = await readWholeFile(context.coverPath);
-    const mediaId = await this.withToken(context.account, '上传封面素材', async (accessToken) => {
+    return await this.withToken(context.account, '上传封面素材', async (accessToken) => {
       const coverForm = new FormData();
       coverForm.append(
         'media',
@@ -270,13 +270,48 @@ export class WechatOfficialPublishAdapter implements PublishAdapter {
       if (!id) throw new PublishAdapterError('公众号封面上传成功但没有 media_id', { code: 'WECHAT_MISSING_MEDIA_ID', raw: json });
       return id;
     });
+  }
 
+  /** media_relay：正文图片上传到公众号图床，返回可内嵌的 url（media/uploadimg） */
+  async uploadMedia(
+    context: PublishAdapterContext,
+    media: { src: string; buffer: Buffer; mime: string; filename: string },
+  ): Promise<string> {
+    return await this.withToken(context.account, '上传正文图片', async (accessToken) => {
+      const form = new FormData();
+      form.append(
+        'media',
+        new Blob([new Uint8Array(media.buffer)], { type: media.mime || 'image/png' }),
+        media.filename || 'image.png',
+      );
+      let response: PublishHttpResponse;
+      try {
+        response = await this.http({
+          url: appendQuery(`${this.apiBase}/cgi-bin/media/uploadimg`, { access_token: accessToken }),
+          method: 'POST',
+          body: form,
+          timeoutMs: 120_000,
+        });
+      } catch (error) {
+        if (error instanceof PublishHttpError) {
+          throw new PublishAdapterError(error.message, { code: 'WECHAT_UPLOAD_NETWORK' });
+        }
+        throw error;
+      }
+      const json = ensureWechatOk(response, '上传正文图片');
+      const url = String(json.url || '').trim();
+      if (!url) throw new PublishAdapterError('公众号正文图片上传成功但没有 url', { code: 'WECHAT_MISSING_MEDIA_URL', raw: json });
+      return url;
+    });
+  }
+
+  private buildArticle(context: PublishAdapterContext, mediaId: string): Record<string, unknown> {
     const title = articleTitle(context);
     const digest = String(context.target.variant.digest || context.content.content || '')
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 120);
-    const article = {
+    return {
       article_type: 'news',
       title,
       author: String(context.target.variant.author || '').trim(),
@@ -287,18 +322,9 @@ export class WechatOfficialPublishAdapter implements PublishAdapter {
       need_open_comment: Number(context.target.variant.needOpenComment) === 1 ? 1 : 0,
       only_fans_can_comment: Number(context.target.variant.onlyFansCanComment) === 1 ? 1 : 0,
     };
-    const draft = await this.withToken(context.account, '新增草稿', async (accessToken) => {
-      const response = await this.http({
-        url: appendQuery(`${this.apiBase}/cgi-bin/draft/add`, { access_token: accessToken }),
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ articles: [article] }),
-      });
-      return ensureWechatOk(response, '新增草稿');
-    });
-    const mediaDraftId = String(draft.media_id || '').trim();
-    if (!mediaDraftId) throw new PublishAdapterError('公众号新增草稿缺少 media_id', { code: 'WECHAT_MISSING_DRAFT_ID', raw: draft });
+  }
 
+  private async submitDraftPublish(context: PublishAdapterContext, mediaDraftId: string): Promise<PublishSubmitResult> {
     let submitted: Record<string, unknown>;
     try {
       submitted = await this.withToken(context.account, '提交发布', async (accessToken) => {
@@ -332,8 +358,44 @@ export class WechatOfficialPublishAdapter implements PublishAdapter {
     return {
       platformContentId: publishId,
       status: 'under_review',
+      remoteRef: mediaDraftId,
       raw: submitted,
     };
+  }
+
+  async publish(context: PublishAdapterContext): Promise<PublishSubmitResult> {
+    const mediaId = await this.uploadCover(context);
+    const article = this.buildArticle(context, mediaId);
+    const draft = await this.withToken(context.account, '新增草稿', async (accessToken) => {
+      const response = await this.http({
+        url: appendQuery(`${this.apiBase}/cgi-bin/draft/add`, { access_token: accessToken }),
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ articles: [article] }),
+      });
+      return ensureWechatOk(response, '新增草稿');
+    });
+    const mediaDraftId = String(draft.media_id || '').trim();
+    if (!mediaDraftId) throw new PublishAdapterError('公众号新增草稿缺少 media_id', { code: 'WECHAT_MISSING_DRAFT_ID', raw: draft });
+    return await this.submitDraftPublish(context, mediaDraftId);
+  }
+
+  /** 更新已有公众号草稿（内容修订后重推，不新建重复草稿），再提交发布。 */
+  async updateRemote(context: PublishAdapterContext, remoteRef: string): Promise<PublishSubmitResult> {
+    const mediaDraftId = String(remoteRef || '').trim();
+    if (!mediaDraftId) throw new PublishAdapterError('缺少公众号草稿 media_id', { code: 'WECHAT_MISSING_DRAFT_ID' });
+    const mediaId = await this.uploadCover(context);
+    const article = this.buildArticle(context, mediaId);
+    await this.withToken(context.account, '更新草稿', async (accessToken) => {
+      const response = await this.http({
+        url: appendQuery(`${this.apiBase}/cgi-bin/draft/update`, { access_token: accessToken }),
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ media_id: mediaDraftId, index: 0, articles: article }),
+      });
+      return ensureWechatOk(response, '更新草稿');
+    });
+    return await this.submitDraftPublish(context, mediaDraftId);
   }
 
   async query(input: PublishQueryInput): Promise<PublishQueryResult> {

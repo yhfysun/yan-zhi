@@ -55,3 +55,59 @@ export class PublishEnqueueTool implements BuiltInTool {
     };
   }
 }
+
+/**
+ * publish_dispatch —— publish_enqueue 的确定性多目标封装/别名（2026-12-27）。
+ * 执行仍走服务端 publish_enqueue 入队逻辑（确定性适配器，不新起 LLM 会话）；
+ * 接受 targets[]（字符串或 {platform}）与 mode:'draft'|'update-draft'。
+ */
+export class PublishDispatchTool implements BuiltInTool {
+  name = 'publish_dispatch';
+  description =
+    '把内容包按 targets[] 多目标提交到发布中心（publish_enqueue 的别名封装）；' +
+    '只入队、需人工确认，执行走确定性适配器，不新起 LLM 会话。';
+  inputSchema = {
+    type: 'object',
+    properties: {
+      targets: {
+        type: 'array',
+        description: '目标平台列表：字符串数组或 [{ platform, accountId? }]；与 platforms 二选一。',
+        items: {
+          oneOf: [
+            { type: 'string' },
+            {
+              type: 'object',
+              properties: {
+                platform: { type: 'string' },
+                accountId: { type: 'string' },
+              },
+              required: ['platform'],
+            },
+          ],
+        },
+      },
+      platforms: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '多目标平台列表（兼容 publish_enqueue）。',
+      },
+      title: { type: 'string', description: '发布标题（≤30 字，不含极限词）。' },
+      content: { type: 'string', description: '发布正文/文案。' },
+      mediaPaths: { type: 'array', items: { type: 'string' }, description: '媒体文件路径列表。' },
+      tags: { type: 'string', description: '话题标签。' },
+      collection: { type: 'string', description: '合集/专栏名。' },
+      mode: {
+        type: 'string',
+        enum: ['draft', 'update-draft'],
+        description: 'draft=新建待确认目标（默认）；update-draft=内容修订后重推，已有 remote_ref 时更新远端草稿。',
+      },
+    },
+    required: ['title'],
+  };
+
+  async execute(_args: Record<string, unknown>): Promise<McpCallResult> {
+    return {
+      content: [{ type: 'text', text: 'publish_dispatch intercepted by server.' }],
+    };
+  }
+}

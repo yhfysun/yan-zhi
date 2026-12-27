@@ -6,7 +6,7 @@ import {
 } from 'lucide-vue-next';
 import type { LearningV2ReaderBook, StoryLibraryBookSnapshot } from '@yan-zhi/shared';
 import { BUILTIN_BOOK_LOADERS, type BuiltinBookAsset } from '../../../assets/learning-library/book-assets.generated';
-import { api } from '../../../api/client';
+import { api, apiFetch } from '../../../api/client';
 import { ElMessage } from 'element-plus';
 import type { ImportedBookChapter } from './library-import';
 import {
@@ -49,6 +49,153 @@ const chapterError = ref('');
 let restoreScrollRatio = 0;
 let bodyOverflow = '';
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let cloudSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+// ── 阅读线增强（2026-12-27）：划词词典 / 标注沉淀笔记 / 书架进度并入云同步 ──
+const selectionWord = ref('');
+const selectionQuote = ref('');
+const dictionaryEntries = ref<Array<{ word: string; definition: string; dictionaryName: string; format: string }>>([]);
+const dictionaryLoading = ref(false);
+const dictionaryQueried = ref(false);
+const readingAnnotations = ref<Array<{ id: string; quote: string; note: string; chapterIndex: number; createdAt: number }>>([]);
+const annotationNote = ref('');
+const annotationBusy = ref(false);
+const cloudSyncNote = ref('');
+
+function extractSelectionWord(raw: string): string {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  if (/^[A-Za-z][A-Za-z'-]{0,30}$/.test(text)) return text;
+  const match = /[A-Za-z][A-Za-z'-]{1,30}/.exec(text);
+  return match ? match[0] : '';
+}
+
+async function onSelectText(): Promise<void> {
+  const raw = typeof window !== 'undefined' ? (window.getSelection()?.toString() || '') : '';
+  const word = extractSelectionWord(raw);
+  if (!word) { selectionWord.value = ''; return; }
+  selectionWord.value = word;
+  selectionQuote.value = raw.trim().slice(0, 200);
+  annotationNote.value = '';
+  dictionaryEntries.value = [];
+  dictionaryQueried.value = false;
+  dictionaryLoading.value = true;
+  try {
+    const res = await apiFetch<{ entries: Array<{ word: string; definition: string; dictionaryName: string; format: string }> }>(
+      `/learning/dictionary/lookup?word=${encodeURIComponent(word)}`,
+      {},
+      { retry: false },
+    );
+    if (!('error' in res)) dictionaryEntries.value = res.data?.entries || [];
+  } catch { /* 无词典时静默 */ } finally {
+    dictionaryLoading.value = false;
+    dictionaryQueried.value = true;
+  }
+}
+
+async function collectSelectedWord(): Promise<void> {
+  if (!selectionWord.value) return;
+  const gloss = dictionaryEntries.value[0]?.definition?.slice(0, 120) || '（待补充释义）';
+  try {
+    const res = await api.post('/learning/dictionary/collect', { word: selectionWord.value, gloss });
+    if ('error' in res) throw new Error(res.error);
+    ElMessage.success(`已收词：${selectionWord.value}`);
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '收词失败');
+  }
+}
+
+async function createAnnotationFromSelection(): Promise<void> {
+  if (!selectionQuote.value) return;
+  annotationBusy.value = true;
+  try {
+    const res = await api.post('/learning/reading/annotations', {
+      bookId: props.book.id,
+      chapterIndex: chapterIndex.value,
+      quote: selectionQuote.value,
+      note: annotationNote.value,
+      source: props.book.readingMode,
+    });
+    if ('error' in res) throw new Error(res.error);
+    await loadReadingAnnotations();
+    selectionWord.value = '';
+    annotationNote.value = '';
+    ElMessage.success('已划线标注');
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '标注失败');
+  } finally {
+    annotationBusy.value = false;
+  }
+}
+
+async function loadReadingAnnotations(): Promise<void> {
+  try {
+    const res = await apiFetch<Array<{ id: string; quote: string; note: string; chapterIndex: number; createdAt: number }>>(
+      `/learning/reading/annotations?bookId=${encodeURIComponent(props.book.id)}`,
+      {},
+      { retry: false },
+    );
+    if (!('error' in res)) readingAnnotations.value = res.data || [];
+  } catch { /* ignore */ }
+}
+
+async function promoteAnnotation(item: { id: string }): Promise<void> {
+  try {
+    const res = await api.post(`/learning/reading/annotations/${item.id}/to-note`, {});
+    if ('error' in res) throw new Error(res.error);
+    ElMessage.success('已沉淀到笔记');
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '沉淀笔记失败');
+  }
+}
+
+async function removeAnnotation(item: { id: string }): Promise<void> {
+  try {
+    const res = await api.delete(`/learning/reading/annotations/${item.id}`);
+    if ('error' in res) throw new Error(res.error);
+    await loadReadingAnnotations();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '删除标注失败');
+  }
+}
+
+function scheduleCloudState(chapterIdx: number, scrollRatio: number): void {
+  if (props.book.readingMode === 'publication' || props.book.readingMode === 'source') return;
+  if (cloudSaveTimer) clearTimeout(cloudSaveTimer);
+  cloudSaveTimer = setTimeout(() => {
+    void api.put('/learning/library/state', {
+      bookId: props.book.id,
+      title: props.book.title,
+      author: props.book.author,
+      language: props.book.language,
+      contentKind: props.book.contentKind || 'text',
+      chapterIndex: chapterIdx,
+      scrollRatio,
+    }).catch(() => { /* 离线时仅保留本地进度 */ });
+  }, 400);
+}
+
+async function syncCloudReadingState(): Promise<void> {
+  try {
+    const res = await apiFetch<{ states: Array<{ bookId: string; chapterIndex: number; scrollRatio: number; updatedAt: number }> }>(
+      '/learning/library/state',
+      {},
+      { retry: false },
+    );
+    if ('error' in res) return;
+    const remote = (res.data?.states || []).find((s) => s.bookId === props.book.id);
+    if (!remote) return;
+    const local = readReaderProgress(props.book.id);
+    if (!local || remote.updatedAt > local.updatedAt) {
+      chapterIndex.value = Math.min(Math.max(0, remote.chapterIndex), Math.max(0, chapters.value.length - 1));
+      restoreScrollRatio = Math.max(0, Math.min(1, remote.scrollRatio));
+      saveReaderProgress(props.book.id, { chapterIndex: chapterIndex.value, scrollRatio: restoreScrollRatio });
+      await nextTick();
+      restoreScroll();
+      cloudSyncNote.value = '已从云端同步阅读进度';
+    }
+  } catch { /* 离线/未登录时保持本地进度 */ }
+}
 
 // 加入知识库（接入向量 RAG）
 const kbPickerOpen = ref(false);
@@ -343,6 +490,7 @@ function selectChapter(index: number) {
   nextTick(() => {
     if (contentRef.value) contentRef.value.scrollTop = 0;
     saveReaderProgress(props.book.id, { chapterIndex: index, scrollRatio: 0 });
+    scheduleCloudState(index, 0);
   });
   if (props.book.readingMode === 'source') void loadSourceChapter(index);
 }
@@ -352,6 +500,7 @@ function goComicPage(index: number) {
   chapterIndex.value = index;
   nextTick(() => {
     saveReaderProgress(props.book.id, { chapterIndex: index, scrollRatio: 0 });
+    scheduleCloudState(index, 0);
   });
 }
 
@@ -413,10 +562,12 @@ function persistScroll() {
   saveTimer = setTimeout(() => {
     if (!contentRef.value) return;
     const range = Math.max(1, contentRef.value.scrollHeight - contentRef.value.clientHeight);
+    const ratio = contentRef.value.scrollTop / range;
     saveReaderProgress(props.book.id, {
       chapterIndex: chapterIndex.value,
-      scrollRatio: contentRef.value.scrollTop / range,
+      scrollRatio: ratio,
     });
+    scheduleCloudState(chapterIndex.value, ratio);
   }, 180);
 }
 
@@ -492,12 +643,19 @@ onMounted(() => {
   document.body.style.overflow = 'hidden';
   restorePreferences();
   window.addEventListener('keydown', onKeydown);
-  void loadBook();
+  if (props.book.readingMode === 'publication' || props.book.readingMode === 'source') {
+    // 已发布快照/规则书源：正文走外部/远端通道，不额外请求标注/云同步
+    void loadBook();
+  } else {
+    void loadBook().then(() => syncCloudReadingState());
+    void loadReadingAnnotations();
+  }
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown);
   if (saveTimer) clearTimeout(saveTimer);
+  if (cloudSaveTimer) clearTimeout(cloudSaveTimer);
   document.body.style.overflow = bodyOverflow;
 });
 </script>
@@ -616,7 +774,7 @@ onBeforeUnmount(() => {
         </nav>
       </aside>
 
-      <main ref="contentRef" class="lbr-content" data-reader-content @scroll.passive="persistScroll">
+      <main ref="contentRef" class="lbr-content" data-reader-content @scroll.passive="persistScroll" @mouseup="onSelectText" @touchend="onSelectText">
         <article class="lbr-paper">
           <header>
             <span>{{ progressPercent }}% · {{ sourceMeta }}</span>
@@ -646,6 +804,25 @@ onBeforeUnmount(() => {
             </template>
             <p v-if="translationLoading" class="lbr-translation loading" role="status">正在生成简体中文对照…</p>
             <p v-else-if="translationError" class="lbr-translation error" role="alert">{{ translationError }}</p>
+            <div v-if="selectionWord" class="lbr-dict-popup" data-dict-popup>
+              <header>
+                <b>{{ selectionWord }}</b>
+                <button type="button" aria-label="关闭划词查询" @click="selectionWord = ''"><X :size="14" /></button>
+              </header>
+              <div v-if="dictionaryLoading" class="lbr-dict-hint">查询中…</div>
+              <div v-else-if="dictionaryEntries.length" class="lbr-dict-entries">
+                <div v-for="(entry, index) in dictionaryEntries" :key="index">
+                  <p>{{ entry.definition }}</p>
+                  <small>{{ entry.dictionaryName }}</small>
+                </div>
+              </div>
+              <div v-else-if="dictionaryQueried" class="lbr-dict-hint">离线词典未命中（可在书源/词典导入 MDX 或 StarDict）</div>
+              <textarea v-model="annotationNote" class="lbr-dict-note" rows="2" placeholder="批注（可选）" data-annotation-note />
+              <div class="lbr-dict-actions">
+                <button type="button" data-dict-collect @click="collectSelectedWord">收词到生词本</button>
+                <button type="button" data-annotation-save :disabled="annotationBusy" @click="createAnnotationFromSelection">划线标注</button>
+              </div>
+            </div>
           </div>
           <footer>
             <button type="button" :disabled="chapterIndex <= 0 || chapterLoading" @click="selectChapter(chapterIndex - 1)">
@@ -672,6 +849,18 @@ onBeforeUnmount(() => {
               <dd>{{ annotation.gloss }}</dd>
             </div>
           </dl>
+          <section v-if="readingAnnotations.length" class="lbr-user-annotations" data-reader-annotations>
+            <h4>我的标注</h4>
+            <div v-for="item in readingAnnotations" :key="item.id" class="lbr-user-annotation">
+              <blockquote>{{ item.quote }}</blockquote>
+              <p v-if="item.note">{{ item.note }}</p>
+              <div class="lbr-user-annotation-actions">
+                <button type="button" @click="promoteAnnotation(item)">沉淀到笔记</button>
+                <button type="button" @click="removeAnnotation(item)">删除</button>
+              </div>
+            </div>
+          </section>
+          <small v-if="cloudSyncNote">{{ cloudSyncNote }}</small>
           <small>{{ sourceMeta }}</small>
         </div>
       </aside>
@@ -769,4 +958,47 @@ onBeforeUnmount(() => {
 <style scoped>
 .lbr-kb-hint { margin: 0 0 10px; font-size: 12.5px; line-height: 1.6; color: var(--color-text-secondary, #888); }
 .lbr-kb-note { margin: 10px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--el-color-primary); }
+.lbr-dict-popup {
+  margin: 14px 0 0;
+  padding: 12px;
+  border: 1px solid var(--color-border, #d6dae0);
+  border-radius: 10px;
+  background: var(--lv2-card, #fff);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.lbr-dict-popup header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.lbr-dict-popup header button { border: 0; background: transparent; cursor: pointer; color: inherit; }
+.lbr-dict-entries p { margin: 0 0 4px; white-space: pre-wrap; }
+.lbr-dict-entries small { color: var(--color-text-tertiary, #6b7280); }
+.lbr-dict-hint { color: var(--color-text-tertiary, #6b7280); font-size: 12px; }
+.lbr-dict-note {
+  width: 100%;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--color-border, #d6dae0);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+.lbr-dict-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.lbr-dict-actions button,
+.lbr-user-annotation-actions button {
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border, #d6dae0);
+  border-radius: 8px;
+  background: var(--lv2-card, #fff);
+  color: inherit;
+  cursor: pointer;
+  font-size: 12px;
+}
+.lbr-user-annotations { margin-top: 14px; }
+.lbr-user-annotations h4 { margin: 0 0 8px; font-size: 13px; }
+.lbr-user-annotation { padding: 8px; margin-bottom: 8px; border-radius: 8px; background: rgba(148, 163, 184, .12); }
+.lbr-user-annotation blockquote { margin: 0 0 4px; padding-left: 8px; border-left: 3px solid var(--color-primary, #2563eb); font-size: 12.5px; }
+.lbr-user-annotation p { margin: 0 0 6px; font-size: 12.5px; }
+.lbr-user-annotation-actions { display: flex; gap: 6px; }
 </style>
