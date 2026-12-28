@@ -1,3 +1,8 @@
+import {
+  parseCadDocument,
+  type CadDocument,
+} from './cad/cadDocument';
+
 export type CncTemplateKey = 'vase' | 'organizer' | 'phone-stand' | 'bracket';
 export type CncMaterialKey = 'PLA' | 'PETG' | 'TPU' | 'ABS';
 export type CncOrientation = 'upright' | 'flat' | 'side';
@@ -94,12 +99,14 @@ export interface CncProposal {
 
 export interface CncProjectSnapshot {
   format: 'yanzhi.cnc-studio.project';
-  version: 1;
+  version: 1 | 2;
+  modelMode?: 'template' | 'manual';
   title: string;
   revision: number;
   savedAt: string;
   printerKey: string;
   params: CncParams;
+  cad?: CadDocument;
 }
 
 export const CNC_DEFAULT_PRINTER_KEY = 'desktop-256';
@@ -761,10 +768,13 @@ export function createCncProjectSnapshot(
   revision: number,
   printerKey: string,
   params: CncParams,
+  cad?: CadDocument | null,
 ): CncProjectSnapshot {
+  const manual = cad?.features.length ? cad : null;
   return {
     format: 'yanzhi.cnc-studio.project',
-    version: 1,
+    version: manual ? 2 : 1,
+    ...(manual ? { modelMode: 'manual' as const, cad: manual } : {}),
     title: title.trim() || '未命名打印项目',
     revision,
     savedAt: new Date().toISOString(),
@@ -776,11 +786,15 @@ export function createCncProjectSnapshot(
 export function parseCncProjectSnapshot(raw: unknown): CncProjectSnapshot | null {
   if (!raw || typeof raw !== 'object') return null;
   const source = raw as Partial<CncProjectSnapshot>;
-  if (source.format !== 'yanzhi.cnc-studio.project' || source.version !== 1) return null;
+  if (source.format !== 'yanzhi.cnc-studio.project'
+    || (source.version !== 1 && source.version !== 2)) return null;
   const params = normalizeCncParams(source.params);
+  const cad = source.version === 2 ? parseCadDocument(source.cad) : null;
+  if (source.version === 2 && !cad) return null;
   return {
     format: 'yanzhi.cnc-studio.project',
-    version: 1,
+    version: source.version,
+    ...(cad ? { modelMode: 'manual' as const, cad } : { modelMode: 'template' as const }),
     title: typeof source.title === 'string' && source.title.trim() ? source.title.trim() : templateMeta(params.template).label,
     revision: Math.max(1, Math.round(Number(source.revision) || 1)),
     savedAt: typeof source.savedAt === 'string' ? source.savedAt : new Date().toISOString(),

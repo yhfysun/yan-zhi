@@ -5,6 +5,8 @@
 ## [Unreleased]
 
 ### Added
+- **数控工作室手动建模与线性静力仿真（2026-12-28）**：新增 OCCT B-Rep 特征栈、二维草图拖动、多实体、移动/旋转、线性与圆周阵列、镜像、单边圆角/倒角、STEP/STL 导入、STEP/STL 导出和项目 v2 快照；新增可设置材料、固定面、载荷与网格精度的线性静力求解及位移/von Mises 结果。
+- **CAD 风格交互（2026-12-28）**：支持中/左键旋转、右键平移、滚轮缩放、双击适配视图，以及 `Ctrl+Z/Y`、`Delete`、`F2`、`Ctrl+S/O/E`、`Enter/Esc`、`F/Home` 等常用快捷键。
 - **手机控手机入口与一键授权（2026-12-28）**：移动端远控入口重做为「控制设备 / 连接码 / 本机被控」三页签，同账号设备一键连接、本机被控一键开启（无需 SIM 卡，Wi-Fi 可用），Android 被控会话改用手机专用底栏；支持手机端云端剪贴板中继、接收文件保存到用户文档目录。
 - **远控手机被控端双通道免弹窗采集（2026-12-28）**：被控端出帧不再强制弹系统投屏授权——`ScreenHostPlugin.start()` 按「已在采集只调档 → 无线调试 ADB 截图 → 无障碍截图（Android 11+ `takeScreenshot`）→ MediaProjection 兜底」选通道；`YzAccessibilityService.captureScreen()` 走 `takeScreenshot`（系统限频 333ms，留 10ms 余量按 345ms 节流）；新增 `AdbShellBridge` 复用「手机操作·无线调试配对」的 `yz_phone_use` 凭据执行固定命令 `screencap -p`（`AdbWirelessClient.runShellBytes` 二进制安全版，上限 12MB），连续 3 次失败自动回退无障碍截图；`ScreenHostService` 新增 `captureMode=media|a11y|adb`，非投屏通道按 `specialUse` 前台类型启动、间隔下限 380ms；非投屏通道启动前 `prepareWakeUnlock()` 唤醒并解锁；`apply-native-screen-host.cjs` 改为规范块替换（幂等，兼容自闭合 `<service />`），清单声明 `mediaProjection|specialUse` 与 `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`；`build-chain.test.ts` 新增双通道采集契约断言。
 - **远控手机被控端常驻保活与自愈（2026-12-27）**：新增 `RcKeepAliveService`（`specialUse` 前台服务 + `PARTIAL_WAKE_LOCK`，息屏/切后台保持 host WS 在线）与 `RcKeepAlivePlugin` 桥（`start/stop/status/requestBatteryExempt/ensureAccessibility`）；常驻期间每 15 秒巡检无障碍开关，被 ROM 重置时用 `WRITE_SECURE_SETTINGS` 静默补回；`BootReceiver` 扩展 `MY_PACKAGE_REPLACED`（覆盖安装后即时自愈并拉起待命服务）与开机补无障碍；`useRcHostSignaling` 挂载即启动待命、切回前台补无障碍并重连；`apply-native-screen-host.cjs` 补 `RcKeepAliveService` 声明、相关权限与 `RcKeepAlivePlugin` 注册。
@@ -32,6 +34,7 @@
 - **桌面专业软件适配器插件**：新增 Pro 桌面可选插件，以无 shell 的真实命令行探测并调用本机 Inkscape（SVG 查询与 PNG/PDF/EPS/PS/SVG 导出）和 Blender（`.blend` 检查、静帧渲染、GLB 导出），固定禁用 Blender 自动执行、校验真实非空产物；内置精选目录仅记录来源与操作，不抓取 CLI-Hub，也不自动安装软件。
 
 ### Fixed
+- **数控工作室撤销/重做不刷新几何（2026-12-28）**：撤销/重做现在会重新提交 Worker 重建并同步 B-Rep 几何，不再只更新特征树和缓存显示。
 - **移动端通讯录与远控扫码稳定性**：修复部分 Android WebView 无法自动启动相机预览、点按对焦区域偏移和二维码识别卡顿的问题；扫码改为原生识别优先、`jsQR` 兜底，支持反色二维码，并在点击取景时抓取静帧直接解码，设备不支持对焦控制时显示真实状态。
 - **移动端语音转文字链路修复（2026-12-28）**：补齐 Android `AsrPlugin` 原生插件、`RecognitionService` / `RECOGNIZE_SPEECH` 的 `<queries>` 与插件缺失诊断；修复长按松手/上滑取消无法结束原生识别，增加系统语音输入面板回退；语音语言增加普通话/粤语/国语/英语/自动选项，并贯通原生 SpeechRecognizer 与后端 whisper 语言参数。
 - **手机控手机交互与稳定性收口（2026-12-28）**：修复连续文字输入覆盖、回车/退格不支持等问题（改为光标处粘贴/追加与 IME 回车/退格）；旋转后回传整屏几何并自动同步坐标；采集中断/投屏等待/启动失败真实回传并收口会话；文件下载二进制解析与 30MB 上限提示、信任设备只读权限跨会话保留；手机画面三档画质与背压丢帧降低延迟。

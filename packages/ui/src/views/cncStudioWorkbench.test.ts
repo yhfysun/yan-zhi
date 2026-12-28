@@ -32,8 +32,13 @@ describe('数控工作室独立 Pro 模式接线', () => {
     const model = read('../components/cnc-studio/cncStudioModel.ts');
     const geometry = read('../components/cnc-studio/cncStudioGeometry.ts');
     const stage = read('../components/cnc-studio/CncModelStage.vue');
+    const manual = read('../components/cnc-studio/cad/CadManualWorkbench.vue');
+    const evaluator = read('../components/cnc-studio/cad/cadEvaluator.ts');
+    const worker = read('../components/cnc-studio/cad/cadWorker.ts');
+    const runtime = read('../components/cnc-studio/cad/cadRuntime.ts');
 
     expect(source).toContain('<CncModelStage');
+    expect(source).toContain('<CadManualWorkbench');
     expect(source).toContain('<CncAssistant');
     expect(source).toContain('<CncDevicePanel');
     expect(source).toContain('设备与发送');
@@ -48,6 +53,15 @@ describe('数控工作室独立 Pro 模式接线', () => {
     expect(geometry).toContain('serializeCncAsciiStl');
     expect(stage).toContain('WebGL');
     expect(stage).toContain('三维视口暂不可用');
+    expect(manual).toContain('CadModelStage');
+    expect(manual).toContain('CadSketchEditor');
+    expect(manual).toContain('B-Rep');
+    expect(manual).toContain('导出可编辑 STEP');
+    expect(evaluator).toContain('measureVolume');
+    expect(evaluator).toContain('exportCadStepBytes');
+    expect(worker).toContain('initCadRuntime');
+    expect(runtime).toContain('replicad-opencascadejs/wasm?url');
+    expect(runtime).toContain('manifold-3d/manifold.wasm?url');
   });
 
   it('设备直连、真实切片和 Bambu 官方交接在 UI 中都有明确入口', () => {

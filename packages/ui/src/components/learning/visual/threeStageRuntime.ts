@@ -23,6 +23,7 @@ type RuntimeOptions = {
   minDistance?: number;
   maxDistance?: number;
   autoRotateSpeed?: number;
+  mouseButtons?: Partial<Record<'LEFT' | 'MIDDLE' | 'RIGHT', THREE.MOUSE>>;
 };
 
 export function useThreeStageRuntime(options: RuntimeOptions): {
@@ -31,6 +32,8 @@ export function useThreeStageRuntime(options: RuntimeOptions): {
   status: Ref<'loading' | 'ready' | 'fallback'>;
   rebuild: () => void;
   setOverlay: (object: THREE.Object3D | null) => void;
+  getCamera: () => THREE.PerspectiveCamera | null;
+  fit: () => void;
 } {
   const canvas = ref<HTMLCanvasElement | null>(null);
   const host = ref<HTMLElement | null>(null);
@@ -121,6 +124,12 @@ export function useThreeStageRuntime(options: RuntimeOptions): {
     controls.target.set(...(options.cameraTarget || [0, 0, 0]));
     controls.autoRotate = !(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false);
     controls.autoRotateSpeed = options.autoRotateSpeed ?? 0.35;
+    if (options.mouseButtons) {
+      controls.mouseButtons = {
+        ...controls.mouseButtons,
+        ...options.mouseButtons,
+      };
+    }
 
     const ambient = new THREE.AmbientLight(0xffffff, 1.6);
     const directional = new THREE.DirectionalLight(0xffffff, 2.1);
@@ -149,6 +158,24 @@ export function useThreeStageRuntime(options: RuntimeOptions): {
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
+  }
+
+  function fit(): void {
+    if (!group || !camera || !controls) return;
+    group.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(group);
+    if (bounds.isEmpty()) return;
+    const sphere = bounds.getBoundingSphere(new THREE.Sphere());
+    const direction = camera.position.clone().sub(controls.target);
+    if (direction.lengthSq() < 1e-9) direction.set(1, 0.8, 1);
+    direction.normalize();
+    const vertical = sphere.radius / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const horizontal = vertical / Math.max(0.1, camera.aspect);
+    const distance = Math.max(1, Math.max(vertical, horizontal) * 1.15);
+    camera.position.copy(sphere.center).add(direction.multiplyScalar(distance));
+    controls.target.copy(sphere.center);
+    controls.update();
+    if (scene) renderer?.render(scene, camera);
   }
 
   onMounted(async () => {
@@ -184,5 +211,13 @@ export function useThreeStageRuntime(options: RuntimeOptions): {
     camera = null;
   });
 
-  return { canvas, host, status, rebuild, setOverlay };
+  return {
+    canvas,
+    host,
+    status,
+    rebuild,
+    setOverlay,
+    getCamera: () => camera,
+    fit,
+  };
 }

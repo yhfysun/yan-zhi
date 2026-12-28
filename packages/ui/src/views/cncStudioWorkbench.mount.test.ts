@@ -40,6 +40,18 @@ vi.mock('../components/cnc-studio/CncDevicePanel.vue', () => ({
   },
 }));
 
+vi.mock('../components/cnc-studio/cad/CadManualWorkbench.vue', () => ({
+  default: {
+    name: 'CadManualWorkbench',
+    props: {
+      document: Object,
+      printer: Object,
+    },
+    emits: ['update:document', 'metrics', 'notice'],
+    template: '<div data-test="cad-manual">手动建模特征树 · {{ document.features.length }}</div>',
+  },
+}));
+
 let app: App | null = null;
 let host: HTMLElement | null = null;
 
@@ -122,6 +134,20 @@ describe('CncStudioWorkbench 挂载', () => {
     expect(el.querySelector('[data-test="assistant"]')?.textContent).toContain('工作形态');
     expect(el.textContent).toContain('当前打印上下文');
     expect(el.textContent).toContain('风险分');
+  });
+
+  it('切到手动建模后显示真实 B-Rep 特征工作面，并可返回模板', async () => {
+    const el = await mountWorkbench();
+    const manual = [...el.querySelectorAll('button')].find((button) => button.textContent?.trim() === '手动建模') as HTMLButtonElement;
+    expect(manual).toBeTruthy();
+    manual.click();
+    await nextTick();
+    expect(el.querySelector('[data-test="cad-manual"]')?.textContent).toContain('手动建模特征树');
+    expect(el.textContent).toContain('真实 B-Rep · 特征树重算');
+    const template = [...el.querySelectorAll('button')].find((button) => button.textContent?.trim() === '模板') as HTMLButtonElement;
+    template.click();
+    await nextTick();
+    expect(el.querySelector('[data-test="model-stage"]')).toBeTruthy();
   });
 
   it('打开设备与发送面板时把当前模型 STL 交给面板', async () => {

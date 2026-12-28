@@ -5,6 +5,7 @@ import {
   measureCncGeometry,
   serializeCncAsciiStl,
 } from './cncStudioGeometry';
+import { createDefaultCadDocument } from './cad/cadDocument';
 import {
   CNC_DEFAULT_PRINTER_KEY,
   CNC_TEMPLATES,
@@ -97,6 +98,23 @@ describe('数控工作室参数与打印检查', () => {
     });
     expect(restored?.params).toEqual(params);
     expect(parseCncProjectSnapshot({ format: 'other', version: 1 })).toBeNull();
+  });
+
+  it('手动建模项目使用 v2 快照并携带 CAD 特征文档', () => {
+    const cad = createDefaultCadDocument();
+    const snapshot = createCncProjectSnapshot(
+      '手动支架',
+      3,
+      'desktop-256',
+      defaultCncParams('organizer'),
+      cad,
+    );
+    expect(snapshot.version).toBe(2);
+    expect(snapshot.modelMode).toBe('manual');
+    const restored = parseCncProjectSnapshot(JSON.parse(JSON.stringify(snapshot)));
+    expect(restored?.version).toBe(2);
+    expect(restored?.modelMode).toBe('manual');
+    expect(restored?.cad?.features).toEqual(cad.features);
   });
 });
 

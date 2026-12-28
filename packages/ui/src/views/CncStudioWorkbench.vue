@@ -13,9 +13,9 @@
       </div>
 
       <nav class="cnc-workflow-tabs" aria-label="打印工作流">
-        <span class="active"><Box :size="14" />建模与参数</span>
+        <span class="active"><Box :size="14" />{{ modelMode === 'manual' ? '手动建模' : '建模与参数' }}</span>
         <span><ShieldCheck :size="14" />打印检查</span>
-        <span><Layers3 :size="14" />层纹预演</span>
+        <span><Layers3 :size="14" />{{ modelMode === 'manual' ? '仿真分析' : '层纹预演' }}</span>
         <span><Download :size="14" />导出</span>
       </nav>
 
@@ -51,7 +51,7 @@
     </header>
 
     <div class="cnc-commandbar">
-      <div class="cnc-mobile-actions">
+      <div v-if="modelMode !== 'manual'" class="cnc-mobile-actions">
         <button type="button" title="模型参数" aria-label="打开模型参数" @click="leftOpen = !leftOpen">
           <PanelLeft :size="15" />
         </button>
@@ -65,15 +65,36 @@
         <span>设备与发送</span>
       </button>
 
+      <div class="cnc-model-mode" role="group" aria-label="建模方式">
+        <button
+          type="button"
+          :class="{ active: modelMode === 'template' }"
+          :aria-pressed="modelMode === 'template'"
+          @click="setModelMode('template')"
+        >
+          模板
+        </button>
+        <button
+          type="button"
+          :class="{ active: modelMode === 'manual' }"
+          :aria-pressed="modelMode === 'manual'"
+          @click="setModelMode('manual')"
+        >
+          手动建模
+        </button>
+      </div>
+
       <div class="cnc-command-summary">
         <span class="cnc-live-dot" />
-        <strong>{{ template.label }}</strong>
+        <strong>{{ modelMode === 'manual' ? '手动零件' : template.label }}</strong>
         <span>{{ dimsLabel }}</span>
-        <span>拖拽旋转 · 滚轮缩放</span>
+        <span>{{ modelMode === 'manual'
+          ? (manualMetrics?.geometryMode === 'mesh' ? 'STL 网格 · 打印准备' : '真实 B-Rep · 特征树重算')
+          : '拖拽旋转 · 滚轮缩放' }}</span>
       </div>
 
       <div class="cnc-viewcontrols">
-        <div class="cnc-segment" role="group" aria-label="预览方式">
+        <div v-if="modelMode !== 'manual'" class="cnc-segment" role="group" aria-label="预览方式">
           <button
             type="button"
             :class="{ active: previewMode === 'solid' }"
@@ -112,7 +133,21 @@
       </div>
     </div>
 
-    <div v-if="lead === 'human'" class="cnc-workspace">
+    <div v-if="modelMode === 'manual'" class="cnc-manual-host">
+      <CadManualWorkbench
+        ref="manualRef"
+        :document="cadDocument"
+        :printer="printer"
+        @update:document="updateCadDocument"
+        @metrics="handleCadMetrics"
+        @notice="showNotice"
+        @save="persist"
+        @export-stl="exportStl"
+        @import-project="pickProjectFile"
+      />
+    </div>
+
+    <div v-else-if="lead === 'human'" class="cnc-workspace">
       <aside class="cnc-left-panel" :class="{ 'is-mobile-open': leftOpen }" aria-label="模型与打印参数">
         <div class="cnc-panel-head">
           <div>
@@ -522,7 +557,7 @@
     </transition>
     <CncDevicePanel
       v-if="devicePanelOpen"
-      :model-name="template.label"
+      :model-name="modelMode === 'manual' ? '手动零件' : template.label"
       :stl-base64="panelStlBase64"
       @close="closeDevicePanel"
       @notice="showNotice"
@@ -570,6 +605,13 @@ import {
 import CncAssistant from '../components/cnc-studio/CncAssistant.vue';
 import CncDevicePanel from '../components/cnc-studio/CncDevicePanel.vue';
 import CncModelStage from '../components/cnc-studio/CncModelStage.vue';
+import CadManualWorkbench from '../components/cnc-studio/cad/CadManualWorkbench.vue';
+import {
+  createDefaultCadDocument,
+  parseCadDocument,
+  type CadDocument,
+} from '../components/cnc-studio/cad/cadDocument';
+import type { CadMeshPayload } from '../components/cnc-studio/cad/cadEvaluator';
 import {
   buildCncGeometry,
   serializeCncAsciiStl,
@@ -609,6 +651,16 @@ interface StoredCncWorkspace {
   revision?: number;
   printerKey?: string;
   params?: Partial<CncParams>;
+  modelMode?: 'template' | 'manual';
+  cad?: CadDocument;
+}
+
+interface CadManualWorkbenchHandle {
+  exportStl: (binary?: boolean) => Promise<Uint8Array>;
+  exportStepBytes: () => Promise<Uint8Array>;
+  resetDocument: () => void;
+  replaceDocument: (document: CadDocument) => void;
+  rebuild: () => Promise<void>;
 }
 
 const STORAGE_KEY = 'yz.cnc-studio.workspace.v1';
@@ -620,6 +672,11 @@ const ORIENTATION_OPTIONS: ReadonlyArray<{ value: CncOrientation; label: string 
 
 const lead = computed<LeadMode>(() => leadOf('cnc-studio'));
 const params = ref<CncParams>(defaultCncParams('organizer'));
+const modelMode = ref<'template' | 'manual'>('template');
+const cadDocument = ref<CadDocument>(createDefaultCadDocument());
+const manualMetrics = ref<CadMeshPayload | null>(null);
+const manualReady = ref(false);
+const manualRef = ref<CadManualWorkbenchHandle | null>(null);
 const printerKey = ref(CNC_DEFAULT_PRINTER_KEY);
 const projectTitle = ref('桌面收纳盒 · 打印方案');
 const revision = ref(1);
@@ -641,12 +698,20 @@ const estimate = computed(() => estimateCncPrint(params.value, printer.value));
 const checks = computed(() => validateCncPrint(params.value, printer.value));
 const errors = computed(() => checks.value.filter((item) => item.status === 'error'));
 const warnings = computed(() => checks.value.filter((item) => item.status === 'warn'));
-const isReady = computed(() => errors.value.length === 0);
+const isReady = computed(() => (
+  modelMode.value === 'manual'
+    ? manualReady.value
+    : errors.value.length === 0
+));
 const riskScore = computed(() => checks.value.reduce(
   (sum, item) => sum + (item.status === 'error' ? 10 : item.status === 'warn' ? 3 : 0),
   0,
 ));
-const dims = computed(() => placedDimensionsMm(params.value).map((value) => Math.round(value)));
+const dims = computed(() => (
+  modelMode.value === 'manual' && manualMetrics.value
+    ? manualMetrics.value.sizeMm.map((value) => Math.round(value))
+    : placedDimensionsMm(params.value).map((value) => Math.round(value))
+));
 const dimsLabel = computed(() => `${dims.value[0]} × ${dims.value[1]} × ${dims.value[2]} mm`);
 const readinessTone = computed(() => errors.value.length ? 'error' : warnings.value.length ? 'warn' : 'pass');
 const readinessTitle = computed(() => {
@@ -686,6 +751,8 @@ function persist(): void {
       revision: revision.value,
       printerKey: printerKey.value,
       params: params.value,
+      modelMode: modelMode.value,
+      cad: cadDocument.value,
     } satisfies StoredCncWorkspace));
     savedState.value = '本地已保存';
   } catch {
@@ -705,6 +772,12 @@ function restore(): void {
         ? saved.title.trim()
         : `${templateMeta(params.value.template).label} · 打印方案`;
       revision.value = Math.max(1, Math.round(Number(saved.revision) || 1));
+      modelMode.value = saved.modelMode === 'manual' && parseCadDocument(saved.cad)
+        ? 'manual'
+        : 'template';
+      const restoredCad = parseCadDocument(saved.cad);
+      if (restoredCad) cadDocument.value = restoredCad;
+      manualReady.value = false;
     }
   } catch {
     showNotice('本地项目数据损坏，已恢复默认模板');
@@ -717,6 +790,7 @@ function normalizeParams(): void {
 }
 
 function applyTemplate(key: CncTemplateKey): void {
+  modelMode.value = 'template';
   const next = defaultCncParams(key);
   if (key === template.value.key && params.value.material) next.material = params.value.material;
   params.value = next;
@@ -725,8 +799,37 @@ function applyTemplate(key: CncTemplateKey): void {
 }
 
 function resetTemplate(): void {
+  if (modelMode.value === 'manual') {
+    manualRef.value?.resetDocument();
+    showNotice('已恢复手动建模默认零件');
+    return;
+  }
   params.value = defaultCncParams(params.value.template);
   showNotice('已恢复当前模板默认参数');
+}
+
+function setModelMode(next: 'template' | 'manual'): void {
+  if (modelMode.value === next) return;
+  modelMode.value = next;
+  if (next === 'manual') {
+    manualReady.value = false;
+    if (!projectTitle.value.trim() || projectTitle.value.includes('打印方案')) {
+      projectTitle.value = '手动零件 · 建模方案';
+    }
+    showNotice('已进入手动建模；使用真实 B-Rep 特征重建');
+  } else {
+    showNotice(`已返回「${template.value.label}」参数模板`);
+  }
+}
+
+function updateCadDocument(next: CadDocument): void {
+  cadDocument.value = next;
+  manualReady.value = false;
+}
+
+function handleCadMetrics(payload: CadMeshPayload | null): void {
+  if (payload) manualMetrics.value = payload;
+  manualReady.value = Boolean(payload);
 }
 
 function setPrinter(key: string): void {
@@ -747,12 +850,33 @@ function acceptProposal(): void {
 
 function downloadText(filename: string, content: string, mime: string): void {
   const blob = new Blob([content], { type: mime });
+  downloadBlob(filename, blob);
+}
+
+function downloadBytes(filename: string, bytes: Uint8Array, mime: string): void {
+  const buffer = bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength,
+  ) as ArrayBuffer;
+  downloadBlob(filename, new Blob([buffer], { type: mime }));
+}
+
+function downloadBlob(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = filename;
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 500);
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunk));
+  }
+  return btoa(binary);
 }
 
 function safeFileName(): string {
@@ -763,9 +887,22 @@ function safeFileName(): string {
     .slice(0, 40) || 'cnc-project';
 }
 
-function exportStl(): void {
+async function exportStl(): Promise<void> {
   if (!isReady.value) {
-    showNotice(`仍有 ${errors.value.length} 个阻断项，先修复后再导出 STL`);
+    showNotice(modelMode.value === 'manual'
+      ? '当前手动零件尚未完成 B-Rep 重建，先处理特征错误'
+      : `仍有 ${errors.value.length} 个阻断项，先修复后再导出 STL`);
+    return;
+  }
+  if (modelMode.value === 'manual') {
+    try {
+      const bytes = await manualRef.value?.exportStl(false);
+      if (!bytes?.byteLength) throw new Error('CAD 内核没有返回 STL');
+      downloadBytes(`${safeFileName()}.stl`, bytes, 'model/stl');
+      showNotice('已从当前 B-Rep 特征导出 ASCII STL');
+    } catch (error) {
+      showNotice(`STL 导出失败：${(error as Error).message}`);
+    }
     return;
   }
   const geometry = buildCncGeometry(params.value);
@@ -778,9 +915,16 @@ function exportStl(): void {
   }
 }
 
-function openDevicePanel(): void {
+async function openDevicePanel(): Promise<void> {
   panelStlBase64.value = '';
-  if (isReady.value) {
+  if (modelMode.value === 'manual' && isReady.value) {
+    try {
+      const bytes = await manualRef.value?.exportStl(true);
+      if (bytes?.byteLength) panelStlBase64.value = bytesToBase64(bytes);
+    } catch (error) {
+      showNotice(`生成设备用 STL 失败：${(error as Error).message}`);
+    }
+  } else if (isReady.value) {
     const geometry = buildCncGeometry(params.value);
     try {
       panelStlBase64.value = btoa(serializeCncAsciiStl(geometry, safeFileName()));
@@ -797,7 +941,13 @@ function closeDevicePanel(): void {
 }
 
 function exportProjectJson(): void {
-  const snapshot = createCncProjectSnapshot(projectTitle.value, revision.value, printerKey.value, params.value);
+  const snapshot = createCncProjectSnapshot(
+    projectTitle.value,
+    revision.value,
+    printerKey.value,
+    params.value,
+    modelMode.value === 'manual' ? cadDocument.value : null,
+  );
   downloadText(`${safeFileName()}.yzcnc.json`, JSON.stringify(snapshot, null, 2), 'application/json');
   showNotice('已导出数控工作室项目 JSON');
 }
@@ -818,6 +968,15 @@ async function importProjectFile(event: Event): Promise<void> {
     printerKey.value = parsed.printerKey;
     projectTitle.value = parsed.title;
     revision.value = parsed.revision;
+    if (parsed.modelMode === 'manual' && parsed.cad) {
+      cadDocument.value = parsed.cad;
+      modelMode.value = 'manual';
+      manualReady.value = false;
+      await nextTick();
+      manualRef.value?.replaceDocument(parsed.cad);
+    } else {
+      modelMode.value = 'template';
+    }
     showNotice(`已导入 ${parsed.title}`);
   } catch (error) {
     showNotice(`导入失败：${(error as Error).message}`);
@@ -825,7 +984,13 @@ async function importProjectFile(event: Event): Promise<void> {
 }
 
 watch(
-  () => [params.value, printerKey.value, projectTitle.value] as const,
+  () => [
+    params.value,
+    printerKey.value,
+    projectTitle.value,
+    modelMode.value,
+    cadDocument.value,
+  ] as const,
   () => {
     if (hydrating.value) return;
     revision.value += 1;
@@ -1039,6 +1204,34 @@ onBeforeUnmount(() => {
   font-size: 10px;
 }
 
+.cnc-model-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+}
+
+.cnc-model-mode button {
+  min-height: 27px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  color: var(--color-text-secondary);
+  background: transparent;
+  font-size: 10px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cnc-model-mode button.active {
+  color: var(--color-primary);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-1);
+}
+
 .cnc-icon-button:hover,
 .cnc-icon-button:focus-visible,
 .cnc-secondary-button:hover,
@@ -1185,6 +1378,14 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   display: grid;
+  overflow: hidden;
+}
+
+.cnc-manual-host {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
   overflow: hidden;
 }
 
