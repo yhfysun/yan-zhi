@@ -63,6 +63,10 @@ vi.mock('../../components/office/OfficeDocumentView.vue', () => ({
   default: { template: '<div />' },
 }));
 
+vi.mock('../../components/office/OfficeTemplateDialog.vue', () => ({
+  default: { template: '<div class="template-dialog-stub" />' },
+}));
+
 vi.mock('../../components/FilePreview.vue', () => ({
   default: { template: '<div />' },
 }));

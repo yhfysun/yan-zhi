@@ -33,6 +33,7 @@ export const TRANSLATE_AGENT_BUILTIN_TOOLS = [
   'file_read', 'file_to_markdown', 'file_write', 'file_list',
   // 办公三件套：交付 Word/Excel/PPT（与工作台同一套生成器）
   'office_create', 'office_read', 'office_write', 'office_search',
+  'office_template_list', 'office_template_render', 'office_template_save',
   // 图片/扫描件：image_analyze 视觉优先；OCR 只在明确需要逐字提取且当前端支持时使用
   'api_tool_ocr', 'image_analyze',
   // 批量处理 / 术语表统计 / 编码与格式转换 / 生成对照表
@@ -91,6 +92,7 @@ export const BUSINESS_AGENT_BUILTIN_TOOLS = [
   'file_read', 'file_to_markdown', 'file_write', 'file_list',
   // 办公三件套：交付 Word/Excel/PPT（与工作台同一套生成器）
   'office_create', 'office_read', 'office_write', 'office_search',
+  'office_template_list', 'office_template_render', 'office_template_save',
   // 测算底座：成本表、盈亏平衡、敏感性分析、图表（python）
   'python_exec',
   // 看图：门店照片、菜单、招牌、竞品截图、后台数据截图（只有路径，必须调它才看得见）

@@ -1682,6 +1682,14 @@ AI 做界面最可靠的失败模式是只交付 **Populated**（有数据时的
   },
 ];
 
+const LOCAL_OFFICE_TEMPLATE_SKILL_HINT = `\n\n## 模板优先决策\n- 生成 Word / Excel / PPT 前，先调用 office_template_list 查看模板并做语义匹配。\n- 唯一合适且意图清楚时，用 office_template_list({ id }) 看字段，再调用 office_template_render。\n- 多个候选或取舍不明确时，用 ask_user 给 2-3 个选项，并加“不使用模板，直接生成”。\n- 没有合适模板就自由生成；用户要“以后按这个格式”或结果值得复用时，调用 office_template_save 沉淀为工作区模板。`;
+for (const skillId of ['skill_pptx_creation', 'skill_docx_processing', 'skill_xlsx_data_processing']) {
+  const skill = BUILTIN_SKILLS_SEED.find((item) => item.id === skillId);
+  if (skill && !skill.bodyMd.includes('office_template_list')) {
+    skill.bodyMd += LOCAL_OFFICE_TEMPLATE_SKILL_HINT;
+  }
+}
+
 /**
  * 将内置 skill 种子写入本地 sqlite（upsert）。
  * 适用于桌面端/移动端本地 better-sqlite3（skill 表结构：body_md + frontmatter_json）。

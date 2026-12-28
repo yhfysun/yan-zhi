@@ -114,7 +114,8 @@ describe('P2-1 办公工作台骨架', () => {
     expect(WORKBENCH).toMatch(/class="wb-file-drawer-mask"/);
     expect(WORKBENCH).toMatch(/watch\(selectedPath[\s\S]*fileDrawerOpen\.value = false/);
     expect(WORKBENCH).toMatch(/@select="onWorkspaceFileSelected"/);
-    expect(TREE).toMatch(/defineEmits<\{ select: \[path: string\] \}>/);
+    expect(TREE).toMatch(/select:\s*\[path: string\]/);
+    expect(TREE).toMatch(/openTemplates:\s*\[kind\?: OfficeDocKind \| 'all'\]/);
     expect(WORKBENCH).toMatch(/@media \(max-width: 900px\)[\s\S]*\.office-mobile-bar/);
     expect(WORKBENCH).toMatch(/@media \(max-width: 900px\)[\s\S]*\.wb-tree-shell[\s\S]*position: absolute/);
   });
@@ -247,5 +248,37 @@ describe('P2-3 后端办公文档接口', () => {
     expect(ALLOWED).toMatch(/export function isAllowedPathForUser/);
     // workspace/file-stream 必须复用同一份判定（两处各写一套必然漂移）
     expect(strip(readRepo('apps/server/src/routes/workspace-files.ts'))).toMatch(/isAllowedPathForUser/);
+  });
+});
+
+describe('办公模板中心与 AI 模板工具', () => {
+  it('工作台桌面和移动端都能打开模板中心，工作区树也提供入口', () => {
+    expect(WORKBENCH).toContain('<OfficeTemplateDialog');
+    expect(WORKBENCH).toContain('@open-templates="openTemplateDialog"');
+    expect(WORKBENCH).toContain("@click=\"openTemplateDialog('all')\"");
+    expect(TREE).toContain('title="从模板新建"');
+    expect(TREE).toContain("emit('openTemplates'");
+    expect(TREE).toContain('从模板新建');
+  });
+
+  it('模板弹层默认 AI 代填，同时保留直接填写与移动全屏交互', () => {
+    const DIALOG = strip(readRepo('packages/ui/src/components/office/OfficeTemplateDialog.vue'));
+    expect(DIALOG).toContain("formMode.value = 'ai'");
+    expect(DIALOG).toContain('AI 帮我写');
+    expect(DIALOG).toContain('直接填写');
+    expect(DIALOG).toContain('AI 自由生成');
+    expect(DIALOG).toContain('生成新模板');
+    expect(DIALOG).toContain(':fullscreen="mobileShell"');
+    expect(DIALOG).toContain('env(safe-area-inset-bottom');
+    expect(DIALOG).toContain("emit('ai-generate'");
+  });
+
+  it('服务端提供模板清单与渲染接口，并由统一 Python 渲染器生成真实 Office 文件', () => {
+    expect(OFFICE_ROUTE).toContain("router.get('/templates'");
+    expect(OFFICE_ROUTE).toContain("router.post('/templates/render'");
+    expect(OFFICE_ROUTE).toContain('renderBuiltinOfficeTemplateFile');
+    expect(OFFICE_ROUTE).toContain('listWorkspaceOfficeTemplates');
+    expect(existsSync(resolve(REPO, 'packages/core/src/office/office-template-catalog.ts'))).toBe(true);
+    expect(existsSync(resolve(REPO, 'packages/core/src/tool/builtin/python-scripts/office/office_templates.py'))).toBe(true);
   });
 });

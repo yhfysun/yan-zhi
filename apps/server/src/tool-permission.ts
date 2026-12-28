@@ -55,7 +55,7 @@ const WRITE_TOOLS = new Set([
   'file_write', 'file_edit', 'file_transcode',
   'api_artifact_save',
   // —— 文档 / 数据产物（按实现会写盘或跑 Python）——
-  'office_create', 'office_write',
+  'office_create', 'office_write', 'office_template_render', 'office_template_save',
   'doyz',
   'data_save', 'build_chart_dsl', 'build_dashboard_dsl',
   'novel_write_chapter', 'novel_tuiwen',
@@ -327,7 +327,7 @@ const USER_LOCAL_DATA_WRITE_TOOLS = new Set([
   'file_write', 'file_edit', 'file_transcode',
   'api_artifact_save',
   // 办公文档 / 数据产物
-  'office_create', 'office_write',
+  'office_create', 'office_write', 'office_template_render', 'office_template_save',
   'doyz', 'data_save', 'build_chart_dsl', 'build_dashboard_dsl',
   'novel_write_chapter', 'novel_tuiwen',
   // 几何/模型工程落盘

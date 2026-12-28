@@ -2309,6 +2309,7 @@ const DEFAULT_AGENT_BUILTIN_TOOLS = [
   'file_read', 'file_write', 'file_list', 'api_artifact_save',
   // 办公三件套（Word/Excel/PPT 的新建与结构化读取；与办公工作台同源）
   'office_create', 'office_read', 'office_write', 'office_search',
+  'office_template_list', 'office_template_render', 'office_template_save',
   // 代码工具
   'code_search', 'code_outline', 'code_diagnostics', 'js_exec', 'python_exec',
   // 命令执行
@@ -2443,6 +2444,13 @@ const DIRECT_OPERATION_PROMPT_BLOCK = `【明确操作直接执行】
 - Excel 删除成功后必须明确回答“已删除哪个工作表、哪个范围、共多少列、删除后范围”，不能只复述用户要求，也不能在成功后继续反复验证。
 - 登录：用户已提供用户名和密码时，一次 browser_fill_form 传完全部字段并带 submit:true（或 submit 指向明确的登录按钮），填写与点击登录在同一次调用完成；禁止填完就停。
 - 只有文件、工作表、列范围、登录按钮确实无法确定时才 ask_user，一次问清；能执行就直接执行，不确定就反问。`;
+const OFFICE_TEMPLATE_PROMPT_BLOCK = `【办公模板 · 大模型优先，模板加速】
+- 用户要生成 Word / Excel / PPT，尤其是通知、请示、报告、函、会议纪要、合同、方案、总结、报销、预算、销售报表、项目进度、考勤、汇报或培训课件时，先调用 office_template_list 看可用模板，不要凭印象假设模板是否存在。
+- 模板匹配规则：明显只有一个合适且用户意图清楚时，继续 office_template_list({ id }) 查看字段并生成；有两个以上合理候选、风格取舍不明确或用户可能想自由排版时，用 ask_user 给出 2-3 个模板选项，并加“不使用模板，直接生成”；没有合适模板就自由生成，禁止硬套。
+- 选定内置模板后，按 fields 从用户原话、上传文件和历史上下文提取值；关键主体、金额、日期不明确时一次问清，非关键空缺可合理补全并在交付时说明。调用 office_template_render 生成；不要自己重新拼版式或假装已使用模板。
+- 工作区模板是现成参考文件：office_template_render 只会复制，复制后继续用 office_read 读取、office_create + office_write 或 Python 改写，不要把“已复制”说成“已按新内容生成”。
+- 用户说“以后按这个格式 / 把这份做成模板”，或在没有合适模板时自由生成了一份高质量代表文档，完成后调用 office_template_save 沉淀成工作区模板；保存成功要告诉用户模板名称和后续可复用。
+- 大模型负责内容和结构判断，模板负责稳定版式：用户要求自由创作、复杂图表、特殊版式或模板明显不合适时，直接 office_create + office_write / Python 生成，不要被模板字段限制。`;
 const IMAGE_ANALYZE_PROMPT_BLOCK = `【看图 · 视觉模型优先】
 - 用户发来图片并要求“分析 / 看看 / 识别 / 描述 / 这张图是什么”时，直接调用 image_analyze { path, prompt }，使用默认 engine=auto；禁止传 engine="ocr"。
 - engine="ocr" 仅限用户明确要求“只要提取文字 / OCR / 转文字 / 逐字转录”时使用。
@@ -2484,7 +2492,7 @@ const DEFAULT_AGENT_SYSTEM_PROMPT = `你是一个 ReAct（推理-行动）智能
 - list_models 返回里带 ★ 的是**当前智能体/平台/全局候选池内**的模型（按顺序即优先级）：**优先从带 ★ 的模型里挑**；要某类能力优先用池内模型时，传 slot 参数（llm/vision/image/video）可只列该候选池的模型。
 - 长任务不必自己预防限流：主任务在遇到 429/5xx/超时等**可重试**错误时会自动沿候选池切换到下一个模型续跑；业务性报错（参数错误/模型不存在）不会切换，需自行修正参数。
 
-` + WEB_QUERY_PROMPT_BLOCK + '\n\n' + DATA_QUERY_PROMPT_BLOCK + '\n\n' + WEB_PAGE_OPERATION_PROMPT_BLOCK + '\n\n' + RPA_DELEGATION_PROMPT + '\n\n' + DIRECT_OPERATION_PROMPT_BLOCK + '\n\n' + IMAGE_ANALYZE_PROMPT_BLOCK;
+` + WEB_QUERY_PROMPT_BLOCK + '\n\n' + DATA_QUERY_PROMPT_BLOCK + '\n\n' + WEB_PAGE_OPERATION_PROMPT_BLOCK + '\n\n' + RPA_DELEGATION_PROMPT + '\n\n' + DIRECT_OPERATION_PROMPT_BLOCK + '\n\n' + OFFICE_TEMPLATE_PROMPT_BLOCK + '\n\n' + IMAGE_ANALYZE_PROMPT_BLOCK;
 const PAGE_AGENT_SYSTEM_PROMPT = `你是一个浏览器自动化助手（pageAgent）。你通过调用浏览器工具操作一个真实的、可见的浏览器窗口（预览面板），用户能实时看到你的每一步操作。
 
 工具（以下为**你实际已挂载**的全部工具，其他浏览器工具不可用。★ 与挂载清单
@@ -5325,7 +5333,7 @@ contact()
     id: 'skill_pptx_creation', name: 'PPT 制作', category: '文档处理',
     description: '创建、编辑、解析 PowerPoint 演示文稿（.pptx）。通过 python-pptx 生成专业幻灯片，支持自定义布局、图表、图片、表格、演讲者备注。',
     triggers: ['做PPT', '制作幻灯片', '生成演示文稿', '解析PPT', 'PPT制作', 'presentation'],
-    body: `# PPT 制作与编辑\n\n用 python-pptx 创建、编辑、解析 PowerPoint 演示文稿，通过 shell 执行 Python 脚本生成 .pptx。\n\n## 依赖\n\`\`\`bash\npip install python-pptx Pillow\n\`\`\`\n\n## 流程\n0. 新建空演示优先用 office_create { kind: "slides", name }（返回绝对路径）；解析已有 PPT 用 office_read（标题/正文/备注比转 md 更完整）；向已有演示追加页或在页内替换文字用 office_write { path, mode, slides }\n1. 理解需求：主题、页数、每页内容、风格\n2. 编写 python-pptx 脚本（标题页 + 内容页 + 图表/图片）\n3. shell 执行脚本生成 .pptx\n4. 回报文件路径\n\n## 设计要点\n- 配色与主题相关，深色背景配浅色文字\n- 每页有视觉元素（图片/图表/色块），避免纯文字\n- 标题 36-44pt，正文 14-16pt\n- 坐标用 Inches()，颜色用 RGBColor(r,g,b)\n\n详见 .claude/skills/pptx-creation/SKILL.md`,
+    body: `# PPT 制作与编辑\n\n用 python-pptx 创建、编辑、解析 PowerPoint 演示文稿，通过 shell 执行 Python 脚本生成 .pptx。\n\n## 依赖\n\`\`\`bash\npip install python-pptx Pillow\n\`\`\`\n\n## 流程\n0. 汇报/方案/复盘/培训类演示先调用 office_template_list 做语义匹配；唯一合适时 office_template_list({ id }) 看字段 → office_template_render，多个候选用 ask_user 让用户选，模板不合适再自由生成。没有合适模板时用 office_create { kind: "slides", name }（返回绝对路径）；解析已有 PPT 用 office_read（标题/正文/备注比转 md 更完整）；向已有演示追加页或在页内替换文字用 office_write { path, mode, slides }\n1. 理解需求：主题、页数、每页内容、风格\n2. 编写 python-pptx 脚本（标题页 + 内容页 + 图表/图片）\n3. shell 执行脚本生成 .pptx\n4. 回报文件路径；用户说“以后按这个格式”或本次版式值得复用时，调用 office_template_save 沉淀为工作区模板\n\n## 设计要点\n- 配色与主题相关，深色背景配浅色文字\n- 每页有视觉元素（图片/图表/色块），避免纯文字\n- 标题 36-44pt，正文 14-16pt\n- 坐标用 Inches()，颜色用 RGBColor(r,g,b)\n\n详见 .claude/skills/pptx-creation/SKILL.md`,
   },
     {
       id: 'skill_docx_processing', name: 'Word 文档处理', category: '文档处理',
@@ -7235,6 +7243,20 @@ theme
   // 言智客服 / 销售智能体共用：产品事实、客服处理法、B2B 销售诊断、清晰推广文案。
   ...builtinPromoSkillDefaults,
   ];
+
+// 办公三件套统一补模板决策口径：避免旧正文里的“新建空文档优先”压过工具能力。
+const OFFICE_TEMPLATE_SKILL_HINT = `## 模板优先决策
+- 生成 Word / Excel / PPT 前，先调用 office_template_list 查看可用模板并做语义匹配。
+- 只有一个明显合适且意图清楚时，用 office_template_list({ id }) 看字段，再调用 office_template_render。
+- 有两个以上合理候选或风格取舍不明确时，用 ask_user 给 2-3 个选项，并附“不使用模板，直接生成”。
+- 没有合适模板就自由生成；用户要“以后按这个格式”或结果值得复用时，用 office_template_save 沉淀为工作区模板。
+- 用户要自由创作、复杂图表或特殊版式时，不要被模板字段限制。`;
+for (const skillId of ['skill_docx_processing', 'skill_xlsx_data_processing', 'skill_pptx_creation']) {
+  const skill = builtinSkillDefaults.find((item) => item.id === skillId);
+  if (skill && !skill.body.includes('office_template_list')) {
+    skill.body = `${skill.body}\n\n${OFFICE_TEMPLATE_SKILL_HINT}`;
+  }
+}
 
 // 批量 upsert 内置 skill：仅插入缺项 + 标记 source='builtin'，不覆盖用户改动的 body。
 //

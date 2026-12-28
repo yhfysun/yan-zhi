@@ -4,6 +4,10 @@
 // 不做端侧 fs 直连 —— Web 与桌面同一套行为，也复用服务端已有的路径口径。
 // 模块级单例：文件树组件与工作台工具栏共享同一份展开态/选中项。
 import { ref, computed } from 'vue';
+import type {
+  OfficeTemplatePublicItem,
+  OfficeTemplateValues,
+} from '@yan-zhi/shared';
 import { api } from '../../api/client';
 import { useSettingsStore } from '../../stores/settings';
 import { officeSelectedFile } from '../../stores/officeWorkbench';
@@ -46,6 +50,19 @@ export interface SearchOutcome {
   hits: WorkspaceSearchHit[];
   truncated: boolean;
   scanned: number;
+  error?: string;
+}
+
+export interface OfficeTemplateListOutcome {
+  items: OfficeTemplatePublicItem[];
+  categories: string[];
+  error?: string;
+}
+
+export interface OfficeTemplateCreateOutcome {
+  ok: boolean;
+  path?: string;
+  name?: string;
   error?: string;
 }
 
@@ -223,6 +240,35 @@ async function createDoc(kind: OfficeDocKind, name: string): Promise<{ ok: boole
   return { ok: true, path: r.data.path };
 }
 
+async function listTemplates(): Promise<OfficeTemplateListOutcome> {
+  const r = await api.get<{ items?: OfficeTemplatePublicItem[]; categories?: string[] }>('/office/templates');
+  if (!('data' in r)) return { items: [], categories: [], error: r.error || '模板读取失败' };
+  return {
+    items: Array.isArray(r.data?.items) ? r.data.items : [],
+    categories: Array.isArray(r.data?.categories) ? r.data.categories : [],
+  };
+}
+
+async function createFromTemplate(
+  templateId: string,
+  name: string,
+  values: OfficeTemplateValues,
+): Promise<OfficeTemplateCreateOutcome> {
+  const dir = targetDir();
+  if (!dir) return { ok: false, error: '未设置工作目录' };
+  const r = await api.post<{ path?: string; name?: string }>('/office/templates/render', {
+    templateId,
+    dir,
+    name,
+    values,
+  });
+  if (!('data' in r)) return { ok: false, error: r.error || '模板生成失败' };
+  if (!r.data?.path) return { ok: false, error: '模板生成失败' };
+  await refresh();
+  select(r.data.path);
+  return { ok: true, path: r.data.path, name: r.data.name };
+}
+
 async function renameNode(node: WsNode, rawName: string): Promise<{ ok: boolean; path?: string; error?: string }> {
   const name = rawName.trim().replace(/[\\/:*?"<>|]/g, '');
   if (!name) return { ok: false, error: '名称不能为空' };
@@ -375,6 +421,8 @@ export function useWorkspaceFiles() {
     select,
     revealPath,
     createDoc,
+    listTemplates,
+    createFromTemplate,
     renameNode,
     duplicateNode,
     deleteNode,

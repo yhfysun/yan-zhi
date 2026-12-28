@@ -26,7 +26,7 @@
       <div class="office-mobile-actions">
         <WorkspaceModeSwitch />
         <MobileModeSwitch />
-        <button class="office-mobile-icon-btn" type="button" aria-label="新建文档" @click="createMobileDocument">
+        <button class="office-mobile-icon-btn" type="button" aria-label="从模板新建" @click="openTemplateDialog('all')">
           <el-icon :size="20"><Plus /></el-icon>
           <span>新建</span>
         </button>
@@ -53,7 +53,12 @@
           <el-icon :size="18"><Close /></el-icon>
         </button>
       </header>
-      <WorkspaceFileTree ref="treeRef" class="wb-tree" @select="onWorkspaceFileSelected" />
+      <WorkspaceFileTree
+        ref="treeRef"
+        class="wb-tree"
+        @select="onWorkspaceFileSelected"
+        @open-templates="openTemplateDialog"
+      />
     </div>
     <button
       v-if="mobileShell && fileDrawerOpen"
@@ -172,6 +177,9 @@
             </section>
             <section>
               <header><span>审查工作台</span><b>不自动调用模型</b></header>
+              <button type="button" @click="openTemplateDialog('all')">
+                <el-icon :size="14"><Collection /></el-icon>从模板新建
+              </button>
               <button type="button" @click="treeRef?.doCreate('doc')">
                 <el-icon :size="14"><Plus /></el-icon>新建文档
               </button>
@@ -258,6 +266,12 @@
     <!-- 聊天共用的弹层：工作目录选择 / 技能卡 / 定时任务等（与聊天页同一套） -->
     <ChatDialogs />
     <ChatSkillCards />
+    <OfficeTemplateDialog
+      v-model="templateDialogOpen"
+      :initial-kind="templateDialogKind"
+      @created="onTemplateCreated"
+      @ai-generate="launchAiTemplateGeneration"
+    />
   </div>
 </template>
 
@@ -266,9 +280,10 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import {
-  ChatDotRound, CircleCheck, Clock, Close, Document, Download, Files, FolderOpened, Grid, Link, Plus, Refresh, Warning,
+  ChatDotRound, CircleCheck, Clock, Close, Collection, Document, Download, Files, FolderOpened, Grid, Link, Plus, Refresh, Warning,
 } from '@element-plus/icons-vue';
 import WorkspaceFileTree from '../../components/office/WorkspaceFileTree.vue';
+import OfficeTemplateDialog from '../../components/office/OfficeTemplateDialog.vue';
 import ChatSidebar from '../../components/chat/ChatSidebar.vue';
 import OfficeDocumentView from '../../components/office/OfficeDocumentView.vue';
 import FilePreview from '../../components/FilePreview.vue';
@@ -277,7 +292,7 @@ import ChatDialogs from '../../components/chat/ChatDialogs.vue';
 import ChatSkillCards from '../../components/chat/ChatSkillCards.vue';
 import MobileModeSwitch from '../../components/MobileModeSwitch.vue';
 import WorkspaceModeSwitch from '../../components/workbench/WorkspaceModeSwitch.vue';
-import { useWorkspaceFiles } from '../../composables/office/useWorkspaceFiles';
+import { useWorkspaceFiles, type OfficeDocKind } from '../../composables/office/useWorkspaceFiles';
 import { useResizable } from '../../composables/useResizable';
 import { officeSelectedFile } from '../../stores/officeWorkbench';
 import { formOf, setForm, setMode } from '../../stores/mode';
@@ -296,6 +311,8 @@ const workSurface = ref<'tasks' | 'editor'>(selectedPath.value ? 'editor' : 'tas
 //   当前展示/激活的文件始终是 selectedPath（与左侧文件树高亮同源），点标签 = select(path)。
 //   这样「切标签 ↔ 选中文件」互相跟随，不会出现「编辑器显示 A、树里高亮 B」的错位。
 const openTabs = ref<string[]>(selectedPath.value ? [selectedPath.value] : []);
+const templateDialogOpen = ref(false);
+const templateDialogKind = ref<OfficeDocKind | 'all'>('all');
 function pushTab(path: string): void {
   if (path && !openTabs.value.includes(path)) openTabs.value.push(path);
 }
@@ -353,9 +370,30 @@ async function openFileDrawer() {
   fileDrawerRef.value?.querySelector<HTMLElement>('.ws-row.is-active, .ws-icon-btn, button')?.focus();
 }
 
-function createMobileDocument() {
+function openTemplateDialog(kind: OfficeDocKind | 'all' = 'all') {
+  templateDialogKind.value = kind;
+  templateDialogOpen.value = true;
+  if (mobileShell.value) fileDrawerOpen.value = false;
+}
+
+function onTemplateCreated(path: string) {
+  if (!path) return;
+  workSurface.value = 'editor';
+}
+
+async function launchAiTemplateGeneration(prompt: string) {
+  const text = String(prompt || '').trim();
+  if (!text) return;
+  templateDialogOpen.value = false;
   fileDrawerOpen.value = false;
-  treeRef.value?.doCreate('doc');
+  setMode('office');
+  setForm('office', 'work');
+  await chat.startNewChat();
+  if (chat.store) {
+    chat.store.petAutoSend = true;
+    chat.store.prefillInput(text);
+  }
+  await router.push('/chat');
 }
 
 function onWorkspaceFileSelected(path: string) {

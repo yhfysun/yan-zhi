@@ -29,6 +29,7 @@ export const PROMO_CUSTOMER_SERVICE_TOOLS = [
 export const PROMO_SALES_TOOLS = [
   'file_read', 'file_to_markdown', 'file_write', 'file_list',
   'office_create', 'office_read', 'office_write', 'office_search',
+  'office_template_list', 'office_template_render', 'office_template_save',
   'call_agent', 'list_sub_agents', 'list_models',
   'ask_user', 'confirm_user', 'task_plan', 'task_step',
 ];

@@ -95,11 +95,17 @@ function planChecks(paths, { all = false, skipTests = false } = {}) {
 
 function runGate(gate) {
   console.log(`\n[pre-push] ▶ ${gate.label}`);
+  // 桌面端完整模块图会接近 Node 默认 4GB 堆上限；门禁自己兜底到 8GB，
+  // 避免每次都要调用方临时补 NODE_OPTIONS 后才在 vite build 阶段 OOM。
+  const inheritedNodeOptions = String(process.env.NODE_OPTIONS || '')
+    .replace(/--max-old-space-size(?:=|\s+)\d+/g, '')
+    .trim();
+  const nodeOptions = [inheritedNodeOptions, '--max-old-space-size=8192'].filter(Boolean).join(' ');
   const r = spawnSync('pnpm', gate.args, {
     cwd: ROOT,
     stdio: 'inherit',
     shell: true, // Windows 下 pnpm 是 .cmd，必须走 shell
-    env: { ...process.env, YZ_SKIP_PREPUSH: '1' },
+    env: { ...process.env, YZ_SKIP_PREPUSH: '1', NODE_OPTIONS: nodeOptions },
   });
   return r.status === 0;
 }

@@ -4,6 +4,7 @@ export { FileReadTool } from './file-read';
 export { resolveToolPath, isAbsolutePath, joinPath, DEFAULT_SKIP_DIRS } from './fs-walk';
 export { FileToMarkdownTool } from './file-to-markdown';
 export { OfficeCreateTool, OfficeReadTool, OfficeWriteTool, OfficeSearchTool } from './office-docs';
+export { OfficeTemplateListTool, OfficeTemplateRenderTool, OfficeTemplateSaveTool } from './office-templates';
 export { FileWriteTool } from './file-write';
 export { FileEditTool } from './file-edit';
 export { FileTranscodeTool } from './file-transcode';
@@ -115,6 +116,7 @@ import { FileReadTool } from './file-read';
 import { FileToMarkdownTool } from './file-to-markdown';
 import { FileWriteTool } from './file-write';
 import { OfficeCreateTool, OfficeReadTool, OfficeWriteTool, OfficeSearchTool } from './office-docs';
+import { OfficeTemplateListTool, OfficeTemplateRenderTool, OfficeTemplateSaveTool } from './office-templates';
 import { FileEditTool } from './file-edit';
 import { FileTranscodeTool } from './file-transcode';
 import { FileGrepTool } from './file-grep';
@@ -199,6 +201,10 @@ export function registerBuiltInTools(registry: ToolRegistry): void {
   // 办公文档写入（追加/替换内容）与工作区搜索（文件名/内容，与工作台同一口径）
   registry.register(new OfficeWriteTool());
   registry.register(new OfficeSearchTool());
+  // 办公模板：先发现/语义匹配，再渲染；也可把生成结果沉淀为工作区模板。
+  registry.register(new OfficeTemplateListTool());
+  registry.register(new OfficeTemplateRenderTool());
+  registry.register(new OfficeTemplateSaveTool());
   // 文件编辑（局部替换）与文件内容搜索（正则+上下文）——补齐「精准编辑 + 定位」能力
   registry.register(new FileEditTool());
   // 编码转换（GBK↔UTF-8 / Big5 / Shift_JIS…）：用户要求「格式转换也要有」

@@ -102,7 +102,7 @@ describe('内置应用说明动态目录', () => {
   });
 
   it('内置知识库包含测试模式、一键渗透验证和常用协议说明', () => {
-    expect(APP_GUIDE_VERSION).toBeGreaterThanOrEqual(14);
+    expect(APP_GUIDE_VERSION).toBeGreaterThanOrEqual(15);
     const docs = APP_GUIDE_DOCS.find((doc) => doc.name === '测试模式与一键渗透验证');
     expect(docs).toBeTruthy();
     expect(docs!.content).toContain('SSE');
@@ -111,5 +111,17 @@ describe('内置应用说明动态目录', () => {
     expect(docs!.content).toContain('JWT');
     expect(docs!.content).toContain('SQL 注入');
     expect(docs!.content).toContain('AppScan');
+  });
+
+  it('内置知识库同步办公模板中心与四项跨工具机制', () => {
+    const docs = APP_GUIDE_DOCS.find((doc) =>
+      doc.name === '办公模板、Skill 分发、资讯日报、语音成稿与决策考古');
+    expect(docs).toBeTruthy();
+    expect(docs!.content).toContain('office_template_list');
+    expect(docs!.content).toContain('AGENTS.md');
+    expect(docs!.content).toContain('POST /api/news/digest/generate');
+    expect(docs!.content).toContain('说话即成稿与选区改写');
+    expect(docs!.content).toContain('note_meeting_item');
+    expect(docs!.content).toContain('meeting_items_search');
   });
 });

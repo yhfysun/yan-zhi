@@ -79,6 +79,8 @@ const TOOL_PATH_ARGS: Record<string, PathArgSpec[]> = {
   office_read: [{ field: 'path', action: 'read' }],
   office_write: [{ field: 'path', action: 'write' }],
   office_search: [{ field: 'path', action: 'read' }],
+  office_template_render: [{ field: 'dir', action: 'write' }],
+  office_template_save: [{ field: 'path', action: 'read' }],
   // 数据产物 → 图表 → 看板：上游路径由模型传入，必须经过同一边界表。
   build_chart_dsl: [{ field: 'data_path', action: 'read' }],
   build_dashboard_dsl: [{ field: 'charts', itemField: 'chart_file', action: 'read' }],

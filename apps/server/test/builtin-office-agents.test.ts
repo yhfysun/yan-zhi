@@ -39,6 +39,8 @@ const KNOWN_TOOL_NAMES = new Set([
   'image_analyze',
   // 办公三件套（office-docs.ts）
   'office_create', 'office_read', 'office_write', 'office_search',
+  // 办公模板发现、渲染与沉淀（office-templates.ts）
+  'office_template_list', 'office_template_render', 'office_template_save',
   // 固定脚本 RPA 运行工具（builtin-automation-agent.ts）
   'rpa_script_list', 'rpa_script_get', 'rpa_run_script', 'rpa_get_run', 'rpa_cancel_run',
   // 浏览器

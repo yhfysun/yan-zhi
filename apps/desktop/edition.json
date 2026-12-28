@@ -22,7 +22,8 @@
     "visual-learning",
     "career",
     "game-studio",
-    "video-commerce"
+    "video-commerce",
+    "qa"
   ],
   "plugins": [
     "office-core",
@@ -39,6 +40,7 @@
     "clip-mode",
     "director-mode",
     "design-studio",
+    "ui-design-workbench",
     "cnc-studio",
     "electronics-studio",
     "novel-studio",
@@ -46,11 +48,13 @@
     "sec-lab",
     "shop-ops",
     "cicd-pipeline",
+    "qa-mode",
     "java-suite",
     "git-explorer",
     "computer-use",
     "remote-control",
     "android-mirror",
+    "desktop-app-adapters",
     "skins"
   ],
   "pluginsExcluded": [

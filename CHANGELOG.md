@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-28
+
 ### Added
 - **舆情综合研判**：新增行业、趋势、大方向分析与政府发文解读，并支持未上市企业。
 - **数控工作室手动建模与线性静力仿真（2026-12-28）**：新增 OCCT B-Rep 特征栈、二维草图拖动、多实体、移动/旋转、线性与圆周阵列、镜像、单边圆角/倒角、STEP/STL 导入、STEP/STL 导出和项目 v2 快照；新增可设置材料、固定面、载荷与网格精度的线性静力求解及位移/von Mises 结果。
@@ -33,6 +35,7 @@
 - **图片处理与语音输入**：图片处理新增圈选区域 + 一句话的 AI 局部重绘（局部裁剪重绘、羽化蒙版贴回、非破坏式派生）；创作画布与局部重绘面板支持语音输入，画布非输入状态可按住空格说话。
 - **CNC Studio 3MF 网格适配器**：导入 `.3mf` 后可检查对象拓扑、退化面/孤立顶点和圆柱孔，清理重复顶点或按 `holeId` 调整孔径并生成派生作业；新增 `threemf_inspect`、`threemf_repair`、`threemf_resize_holes` 本机工具，保留切片器元数据与组件变换，托管网络版禁用。
 - **桌面专业软件适配器插件**：新增 Pro 桌面可选插件，以无 shell 的真实命令行探测并调用本机 Inkscape（SVG 查询与 PNG/PDF/EPS/PS/SVG 导出）和 Blender（`.blend` 检查、静帧渲染、GLB 导出），固定禁用 Blender 自动执行、校验真实非空产物；内置精选目录仅记录来源与操作，不抓取 CLI-Hub，也不自动安装软件。
+- **办公模板中心与 AI 模板工具（2026-12-28）**：新增覆盖通知、请示、报告、函、会议纪要、合同、方案、总结、报销、预算、销售、项目进度、考勤、工作汇报、项目方案、项目复盘和培训课件的 17 套 Word / Excel / PPT 内置模板；办公工作台桌面与移动端新增「从模板新建」，支持 AI 自动提取字段、直接填写、真实 DOCX / XLSX / PPTX 渲染、服务端字段校验和重名保护。AI 新增 `office_template_list`、`office_template_render`、`office_template_save`：先语义匹配再生成，无合适模板时自由创作，并可把高质量结果沉淀为工作区 `.office-templates` 模板。
 
 - **Skill 出向分发到外部编辑器（2026-12-28）**：新增 `services/skill-targets.ts`、`services/skill-distribution.ts`、`routes/skill-distribution.ts` 与 `skill_distribution` 表，把言智里维护的 SKILL.md 母版一键分发到 Claude Code（`~/.claude/skills/<名>/`，含子目录文件）、Codex（`~/.codex/prompts/<名>.md`，子文件内联为附录）、Cursor（`<工作目录>/.cursor/rules/<名>.mdc`）与 `AGENTS.md`（哨兵注释块，只替换自己那段、首次写入前留 `.yan-zhi.bak`）。落盘守则：总开关与每个目标目录都要**显式授权**、授权根变化必须重新授权、逐文件记录 sha256、内容一致幂等跳过（不改 mtime）、磁盘同名文件不是我们写的就标「冲突」绝不覆盖、撤销只删仍是自己写的那份、网络版整条禁用（挂 `requireLocalOrDeviceSurface(['filesystem'])`）。前端在技能卡与工具栏新增「分发到编辑器 / 批量分发」入口与弹窗（目标探测三态、授权、冲突原因、撤销），默认全部关闭。
 - **资讯自定义订阅源与每日日报（2026-12-28）**：`news-service.ts` 的 URL 闸改为 `resolveAllowedNewsUrl(raw, policy?)`（不传 policy 时行为与改造前逐字节一致），新增 `news_user_source` / `news_digest` 表与 RSS2.0+Atom 通用解析；用户源强制 https、拒端口/userinfo/IP 字面量/`localhost`/`.local`/`.internal`/无点主机名，抓取前做 DNS 私网预检（拒私网、环回、链路本地含 `169.254.169.254`、CGNAT、组播），重定向改 `manual` 逐跳复校验，**网络版不允许自定义源**。新增 `services/news-digest.ts` 可解释打分：关键词（同义词组）+3、源权重 ×1.0–2.0、同题跨源聚合 +1.5/额外源、负面信号 +1（复用舆情侧纯规则分类器）、时效指数衰减，兴趣词语义扩展默认关闭且失败静默降级；输出分「与我相关 / 多源热议 / 需要留意」三区并落库（同天覆盖）。生成入口是 `POST /api/news/digest/generate`，**定时由用户自建自动化任务排期**，服务端不新增定时器。前端「资讯」频道栏新增订阅与日报弹窗。

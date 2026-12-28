@@ -41,6 +41,7 @@ export * from './model-providers';
 export * from './web-session';
 export * from './phone-use';
 export * from './mode-teams';
+export * from './office-templates';
 
 // 周易测算纯函数库（纯函数、离线、seed 伪随机；断语只查白名单规则表）
 export * from './zhouyi/index';

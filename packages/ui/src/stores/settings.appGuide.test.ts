@@ -15,6 +15,7 @@ describe('内置应用使用说明', () => {
       '会话与聊天',
       '模型平台、本地模型与候选池',
       '知识库与内置应用说明',
+      '办公模板、Skill 分发、资讯日报、语音成稿与决策考古',
       '资源压力保护与网络恢复',
       '游戏工作室',
       '多媒体工作室',
@@ -32,8 +33,8 @@ describe('内置应用使用说明', () => {
     ]) {
       expect(APP_GUIDE_DOCS.some((doc) => doc.name === name)).toBe(true);
     }
-    // v13（2026-12-24）：新增测试模式，产品模式口径更新为 21 个
-    expect(APP_GUIDE_VERSION).toBe(13);
+    // v15（2026-12-28）：同步办公模板中心与四项跨工具机制
+    expect(APP_GUIDE_VERSION).toBe(15);
     expect(allContent).toContain('桌面端当前提供 21 个产品模式');
     expect(allContent).toContain('pro 为全部 21 项模式');
     expect(allContent).not.toContain('17 个产品模式');
@@ -73,6 +74,13 @@ describe('内置应用使用说明', () => {
     expect(allContent).toContain('本小时/今日额度耗尽时不会把该模型列为可选');
     expect(allContent).toContain('默认模型限频或超时时自动换下一个可用兼容模型');
     expect(allContent).toContain('聊天与生图请求按顺序排队');
+    expect(allContent).toContain('office_template_render');
+    expect(allContent).toContain('Claude Code、Codex、Cursor 项目规则');
+    expect(allContent).toContain('POST /api/news/digest/generate');
+    expect(allContent).toContain('说话即成稿与选区改写');
+    expect(allContent).toContain('notes_search / meeting_review_get / meeting_items_search');
+    expect(allContent).toContain('共享库模式以节点心跳、SQLite WAL 和 busy_timeout 协调并发');
+    expect(allContent).not.toContain('同一 data.db 只允许一个后端写入');
     expect(allContent).not.toContain('应用自动沉淀三层记忆');
   });
 

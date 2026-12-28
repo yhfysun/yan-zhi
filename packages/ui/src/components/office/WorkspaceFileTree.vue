@@ -16,12 +16,16 @@
         <button class="ws-icon-btn" type="button" title="搜索文件名或内容" @click="toggleSearch">
           <el-icon :size="14"><Search /></el-icon>
         </button>
+        <button class="ws-icon-btn" type="button" title="从模板新建" @click="openTemplates()">
+          <el-icon :size="14"><Collection /></el-icon>
+        </button>
         <el-dropdown trigger="click" :disabled="!rootDir" @command="onCreatePick">
           <button class="ws-icon-btn" type="button" title="新建文档 / 表格 / 演示">
             <el-icon :size="14"><Plus /></el-icon>
           </button>
           <template #dropdown>
             <el-dropdown-menu>
+              <el-dropdown-item command="template">从模板新建</el-dropdown-item>
               <el-dropdown-item command="doc">新建文档（.docx）</el-dropdown-item>
               <el-dropdown-item command="sheet">新建表格（.xlsx）</el-dropdown-item>
               <el-dropdown-item command="slides">新建演示（.pptx）</el-dropdown-item>
@@ -167,6 +171,8 @@
         :style="{ left: menu.x + 'px', top: menu.y + 'px' }"
         @mousedown.stop
       >
+        <button class="ws-menu-item" type="button" @click="openTemplates()">✦ 从模板新建 <span>AI / 内置模板</span></button>
+        <div class="ws-menu-sep"></div>
         <button class="ws-menu-item" type="button" @click="menuCreate('doc')">＋ 新建文档 <span>.docx</span></button>
         <button class="ws-menu-item" type="button" @click="menuCreate('sheet')">＋ 新建表格 <span>.xlsx</span></button>
         <button class="ws-menu-item" type="button" @click="menuCreate('slides')">＋ 新建演示 <span>.pptx</span></button>
@@ -187,12 +193,15 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, reactive, watch, ref, nextTick } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Plus, Refresh, ArrowRight, ArrowDown, Close, Search } from '@element-plus/icons-vue';
+import { Plus, Refresh, ArrowRight, ArrowDown, Close, Search, Collection } from '@element-plus/icons-vue';
 import { useWorkspaceFiles, dirOfNode, type WsNode, type OfficeDocKind, type WorkspaceSearchHit } from '../../composables/office/useWorkspaceFiles';
 import { api } from '../../api/client';
 import { officeSelectedFile } from '../../stores/officeWorkbench';
 
-const emit = defineEmits<{ select: [path: string] }>();
+const emit = defineEmits<{
+  select: [path: string];
+  openTemplates: [kind?: OfficeDocKind | 'all'];
+}>();
 
 const {
   rootDir, loading, error, selectedPath, flatNodes, expanded, childrenByDir,
@@ -629,7 +638,14 @@ async function doCreate(kind: CreateKind) {
   ElMessage.success(`已创建${label}`);
 }
 
-function onCreatePick(cmd: string) { void doCreate(cmd as CreateKind); }
+function openTemplates(kind: OfficeDocKind | 'all' = 'all') {
+  closeMenu();
+  emit('openTemplates', kind);
+}
+function onCreatePick(cmd: string) {
+  if (cmd === 'template') { openTemplates('all'); return; }
+  void doCreate(cmd as CreateKind);
+}
 function menuCreate(kind: CreateKind) { void doCreate(kind); }
 
 async function menuRename() {

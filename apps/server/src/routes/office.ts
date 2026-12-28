@@ -17,7 +17,22 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { authMiddleware } from '../auth.js';
-import { getPlatformAdapter, getPythonScript, runPythonScript } from '@yan-zhi/core';
+import {
+  copyWorkspaceOfficeTemplateFile,
+  getBuiltinOfficeTemplate,
+  getBuiltinOfficeTemplates,
+  getPlatformAdapter,
+  getPythonScript,
+  listWorkspaceOfficeTemplates,
+  renderBuiltinOfficeTemplateFile,
+  runPythonScript,
+} from '@yan-zhi/core';
+import {
+  OFFICE_TEMPLATE_KIND_EXT,
+  normalizeOfficeTemplateValues,
+  toPublicOfficeTemplate,
+  type OfficeTemplateKind,
+} from '@yan-zhi/shared';
 import { isAllowedPathForUser } from '../services/allowed-roots.js';
 import { serverState } from '../state.js';
 import { dataDir } from '../db.js';
@@ -68,6 +83,16 @@ function allowedOfficePath(userId: string, filePath: string): boolean {
 
 function officeWorkspaceDir(): string {
   return currentDeviceExecution()?.workspaceDir || serverState.workspaceDir || '';
+}
+
+async function isExistingDirectory(dir: string): Promise<boolean> {
+  try {
+    const st = deviceFs().stat ? await deviceFs().stat?.(dir) : null;
+    if (st) return !!st.isDir;
+    return await deviceFs().readDir(dir).then(() => true).catch(() => false);
+  } catch {
+    return false;
+  }
 }
 
 /** 同名时生成「名称 (2).ext」而不覆盖既有文件 */
@@ -150,6 +175,132 @@ router.post('/create', async (req: Request, res: Response) => {
     res.json({ data: { path: out, name: basenameAnyPath(out) } });
   } catch (e: unknown) {
     res.status(500).json({ error: `创建异常：${e instanceof Error ? e.message : String(e)}` });
+  }
+});
+
+// GET /api/office/templates?kind=doc|sheet|slides&category=...&q=...
+// 工作台模板中心和 AI 工具共用同一批内置模板与工作区模板。
+router.get('/templates', async (req: Request, res: Response) => {
+  try {
+    const workspaceDir = officeWorkspaceDir().trim();
+    const builtins = getBuiltinOfficeTemplates().map((template) => toPublicOfficeTemplate(template));
+    const workspaceTemplates = workspaceDir
+      ? (await listWorkspaceOfficeTemplates(deviceFs(), workspaceDir)).map((template) => toPublicOfficeTemplate(template))
+      : [];
+    const kind = String(req.query.kind || '').trim();
+    const category = String(req.query.category || '').trim().toLowerCase();
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const items = [...builtins, ...workspaceTemplates].filter((item) => {
+      if (kind && item.kind !== kind) return false;
+      if (category && item.category.toLowerCase() !== category) return false;
+      if (q) {
+        const haystack = [item.name, item.category, item.summary, ...item.tags].join('\n').toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+    const categories = [...new Set([...builtins, ...workspaceTemplates].map((item) => item.category))];
+    res.json({ data: { items, categories, total: items.length } });
+  } catch (e: unknown) {
+    res.status(500).json({ error: `读取模板失败：${e instanceof Error ? e.message : String(e)}` });
+  }
+});
+
+// POST /api/office/templates/render
+// { templateId, dir, name, values } → 按模板生成真实 Office 文件到工作区
+router.post('/templates/render', async (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const templateId = String(req.body?.templateId || '').trim();
+  const dir = String(req.body?.dir || '').trim();
+  const rawName = String(req.body?.name || '').trim();
+  if (!templateId || !dir) {
+    res.status(400).json({ error: 'templateId 与 dir 为必填项' });
+    return;
+  }
+  if (!allowedOfficePath(userId, dir)) {
+    res.status(403).json({ error: '目录不在允许范围内' });
+    return;
+  }
+  if (!(await isExistingDirectory(dir))) {
+    res.status(404).json({ error: '目录不存在' });
+    return;
+  }
+
+  try {
+    const workspaceDir = officeWorkspaceDir().trim();
+    const builtin = getBuiltinOfficeTemplate(templateId);
+    let kind: OfficeTemplateKind | null = null;
+    let templateName = '';
+    let workspaceTemplatePath = '';
+    let source: 'builtin' | 'workspace' = 'builtin';
+
+    if (builtin) {
+      kind = builtin.kind;
+      templateName = builtin.name;
+    } else {
+      const workspaceTemplates = workspaceDir
+        ? await listWorkspaceOfficeTemplates(deviceFs(), workspaceDir)
+        : [];
+      const found = workspaceTemplates.find((item) => item.id === templateId);
+      if (!found) {
+        res.status(404).json({ error: '模板不存在或已被移除' });
+        return;
+      }
+      kind = found.kind;
+      templateName = found.name;
+      workspaceTemplatePath = found.filePath;
+      source = 'workspace';
+    }
+
+    if (!kind) {
+      res.status(404).json({ error: '模板不存在或类型无效' });
+      return;
+    }
+    const base = safeBaseName(rawName || templateName || '未命名');
+    if (!base) {
+      res.status(400).json({ error: '名称无效' });
+      return;
+    }
+    const ext = OFFICE_TEMPLATE_KIND_EXT[kind];
+    const out = await availablePath(dir, base, ext);
+    if (!allowedOfficePath(userId, out)) {
+      res.status(403).json({ error: '目标路径不在允许范围内' });
+      return;
+    }
+
+    if (builtin) {
+      const normalized = normalizeOfficeTemplateValues(builtin, req.body?.values);
+      if (normalized.errors.length) {
+        res.status(400).json({ error: normalized.errors.join('；') });
+        return;
+      }
+      const result = await renderBuiltinOfficeTemplateFile(
+        builtin,
+        normalized.values,
+        out,
+        workspaceDir || dir,
+      );
+      res.json({
+        data: {
+          path: result.path,
+          name: basenameAnyPath(result.path),
+          template: { id: builtin.id, name: builtin.name, kind: builtin.kind, source },
+          verification: result.verification,
+        },
+      });
+      return;
+    }
+
+    await copyWorkspaceOfficeTemplateFile(workspaceTemplatePath, out);
+    res.json({
+      data: {
+        path: out,
+        name: basenameAnyPath(out),
+        template: { id: templateId, name: templateName, kind, source },
+      },
+    });
+  } catch (e: unknown) {
+    res.status(500).json({ error: `模板生成失败：${e instanceof Error ? e.message : String(e)}` });
   }
 });
 
