@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### Added
+- **远控手机被控端常驻保活与自愈（2026-12-27）**：新增 `RcKeepAliveService`（`specialUse` 前台服务 + `PARTIAL_WAKE_LOCK`，息屏/切后台保持 host WS 在线）与 `RcKeepAlivePlugin` 桥（`start/stop/status/requestBatteryExempt/ensureAccessibility`）；常驻期间每 15 秒巡检无障碍开关，被 ROM 重置时用 `WRITE_SECURE_SETTINGS` 静默补回；`BootReceiver` 扩展 `MY_PACKAGE_REPLACED`（覆盖安装后即时自愈并拉起待命服务）与开机补无障碍；`useRcHostSignaling` 挂载即启动待命、切回前台补无障碍并重连；`apply-native-screen-host.cjs` 补 `RcKeepAliveService` 声明、相关权限与 `RcKeepAlivePlugin` 注册。
 - **英语单词线 P1 服务端（2026-12-27）**：新增 `learning/vocab-extra.ts` 与路由——三字段词表导入解析（`WORD_IMPORT_PROMPT`，全角/两字段容错、文内与库内去重、无效行给原因）；AI 双语例句（`learning_word_example_cache` 缓存，`learning_study_pref.ai_examples` 关闭后不联网，缺词标 `missing` 不编造）；词汇量自测（抽 30 词估词量写 `learning_profile.vocab_estimate`）；打卡热力图 + 连续/最长打卡 + 6 个成就徽章；词表 CSV 导出（BOM/转义）；内置词库重建（清陈旧进度、保留有效进度与星标，拒绝自建词库）。
 - **阅读线 P1 服务端（2026-12-27）**：新增 `learning/reading-extra.ts` 与路由——逐段翻译（文言↔现代、中英互译，按段落 sha1 缓存 `reading_translation_cache`，只补翻缺失段）；随读测验（规则挖空 4 选 1 + 判分/错题回顾，纯本地不联网）；阅读问答（编号上下文 + `[n]` 引用映射回章节/段落）。
 - **远控云端中继文件传输（2026-12-27）**：`/file/upload`、`/file/list`、`/file/download` 在云端中继模式下不再直接拒绝，改由服务端 ⇄ 被控端 host WS 文件消息中转（`file.list.req|res`、`file.put.begin|chunk|end|abort`、`file.get.req|res|chunk|end`；reqId 串联、128KB 分块停等 ACK、单步 20s 超时、单文件上限 30MB、`sanitizeRemoteFileName` 收口、审计 `via:'relay'`）；被控端 Android 用 `@capacitor/filesystem` 落应用私有目录 `Directory.Data/rc-files`；老被控包未上报 `files:true` 时明确报「不支持」而非空等；新增 `test/remote-control-relay-file.test.ts`（300KB 多分块往返字节一致、列表/下载/审计、穿越名收口、老包拒绝、超限拒绝）。
@@ -29,6 +30,7 @@
 - **桌面专业软件适配器插件**：新增 Pro 桌面可选插件，以无 shell 的真实命令行探测并调用本机 Inkscape（SVG 查询与 PNG/PDF/EPS/PS/SVG 导出）和 Blender（`.blend` 检查、静帧渲染、GLB 导出），固定禁用 Blender 自动执行、校验真实非空产物；内置精选目录仅记录来源与操作，不抓取 CLI-Hub，也不自动安装软件。
 
 ### Fixed
+- **移动端远控物理返回键拦截与投屏授权弹窗识别（2026-12-27）**：实时远控时 `yz:mobile-back` 改为收起/展开操作面板（退出必须点「断开」，避免返回即卸载组件断线）；投屏授权弹窗判定不再限定 `com.android.systemui`/`android` 宿主包（国产 ROM 可能是安全中心等系统包），仅排除言智自身并按弹窗文案精确匹配。
 - **移动端个人版免登录修复（2026-12-27）**：内嵌后端启动入口漏设 `YZ_PRODUCT_MODE=personal`，导致移动端内嵌后端按企业版 multi 运行、`/api/auth/status` 返回 `authRequired:true` 强制登录。现构建脚本固定注入个人版，并把旧版遗留的 `data.db` 首次迁移到 `personal.db`（不丢手机本地数据）；真机验证恢复本机内嵌后端直接进入对话页、无需登录。
 - **线上后端登录门禁 fail-closed 修复（2026-12-27）**：`/api/auth/status` 冷启动网络/DNS 失败时原逻辑保留默认 guest 并标记已加载，线上后端因此被误判免登录（反而本机个人版因实际返回 multi 而要求登录）。现状态探测失败时对远程/线上后端按需要登录处理并跳登录页（带重试连接），状态加载前先等待本机内嵌后端就绪。
 - **激活码/到期不再干扰个人版与移动端（2026-12-27）**：`/api/auth/status` 新增 `activationRequired`；个人版、移动端内嵌个人版和企业登录版不再显示「激活码/授权管理」入口，路由守卫跳过授权码门禁并把 `/license`、`/license-manage` 导回主页，避免个人版/线上登录版被激活码或过期时间拦住。
