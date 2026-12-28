@@ -14,6 +14,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import {
   EDITION_MODES,
   EDITIONS,
@@ -124,10 +125,17 @@ describe('EDITION_MODES · 档位到模式的映射', () => {
     expect(EDITION_MODES.basic).toEqual(['office', 'wf', 'dev', 'rpa']);
   });
 
-  it('高级版包含直播、小说、求职与游戏工作室', () => {
+  it('高级版包含全部 21 个模式', () => {
     expect(EDITION_MODES.pro).toEqual([
-      'office', 'live', 'wf', 'dev', 'embedded', 'rpa', 'clip', 'director', 'design-studio', 'cnc-studio', 'electronics-studio', 'novel', 'ops', 'sec', 'shop', 'learning', 'visual-learning', 'career', 'game-studio', 'qa',
+      'office', 'live', 'wf', 'dev', 'embedded', 'rpa', 'clip', 'director', 'design-studio', 'cnc-studio', 'electronics-studio', 'novel', 'ops', 'sec', 'shop', 'learning', 'visual-learning', 'career', 'game-studio', 'video-commerce', 'qa',
     ]);
+  });
+
+  it('高级版授权清单与模式目录保持完全一致', () => {
+    const catalog = JSON.parse(
+      readFileSync(new URL('../../../build/modes.catalog.json', import.meta.url), 'utf8'),
+    ) as { editionPresets: { pro: string[] } };
+    expect([...EDITION_MODES.pro].sort()).toEqual([...catalog.editionPresets.pro].sort());
   });
 
   it('档位单调递增：低档的模式是高哋的子集（不会出现「升级后功能反而少了」）', () => {
@@ -157,7 +165,7 @@ describe('allowedModes · 构建档 ∩ 授权档', () => {
       pro: {
         lite: ['office'],
         basic: ['office', 'wf', 'dev', 'rpa'],
-        pro: ['office', 'live', 'wf', 'dev', 'embedded', 'rpa', 'clip', 'director', 'design-studio', 'cnc-studio', 'electronics-studio', 'novel', 'ops', 'sec', 'shop', 'learning', 'visual-learning', 'career', 'game-studio', 'qa'],
+        pro: [...EDITION_MODES.pro],
       },
     };
     for (const build of EDITIONS) {
@@ -209,18 +217,14 @@ describe('验签结果携带档位与放行模式', () => {
   it('三档码在各自构建档下返回正确 modes', () => {
     expect(verify(codeOf('lite'), 'lite').modes).toEqual(['office']);
     expect(verify(codeOf('basic'), 'basic').modes).toEqual(['office', 'wf', 'dev', 'rpa']);
-    expect(verify(codeOf('pro'), 'pro').modes).toEqual([
-      'office', 'live', 'wf', 'dev', 'embedded', 'rpa', 'clip', 'director', 'design-studio', 'cnc-studio', 'electronics-studio', 'novel', 'ops', 'sec', 'shop', 'learning', 'visual-learning', 'career', 'game-studio', 'qa',
-    ]);
+    expect(verify(codeOf('pro'), 'pro').modes).toEqual([...EDITION_MODES.pro]);
   });
 
   it('★ 老码（payload 无 edition 字段）在高级包里放行全量', () => {
     const r = verify(codeOf(undefined), 'pro');
     expect(r.valid).toBe(true);
     expect(r.edition).toBe('pro');
-    expect(r.modes).toEqual([
-      'office', 'live', 'wf', 'dev', 'embedded', 'rpa', 'clip', 'director', 'design-studio', 'cnc-studio', 'electronics-studio', 'novel', 'ops', 'sec', 'shop', 'learning', 'visual-learning', 'career', 'game-studio', 'qa',
-    ]);
+    expect(r.modes).toEqual([...EDITION_MODES.pro]);
   });
 
   it('★ 老码在阉割包里仍被构建档收住（构建档是硬上限）', () => {
@@ -242,9 +246,7 @@ describe('验签结果携带档位与放行模式', () => {
     expect(r.valid).toBe(false);
     // payload 已解析出来 → 能报出真实档位
     expect(r.edition).toBe('pro');
-    expect(r.modes).toEqual([
-      'office', 'live', 'wf', 'dev', 'embedded', 'rpa', 'clip', 'director', 'design-studio', 'cnc-studio', 'electronics-studio', 'novel', 'ops', 'sec', 'shop', 'learning', 'visual-learning', 'career', 'game-studio', 'qa',
-    ]);
+    expect(r.modes).toEqual([...EDITION_MODES.pro]);
   });
 
   it('格式错误（无法解析 payload）的分支结构完整，不抛异常', () => {

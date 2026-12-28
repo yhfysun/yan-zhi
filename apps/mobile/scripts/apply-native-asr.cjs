@@ -22,13 +22,17 @@ const MAIN_ACTIVITY = path.join(ROOT, 'android', 'app', 'src', 'main', 'java', '
 const MANIFEST = path.join(ROOT, 'android', 'app', 'src', 'main', 'AndroidManifest.xml');
 const REGISTER_LINE = 'safeRegisterPlugin("com.yanzhi.mobile.asr.AsrPlugin", "AsrPlugin");';
 const QUERIES_BLOCK = [
-    '    <!-- Android 11+ 包可见性：允许查询系统语音识别服务，否则 SpeechRecognizer 恒不可用 -->',
+    '    <!-- Android 11+ 包可见性：允许查询系统语音识别服务与系统语音输入面板 -->',
     '    <queries>',
     '        <intent>',
     '            <action android:name="android.speech.RecognitionService" />',
     '        </intent>',
+    '        <intent>',
+    '            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />',
+    '        </intent>',
     '    </queries>',
 ].join('\n');
+const QUERIES_BLOCK_RE = /[ \t]*<!-- Android 11\+[^>]*-->\s*<queries>[\s\S]*?<\/queries>[ \t]*/g;
 
 function copyJavaSources() {
   fs.mkdirSync(JAVA_DIR, { recursive: true });
@@ -51,8 +55,10 @@ function patchMainActivity() {
 function patchManifest() {
   if (!fs.existsSync(MANIFEST)) return false;
   let xml = fs.readFileSync(MANIFEST, 'utf8');
-  if (xml.includes('android.speech.RecognitionService')) return false;
+  const current = xml.match(QUERIES_BLOCK_RE)?.[0]?.trim();
+  if (current === QUERIES_BLOCK.trim()) return false;
   if (!xml.includes('</manifest>')) throw new Error('AndroidManifest.xml 缺少 </manifest>');
+  xml = xml.replace(QUERIES_BLOCK_RE, '').replace(/\n{3,}/g, '\n\n');
   xml = xml.replace('</manifest>', `${QUERIES_BLOCK}\n</manifest>`);
   fs.writeFileSync(MANIFEST, xml, 'utf8');
   return true;

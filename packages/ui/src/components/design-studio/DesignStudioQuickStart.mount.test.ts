@@ -49,8 +49,8 @@ function template(id: string, overrides: Partial<DesignTemplateFloorplan> = {}):
   };
 }
 
-async function mountPanel(onUseRemote = vi.fn()): Promise<void> {
-  app = createApp(DesignStudioQuickStart, { onUseTemplate: onUseRemote });
+async function mountPanel(onUseRemote = vi.fn(), selectedSourceKey = ''): Promise<void> {
+  app = createApp(DesignStudioQuickStart, { onUseTemplate: onUseRemote, selectedSourceKey });
   app.mount(host);
   await vi.waitFor(() => expect(listMock).toHaveBeenCalled());
   await nextTick();
@@ -116,6 +116,29 @@ describe('DesignStudioQuickStart', () => {
     expect(imageMock).not.toHaveBeenCalledWith('/api/generated/images/template-banana.png');
     expect(host.querySelector<HTMLImageElement>('.qs-library-item img')?.getAttribute('src'))
       .toBe('data:image/png;base64,AAA');
+  });
+
+  it('当前模板副本对应的左侧模板卡片保持明确高亮', async () => {
+    listMock.mockResolvedValue({
+      ok: true,
+      data: {
+        records: [
+          template('当前模板', { sourceKey: 'selected-key' }),
+          template('其他模板', { sourceKey: 'other-key' }),
+        ],
+        total: 2,
+        warnings: [],
+        cached: false,
+      },
+    });
+    await mountPanel(vi.fn(), 'selected-key');
+    await vi.waitFor(() => expect(host.querySelectorAll('.qs-library-item')).toHaveLength(2));
+    const cards = host.querySelectorAll<HTMLButtonElement>('.qs-library-item');
+    expect(cards[0].classList.contains('is-selected')).toBe(true);
+    expect(cards[0].getAttribute('aria-pressed')).toBe('true');
+    expect(cards[0].querySelector('.qs-selected-mark')).not.toBeNull();
+    expect(cards[1].classList.contains('is-selected')).toBe(false);
+    expect(cards[1].getAttribute('aria-pressed')).toBe('false');
   });
 
   it('面宽与进深下拉按 0.5 米步进覆盖本地模板 5~25 米', async () => {

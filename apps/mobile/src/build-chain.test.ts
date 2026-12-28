@@ -383,6 +383,7 @@ describe('Android 打包链接线', () => {
     const patch = read('scripts/apply-native-asr.cjs');
     expect(patch).toContain('com.yanzhi.mobile.asr.AsrPlugin');
     expect(patch).toContain('android.speech.RecognitionService');
+    expect(patch).toContain('android.speech.action.RECOGNIZE_SPEECH');
     expect(patch).toContain('<queries>');
     const java = read('native/android-asr/AsrPlugin.java');
     expect(java).toContain('name = "YzAsr"');
@@ -395,9 +396,22 @@ describe('Android 打包链接线', () => {
     expect(java).toContain('createSpeechRecognizer(ctx, service)');
     expect(java).toContain('voice_recognition_service');
     expect(java).toContain('Manifest.permission.RECORD_AUDIO');
+    // 松手停止/上滑取消、服务诊断、系统语音面板回退与离线偏好
+    expect(java).toContain('public void stop(final PluginCall call)');
+    expect(java).toContain('public void cancel(final PluginCall call)');
+    expect(java).toContain('public void status(final PluginCall call)');
+    expect(java).toContain('startFallbackActivity');
+    expect(java).toContain('EXTRA_PREFER_OFFLINE');
+    const stopBody = java.slice(
+      java.indexOf('public void stop(final PluginCall call)'),
+      java.indexOf('public void cancel(final PluginCall call)'),
+    );
+    expect(stopBody).toContain('call.getBoolean("cancel"');
+    expect(stopBody).toContain('finish(false, "", "CANCELLED")');
     const adapter = read('src/platform.ts');
     expect(adapter).toContain('nativeAsr:');
     expect(adapter).toContain('nativeTranscribeSpeech');
+    expect(adapter).toContain('nativeStopSpeech');
   });
 
   it('★ 远控被控端双通道免弹窗采集：adb 优先 → 无障碍截图 → MediaProjection 兜底', () => {
@@ -422,13 +436,21 @@ describe('Android 打包链接线', () => {
     expect(service).toContain('FOREGROUND_SERVICE_TYPE_SPECIAL_USE');
     expect(service).toContain('grabA11yFrame(');
     expect(service).toContain('grabAdbFrame(');
+    // 帧回传缩放前整屏尺寸，供控制端旋转后同步坐标；通知点按回到言智
+    expect(service).toContain('int screenW, int screenH');
+    expect(service).toContain('setContentIntent(openAppPendingIntent())');
     // 非投屏通道系统限频约 3fps，间隔下限 380ms
     expect(service).toContain('Math.max(380L, 1000L / Math.max(1, fps))');
+    expect(plugin).toContain('ev.put("screenW", screenW);');
 
     const a11y = read('native/android-phone-use/YzAccessibilityService.java');
     expect(a11y).toContain('takeScreenshot(Display.DEFAULT_DISPLAY');
     // 系统限频 333ms，留 10ms 余量避免 ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT
     expect(a11y).toContain('SHOT_MIN_INTERVAL_MS = 345L');
+    // 连续输入先粘贴到光标处，兜底追加而不是覆盖；回车/退格映射到编辑动作
+    expect(a11y).toContain('ACTION_PASTE');
+    expect(a11y).toContain('ACTION_IME_ENTER');
+    expect(a11y).toContain('remoteBackspace()');
 
     const adbBridge = read('native/android-phone-use/AdbShellBridge.java');
     expect(adbBridge).toContain('"screencap -p"');
@@ -439,5 +461,13 @@ describe('Android 打包链接线', () => {
     const client = read('native/android-phone-use/AdbWirelessClient.java');
     expect(client).toContain('runShellBytes(');
     expect(client).toContain('output.toByteArray()');
+
+    const hostBridge = read('src/rc-host-native.ts');
+    expect(hostBridge).toContain("addListener('stopped'");
+    expect(hostBridge).toContain("addListener('consent-pending'");
+    expect(hostBridge).toContain('onScreenChange(cb)');
+    expect(hostBridge).toContain('saveFile: saveUserFile');
+    expect(hostBridge).toContain('keepAliveStatus:');
+    expect(hostBridge).toContain('clipboardSet:');
   });
 });

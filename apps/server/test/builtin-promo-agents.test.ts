@@ -48,6 +48,8 @@ describe('言智客服 / 销售智能体内置定义', () => {
     for (const mode of ['测试', '数控工作室', '电子工坊', '带货视频']) {
       expect(facts?.body).toContain(mode);
     }
+    expect(facts?.body).toContain('Android 个人版');
+    expect(facts?.body).toContain('默认使用本机内嵌后端');
     expect(facts?.body).not.toContain('17 个模式');
     expect(facts?.body).not.toContain('17 个专业模式');
   });

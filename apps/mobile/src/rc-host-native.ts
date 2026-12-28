@@ -5,6 +5,7 @@
 // 只有 Android 原生壳注册；桌面 / Web 不注册 → 被控端信令层保持原 Electron 路径。
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
+import { Clipboard } from '@capacitor/clipboard';
 import { registerRcMobileHostBridge, mobileMaxWidthFor, getPhoneUseDriver } from '@yan-zhi/ui';
 import type { RcHostInputOp, RcHostStreamConfig, RcHostFiles } from '@yan-zhi/ui';
 import { isPhoneUseSupported } from './phone-use';
@@ -13,6 +14,9 @@ interface ScreenHostFrameEvent {
   b64: string;
   w: number;
   h: number;
+  /** 缩放前的整屏物理尺寸（旋转时变化，控制端坐标以它为准） */
+  screenW?: number;
+  screenH?: number;
   ts: number;
 }
 
@@ -92,6 +96,32 @@ interface DragState {
 
 let frameHandle: { remove: () => void } | null = null;
 let drag: DragState | null = null;
+const screenListeners = new Set<(screen: { w: number; h: number }) => void>();
+const stoppedListeners = new Set<(reason: string) => void>();
+const consentListeners = new Set<(message: string) => void>();
+let lastFrameScreen = { w: 0, h: 0 };
+let streamListenersPromise: Promise<void> | null = null;
+
+function attachStreamListeners(): Promise<void> {
+  if (streamListenersPromise) return streamListenersPromise;
+  streamListenersPromise = (async () => {
+    await ScreenHost.addListener('stopped', (ev) => {
+      const reason = String(ev?.reason === 'projection-stopped'
+        ? '系统投屏已停止'
+        : (ev?.reason || '屏幕采集已停止'));
+      for (const cb of stoppedListeners) {
+        try { cb(reason); } catch { /* ignore */ }
+      }
+    });
+    await ScreenHost.addListener('consent-pending', (ev) => {
+      const message = String(ev?.message || '请在被控手机上确认投屏授权');
+      for (const cb of consentListeners) {
+        try { cb(message); } catch { /* ignore */ }
+      }
+    });
+  })().catch(() => undefined);
+  return streamListenersPromise;
+}
 
 function needDriver() {
   const driver = getPhoneUseDriver();
@@ -358,8 +388,35 @@ const rcFiles: RcHostFiles = {
   },
 };
 
+async function saveUserFile(name: string, base64: string): Promise<{ ok: boolean; path?: string; message?: string }> {
+  const safe = rcSafeFileName(name);
+  if (!safe) return { ok: false, message: '文件名不合法' };
+  if (!base64) return { ok: false, message: '文件内容为空' };
+  const target = `言智远控/${safe}`;
+  try {
+    await Filesystem.writeFile({ path: target, data: base64, directory: Directory.Documents, recursive: true });
+    return { ok: true, path: `文档/${target}` };
+  } catch (first) {
+    try {
+      await Filesystem.writeFile({ path: target, data: base64, directory: Directory.External, recursive: true });
+      return { ok: true, path: `Android/data/${getPackageLabel()}/files/${target}`, message: '已保存到应用外部目录' };
+    } catch (second) {
+      return { ok: false, message: (second as Error)?.message || (first as Error)?.message || '保存文件失败' };
+    }
+  }
+}
+
+function getPackageLabel(): string {
+  try {
+    return String((Capacitor as unknown as { getConfig?: () => { appId?: string } }).getConfig?.().appId || 'com.yanzhi.mobile');
+  } catch {
+    return 'com.yanzhi.mobile';
+  }
+}
+
 export function registerRcMobileHost(): void {
   if (!isPhoneUseSupported() || !Capacitor.isNativePlatform()) return;
+  void attachStreamListeners();
   registerRcMobileHostBridge({
     isSupported: () => true,
     screen: () => physicalScreen(),
@@ -372,6 +429,14 @@ export function registerRcMobileHost(): void {
         frameHandle = null;
       }
       const handle = await ScreenHost.addListener('frame', (ev) => {
+        const sw = Number(ev?.screenW) || 0;
+        const sh = Number(ev?.screenH) || 0;
+        if (sw > 0 && sh > 0 && (sw !== lastFrameScreen.w || sh !== lastFrameScreen.h)) {
+          lastFrameScreen = { w: sw, h: sh };
+          for (const cb of screenListeners) {
+            try { cb({ ...lastFrameScreen }); } catch { /* ignore */ }
+          }
+        }
         if (ev?.b64) onFrame(base64ToBytes(ev.b64));
       });
       frameHandle = handle;
@@ -419,6 +484,52 @@ export function registerRcMobileHost(): void {
     startKeepAlive: () => startKeepAliveNative(),
     stopKeepAlive: () => stopKeepAliveNative(),
     ensureAccessibility: () => ensureAccessibilityQuiet(),
+    keepAliveStatus: async () => {
+      try {
+        const r = await RcKeepAlive.status();
+        return {
+          running: !!r?.running,
+          batteryExempt: !!r?.batteryExempt,
+          accessibility: !!r?.accessibility,
+        };
+      } catch {
+        return { running: false, batteryExempt: false, accessibility: false };
+      }
+    },
+    saveFile: saveUserFile,
+    onScreenChange(cb) {
+      screenListeners.add(cb);
+      if (lastFrameScreen.w > 0 && lastFrameScreen.h > 0) {
+        try { cb({ ...lastFrameScreen }); } catch { /* ignore */ }
+      }
+      return () => screenListeners.delete(cb);
+    },
+    onStreamStopped(cb) {
+      stoppedListeners.add(cb);
+      return () => stoppedListeners.delete(cb);
+    },
+    onConsentPending(cb) {
+      consentListeners.add(cb);
+      return () => consentListeners.delete(cb);
+    },
+    clipboardSet: async (text) => {
+      try {
+        await Clipboard.write({ string: String(text || '') });
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, message: (e as Error)?.message || '写入剪贴板失败' };
+      }
+    },
+    clipboardGet: async () => {
+      try {
+        const r = await Clipboard.read();
+        const text = String(r?.value || '');
+        if (!text) return { ok: false, message: '剪贴板为空或系统限制后台读取' };
+        return { ok: true, text };
+      } catch (e) {
+        return { ok: false, message: (e as Error)?.message || '读取剪贴板失败' };
+      }
+    },
     files: rcFiles,
   });
 }

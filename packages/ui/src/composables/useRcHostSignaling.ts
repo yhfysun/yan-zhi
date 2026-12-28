@@ -145,6 +145,13 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
   const activeSession = ref<{ device: string; since: number; via: string } | null>(null);
   /** 手机被控端：当前原生采集是否在跑（组件据此显示「采集中」角标） */
   const mobileCapturing = ref(false);
+  /** 原生帧回传的整屏物理尺寸（旋转后以它为准，不再依赖后台 WebView 的 window.screen） */
+  let lastMobileScreen: { w: number; h: number } | null = null;
+  /** 手机输入必须串行执行：快速输入/拖动并发下发会乱序覆盖 */
+  let mobileInputQueue: Promise<void> = Promise.resolve();
+  let offMobileScreenChange: (() => void) | null = null;
+  let offMobileStreamStopped: (() => void) | null = null;
+  let offMobileConsentPending: (() => void) | null = null;
   /** 帧出口：原生桥每采一帧回调它，直接以二进制写进 host WS（服务端转发给控制端） */
   let mobileFrameSink: ((frame: ArrayBuffer | Uint8Array) => void) | null = null;
 
@@ -300,14 +307,19 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
     } catch { /* ignore */ }
   }
 
-  /** 手机被控端：自报 kind + 屏几何；旋转/分辨率变化后由服务端 screen.request 触发重发 */
-  function sendMobileHostKind(): void {
-    if (!ws || ws.readyState !== 1 || !mobileBridge) return;
+  /** 手机被控端：自报 kind + 屏几何；旋转/分辨率变化时由原生帧回传主动重报 */
+  function sendMobileHostKind(screenOverride?: { w: number; h: number }): void {
+    if (!mobileBridge) return;
+    const screen = screenOverride || lastMobileScreen || mobileBridge.screen();
+    if (Number(screen?.w) > 0 && Number(screen?.h) > 0) {
+      lastMobileScreen = { w: Math.round(screen.w), h: Math.round(screen.h) };
+    }
+    if (!ws || ws.readyState !== 1) return;
     try {
       ws.send(JSON.stringify({
         type: 'host.kind',
         kind: 'android',
-        screen: mobileBridge.screen(),
+        screen,
         // 文件收发能力：被控端提供 files 桥才上报（老包没有 → 服务端 /file/* 明确拒绝而非空等超时）
         files: !!mobileBridge.files,
       }));
@@ -485,11 +497,9 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
             } catch (e) {
               mobileCapturing.value = false;
               notify('warning', `屏幕采集启动失败：${(e as Error)?.message || e}`);
-              if (ws && ws.readyState === 1) {
-                try {
-                  ws.send(JSON.stringify({ type: 'input.result', ok: false, message: `采集启动失败: ${(e as Error)?.message || e}` }));
-                } catch { /* ignore */ }
-              }
+              // 用 stream.stopped 而非通用输入回执：服务端会以真实原因结束会话，
+              // 控制端不会停在「正在建立画面」等待一张永远不会来的首帧。
+              sendHostJson({ type: 'stream.stopped', reason: `采集启动失败：${(e as Error)?.message || e}` });
             }
           })();
           break;
@@ -632,7 +642,7 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
           // 服务端 toMobileInputOp 归一化后的触控动作；失败必须回执（input.result），绝不静默
           if (!mobileBridge) break;
           const op = (msg.op || {}) as RcHostInputOp;
-          void (async () => {
+          mobileInputQueue = mobileInputQueue.then(async () => {
             try {
               const r = await mobileBridge.applyInput(op);
               if (!r.ok && ws && ws.readyState === 1) {
@@ -644,6 +654,45 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
                   ws.send(JSON.stringify({ type: 'input.result', ok: false, message: (e as Error)?.message || '手机侧执行异常' }));
                 } catch { /* ignore */ }
               }
+            }
+          }).catch(() => undefined);
+          break;
+        }
+        case 'clipboard.set.req': {
+          const reqId = String(msg.reqId || '');
+          const setClipboard = mobileBridge?.clipboardSet;
+          if (!mobileBridge || !setClipboard) {
+            sendHostJson({ type: 'clipboard.set.res', reqId, ok: false, error: '当前被控端不支持写入剪贴板' });
+            break;
+          }
+          void (async () => {
+            try {
+              const r = await setClipboard.call(mobileBridge, String(msg.text ?? ''));
+              sendHostJson({ type: 'clipboard.set.res', reqId, ok: !!r.ok, ...(r.ok ? {} : { error: r.message || '写入剪贴板失败' }) });
+            } catch (e) {
+              sendHostJson({ type: 'clipboard.set.res', reqId, ok: false, error: (e as Error)?.message || '写入剪贴板失败' });
+            }
+          })();
+          break;
+        }
+        case 'clipboard.get.req': {
+          const reqId = String(msg.reqId || '');
+          const getClipboard = mobileBridge?.clipboardGet;
+          if (!mobileBridge || !getClipboard) {
+            sendHostJson({ type: 'clipboard.get.res', reqId, ok: false, error: '当前被控端不支持读取剪贴板' });
+            break;
+          }
+          void (async () => {
+            try {
+              const r = await getClipboard.call(mobileBridge);
+              sendHostJson({
+                type: 'clipboard.get.res',
+                reqId,
+                ok: !!r.ok,
+                ...(r.ok ? { text: String(r.text || '') } : { error: r.message || '读取剪贴板失败' }),
+              });
+            } catch (e) {
+              sendHostJson({ type: 'clipboard.get.res', reqId, ok: false, error: (e as Error)?.message || '读取剪贴板失败' });
             }
           })();
           break;
@@ -1156,6 +1205,20 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
       void Promise.resolve(mobileBridge.startKeepAlive?.()).catch(() => undefined);
       // 无障碍开关被 ROM 重置时自动补开（有 WRITE_SECURE_SETTINGS 时静默生效）
       void Promise.resolve(mobileBridge.ensureAccessibility?.()).catch(() => undefined);
+      offMobileScreenChange = mobileBridge.onScreenChange?.((screen) => {
+        lastMobileScreen = { ...screen };
+        sendMobileHostKind(screen);
+      }) || null;
+      offMobileStreamStopped = mobileBridge.onStreamStopped?.((reason) => {
+        if (!mobileCapturing.value) return;
+        mobileCapturing.value = false;
+        notify('warning', `屏幕采集中断：${reason}`);
+        sendHostJson({ type: 'stream.stopped', reason });
+      }) || null;
+      offMobileConsentPending = mobileBridge.onConsentPending?.((message) => {
+        notify('info', message);
+        sendHostJson({ type: 'stream.consent-pending', message });
+      }) || null;
       onVisibilityResume = () => {
         if (typeof document === 'undefined' || document.hidden) return;
         void Promise.resolve(mobileBridge.ensureAccessibility?.()).catch(() => undefined);
@@ -1172,6 +1235,12 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
       document.removeEventListener('visibilitychange', onVisibilityResume);
       onVisibilityResume = null;
     }
+    try { offMobileScreenChange?.(); } catch { /* ignore */ }
+    try { offMobileStreamStopped?.(); } catch { /* ignore */ }
+    try { offMobileConsentPending?.(); } catch { /* ignore */ }
+    offMobileScreenChange = null;
+    offMobileStreamStopped = null;
+    offMobileConsentPending = null;
     void Promise.resolve(mobileBridge?.stopKeepAlive?.()).catch(() => undefined);
     if (pollTimer) {
       clearInterval(pollTimer);

@@ -769,6 +769,15 @@ describe('智造设计独立模式', () => {
     expect(api).not.toMatch(/updateLocalTemplate|saveLocalTemplate|deleteLocalTemplate/i);
   });
 
+  it('左侧模板列表回传当前模板来源并高亮选中的卡片', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+    const quickStart = read('../components/design-studio/DesignStudioQuickStart.vue');
+    expect(source).toContain(':selected-source-key="state.templateOrigin?.sourceKey || \'\'"');
+    expect(quickStart).toContain("'is-selected': selectedSourceKey === item.sourceKey");
+    expect(quickStart).toContain(':aria-pressed="selectedSourceKey === item.sourceKey"');
+    expect(quickStart).toContain('class="qs-selected-mark"');
+  });
+
   it('模板 Banana 图进入右侧平面效果图结果区且不可删除，不冒充本地模板缩略图', () => {
     const source = read('./DesignStudioWorkbench.vue');
     const quickStart = read('../components/design-studio/DesignStudioQuickStart.vue');

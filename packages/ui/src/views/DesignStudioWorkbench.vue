@@ -505,6 +505,7 @@
         <div class="ds-picker-scroll">
           <DesignStudioQuickStart
             :busy="galleryBusy"
+            :selected-source-key="state.templateOrigin?.sourceKey || ''"
             @use-template="onQuickUseTemplate"
           />
         </div>

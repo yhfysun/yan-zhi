@@ -18,7 +18,7 @@
           <span class="rc-quick-icon"><el-icon :size="20"><Monitor /></el-icon></span>
           <div class="rc-quick-text">
             <strong>手机控手机 · 远程控制</strong>
-            <span>用这台手机控制另一台手机 / 电脑，或让本机被控</span>
+            <span>同一账号一键连接，无需 SIM 卡；也可让本机被控</span>
           </div>
         </div>
         <div class="rc-quick-actions">

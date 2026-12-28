@@ -53,7 +53,9 @@
             :key="item.id"
             type="button"
             class="qs-library-item"
+            :class="{ 'is-selected': selectedSourceKey === item.sourceKey }"
             :disabled="busy"
+            :aria-pressed="selectedSourceKey === item.sourceKey"
             :aria-label="`使用${item.name}`"
             @mouseenter="showPreview(item, $event.currentTarget)"
             @mouseleave="hidePreview"
@@ -67,6 +69,9 @@
               :alt="`${item.name} 平面图`"
             />
             <span v-else class="qs-library-placeholder"><ImageIcon :size="18" /></span>
+            <span v-if="selectedSourceKey === item.sourceKey" class="qs-selected-mark" aria-hidden="true">
+              <Check :size="13" />
+            </span>
           </button>
         </div>
         <button
@@ -102,14 +107,20 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { ChevronDown, Image as ImageIcon } from 'lucide-vue-next';
+import { Check, ChevronDown, Image as ImageIcon } from 'lucide-vue-next';
 import type { DesignTemplateFloorplan } from '@yan-zhi/shared';
 import {
   fetchLocalTemplateImage,
   listLocalDesignTemplates,
 } from './designStudioFloorplanApi';
 
-const props = withDefaults(defineProps<{ busy?: boolean }>(), { busy: false });
+const props = withDefaults(defineProps<{
+  busy?: boolean;
+  selectedSourceKey?: string;
+}>(), {
+  busy: false,
+  selectedSourceKey: '',
+});
 const emit = defineEmits<{
   (event: 'use-template', record: DesignTemplateFloorplan): void;
 }>();
@@ -209,6 +220,17 @@ watch([widthMeters, depthMeters, floors], () => {
   }, 300);
 });
 
+watch([() => props.selectedSourceKey, records], () => {
+  if (!props.selectedSourceKey) return;
+  const selectedIndex = records.value.findIndex((item) => item.sourceKey === props.selectedSourceKey);
+  if (selectedIndex >= visibleCount.value) {
+    visibleCount.value = selectedIndex + 1;
+    for (const item of records.value.slice(0, visibleCount.value)) {
+      void loadImage(planUrl(item));
+    }
+  }
+});
+
 onBeforeUnmount(() => {
   if (timer) clearTimeout(timer);
 });
@@ -230,10 +252,13 @@ onBeforeUnmount(() => {
 .qs-status { margin: 4px 0 0; color: var(--color-text-tertiary); font-size: 12px; }
 .qs-status.warning { color: var(--color-error, #b00020); }
 .qs-library-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.qs-library-item { min-width: 0; display: block; padding: 4px; overflow: hidden; border: 1px solid var(--color-border); border-radius: 8px; color: var(--color-text); background: var(--color-surface); cursor: pointer; }
+.qs-library-item { position: relative; min-width: 0; display: block; padding: 4px; overflow: hidden; border: 1px solid var(--color-border); border-radius: 8px; color: var(--color-text); background: var(--color-surface); cursor: pointer; transition: border-color .16s ease, box-shadow .16s ease, background .16s ease; }
 .qs-library-item:hover, .qs-library-item:focus-visible { border-color: var(--color-primary); outline: none; }
+.qs-library-item.is-selected { border-color: var(--color-primary); background: color-mix(in srgb, var(--color-primary) 8%, var(--color-surface)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 24%, transparent), 0 6px 16px color-mix(in srgb, var(--color-primary) 14%, transparent); }
+.qs-library-item.is-selected:hover, .qs-library-item.is-selected:focus-visible { border-color: var(--color-primary); }
 .qs-library-item:disabled { cursor: wait; opacity: .58; }
 .qs-library-item img, .qs-library-placeholder { width: 100%; height: 86px; display: grid; place-items: center; object-fit: contain; border-radius: 5px; color: var(--color-text-tertiary); background: var(--color-bg-secondary); }
+.qs-selected-mark { position: absolute; top: 7px; right: 7px; width: 22px; height: 22px; display: grid; place-items: center; border: 2px solid var(--color-surface); border-radius: 999px; color: #fff; background: var(--color-primary); box-shadow: 0 2px 8px rgb(0 0 0 / 20%); }
 .qs-load-more { width: 100%; min-height: 34px; border: 1px solid var(--color-border); border-radius: 8px; color: var(--color-text-secondary); background: var(--color-surface); font-size: 12px; cursor: pointer; }
 .qs-load-more:hover, .qs-load-more:focus-visible { color: var(--color-primary); border-color: var(--color-primary); outline: none; }
 .qs-hover-preview { position: fixed; z-index: 9000; padding: 10px; border: 1px solid rgb(255 255 255 / 14%); border-radius: 12px; color: #e5edf6; background: #111827; box-shadow: 0 18px 50px rgb(0 0 0 / 38%); pointer-events: none; }

@@ -24,6 +24,7 @@ import {
   resolveRcPairTarget,
   sanitizeRemoteFileName,
   toMobileInputOp,
+  trustedGrantInputAllowed,
   validateDisplaySelect,
   validateInputMsg,
   type StoredPairCode,
@@ -502,6 +503,19 @@ describe('toMobileInputOp', () => {
     expect(toMobileInputOp({ op: 'type', text: '你好' })).toEqual({ op: 'text', text: '你好' });
     expect(toMobileInputOp({ op: 'type', text: '' })).toBeNull();
     expect(toMobileInputOp({ op: 'monitors' })).toBeNull();
+  });
+
+  it('输入法编辑键：Enter/Backspace/Delete 映射到手机端编辑动作', () => {
+    expect(toMobileInputOp({ op: 'key', keys: ['Enter'] })).toEqual({ op: 'key', key: 'enter' });
+    expect(toMobileInputOp({ op: 'key', keys: ['Backspace'] })).toEqual({ op: 'key', key: 'backspace' });
+    expect(toMobileInputOp({ op: 'key', keys: ['Delete'] })).toEqual({ op: 'key', key: 'delete' });
+  });
+
+  it('信任白名单保留上次只读权限，不能下次自动升级成可操控', () => {
+    expect(trustedGrantInputAllowed(undefined)).toBe(true);
+    expect(trustedGrantInputAllowed({})).toBe(true);
+    expect(trustedGrantInputAllowed({ readOnly: false })).toBe(true);
+    expect(trustedGrantInputAllowed({ readOnly: true })).toBe(false);
   });
 
   it('validateInputMsg 归一化产物全量可映射（两个纯函数的接缝不回退）', () => {

@@ -73,6 +73,8 @@ export interface WhitelistEntry {
   name: string;
   addedAt: number;
   lastUsedAt: number;
+  /** 信任时若只授予观看，下次白名单直连也必须保持只读 */
+  readOnly?: boolean;
 }
 
 /** 滑动窗口限流器（输入频控 / 配对频控共用） */
@@ -350,6 +352,11 @@ export interface PairDecisionResult {
   entry?: WhitelistEntry;
 }
 
+/** 白名单直连沿用上次信任时的权限：只读信任不能在下一次自动升级成可操控。 */
+export function trustedGrantInputAllowed(entry?: Pick<WhitelistEntry, 'readOnly'>): boolean {
+  return entry?.readOnly !== true;
+}
+
 /**
  * 配对判定（纯函数）：busy > open 模式直连 > 白名单直连 > 授权码比对 > 来源网段。
  * 白名单要求 deviceId+deviceToken 双因子匹配，防伪造 deviceId。
@@ -480,6 +487,9 @@ export function toMobileInputOp(op: Record<string, unknown>): Record<string, unk
       // 手机没有修饰键体系：只接受能一对一映射到系统导航的键，其余明确拒绝
       if (keys.length === 1 && keys[0] === 'escape') return { op: 'back' };
       if (keys.length === 1 && keys[0] === 'meta') return { op: 'home' };
+      if (keys.length === 1 && keys[0] === 'enter') return { op: 'key', key: 'enter' };
+      if (keys.length === 1 && keys[0] === 'backspace') return { op: 'key', key: 'backspace' };
+      if (keys.length === 1 && keys[0] === 'delete') return { op: 'key', key: 'delete' };
       return null;
     }
     case 'type': {
@@ -999,6 +1009,38 @@ export const remoteControlModule: PluginModule = {
       return { host, error: '' };
     };
 
+    const relayClipboardHostOf = (s: RcSession): { host: HostConn | null; error: string } => {
+      const host = hostOf(s);
+      if (!host) return { host: null, error: '被控端已离线' };
+      if (host.kind !== 'android') {
+        return { host: null, error: '云端中继模式仅支持手机被控端剪贴板互通' };
+      }
+      return { host, error: '' };
+    };
+
+    const relayHostClipboardSet = async (host: HostConn, text: string): Promise<void> => {
+      const inbox = openHostFileInbox(host);
+      try {
+        inbox.send({ type: 'clipboard.set.req', text });
+        const res = await inbox.next();
+        if (res.ok !== true) throw new Error(String(res.error || '被控端写入剪贴板失败'));
+      } finally {
+        inbox.dispose();
+      }
+    };
+
+    const relayHostClipboardGet = async (host: HostConn): Promise<string> => {
+      const inbox = openHostFileInbox(host);
+      try {
+        inbox.send({ type: 'clipboard.get.req' });
+        const res = await inbox.next();
+        if (res.ok !== true) throw new Error(String(res.error || '被控端读取剪贴板失败'));
+        return String(res.text ?? '');
+      } finally {
+        inbox.dispose();
+      }
+    };
+
     const relayHostFileList = async (host: HostConn): Promise<Array<{ name: string; size: number; mtime: number }>> => {
       const inbox = openHostFileInbox(host);
       try {
@@ -1272,6 +1314,7 @@ export const remoteControlModule: PluginModule = {
       const ownerWl = wlFor(s.ownerUserId);
       const existing = ownerWl.get(s.deviceId);
       if (existing) {
+        existing.readOnly = !inputAllowed;
         existing.lastUsedAt = Date.now();
         await saveWhitelistFor(s.ownerUserId).catch(() => undefined);
       } else if (trust) {
@@ -1282,6 +1325,7 @@ export const remoteControlModule: PluginModule = {
           name: s.deviceName || '未命名设备',
           addedAt: Date.now(),
           lastUsedAt: Date.now(),
+          readOnly: !inputAllowed,
         });
         await saveWhitelistFor(s.ownerUserId).catch(() => undefined);
       }
@@ -1586,8 +1630,14 @@ export const remoteControlModule: PluginModule = {
             break;
           }
           try {
-            if (hosted) throw new Error('云端中继模式不支持剪贴板互通');
-            await clipboardSet(text);
+            if (hostOf(s)?.kind === 'android') {
+              const { host, error } = relayClipboardHostOf(s);
+              if (!host) throw new Error(error);
+              await relayHostClipboardSet(host, text);
+            } else {
+              if (hosted) throw new Error('云端中继模式不支持剪贴板互通');
+              await clipboardSet(text);
+            }
             sendWsJson(s.controllerWs!, { type: 'clipboard.done', ok: true });
             await audit('clipboard-set', { chars: text.length });
           } catch (e) {
@@ -1597,8 +1647,15 @@ export const remoteControlModule: PluginModule = {
         }
         case 'clipboard.get': {
           try {
-            if (hosted) throw new Error('云端中继模式不支持剪贴板互通');
-            const text = await clipboardGet();
+            let text = '';
+            if (hostOf(s)?.kind === 'android') {
+              const { host, error } = relayClipboardHostOf(s);
+              if (!host) throw new Error(error);
+              text = await relayHostClipboardGet(host);
+            } else {
+              if (hosted) throw new Error('云端中继模式不支持剪贴板互通');
+              text = await clipboardGet();
+            }
             if (text.length > RC_CLIPBOARD_MAX_CHARS) throw new Error('远端剪贴板内容过大');
             sendWsJson(s.controllerWs!, { type: 'clipboard.text', text });
           } catch (e) {
@@ -1707,6 +1764,10 @@ export const remoteControlModule: PluginModule = {
         for (const s of sessions.values()) {
           if (s.hostId === host.id && s.status === 'granted' && s.mode === 'jpeg' && s.controllerWs) {
             try {
+              const buffered = Number((s.controllerWs as unknown as { bufferedAmount?: number }).bufferedAmount) || 0;
+              // 手机网络带宽有限：发送队列已积压时丢当前帧，下一帧会覆盖画面；
+              // 不能让旧画面无限排队，表现为越用越卡、越延迟。
+              if (buffered > 2 * 1024 * 1024) continue;
               s.controllerWs.send(buf);
             } catch {
               /* 控制端断了，close 事件会收尾 */
@@ -1837,6 +1898,13 @@ export const remoteControlModule: PluginModule = {
           s.inputAllowed = msg.allow !== false;
           s.readonlyNotified = false;
           if (s.controllerWs) sendWsJson(s.controllerWs, { type: 'session.input', ...inputState(s) });
+          {
+            const entry = wlFor(s.ownerUserId).get(s.deviceId);
+            if (entry) {
+              entry.readOnly = !s.inputAllowed;
+              void saveWhitelistFor(s.ownerUserId).catch(() => undefined);
+            }
+          }
           await audit('input-grant', { sessionId: s.id, allow: s.inputAllowed, device: s.deviceName });
           break;
         }
@@ -1872,10 +1940,29 @@ export const remoteControlModule: PluginModule = {
         case 'file.put.done':
         case 'file.get.res':
         case 'file.get.chunk':
-        case 'file.get.end': {
+        case 'file.get.end':
+        case 'clipboard.set.res':
+        case 'clipboard.get.res': {
           // 云端中继文件回包：按 reqId 投递给发起方（校验 host 归属，别的连接不能冒领）
           const inbox = hostFileInboxes.get(String(msg.reqId || ''));
           if (inbox && inbox.hostId === host.id) inbox.push(msg);
+          break;
+        }
+        case 'stream.stopped': {
+          const reason = String(msg.reason || '被控端屏幕采集中断');
+          for (const s of [...sessions.values()]) {
+            if (s.hostId !== host.id || s.status !== 'granted' || host.kind !== 'android') continue;
+            if (s.controllerWs) sendWsJson(s.controllerWs, { type: 'stream.error', reason });
+            await endSession(s, `被控端屏幕采集中断：${reason}`);
+          }
+          break;
+        }
+        case 'stream.consent-pending': {
+          const message = String(msg.message || '请在被控手机上确认投屏授权');
+          for (const s of sessions.values()) {
+            if (s.hostId !== host.id || s.status !== 'granted' || host.kind !== 'android') continue;
+            if (s.controllerWs) sendWsJson(s.controllerWs, { type: 'stream.consent-pending', message });
+          }
           break;
         }
         case 'ping':
@@ -2120,7 +2207,8 @@ export const remoteControlModule: PluginModule = {
           const own = [...hosts.values()].filter((h) => h.userId === uid);
           return own.length === 1 ? own[0] : null;
         }
-        return null;
+        // LAN 桌面本机：不带 hostKey 的管理调用（换码/改码）默认指向唯一 guest 被控端
+        return hosts.get(guestHostId) || null;
       };
       const readBody = (req: unknown): Promise<Record<string, unknown>> =>
         new Promise((resolve) => {
@@ -2304,7 +2392,7 @@ export const remoteControlModule: PluginModule = {
           sessions.set(session.id, session);
           if (verdict.status === 'granted') {
             // 免确认直连的两种来源要分开记：白名单（entry 命中）vs 开放模式（默认开着）
-            await grantSession(session, false, true, verdict.entry ? 'trusted' : 'open');
+            await grantSession(session, false, trustedGrantInputAllowed(verdict.entry), verdict.entry ? 'trusted' : 'open');
             res.json({
               data: {
                 status: 'granted',

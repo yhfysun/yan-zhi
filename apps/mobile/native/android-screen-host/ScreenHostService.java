@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
@@ -47,7 +48,7 @@ import com.yanzhi.mobile.phoneuse.YzAccessibilityService;
 public class ScreenHostService extends Service {
 
     public interface FrameSink {
-        void onFrame(String base64Jpeg, int width, int height, long ts);
+        void onFrame(String base64Jpeg, int width, int height, int screenW, int screenH, long ts);
     }
 
     /** 插件挂接的帧出口（进程内单例；服务重启覆盖） */
@@ -198,9 +199,10 @@ public class ScreenHostService extends Service {
         createNotificationChannel();
         Notification notification = new Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("言智正在共享屏幕")
-            .setContentText("远程控制进行中，下拉通知可随时停止")
+            .setContentText("远程控制进行中，点按返回言智可断开")
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setOngoing(true)
+            .setContentIntent(openAppPendingIntent())
             .build();
         try {
             if (!"media".equals(captureMode)) {
@@ -419,10 +421,14 @@ public class ScreenHostService extends Service {
     private void emitBitmap(Bitmap full) {
         FrameSink sink = frameSink;
         if (full == null || sink == null) return;
+        int screenW = full.getWidth();
+        int screenH = full.getHeight();
         Bitmap out = full;
-        if (full.getWidth() > captureMaxWidth) {
-            int nw = captureMaxWidth;
-            int nh = Math.max(1, Math.round(full.getHeight() * (captureMaxWidth / (float) full.getWidth())));
+        int maxEdge = Math.max(screenW, screenH);
+        if (maxEdge > captureMaxWidth) {
+            float ratio = captureMaxWidth / (float) maxEdge;
+            int nw = Math.max(1, Math.round(screenW * ratio));
+            int nh = Math.max(1, Math.round(screenH * ratio));
             out = Bitmap.createScaledBitmap(full, nw, nh, true);
             if (out != full) full.recycle();
         }
@@ -432,8 +438,21 @@ public class ScreenHostService extends Service {
         int oh = out.getHeight();
         if (out != full) out.recycle();
         byte[] bytes = bos.toByteArray();
-        sink.onFrame(Base64.encodeToString(bytes, Base64.NO_WRAP), ow, oh,
+        sink.onFrame(Base64.encodeToString(bytes, Base64.NO_WRAP), ow, oh, screenW, screenH,
             System.currentTimeMillis());
+    }
+
+    private PendingIntent openAppPendingIntent() {
+        try {
+            Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
+            if (launch == null) return null;
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
+            return PendingIntent.getActivity(this, 0x5C4E01, launch, flags);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** RGBA_8888 → Bitmap：stride 含行尾 padding，必须逐行拷贝，否则斜纹/错色 */

@@ -19,7 +19,7 @@ import {
 // 系统 TTS（Android 原生 TextToSpeech 插件）：注入 mobileAdapter.nativeTts
 import { nativeSpeak, nativeStopTts } from './tts';
 // 系统语音识别（Android 原生 SpeechRecognizer）：注入 mobileAdapter.nativeAsr
-import { isNativeAsrPlatform, nativeTranscribeSpeech } from './speech-recognizer';
+import { isNativeAsrPlatform, nativeTranscribeSpeech, nativeStopSpeech, nativeAsrStatus } from './speech-recognizer';
 import { getStorageAccessStatus, requestStorageAccess } from './storage-access';
 // 剪贴板跨设备同步（2026-12-10,P0）：@capacitor/clipboard 读/写系统剪贴板，
 // 采集/拉取/写回见 ./clipboard-sync.ts（配置与桌面同步开关同语义）
@@ -241,6 +241,8 @@ export const mobileAdapter: PlatformAdapter = {
   nativeAsr: {
     isSupported: () => isNativeAsrPlatform(),
     transcribe: (lang?: string) => nativeTranscribeSpeech(lang),
+    stop: (cancel?: boolean) => nativeStopSpeech(cancel),
+    status: () => nativeAsrStatus(),
   },
   // 剪贴板跨设备同步（2026-12-10,P0）：UI（Settings 移动分支 + ClipSyncMobile 页）
   // 据此渲染开关与历史列表，与 smsForward 同一套注入约定

@@ -21,7 +21,10 @@ import {
   getNativeAsr,
   nativeAsrReasonMessage,
   nativeVoiceTranscribe,
+  nativeVoiceLanguage,
+  nativeVoiceStop,
   resetTranscribeEngineCache,
+  whisperVoiceLanguage,
 } from './voice-engine';
 
 const VOICE_BUTTON = readFileSync(resolve(__dirname, '../components/common/VoiceInputButton.vue'), 'utf8');
@@ -96,25 +99,49 @@ describe('Android 原生语音识别分叉', () => {
     expect(nativeAsrReasonMessage('PERMISSION_DENIED')).toContain('麦克风权限');
     expect(nativeAsrReasonMessage('NOT_AVAILABLE')).toContain('系统语音识别服务');
     expect(nativeAsrReasonMessage('NO_MATCH')).toContain('没识别到');
+    expect(nativeAsrReasonMessage('PLUGIN_MISSING')).toContain('缺少原生语音识别插件');
+  });
+
+  it('语言/方言标签同时映射到原生与 whisper，粤语与自动可选', () => {
+    expect(nativeVoiceLanguage('yue')).toBe('zh-HK');
+    expect(whisperVoiceLanguage('yue')).toBe('yue');
+    expect(nativeVoiceLanguage('auto')).toBe('');
+    expect(whisperVoiceLanguage('auto')).toBe('auto');
+    expect(nativeVoiceLanguage('en-US')).toBe('en-US');
+    expect(whisperVoiceLanguage('en-US')).toBe('en');
+  });
+
+  it('松手/取消通过原生 stop 结束识别', async () => {
+    const stop = vi.fn().mockResolvedValue(undefined);
+    hoisted.adapter = { nativeAsr: { isSupported: () => true, transcribe: vi.fn(), stop } };
+    await nativeVoiceStop(true);
+    expect(stop).toHaveBeenCalledWith(true);
+    await nativeVoiceStop(false);
+    expect(stop).toHaveBeenLastCalledWith(false);
   });
 });
 
 describe('语音入口三处加固与原生分叉', () => {
   it('任务语音按钮：原生分叉 + 定时吐数据 + onerror 复位 + 自动确保引擎', () => {
     expect(VOICE_BUTTON).toContain('if (getNativeAsr()) { void runNativeAsr(); return; }');
-    expect(VOICE_BUTTON).toContain('await nativeVoiceTranscribe(\'zh-CN\')');
+    expect(VOICE_BUTTON).toContain('await nativeVoiceTranscribe(nativeVoiceLanguage(getVoiceLanguage()))');
+    expect(VOICE_BUTTON).toContain('void nativeVoiceStop(false)');
     expect(VOICE_BUTTON).toContain('rec.start(250);');
     expect(VOICE_BUTTON).toContain('rec.onerror = () => {');
     expect(VOICE_BUTTON).toContain('await ensureTranscribeEngine();');
-    expect(VOICE_BUTTON).toContain("import { ensureTranscribeEngine, getNativeAsr, nativeAsrReasonMessage, nativeVoiceTranscribe } from '../../utils/voice-engine';");
+    expect(VOICE_BUTTON).toContain("from '../../utils/voice-engine';");
   });
 
   it('聊天语音输入：原生分叉 + 定时吐数据 + onerror 复位 + 自动确保引擎（与任务入口共用实现）', () => {
-    expect(CHAT_INPUT).toContain('if (getNativeAsr()) {');
-    expect(CHAT_INPUT).toContain('await nativeVoiceTranscribe(activeMode.value === \'learning\' ? \'en-US\' : \'zh-CN\')');
+    expect(CHAT_INPUT).toContain('if (!forceWeb && getNativeAsr()) {');
+    expect(CHAT_INPUT).toContain("nativeVoiceTranscribe(lang)");
+    expect(CHAT_INPUT).toContain('void nativeVoiceStop(discard)');
+    expect(CHAT_INPUT).toContain('whisperVoiceLanguage(voiceLang.value)');
+    expect(CHAT_INPUT).toContain('语音语言 / 方言');
+    expect(CHAT_INPUT).toContain("'PLUGIN_MISSING'");
     expect(CHAT_INPUT).toContain('voiceRecorder.start(250);');
     expect(CHAT_INPUT).toContain('voiceRecorder.onerror = () => {');
     expect(CHAT_INPUT).toContain('const engine = await ensureTranscribeEngine();');
-    expect(CHAT_INPUT).toContain("import { ensureTranscribeEngine, getNativeAsr, nativeAsrReasonMessage, nativeVoiceTranscribe } from '../../utils/voice-engine';");
+    expect(CHAT_INPUT).toContain("from '../../utils/voice-engine';");
   });
 });

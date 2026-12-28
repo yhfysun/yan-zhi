@@ -465,9 +465,9 @@ public class YzAccessibilityService extends AccessibilityService {
         return dispatchGesture(gesture, null, null) ? ok("已滑动") : fail("滑动手势未被系统接受");
     }
 
-    public JSONObject remoteType(String value) {
+    private AccessibilityNodeInfo findRemoteInputTarget() {
         AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null) return fail("当前没有可操作窗口");
+        if (root == null) return null;
         AccessibilityNodeInfo target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
         if (target == null) {
             List<AccessibilityNodeInfo> all = new ArrayList<>();
@@ -476,12 +476,15 @@ public class YzAccessibilityService extends AccessibilityService {
                 if (n != null && n.isEditable() && n.isVisibleToUser()) { target = n; break; }
             }
         }
+        return target;
+    }
+
+    public JSONObject remoteType(String value) {
+        AccessibilityNodeInfo target = findRemoteInputTarget();
         if (target == null) return fail("没有找到输入框");
         String text = value == null ? "" : value;
-        Bundle args = new Bundle();
-        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
-        if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return ok("文字已写入");
-        // 兜底：部分 WebView/自绘输入框拒绝 ACTION_SET_TEXT，改用剪贴板粘贴（仅本次远控文本）
+        if (text.isEmpty()) return ok("没有需要写入的文字");
+        // 优先剪贴板粘贴：保留光标/选区位置，连续输入不会把前文覆盖掉
         try {
             android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {
@@ -491,7 +494,43 @@ public class YzAccessibilityService extends AccessibilityService {
                 }
             }
         } catch (Exception ignored) { }
-        return fail("输入框拒绝写入（已尝试剪贴板粘贴）");
+        // 兜底：追加到现有文本末尾（密码框不可读原文，不能用覆盖式写入破坏已有内容）
+        if (target.isPassword()) return fail("密码输入框无法安全追加文字，请先切到普通输入框");
+        String existing = text(target.getText());
+        String merged = existing + text;
+        Bundle args = new Bundle();
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, merged);
+        args.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, merged.length());
+        args.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, merged.length());
+        if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+            return ok(existing.isEmpty() ? "文字已写入" : "文字已追加写入");
+        }
+        return fail("输入框拒绝写入（已尝试剪贴板粘贴与追加）");
+    }
+
+    private JSONObject remoteEnter() {
+        AccessibilityNodeInfo target = findRemoteInputTarget();
+        if (target == null) return fail("没有找到输入框");
+        if (Build.VERSION.SDK_INT >= 30
+            && target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId())) {
+            return ok("已提交输入");
+        }
+        return fail("当前输入框不支持回车提交（Android 11 以下或自定义输入框）");
+    }
+
+    private JSONObject remoteBackspace() {
+        AccessibilityNodeInfo target = findRemoteInputTarget();
+        if (target == null) return fail("没有找到输入框");
+        String cur = text(target.getText());
+        if (cur.isEmpty()) return ok("输入框已为空");
+        int cut = Character.charCount(cur.codePointBefore(cur.length()));
+        String next = cur.substring(0, cur.length() - cut);
+        Bundle args = new Bundle();
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next);
+        args.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, next.length());
+        args.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, next.length());
+        if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return ok("已退格");
+        return fail("该输入框不支持退格（可尝试在控制端重新点选输入框）");
     }
 
     /**
@@ -598,7 +637,7 @@ public class YzAccessibilityService extends AccessibilityService {
         return false;
     }
 
-    /** 手机按键：back/home/recents/volume_up/volume_down */
+    /** 手机按键：back/home/recents/volume_up/volume_down/enter/backspace/delete */
     public JSONObject remoteKey(String key) {
         String k = key == null ? "" : key.toLowerCase(Locale.ROOT);
         switch (k) {
@@ -608,6 +647,11 @@ public class YzAccessibilityService extends AccessibilityService {
                 return performGlobalAction(GLOBAL_ACTION_HOME) ? ok("已回到桌面") : fail("回桌面动作失败");
             case "recents":
                 return performGlobalAction(GLOBAL_ACTION_RECENTS) ? ok("已打开最近任务") : fail("最近任务动作失败");
+            case "enter":
+                return remoteEnter();
+            case "backspace":
+            case "delete":
+                return remoteBackspace();
             case "volume_up":
             case "volume_down": {
                 try {

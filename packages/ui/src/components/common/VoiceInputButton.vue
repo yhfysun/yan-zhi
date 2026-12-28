@@ -19,7 +19,10 @@ import { ref, computed, onBeforeUnmount, onMounted } from 'vue';
 import { ElMessage } from 'element-plus';
 import { Microphone } from '@element-plus/icons-vue';
 import { apiFetch } from '../../api/client';
-import { ensureTranscribeEngine, getNativeAsr, nativeAsrReasonMessage, nativeVoiceTranscribe } from '../../utils/voice-engine';
+import {
+  ensureTranscribeEngine, getNativeAsr, nativeAsrReasonMessage, nativeVoiceTranscribe,
+  nativeVoiceStop, getVoiceLanguage, nativeVoiceLanguage, whisperVoiceLanguage,
+} from '../../utils/voice-engine';
 
 const props = defineProps<{ holdKey?: string }>();
 const emit = defineEmits<{ (e: 'text', t: string): void }>();
@@ -31,6 +34,7 @@ let stream: MediaStream | null = null;
 let rec: MediaRecorder | null = null;
 let chunks: BlobPart[] = [];
 let keyPressed = false;
+let nativeListening = false;
 
 const label = computed(() => (preparing.value ? '准备引擎' : busy.value ? '识别中' : recording.value ? '停止' : '语音'));
 const tip = computed(() => (preparing.value ? '正在自动准备语音转写引擎…' : busy.value ? '转写中…' : recording.value ? '点击停止并转写' : '语音输入（说完自动填入）'));
@@ -45,11 +49,14 @@ function releaseStream() {
 
 /** Android 原生壳：系统 SpeechRecognizer 自行录音并识别，不进 MediaRecorder/whisper 链路。 */
 async function runNativeAsr() {
-  busy.value = true;
+  nativeListening = true;
+  recording.value = true;
+  busy.value = false;
   try {
-    const r = await nativeVoiceTranscribe('zh-CN');
+    const r = await nativeVoiceTranscribe(nativeVoiceLanguage(getVoiceLanguage()));
     if (!r) return;
     if (!r.ok) {
+      if (r.reason === 'CANCELLED') return;
       ElMessage.error(nativeAsrReasonMessage(r.reason));
       return;
     }
@@ -57,6 +64,8 @@ async function runNativeAsr() {
     if (!text) ElMessage.warning('没识别到语音内容');
     else emit('text', text);
   } finally {
+    nativeListening = false;
+    recording.value = false;
     busy.value = false;
   }
 }
@@ -96,7 +105,15 @@ async function start(hold = false) {
   }
 }
 
-function stop() { try { rec?.stop(); } catch { /* noop */ } }
+function stop() {
+  if (nativeListening) {
+    recording.value = false;
+    busy.value = true;
+    void nativeVoiceStop(false);
+    return;
+  }
+  try { rec?.stop(); } catch { /* noop */ }
+}
 
 async function onStopped() {
   recording.value = false;
@@ -121,7 +138,7 @@ async function onStopped() {
     if (!url) throw new Error('录音上传失败');
     const tr = await apiFetch<any>('/notes/transcribe', {
       method: 'POST',
-      body: JSON.stringify({ url, language: 'zh', deleteAfter: true }),
+      body: JSON.stringify({ url, language: whisperVoiceLanguage(getVoiceLanguage()), deleteAfter: true }),
     });
     if ('error' in tr) throw new Error(tr.error);
     const text = String((tr as any)?.text || tr?.data?.text || '').trim();
@@ -168,6 +185,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown);
   window.removeEventListener('keyup', onKeyUp);
   try { if (rec?.state === 'recording') rec.stop(); } catch { /* noop */ }
+  if (nativeListening) void nativeVoiceStop(true);
   releaseStream();
 });
 </script>

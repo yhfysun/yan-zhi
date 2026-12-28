@@ -196,6 +196,34 @@ describe('remote-control 云端中继（同账号直控 + 跨账号协助）', (
     expect(op).toMatchObject({ type: 'input.op', op: { op: 'tap', x: 100, y: 200 } });
   });
 
+  it('手机被控端云端剪贴板互通：走 host WS 请求/回包，不再直接报云端不支持', async () => {
+    const h = makeCtx();
+    activeHarness = h;
+    remoteControlModule.activate(h.ctx as never);
+
+    const host = connectHost(h, { userId: 'u1', deviceId: 'phoneA' });
+    await waitFor(() => host.lastOf('host.hello'));
+    host.jsonSend({ type: 'host.kind', kind: 'android', screen: { w: 1080, h: 2400 } });
+    const pairRes = await callHttp(h, 'POST', '/pair', reqOf('u1', {
+      targetDeviceId: 'phoneA', deviceId: 'ctl-1', deviceName: '手机 B',
+    }));
+    const token = String((pairRes.data as { token?: string })?.token || '');
+    const ctl = connectController(h, `token=${encodeURIComponent(token)}`);
+    await waitFor(() => ctl.lastOf('session.resume'));
+
+    ctl.jsonSend({ type: 'clipboard.set', text: '手机剪贴板' });
+    const setReq = await waitFor(() => host.lastOf('clipboard.set.req'));
+    host.jsonSend({ type: 'clipboard.set.res', reqId: setReq.reqId, ok: true });
+    const done = await waitFor(() => ctl.lastOf('clipboard.done'));
+    expect(done).toMatchObject({ ok: true });
+
+    ctl.jsonSend({ type: 'clipboard.get' });
+    const getReq = await waitFor(() => host.lastOf('clipboard.get.req'));
+    host.jsonSend({ type: 'clipboard.get.res', reqId: getReq.reqId, ok: true, text: '来自被控手机' });
+    const text = await waitFor(() => ctl.lastOf('clipboard.text'));
+    expect(text).toMatchObject({ type: 'clipboard.text', text: '来自被控手机' });
+  });
+
   it('账号隔离：不能指定别人账号的设备；设备列表按账号过滤', async () => {
     const h = makeCtx();
     activeHarness = h;

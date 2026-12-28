@@ -7316,7 +7316,7 @@ const SKILL_BODY_REFRESH_IDS = ['skill_anime_storyboard', 'skill_knowledge_award
   //   老库同 id 行必须进白名单才能刷到新 body，否则继续拿旧的「详见 .claude/skills」误导版。
   'skill_file_convert',
   KNOWLEDGE_CAPTURE_SKILL_SEED.id,
-  // 2026-12-18：言智客服 / 销售智能体的四项内置能力；2026-12-21 同步 20 个模式口径。
+  // 2026-12-18：言智客服 / 销售智能体的四项内置能力；2026-12-28 同步 21 个模式口径。
   ...builtinPromoSkillDefaults.map((s) => s.id)];
 try {
   const getBody = db.prepare('SELECT body, files_json FROM skill WHERE id = ?');

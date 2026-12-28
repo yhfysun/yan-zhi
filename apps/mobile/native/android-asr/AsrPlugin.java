@@ -16,11 +16,15 @@ import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.util.Log;
 
+import androidx.activity.result.ActivityResult;
+
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
@@ -75,8 +79,31 @@ public class AsrPlugin extends Plugin {
     private SpeechRecognizer recognizer;
     private PluginCall activeCall;
     private String activeLang = "zh-CN";
+    private boolean activePreferOffline = false;
     private Runnable timeoutTask;
     private final Handler main = new Handler(Looper.getMainLooper());
+
+    /** 系统识别服务/输入面板诊断，供前端把「为什么不行」直接说明白。 */
+    @PluginMethod
+    public void status(final PluginCall call) {
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                Context ctx = getContext();
+                JSObject out = new JSObject();
+                ArrayList<String> services = listRecognitionServices(ctx);
+                JSArray arr = new JSArray();
+                for (String item : services) arr.put(item);
+                ComponentName selected = resolveRecognitionService(ctx);
+                out.put("available", ctx != null && SpeechRecognizer.isRecognitionAvailable(ctx));
+                out.put("services", arr);
+                out.put("selected", selected == null ? "" : selected.flattenToShortString());
+                out.put("activityFallback", resolveSpeechActivityIntent(ctx, "zh-CN") != null);
+                out.put("permission", getPermissionState("microphone").toString());
+                call.resolve(out);
+            }
+        });
+    }
 
     @PluginMethod
     public void transcribe(final PluginCall call) {
@@ -95,6 +122,7 @@ public class AsrPlugin extends Plugin {
             return;
         }
         final String lang = call.getString("lang", "zh-CN");
+        activePreferOffline = Boolean.TRUE.equals(call.getBoolean("preferOffline", Boolean.FALSE));
         final Context ctx = getContext();
         if (ctx == null) {
             call.resolve(result(false, "", "NO_CONTEXT"));
@@ -111,7 +139,7 @@ public class AsrPlugin extends Plugin {
             requestPermissionForAlias("microphone", call, "micPermissionCallback");
             return;
         }
-        startRecognition(call, lang);
+        startRecognition(call, lang, activePreferOffline);
     }
 
     @PermissionCallback
@@ -126,7 +154,40 @@ public class AsrPlugin extends Plugin {
                     return;
                 }
                 Log.i(TAG, "RECORD_AUDIO 已授权");
-                startRecognition(call, activeLang);
+                startRecognition(call, activeLang, activePreferOffline);
+            }
+        });
+    }
+
+    /** 松手/点击停止：让系统识别器做最后结果回调，不直接销毁。 */
+    @PluginMethod
+    public void stop(final PluginCall call) {
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                if (Boolean.TRUE.equals(call.getBoolean("cancel", Boolean.FALSE))) {
+                    finish(false, "", "CANCELLED");
+                    call.resolve(result(true, "", ""));
+                    return;
+                }
+                if (recognizer != null) {
+                    try {
+                        recognizer.stopListening();
+                    } catch (Exception ignored) { /* 已结束 */ }
+                }
+                call.resolve(result(true, "", ""));
+            }
+        });
+    }
+
+    /** 上滑/取消：丢弃当前结果并释放麦克风。 */
+    @PluginMethod
+    public void cancel(final PluginCall call) {
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                finish(false, "", "CANCELLED");
+                call.resolve(result(true, "", ""));
             }
         });
     }
@@ -139,6 +200,7 @@ public class AsrPlugin extends Plugin {
      *    避免 "no selected voice recognition service" → onError(5)。
      */
     private ComponentName resolveRecognitionService(Context ctx) {
+        if (ctx == null) return null;
         String selected = null;
         try {
             selected = Settings.Secure.getString(
@@ -176,6 +238,46 @@ public class AsrPlugin extends Plugin {
         return null;
     }
 
+    private static ArrayList<String> listRecognitionServices(Context ctx) {
+        ArrayList<String> out = new ArrayList<>();
+        if (ctx == null) return out;
+        try {
+            Intent intent = new Intent(RecognitionService.SERVICE_INTERFACE);
+            List<ResolveInfo> list = ctx.getPackageManager().queryIntentServices(intent, 0);
+            if (list != null) {
+                for (ResolveInfo ri : list) {
+                    ServiceInfo si = ri.serviceInfo;
+                    if (si == null || !si.enabled) continue;
+                    out.add(new ComponentName(si.packageName, si.name).flattenToShortString());
+                }
+            }
+        } catch (Throwable ignored) { }
+        return out;
+    }
+
+    private static Intent buildSpeechActivityIntent(Context ctx, String lang) {
+        if (ctx == null) return null;
+        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+        intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false);
+        if (lang != null && !lang.trim().isEmpty()) {
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang.trim());
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang.trim());
+        }
+        return intent;
+    }
+
+    private static Intent resolveSpeechActivityIntent(Context ctx, String lang) {
+        Intent intent = buildSpeechActivityIntent(ctx, lang);
+        if (intent == null) return null;
+        try {
+            return intent.resolveActivity(ctx.getPackageManager()) != null ? intent : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     private static ComponentName parseComponent(String value) {
         if (value == null) return null;
         String v = value.trim();
@@ -193,21 +295,29 @@ public class AsrPlugin extends Plugin {
         return a.priority > b.priority;
     }
 
-    private void startRecognition(final PluginCall call, final String lang) {
+    private void startRecognition(final PluginCall call, final String lang, final boolean preferOffline) {
         final Context ctx = getContext();
         try {
             destroyRecognizer();
             activeCall = call;
             activeLang = lang;
             if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
-                Log.w(TAG, "SpeechRecognizer 不可用（设备无识别服务或 Manifest <queries> 未声明）");
+                Log.w(TAG, "SpeechRecognizer 不可用，尝试回退系统语音输入面板");
+                if (startFallbackActivity(call, lang)) return;
                 finish(false, "", "NOT_AVAILABLE");
                 return;
             }
             ComponentName service = resolveRecognitionService(ctx);
-            recognizer = service != null
-                    ? SpeechRecognizer.createSpeechRecognizer(ctx, service)
-                    : SpeechRecognizer.createSpeechRecognizer(ctx);
+            try {
+                recognizer = service != null
+                        ? SpeechRecognizer.createSpeechRecognizer(ctx, service)
+                        : SpeechRecognizer.createSpeechRecognizer(ctx);
+            } catch (Throwable createError) {
+                Log.w(TAG, "createSpeechRecognizer 失败，尝试系统语音输入面板", createError);
+                if (startFallbackActivity(call, lang)) return;
+                finish(false, "", "START_FAILED");
+                return;
+            }
             recognizer.setRecognitionListener(new RecognitionListener() {
                 @Override
                 public void onReadyForSpeech(Bundle params) {
@@ -253,31 +363,89 @@ public class AsrPlugin extends Plugin {
             });
             Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
+            if (lang != null && !lang.trim().isEmpty()) {
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang.trim());
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang.trim());
+            }
+            if (preferOffline) intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
             intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
             intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false);
             Log.i(TAG, "startListening lang=" + lang + " service="
                     + (service == null ? "default" : service.flattenToShortString()));
             recognizer.startListening(intent);
-            timeoutTask = new Runnable() {
-                @Override
-                public void run() {
-                    Log.w(TAG, "识别超时 " + TOTAL_TIMEOUT_MS + "ms");
-                    finish(false, "", "TIMEOUT");
-                }
-            };
-            main.postDelayed(timeoutTask, TOTAL_TIMEOUT_MS);
+            armTimeout();
         } catch (Throwable e) {
             Log.e(TAG, "startRecognition 异常", e);
+            if (startFallbackActivity(call, lang)) return;
             finish(false, "", "START_FAILED");
         }
     }
 
-    private void finish(boolean ok, String text, String reason) {
+    /** 没有 RecognitionService 时的保底：调起厂商系统语音输入面板（返回文本经 ActivityResult 回传）。 */
+    private boolean startFallbackActivity(final PluginCall call, final String lang) {
+        if (getActivity() == null) return false;
+        final Context ctx = getContext();
+        Intent intent = resolveSpeechActivityIntent(ctx, lang);
+        if (intent == null) {
+            Log.w(TAG, "系统语音输入面板也不可用");
+            return false;
+        }
+        try {
+            destroyRecognizer();
+            activeCall = call;
+            activeLang = lang;
+            armTimeout();
+            startActivityForResult(call, intent, "speechActivityResult");
+            Log.i(TAG, "启动系统语音输入面板 lang=" + lang);
+            return true;
+        } catch (Throwable e) {
+            Log.w(TAG, "启动系统语音输入面板失败", e);
+            clearTimeout();
+            return false;
+        }
+    }
+
+    @ActivityCallback
+    private void speechActivityResult(final PluginCall call, ActivityResult activityResult) {
+        if (activeCall == null) return;
+        try {
+            if (activityResult.getResultCode() != android.app.Activity.RESULT_OK) {
+                finish(false, "", "CANCELLED");
+                return;
+            }
+            android.content.Intent data = activityResult.getData();
+            ArrayList<String> matches = data != null
+                    ? data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                    : null;
+            String text = (matches != null && !matches.isEmpty()) ? matches.get(0).trim() : "";
+            if (text.isEmpty()) finish(false, "", "NO_MATCH");
+            else finish(true, text, "");
+        } catch (Throwable e) {
+            finish(false, "", "START_FAILED");
+        }
+    }
+
+    private void armTimeout() {
+        clearTimeout();
+        timeoutTask = new Runnable() {
+            @Override
+            public void run() {
+                Log.w(TAG, "识别超时 " + TOTAL_TIMEOUT_MS + "ms");
+                finish(false, "", "TIMEOUT");
+            }
+        };
+        main.postDelayed(timeoutTask, TOTAL_TIMEOUT_MS);
+    }
+
+    private void clearTimeout() {
         if (timeoutTask != null) {
             main.removeCallbacks(timeoutTask);
             timeoutTask = null;
         }
+    }
+
+    private void finish(boolean ok, String text, String reason) {
+        clearTimeout();
         PluginCall call = activeCall;
         activeCall = null;
         destroyRecognizer();

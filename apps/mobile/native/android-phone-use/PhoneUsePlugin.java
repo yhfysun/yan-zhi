@@ -136,12 +136,26 @@ public class PhoneUsePlugin extends Plugin {
     @PluginMethod
     public void openSettings(PluginCall call) {
         try {
-            Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+            Intent intent = new Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS");
+            intent.putExtra(
+                "android.intent.extra.COMPONENT_NAME",
+                new android.content.ComponentName(
+                    getContext().getPackageName(),
+                    "com.yanzhi.mobile.phoneuse.YzAccessibilityService"
+                ).flattenToString()
+            );
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             getContext().startActivity(intent);
             call.resolve();
         } catch (Exception error) {
-            call.reject("无法打开无障碍设置");
+            try {
+                Intent fallback = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(fallback);
+                call.resolve();
+            } catch (Exception ex) {
+                call.reject("无法打开无障碍设置");
+            }
         }
     }
 

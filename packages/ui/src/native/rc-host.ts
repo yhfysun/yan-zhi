@@ -86,6 +86,18 @@ export interface RcNativeHostBridge {
   stopKeepAlive?(): Promise<void>;
   /** 自动修复无障碍服务开关（有 WRITE_SECURE_SETTINGS 时静默生效，否则返回 false 走手动） */
   ensureAccessibility?(): Promise<boolean>;
+  /** 常驻待命状态：一步授权页据此显示 待命 / 电池优化 / 无障碍 状态 */
+  keepAliveStatus?(): Promise<{ running: boolean; batteryExempt: boolean; accessibility: boolean }>;
+  /** 把字节流保存到用户可见目录（base64；Android Documents 优先，失败回退应用外部目录） */
+  saveFile?(name: string, base64: string): Promise<{ ok: boolean; path?: string; message?: string }>;
+  /** 被控端采集/锁屏尺寸变化（旋转、分辨率变化）时通知信令层补报 host.kind */
+  onScreenChange?(cb: (screen: RcHostScreen) => void): () => void;
+  /** 原生采集被系统/用户停止，或系统投屏授权仍在等待 */
+  onStreamStopped?(cb: (reason: string) => void): () => void;
+  onConsentPending?(cb: (message: string) => void): () => void;
+  /** 手机剪贴板互通（云端中继由 host WS 请求） */
+  clipboardSet?(text: string): Promise<{ ok: boolean; message?: string }>;
+  clipboardGet?(): Promise<{ ok: boolean; text?: string; message?: string }>;
   /** 文件收发（云端中继）：提供则 host.kind 上报 files:true，服务端才放行 /file/* 走 host WS */
   files?: RcHostFiles;
 }
@@ -114,12 +126,13 @@ export function isRcMobileHostSupported(): boolean {
 }
 
 /**
- * 桌面 JPEG scale 档（0.3~1）→ 手机 maxWidth 像素（2026-12-26）。
- * 纯函数供单测：手机按「最长边像素上限」降采样，而非桌面那种全屏百分比，
- * 这里把 1440p 竖屏在 scale=1 时钳到 1280、最低 320，兼顾清晰度与 WS 带宽。
+ * 桌面 JPEG scale 档（0.3~1）→ 手机最长边像素上限（2026-12-28 修正）。
+ * 先按高清屏基准 1280 封顶，再乘档位比例：流畅/均衡/清晰三档真正拉开像素量，
+ * 避免 1080×2400 竖屏在 0.6~1 档全部钳成 1280、调档等于没调。
  */
 export function mobileMaxWidthFor(screenW: number, screenH: number, scale: number): number {
   const longEdge = Math.max(screenW, screenH) || 1280;
-  const raw = Math.round(longEdge * (scale || 1));
-  return Math.max(320, Math.min(1280, raw));
+  const normalized = Math.max(0.3, Math.min(1, scale || 1));
+  const capped = Math.min(longEdge, 1280);
+  return Math.max(320, Math.round(capped * normalized));
 }

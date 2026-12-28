@@ -223,6 +223,16 @@ export interface PlatformAdapter {
   nativeAsr?: {
     isSupported(): boolean;
     transcribe(lang?: string): Promise<{ ok: boolean; text?: string; reason?: string }>;
+    /** 结束当前识别（cancel=true 丢弃结果，用于松手取消/点击停止） */
+    stop?(cancel?: boolean): Promise<void>;
+    /** 诊断当前设备的系统识别服务与回退能力 */
+    status?(): Promise<{
+      available: boolean;
+      services?: string[];
+      selected?: string;
+      activityFallback?: boolean;
+      permission?: string;
+    }>;
   };
   /** 剪贴板跨设备同步适配（仅移动端注入，见 ClipSyncAdapter 注释） */
   clipboardSync?: ClipSyncAdapter;

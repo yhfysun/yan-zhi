@@ -600,6 +600,15 @@
                     <div class="plus-menu-desc">{{ voiceRecording ? '结束录音并转为文字' : '录音后转为文字填入输入框' }}</div>
                   </div>
                 </div>
+                <div v-if="isMobileShell" class="plus-menu-item voice-lang-item" @mouseenter="closeSubNow" @click.stop>
+                  <span class="plus-menu-ic"><el-icon><Microphone /></el-icon></span>
+                  <div class="plus-menu-info">
+                    <div class="plus-menu-label">语音语言 / 方言</div>
+                    <select v-model="voiceLang" class="voice-lang-select" aria-label="语音语言" @change="saveVoiceLang">
+                      <option v-for="opt in VOICE_LANGUAGE_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+                    </select>
+                  </div>
+                </div>
                 <div v-if="isMobileShell" class="plus-menu-item" @mouseenter="closeSubNow" @click="closePlus(() => { void ilmPaste(); })">
                   <span class="plus-menu-ic"><el-icon><DocumentCopy /></el-icon></span>
                   <div class="plus-menu-info">
@@ -1210,7 +1219,11 @@ import { activeMode, isFixedAgentMode } from '../../stores/mode';
 import { useChat } from '../../composables/chat/useChat';
 // ★ 移动端长按（触屏专属，内部只认 pointerType==='touch'，桌面端零影响）
 import { bindLongPress } from '../../composables/useLongPress';
-import { ensureTranscribeEngine, getNativeAsr, nativeAsrReasonMessage, nativeVoiceTranscribe } from '../../utils/voice-engine';
+import {
+  ensureTranscribeEngine, getNativeAsr, nativeAsrReasonMessage, nativeVoiceTranscribe,
+  nativeVoiceStop, getVoiceLanguage, setVoiceLanguage, VOICE_LANGUAGE_OPTIONS,
+  nativeVoiceLanguage, whisperVoiceLanguage,
+} from '../../utils/voice-engine';
 import { useMobileShell } from '../../composables/useMobileShell';
 import AttachmentPreview from './AttachmentPreview.vue';
 import ModelContextPanel from './ModelContextPanel.vue';
@@ -1359,24 +1372,63 @@ let voiceRecorder: MediaRecorder | null = null;
 let voiceChunks: Blob[] = [];
 let voiceHoldRequested = false;
 let voiceDiscardOnStop = false;
+let nativeListening = false;
+const voiceLang = ref(getVoiceLanguage());
 
-async function startVoiceInput(hold = false) {
+function saveVoiceLang(): void {
+  voiceLang.value = setVoiceLanguage(voiceLang.value);
+}
+
+function appendRecognizedText(text: string): void {
+  input.value = (input.value ? String(input.value).trimEnd() + ' ' : '') + text;
+  ElMessage.success('已填入输入框，确认后再发送');
+}
+
+/**
+ * Android 系统 SpeechRecognizer 链路。
+ * - 点击/松手都能通过 nativeListening + stop/cancel 真正结束录音；
+ * - 系统没有识别服务时，点击模式自动回落 MediaRecorder → /learning/voice（若后端可用）；
+ * - 方言由系统语音服务或后端模型能力决定，前端只传正确的语言标签。
+ */
+async function runNativeVoice(hold: boolean): Promise<'ok' | 'fallback' | 'cancelled' | 'error'> {
+  const lang = activeMode.value === 'learning' ? 'en-US' : nativeVoiceLanguage(voiceLang.value);
+  nativeListening = true;
+  voiceRecording.value = true;
+  voiceHoldActive.value = hold;
+  voiceBusy.value = false;
+  try {
+    const r = await nativeVoiceTranscribe(lang);
+    if (!r) return 'fallback';
+    if (!r.ok) {
+      if (r.reason === 'CANCELLED') return 'cancelled';
+      if (!hold && ['NOT_AVAILABLE', 'CLIENT_ERROR', 'PLUGIN_ERROR', 'PLUGIN_MISSING', 'START_FAILED'].includes(String(r.reason || ''))) {
+        return 'fallback';
+      }
+      ElMessage.error(nativeAsrReasonMessage(r.reason));
+      return 'error';
+    }
+    const text = String(r.text || '').trim();
+    if (!text) {
+      ElMessage.warning('没有识别到语音内容');
+      return 'error';
+    }
+    appendRecognizedText(text);
+    return 'ok';
+  } finally {
+    nativeListening = false;
+    voiceRecording.value = false;
+    voiceHoldActive.value = false;
+    voiceBusy.value = false;
+  }
+}
+
+async function startVoiceInput(hold = false, forceWeb = false) {
   if (voiceBusy.value) return;
   if (voiceRecording.value) return;
-  // Android 原生壳：系统 SpeechRecognizer 自行录音并识别，跳过麦克风流与 whisper 链路
-  if (getNativeAsr()) {
-    voiceBusy.value = true;
-    try {
-      const r = await nativeVoiceTranscribe(activeMode.value === 'learning' ? 'en-US' : 'zh-CN');
-      if (!r) return;
-      if (!r.ok) { ElMessage.error(nativeAsrReasonMessage(r.reason)); return; }
-      const text = String(r.text || '').trim();
-      if (!text) { ElMessage.warning('没有识别到语音内容'); return; }
-      input.value = (input.value ? String(input.value).trimEnd() + ' ' : '') + text;
-      ElMessage.success('已填入输入框，确认后再发送');
-    } finally {
-      voiceBusy.value = false;
-    }
+  // Android 原生壳：系统 SpeechRecognizer 自行录音并识别，跳过 whisper 链路
+  if (!forceWeb && getNativeAsr()) {
+    const outcome = await runNativeVoice(hold);
+    if (outcome === 'fallback') await startVoiceInput(false, true);
     return;
   }
   voiceHoldRequested = hold;
@@ -1418,12 +1470,15 @@ async function startVoiceInput(hold = false) {
           fr.onload = () => resolve(String(fr.result).split(',')[1] || '');
           fr.readAsDataURL(blob);
         });
-        const r = await api.post<{ data: { text: string } }>('/learning/voice', { audioBase64: b64, mime: blob.type });
+        const r = await api.post<{ data: { text: string } }>('/learning/voice', {
+          audioBase64: b64,
+          mime: blob.type,
+          language: whisperVoiceLanguage(voiceLang.value),
+        });
         const payload = r && typeof r === 'object' && 'data' in r ? (r as { data: { text?: string } }).data : null;
         const text = String(payload?.text || '').trim();
         if (!text) { ElMessage.warning('没有识别到语音内容'); return; }
-        input.value = (input.value ? String(input.value).trimEnd() + ' ' : '') + text;
-        ElMessage.success('已填入输入框，确认后再发送');
+        appendRecognizedText(text);
       } catch (e) {
         ElMessage.error(`语音识别失败：${e instanceof Error ? e.message : String(e)}`);
       } finally {
@@ -1443,6 +1498,13 @@ async function startVoiceInput(hold = false) {
 function stopVoiceInput(discard = false) {
   voiceHoldRequested = false;
   voiceDiscardOnStop = discard;
+  if (nativeListening) {
+    voiceRecording.value = false;
+    voiceHoldActive.value = false;
+    voiceBusy.value = true;
+    void nativeVoiceStop(discard);
+    return;
+  }
   if (voiceRecorder && voiceRecorder.state !== 'inactive') {
     voiceRecorder.stop();
   }
@@ -4208,6 +4270,21 @@ onBeforeUnmount(() => {
 .voice-input-btn:hover { color: var(--color-primary, #3370ff); border-color: var(--color-primary, #3370ff); }
 .voice-input-btn.recording { color: #d4380d; border-color: #d4380d; background: #fff4ef; }
 .voice-input-btn:disabled { opacity: .5; cursor: default; }
+
+/* 移动端“+”菜单里的语音语言/方言选择；只做紧凑内联控件，不额外增加弹层 */
+.voice-lang-item { cursor: default; }
+.voice-lang-select {
+  margin-top: 4px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border, rgba(0, 0, 0, 0.12));
+  border-radius: 8px;
+  background: var(--color-bg-elevated, #fff);
+  color: var(--color-text, #1f2329);
+  font: inherit;
+  font-size: 12.5px;
+}
 
 /* 「摄像头拍一张」弹层（Teamily 对标 P0-3） */
 .cam-mask {

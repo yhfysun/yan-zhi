@@ -12,6 +12,14 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 
 interface YzAsrBridge {
   transcribe(args: { lang?: string }): Promise<{ ok: boolean; text?: string; reason?: string }>;
+  stop(args?: { cancel?: boolean }): Promise<{ ok: boolean }>;
+  status(): Promise<{
+    available: boolean;
+    services?: string[];
+    selected?: string;
+    activityFallback?: boolean;
+    permission?: string;
+  }>;
 }
 
 const YzAsr = registerPlugin<YzAsrBridge>('YzAsr');
@@ -20,14 +28,54 @@ export function isNativeAsrPlatform(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 }
 
+/** 原生插件是否真的打进当前安装包（旧包/手工编译漏跑 apply-native-asr 时会为 false）。 */
+export function isNativeAsrPluginAvailable(): boolean {
+  try {
+    return isNativeAsrPlatform() && Capacitor.isPluginAvailable('YzAsr');
+  } catch {
+    return false;
+  }
+}
+
 export async function nativeTranscribeSpeech(
   lang = 'zh-CN',
 ): Promise<{ ok: boolean; text?: string; reason?: string }> {
   if (!isNativeAsrPlatform()) return { ok: false, reason: 'NOT_NATIVE' };
+  if (!isNativeAsrPluginAvailable()) {
+    console.warn('[nativeAsr] 当前安装包缺少 YzAsr 原生插件（需要重新应用 apply-native-asr 并打包）');
+    return { ok: false, reason: 'PLUGIN_MISSING' };
+  }
   try {
     return await YzAsr.transcribe({ lang });
   } catch (e) {
     console.warn('[nativeAsr] 原生识别失败:', String(e));
     return { ok: false, reason: 'PLUGIN_ERROR' };
+  }
+}
+
+/** 松开/取消当前原生识别；cancel=true 直接丢弃，不等待结果。 */
+export async function nativeStopSpeech(cancel = false): Promise<void> {
+  if (!isNativeAsrPlatform()) return;
+  try {
+    await YzAsr.stop({ cancel: !!cancel });
+  } catch {
+    /* 插件未打包或识别器已结束时忽略 */
+  }
+}
+
+/** 诊断：给语音入口展示真实的系统识别服务状态。 */
+export async function nativeAsrStatus(): Promise<{
+  available: boolean;
+  services?: string[];
+  selected?: string;
+  activityFallback?: boolean;
+  permission?: string;
+}> {
+  if (!isNativeAsrPlatform()) return { available: false };
+  if (!isNativeAsrPluginAvailable()) return { available: false };
+  try {
+    return await YzAsr.status();
+  } catch {
+    return { available: false };
   }
 }

@@ -36,7 +36,7 @@
         <button class="nav-custom-service" type="button" data-open-custom-form>定制服务</button>
         <a href="#philosophy">怎么做事</a>
         <a href="#platform-stack">能力</a>
-        <a href="#modes">20 个模式</a>
+        <a href="#modes">21 个模式</a>
         <a href="#editions">版本选择</a>
         <a href="#download">下载</a>
         <a href="/promo/manual.html">使用手册</a>
@@ -72,7 +72,7 @@
         <a href="#editions" data-toc-link="editions"><span>04</span>版本选择</a>
         <a class="is-sub" href="#compare" data-toc-link="compare"><span>4.1</span>能力对比</a>
         <a class="is-sub" href="#tiers" data-toc-link="tiers"><span>4.2</span>授权档位</a>
-        <a href="#modes" data-toc-link="modes"><span>05</span>20 个模式</a>
+        <a href="#modes" data-toc-link="modes"><span>05</span>21 个模式</a>
         <a href="#desktop" data-toc-link="desktop"><span>06</span>桌面与执行</a>
         <a href="#gallery" data-toc-link="gallery"><span>07</span>实际界面</a>
         <a href="#custom-lab" data-toc-link="custom-lab"><span>08</span>定制服务</a>
@@ -319,7 +319,7 @@
           <div class="section-heading">
             <p class="kicker">在线体验</p>
             <h2>不想注册，直接用体验账号登录</h2>
-            <p>3 个账号都是普通成员，各自使用独立体验空间，可体验办公、效率中心、学习、资讯、模型配置和基础设置；只能看到和修改自己的数据，不能进入管理后台。</p>
+            <p>3 个账号都是普通成员，各自使用独立体验空间，默认启用完整模块；只能看到和修改自己的数据，模型配置与基础设置保留，不能进入管理后台。</p>
           </div>
           <div class="demo-account-grid" id="demoAccountGrid" aria-live="polite"></div>
         </div>
@@ -330,7 +330,7 @@
           <div class="section-heading">
             <p class="kicker">版本选择</p>
             <h2>先定数据放哪、任务在哪执行</h2>
-            <p>一个人用，选本地个人版；团队共用电脑或服务器，选本地企业版；跨设备协作，用网络版客户端 + 网络版 Windows 客户端；手机用 Android。</p>
+            <p>一个人用，选本地个人版；团队共用电脑或服务器，选本地企业版；跨设备协作，用网络版客户端 + 网络版 Windows 客户端；手机默认用 Android 个人版，需要协作时可切换到云端网络版。</p>
           </div>
 
           <div class="edition-grid edition-grid-five">
@@ -344,7 +344,7 @@
               <ul class="edition-points">
                 <li>内置 agnes 少量免费 Token，可能限流或不稳定</li>
                 <li>可添加自己的模型 API，长期使用更稳</li>
-                <li>独立 <code>personal.db</code>，不用登录，20 个模式在本机运行</li>
+                <li>独立 <code>personal.db</code>，不用登录，21 个模式在本机运行</li>
               </ul>
               <div class="edition-actions">
                 <a class="btn btn-dark" href="/downloads/yan-zhi-Setup-0.1.2-x64-local-personal.exe" download>下载个人版</a>
@@ -402,21 +402,22 @@
               </ul>
               <div class="edition-actions">
                 <a class="btn btn-primary" href="/downloads/yan-zhi-Setup-0.1.2-x64-shell.exe" download>下载网络版 Windows 客户端</a>
-                <span class="edition-note">Windows x64 · 约 118.5 MB</span>
+                <span class="edition-note">Windows x64 · 约 119.1 MB</span>
               </div>
             </article>
 
-            <article class="edition-card is-network">
+            <article class="edition-card">
               <div class="edition-top">
                 <span class="edition-index">05</span>
-                <span class="edition-badge is-accent">随身工作台</span>
+                <span class="edition-badge">默认免登录</span>
               </div>
-              <h3>网络版 · Android</h3>
-              <p>手机和平板进企业空间，处理查看、记录、学习和轻量协作。</p>
+              <h3>Android · 个人版</h3>
+              <p>装在自己的手机或平板，数据和会话默认留在本机；需要企业协作时，可在登录页切换到云端后端。</p>
               <ul class="edition-points">
-                <li>保留办公、设计、小说、学习、视觉学习和求职</li>
+                <li>内嵌本机后端，使用独立 <code>personal.db</code>，不用登录</li>
+                <li>保留办公、测试、设计、小说、学习、视觉学习和求职 7 个模式</li>
                 <li>不跑本地项目、媒体渲染和引擎任务</li>
-                <li>提供 64 位与 32 位兼容包</li>
+                <li>同一个 APK 可切换网络版，提供 64 位与 32 位兼容包</li>
               </ul>
               <div class="edition-actions">
                 <a class="btn btn-dark" href="/downloads/yan-zhi-0.1.2-arm64-v8a.apk" download>64 位 APK</a>
@@ -456,12 +457,12 @@
 
           <div class="compare-board">
             <div class="compare-tabs" id="compareTabs" role="tablist" aria-label="选择要重点查看的版本">
-              <button class="compare-tab is-active" type="button" role="tab" aria-selected="true" data-compare-version="all">六版总览</button>
+              <button class="compare-tab is-active" type="button" role="tab" aria-selected="true" data-compare-version="all">五版总览</button>
               <button class="compare-tab" type="button" role="tab" aria-selected="false" data-compare-version="personal">本地个人版</button>
               <button class="compare-tab" type="button" role="tab" aria-selected="false" data-compare-version="enterprise">本地企业版</button>
               <button class="compare-tab" type="button" role="tab" aria-selected="false" data-compare-version="web">网络版浏览器客户端</button>
               <button class="compare-tab" type="button" role="tab" aria-selected="false" data-compare-version="shell">网络版客户端</button>
-              <button class="compare-tab" type="button" role="tab" aria-selected="false" data-compare-version="android">Android</button>
+              <button class="compare-tab" type="button" role="tab" aria-selected="false" data-compare-version="android">Android 个人版</button>
             </div>
             <div class="compare-spotlight" id="compareSpotlight" aria-live="polite"></div>
           </div>
@@ -487,7 +488,7 @@
                   <th scope="col">本地企业版</th>
                   <th scope="col">网络版浏览器客户端</th>
                   <th scope="col">网络版 Windows 客户端</th>
-                  <th scope="col">Android</th>
+                  <th scope="col">Android 个人版</th>
                 </tr>
               </thead>
               <tbody>
@@ -497,7 +498,7 @@
                   <td>企业电脑或服务器，同机使用为完整桌面</td>
                   <td>浏览器 + 云服务器控制面</td>
                   <td>远程前端 + 客户端执行</td>
-                  <td>手机 / 平板</td>
+                  <td>手机 / 平板 · 默认本机个人版</td>
                 </tr>
                 <tr>
                   <th scope="row">通用 Agent 文件与命令</th>
@@ -573,11 +574,11 @@
                 </tr>
                 <tr>
                   <th scope="row">可用模式</th>
-                  <td><span class="state yes">20 个</span></td>
-                  <td><span class="state yes">20 个</span></td>
+                  <td><span class="state yes">21 个</span></td>
+                  <td><span class="state yes">21 个</span></td>
                   <td><span class="state limited">按授权与已启用模块</span></td>
                   <td><span class="state limited">按授权与已启用模块</span></td>
-                  <td><span class="state limited">6 个轻量模式</span></td>
+                  <td><span class="state limited">7 个轻量模式</span></td>
                 </tr>
               </tbody>
               </table>
@@ -609,9 +610,9 @@
             </article>
             <article class="tier-card is-pro">
               <span class="tier-tag is-pro">Pro 高级档</span>
-              <h3>20 个模式</h3>
-              <p>开放直播、嵌入式、剪辑、多媒体工作室、智造设计、数控、电子工坊、带货视频、运维、安全、店铺、学习、求职和游戏工作室。</p>
-              <div class="mode-chips"><span>全部 20 模式</span><span>完整桌面能力</span><span>企业模块控制</span></div>
+              <h3>21 个模式</h3>
+              <p>在基础档之上开放测试、直播、嵌入式、剪辑、多媒体工作室、智造设计、数控、电子工坊、带货视频、运维、安全、店铺、学习、视觉学习、求职和游戏工作室。</p>
+              <div class="mode-chips"><span>全部 21 模式</span><span>完整桌面能力</span><span>企业模块控制</span></div>
             </article>
           </div>
           <p class="tier-note">本地个人版与本地企业版下载包为完整桌面构建；网络版 Windows 客户端不含后端，最终显示哪些模式取决于服务端授权和企业已启用模块。</p>
@@ -621,21 +622,21 @@
       <section class="section" id="modes">
         <div class="section-inner">
           <div class="section-heading">
-            <p class="kicker">20 个专业模式</p>
-            <h2>20 个模式，每个都有自己的工作区</h2>
+            <p class="kicker">21 个专业模式</p>
+            <h2>21 个模式，每个都有自己的工作区</h2>
             <p>办公处理文档，开发读项目，剪辑管素材，学习一次只走一个步骤。点开可以看界面、功能和边界。</p>
           </div>
           <div class="mode-toolbar">
-            <div class="mode-filter" id="modeFilter" role="group" aria-label="按场景筛选 20 个模式">
-              <button class="mode-filter-btn is-active" type="button" data-mode-filter="all">全部 <span>20</span></button>
+            <div class="mode-filter" id="modeFilter" role="group" aria-label="按场景筛选 21 个模式">
+              <button class="mode-filter-btn is-active" type="button" data-mode-filter="all">全部 <span>21</span></button>
               <button class="mode-filter-btn" type="button" data-mode-filter="work">办公与流程 <span>4</span></button>
-              <button class="mode-filter-btn" type="button" data-mode-filter="build">开发与工程 <span>6</span></button>
+              <button class="mode-filter-btn" type="button" data-mode-filter="build">开发与工程 <span>7</span></button>
               <button class="mode-filter-btn" type="button" data-mode-filter="media">创作与媒体 <span>5</span></button>
               <button class="mode-filter-btn" type="button" data-mode-filter="ops">运维与安全 <span>2</span></button>
               <button class="mode-filter-btn" type="button" data-mode-filter="growth">学习与职业 <span>3</span></button>
             </div>
             <div class="mode-toolbar-meta">
-              <p class="mode-filter-status" id="modeFilterStatus" aria-live="polite">当前显示全部 20 个模式</p>
+              <p class="mode-filter-status" id="modeFilterStatus" aria-live="polite">当前显示全部 21 个模式</p>
               <div class="mode-nav">
                 <button class="mode-arrow" id="modePrev" type="button" aria-label="上一组模式">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
@@ -651,7 +652,7 @@
             </div>
           </div>
           <div class="mode-grid" id="modeGrid"></div>
-          <noscript><p class="mode-noscript">请启用 JavaScript 查看可交互的模式详情，或直接阅读<a class="text-link" href="/promo/manual.html#modes">使用手册中的 20 个模式说明</a>。</p></noscript>
+          <noscript><p class="mode-noscript">请启用 JavaScript 查看可交互的模式详情，或直接阅读<a class="text-link" href="/promo/manual.html#modes">使用手册中的 21 个模式说明</a>。</p></noscript>
         </div>
       </section>
 
@@ -961,21 +962,21 @@
               <a class="btn btn-primary btn-wide" href="/downloads/yan-zhi-Setup-0.1.2-x64-shell.exe" download>下载网络版 Windows 客户端</a>
             </article>
 
-            <article class="download-card" data-download-id="android-arm64">
+            <article class="download-card is-local" data-download-id="android-arm64">
               <span class="download-recommend-badge" data-recommend-badge hidden>当前设备推荐</span>
-              <div class="download-head"><span class="download-os is-android">APK</span><span class="download-tag">企业网络版</span></div>
-              <h3>言智 · Android 64 位</h3>
-              <p>适合现在的 Android 手机和平板，登录企业空间，使用六个轻量模式。</p>
-              <div class="download-meta"><span>v0.1.2</span><span>arm64-v8a</span><span>162.7 MB</span></div>
+              <div class="download-head"><span class="download-os is-android">APK</span><span class="download-tag is-local">个人版 · 可切网络版</span></div>
+              <h3>言智 · Android 个人版（64 位）</h3>
+              <p>默认免登录，使用本机 personal.db；需要企业空间时，可在登录页切换到云端后端。</p>
+              <div class="download-meta"><span>v0.1.2</span><span>arm64-v8a</span><span>164.2 MB</span></div>
               <a class="btn btn-dark btn-wide" href="/downloads/yan-zhi-0.1.2-arm64-v8a.apk" download>下载 64 位 APK</a>
             </article>
 
-            <article class="download-card" data-download-id="android-arm32">
+            <article class="download-card is-local" data-download-id="android-arm32">
               <span class="download-recommend-badge" data-recommend-badge hidden>当前设备推荐</span>
-              <div class="download-head"><span class="download-os is-android">APK</span><span class="download-tag">企业网络版</span></div>
-              <h3>言智 · Android 32 位兼容</h3>
-              <p>给较老的 32 位设备用；新设备优先装 64 位。</p>
-              <div class="download-meta"><span>v0.1.2</span><span>armeabi-v7a</span><span>151.4 MB</span></div>
+              <div class="download-head"><span class="download-os is-android">APK</span><span class="download-tag is-local">个人版 · 可切网络版</span></div>
+              <h3>言智 · Android 个人版（32 位兼容）</h3>
+              <p>给较老的 32 位设备使用；同样默认免登录，新设备优先安装 64 位。</p>
+              <div class="download-meta"><span>v0.1.2</span><span>armeabi-v7a</span><span>152.8 MB</span></div>
               <a class="btn btn-dark btn-wide" href="/downloads/yan-zhi-0.1.2-armeabi-v7a.apk" download>下载兼容 APK</a>
             </article>
 
@@ -1011,13 +1012,13 @@
               <div class="download-head"><span class="download-os">LINUX</span><span class="download-tag">服务器后端</span></div>
               <h3>言智 · 服务器后端 · 完整版</h3>
               <p>只部署后台与 Web，内置 Node、Python 与媒体依赖，自动补齐 Chromium 和 ffmpeg，适合企业自有 Linux 服务器。</p>
-              <div class="download-meta"><span>v0.1.2</span><span>Linux x64</span><span>约 752 MB</span></div>
+              <div class="download-meta"><span>v0.1.2</span><span>Linux x64</span><span>约 751.2 MB</span></div>
               <a class="btn btn-dark btn-wide" href="/downloads/yan-zhi-server-linux-x64-0.1.2.tar.gz" download>下载 Linux 后端完整版</a>
             </article>
           </div>
 
           <p class="download-note">
-            校验文件下载：网络版 Windows 客户端 <a href="/downloads/yan-zhi-Setup-0.1.2-x64-shell.exe.sha256">SHA-256</a> · 本地个人版 <a href="/downloads/yan-zhi-Setup-0.1.2-x64-local-personal.exe.sha256">SHA-256</a> · 本地企业版 <a href="/downloads/yan-zhi-Setup-0.1.2-x64-local-enterprise.exe.sha256">SHA-256</a> · Android 64 位 <a href="/downloads/yan-zhi-0.1.2-arm64-v8a.apk.sha256">SHA-256</a> · Android 32 位 <a href="/downloads/yan-zhi-0.1.2-armeabi-v7a.apk.sha256">SHA-256</a> · Linux 服务器后端 <a href="/downloads/yan-zhi-server-linux-x64-0.1.2.tar.gz.sha256">SHA-256</a>。如果系统提示未知发布者，请先核对校验值。
+            校验文件下载：网络版 Windows 客户端 <a href="/downloads/yan-zhi-Setup-0.1.2-x64-shell.exe.sha256">SHA-256</a> · 本地个人版 <a href="/downloads/yan-zhi-Setup-0.1.2-x64-local-personal.exe.sha256">SHA-256</a> · 本地企业版 <a href="/downloads/yan-zhi-Setup-0.1.2-x64-local-enterprise.exe.sha256">SHA-256</a> · Android 个人版 64 位 <a href="/downloads/yan-zhi-0.1.2-arm64-v8a.apk.sha256">SHA-256</a> · Android 个人版 32 位 <a href="/downloads/yan-zhi-0.1.2-armeabi-v7a.apk.sha256">SHA-256</a> · Linux 服务器后端 <a href="/downloads/yan-zhi-server-linux-x64-0.1.2.tar.gz.sha256">SHA-256</a>。如果系统提示未知发布者，请先核对校验值。
           </p>
         </div>
       </section>
@@ -1054,11 +1055,11 @@
               </details>
               <details>
                 <summary>构建档、授权档和网络版模块怎么配合？</summary>
-                <p>安装包决定包含哪些模式，授权决定账号能开哪些，网络版还要看企业启用的模块和角色权限。Lite 只有办公，Basic 增加工作流、开发和自动化，Pro 提供 20 个模式。</p>
+                <p>安装包决定包含哪些模式，授权决定账号能开哪些，网络版还要看企业启用的模块和角色权限。Lite 只有办公，Basic 增加工作流、开发和自动化，Pro 提供 21 个模式。</p>
               </details>
               <details>
                 <summary>有没有完整的使用说明？</summary>
-                <p>有。手册覆盖五条产品线、20 个模式、客户端授权、运维连接、权限、备份和故障处理，顶部和页脚都能进。</p>
+                <p>有。手册覆盖五条客户端产品线、Linux 服务器后端、21 个模式、客户端授权、运维连接、权限、备份和故障处理，顶部和页脚都能进。</p>
               </details>
             </div>
 

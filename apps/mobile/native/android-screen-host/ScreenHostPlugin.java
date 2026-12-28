@@ -159,11 +159,13 @@ public class ScreenHostPlugin extends Plugin {
 
     /** 帧出口挂接：Service 通过静态回调把 JPEG base64 递回来 */
     private void attachSinks() {
-        ScreenHostService.frameSink = (b64, w, h, ts) -> {
+        ScreenHostService.frameSink = (b64, w, h, screenW, screenH, ts) -> {
             JSObject ev = new JSObject();
             ev.put("b64", b64);
             ev.put("w", w);
             ev.put("h", h);
+            ev.put("screenW", screenW);
+            ev.put("screenH", screenH);
             ev.put("ts", ts);
             notifyListeners("frame", ev);
         };

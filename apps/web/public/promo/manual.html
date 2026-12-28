@@ -24,7 +24,7 @@
         <a href="/promo/">首页</a>
         <a href="#versions">版本</a>
         <a href="#security">安全权限</a>
-        <a href="#modes">20 模式</a>
+        <a href="#modes">21 模式</a>
         <a href="#workflows">操作指南</a>
         <a href="#ops">运维</a>
         <a href="#troubleshooting">排障</a>
@@ -44,15 +44,15 @@
       <section class="manual-hero">
         <div class="manual-hero-inner">
           <div>
-            <p class="kicker">言智使用手册 · 2026-12-23</p>
+            <p class="kicker">言智使用手册 · 2026-12-28</p>
             <h1>从选版本，到把任务放对执行位置</h1>
-            <p>这份手册覆盖本地完整桌面、网络版浏览器客户端、网络版 Windows 客户端、Android、授权分档、21 个模式、测试与一键渗透验证、开发与媒体工作流、运维安全边界、数据备份和常见故障。</p>
+            <p>这份手册覆盖本地完整桌面、网络版浏览器客户端、网络版 Windows 客户端、Android 个人版、授权分档、21 个模式、测试与一键渗透验证、开发与媒体工作流、运维安全边界、数据备份和常见故障。</p>
             <a class="manual-back" href="/promo/">返回产品介绍与下载</a>
           </div>
           <dl class="manual-hero-meta">
             <div><dt>适用版本</dt><dd>0.1.2</dd></div>
-            <div><dt>桌面模式</dt><dd>20 个</dd></div>
-            <div><dt>移动模式</dt><dd>6 个</dd></div>
+            <div><dt>桌面模式</dt><dd>21 个</dd></div>
+            <div><dt>移动模式</dt><dd>7 个</dd></div>
             <div><dt>网络边界</dt><dd>受管 Web 工具 + 沙箱隔离</dd></div>
           </dl>
         </div>
@@ -98,7 +98,7 @@
 
           <section class="manual-section" id="versions">
             <h2>1. 先选对版本</h2>
-            <p class="manual-lead">言智有五条产品线。选型时先确认：数据放在哪里、是否需要登录、本地文件与命令由哪台机器执行。</p>
+            <p class="manual-lead">言智有五条客户端产品线，另提供 Linux 服务器后端完整版。选型时先确认：数据放在哪里、是否需要登录、本地文件与命令由哪台机器执行。</p>
             <div class="manual-table-wrap">
               <table class="manual-table">
                 <thead>
@@ -135,10 +135,10 @@
                     <td>在远程工作台中操作自己的项目、文件和工具链</td>
                   </tr>
                   <tr>
-                    <th>网络版 Android</th>
-                    <td>手机或平板 + 远程后端</td>
-                    <td>企业账号登录</td>
-                    <td>办公、设计、小说、学习、视觉学习、求职</td>
+                    <th>Android 个人版</th>
+                    <td>手机或平板本机内嵌后端；可切换远程后端</td>
+                    <td>默认无需登录，独立 <code>personal.db</code>；云端协作时登录</td>
+                    <td>个人随身使用；办公、测试、智造设计、小说、学习、视觉学习、求职</td>
                   </tr>
                 </tbody>
               </table>
@@ -213,11 +213,13 @@
               <li>在客户端中授权至少一个工作区目录，后续本机文件、命令、Git、媒体和浏览器操作只在该范围执行。</li>
             </ol>
 
-            <h3>3.5 网络版 Android</h3>
+            <h3>3.5 Android 个人版</h3>
             <ol class="manual-steps">
               <li>现代设备优先安装 <code>yan-zhi-0.1.2-arm64-v8a.apk</code>。</li>
               <li>较老的 32 位设备安装 <code>yan-zhi-0.1.2-armeabi-v7a.apk</code>。</li>
-              <li>输入企业编码与账号登录。移动端只保留六个高频模式。</li>
+              <li>首次启动默认进入免登录的个人版，使用本机内嵌后端和 <code>personal.db</code>，与桌面个人版一样不需要激活码。</li>
+              <li>移动端保留办公、测试、智造设计、小说、学习、视觉学习、求职 7 个模式，不承担桌面项目、媒体渲染和引擎重任务。</li>
+              <li>需要企业协作时，在登录页填写云端后端地址并登录企业空间；也可以随时清空地址恢复本机内嵌后端。</li>
             </ol>
 
             <h3>3.6 网络版体验账号</h3>
@@ -250,7 +252,7 @@
               <p><strong>完整版后端 = 后台 + Web + 接口，不含桌面壳。</strong> 适合部署在企业自有 Linux x64 服务器：内置 Node、Python 3 与文档/数据分析依赖，并自动安装 Playwright Chromium 与 ffmpeg/ffprobe，支持图片、视频、配音、音乐与代码渲染视频。</p>
             </div>
             <ol class="manual-steps">
-              <li>直接下载现成安装包：<a href="/downloads/yan-zhi-server-linux-x64-0.1.2.tar.gz" download><code>yan-zhi-server-linux-x64-0.1.2.tar.gz</code></a>（约 752 MB），并下载同名 <a href="/downloads/yan-zhi-server-linux-x64-0.1.2.tar.gz.sha256"><code>.sha256</code></a> 校验文件，先用 <code>sha256sum -c yan-zhi-server-linux-x64-0.1.2.tar.gz.sha256</code> 核对再解压。如需自行构建，在 Linux x64 构建机（或 Linux Docker）执行 <code>node scripts/package-server-linux.cjs</code>。发布包包含 <code>dist/</code>、<code>web/</code>、<code>runtime/node/</code>、<code>runtime/python/</code>，不包含 Windows 桌面客户端。</li>
+              <li>直接下载现成安装包：<a href="/downloads/yan-zhi-server-linux-x64-0.1.2.tar.gz" download><code>yan-zhi-server-linux-x64-0.1.2.tar.gz</code></a>（约 751.2 MB），并下载同名 <a href="/downloads/yan-zhi-server-linux-x64-0.1.2.tar.gz.sha256"><code>.sha256</code></a> 校验文件，先用 <code>sha256sum -c yan-zhi-server-linux-x64-0.1.2.tar.gz.sha256</code> 核对再解压。如需自行构建，在 Linux x64 构建机（或 Linux Docker）执行 <code>node scripts/package-server-linux.cjs</code>。发布包包含 <code>dist/</code>、<code>web/</code>、<code>runtime/node/</code>、<code>runtime/python/</code>，不包含 Windows 桌面客户端。</li>
               <li>目标服务器解压并编辑环境：<code>tar -xzf yan-zhi-server-linux-x64-*.tar.gz &amp;&amp; cd yan-zhi-server-linux-x64-* &amp;&amp; cp .env.example .env</code>。默认端口 <code>3001</code>，数据目录 <code>./data</code>，执行域固定 <code>YZ_EXECUTION_PROFILE=hosted_network</code>。</li>
               <li>确认服务器依赖：系统使用 <code>bubblewrap</code>、<code>prlimit</code> 与 <code>ffmpeg</code>/<code>ffprobe</code>；<code>scripts/deploy-server.cjs</code> 首次部署会自动安装 Playwright Chromium 与 ffmpeg。纯手工部署可执行 <code>apt-get update &amp;&amp; apt-get install -y ffmpeg bubblewrap util-linux</code>。</li>
               <li>Python 依赖：完整包内置 <code>runtime/python/bin/python3</code>（Pillow、pandas、numpy、openpyxl、python-docx、python-pptx、PyMuPDF、edge-tts 等）。共享 venv 部署方式可执行 <code>bash scripts/install-server-python-deps.sh</code>，通过 <code>YZ_PYTHON</code> 指定解释器。</li>

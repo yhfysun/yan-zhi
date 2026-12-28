@@ -24,15 +24,15 @@
           <strong>{{ pairReq.device }}</strong> 请求远程控制本机（观看屏幕{{ pairReq.device ? '' : '' }}）。
         </p>
         <p class="rcm-confirm-note">
-          允许后系统还会弹出「开始投射」授权，两者都通过才会真正共享屏幕；密码、验证码等敏感页面会被拒绝操作。
+          允许操作后，对方可手动操作本机屏幕（含系统设置与输入框）；开启无障碍/ADB 双通道采集时通常不再弹系统投屏授权。请只授权可信设备。
         </p>
-        <el-checkbox v-model="pairTrust" class="rcm-trust">信任此设备（下次免确认观看）</el-checkbox>
+        <el-checkbox v-model="pairTrust" class="rcm-trust">记住此设备（下次免确认，沿用本次观看/操控权限）</el-checkbox>
       </div>
       <template #footer>
         <div class="rcm-actions">
           <el-button @click="answerPair(false, false, false)">拒绝</el-button>
           <el-button @click="answerPair(true, false, true)">仅允许观看</el-button>
-          <el-button type="primary" @click="answerPair(true, false, false)">允许并允许操作</el-button>
+          <el-button type="primary" @click="answerPair(true, false, false)">允许操作</el-button>
         </div>
       </template>
     </el-dialog>

@@ -3,6 +3,7 @@ package com.yanzhi.mobile.screenhost;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.ComponentName;
 import android.content.Context;
@@ -35,6 +36,8 @@ public class RcKeepAliveService extends Service {
     private PowerManager.WakeLock wakeLock;
     private Handler healHandler;
     private Runnable healRunnable;
+    /** 无 WRITE_SECURE_SETTINGS（如无 SIM 的 MIUI）时只读检测，不每 15 秒反复写失败 */
+    private boolean accessibilityWriteUnavailable = false;
 
     public static boolean isRunning() {
         return running;
@@ -114,9 +117,10 @@ public class RcKeepAliveService extends Service {
             }
             Notification notification = new Notification.Builder(this, CHANNEL_ID)
                 .setContentTitle("言智远程被控待命中")
-                .setContentText("保持后台连接，可被同账号设备远程控制")
+                .setContentText("保持后台连接，可被同账号设备远程控制；点按返回言智")
                 .setSmallIcon(android.R.drawable.stat_sys_warning)
                 .setOngoing(true)
+                .setContentIntent(openAppPendingIntent())
                 .build();
             if (Build.VERSION.SDK_INT >= 34) {
                 startForeground(NOTIFICATION_ID, notification,
@@ -129,6 +133,7 @@ public class RcKeepAliveService extends Service {
             return START_NOT_STICKY;
         }
         running = true;
+        accessibilityWriteUnavailable = false;
         startAccessibilityHeal();
         try {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
@@ -142,6 +147,19 @@ public class RcKeepAliveService extends Service {
         return START_STICKY;
     }
 
+    private PendingIntent openAppPendingIntent() {
+        try {
+            Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
+            if (launch == null) return null;
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
+            return PendingIntent.getActivity(this, 0x5C4E02, launch, flags);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** 常驻期间每 15 秒巡检一次无障碍开关：ROM 重置/强停后无需用户操作自动补回 */
     private void startAccessibilityHeal() {
         if (healHandler != null) return;
@@ -150,8 +168,10 @@ public class RcKeepAliveService extends Service {
             @Override
             public void run() {
                 try {
-                    if (!isAccessibilityEnabled(RcKeepAliveService.this)) {
-                        ensureAccessibility(RcKeepAliveService.this);
+                    if (!isAccessibilityEnabled(RcKeepAliveService.this) && !accessibilityWriteUnavailable) {
+                        if (!ensureAccessibility(RcKeepAliveService.this)) {
+                            accessibilityWriteUnavailable = true;
+                        }
                     }
                 } catch (Exception ignored) { }
                 if (healHandler != null) healHandler.postDelayed(this, ACC_HEAL_INTERVAL_MS);
