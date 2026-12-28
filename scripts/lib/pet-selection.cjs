@@ -16,6 +16,7 @@ const path = require('path');
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const PET_CATALOG_PATH = path.join(REPO_ROOT, 'packages', 'ui', 'src', 'assets', 'pet-packs', 'catalog.json');
 const NONE_TOKEN = 'none';
+const ALL_TOKEN = 'all';
 
 function parseList(raw) {
   if (raw === undefined || raw === null) return null;
@@ -56,6 +57,19 @@ function resolvePetSelection({ catalog, pets } = {}) {
     return { ids: [], packs: [], vrms: [], excluded: allIds, source: 'pets' };
   }
 
+  // 文档与报错都把 all 列为合法值 → 这里必须兑现（否则 --pets=all 自相矛盾地报「未知宠物」）。
+  const allTokens = tokens.filter((t) => t.toLowerCase() === ALL_TOKEN);
+  if (allTokens.length) {
+    if (tokens.length > 1) throw new Error('--pets=all 不能与具体宠物 id 同时使用');
+    return {
+      ids: allIds,
+      packs: entries.filter((e) => e.kind === '2d'),
+      vrms: entries.filter((e) => e.kind === '3d'),
+      excluded: [],
+      source: 'all',
+    };
+  }
+
   const picked = new Set();
   for (const token of tokens) {
     if (!allIds.includes(token)) {
@@ -77,6 +91,7 @@ module.exports = {
   REPO_ROOT,
   PET_CATALOG_PATH,
   NONE_TOKEN,
+  ALL_TOKEN,
   parseList,
   loadPetCatalog,
   petEntries,

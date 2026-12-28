@@ -55,6 +55,9 @@ const KNOWN_TOOL_NAMES = new Set([
   'api_image_generate', 'api_video_generate', 'api_video_status',
   // 订阅账号生图（gpt-image-2，2026-12 主线挂载：图文带货封面备用通道）
   'api_codex_image_generate',
+  // 店铺/品牌运营插件工具（shop-ops.ts 真实注册，抖音助手复用同一品牌包链路）
+  'brand_kit_get', 'brand_content_task_create', 'brand_content_asset_add',
+  'brand_performance_record', 'brand_performance_import_csv', 'brand_experiment_review_record',
 ]);
 
 describe('抖音运营助手 · id 与场景卡绑定契约', () => {

@@ -116,6 +116,13 @@ beforeAll(async () => {
     { encoding: 'utf8' },
   );
   pythonReady = py.status === 0 && existsSync(sourceFile);
+  // 不依赖本机 Python/cv2：给只做参数校验的用例准备一个合法 PNG fixture
+  if (!existsSync(sourceFile)) {
+    writeFileSync(sourceFile, Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    ));
+  }
 });
 
 afterAll(() => {

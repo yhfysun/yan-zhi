@@ -2,7 +2,7 @@
   <!-- 四段式页面骨架示范接入（Task 11.2）：桌面端 / 抽屉·弹窗内嵌（embedded/pane）时
        show-header=false，组件退化为纯内容壳，布局与旧 .page 一致；
        仅 /settings 路由页在移动外壳下渲染骨架头（返回 + 标题 + 主题切换）。 -->
-  <MobilePageShell :title="shellTitle" back :show-header="pageShell" :back-handler="mobileBackHandler">
+  <MobilePageShell :title="shellTitle" :back="pageShell && !!mobileGroup" :show-header="pageShell" :back-handler="mobileBackHandler">
     <template #actions>
       <button v-if="pageShell" class="mobile-icon-btn" type="button" aria-label="切换主题" @click="toggleThemeQuick">
         <el-icon :size="17"><component :is="settingsStore.settings.darkMode ? Sunny : Moon" /></el-icon>
@@ -11,21 +11,40 @@
     <!-- 移动外壳首层：分组入口列表（四段式「首层分组 → 二级子页」，Task 10.5）。
          桌面 / Web / 弹窗内嵌（pageShell=false）走 v-else 分支，行为与旧版完全一致。 -->
     <template v-if="pageShell && !mobileGroup">
-      <h2 class="page-title">设置</h2>
+      <!-- 手机控手机 / 远程控制：用户反馈「入口太难找」→ 首屏置顶直达卡（控制端 / 被控端两个动作） -->
+      <div v-if="canViewSystemSettings || authStore.isLoggedIn" class="rc-quick-entry">
+        <span class="rc-quick-glow" aria-hidden="true"></span>
+        <div class="rc-quick-head">
+          <span class="rc-quick-icon"><el-icon :size="20"><Monitor /></el-icon></span>
+          <div class="rc-quick-text">
+            <strong>手机控手机 · 远程控制</strong>
+            <span>用这台手机控制另一台手机 / 电脑，或让本机被控</span>
+          </div>
+        </div>
+        <div class="rc-quick-actions">
+          <button type="button" class="rc-quick-btn is-primary" @click="openRemotePage()">
+            <el-icon :size="15"><Monitor /></el-icon>控制其他设备
+          </button>
+          <button type="button" class="rc-quick-btn" @click="openRemotePage('host')">
+            <el-icon :size="15"><Iphone /></el-icon>让本机被控
+          </button>
+        </div>
+      </div>
+      <div class="settings-group-title">设置项</div>
       <div class="settings-group-list">
         <button
-          v-for="g in mobileGroups"
+          v-for="g in mobileListGroups"
           :key="g.key"
           type="button"
           class="settings-group-row"
           @click="enterMobileGroup(g)"
         >
-          <span class="settings-group-icon"><el-icon :size="17"><component :is="g.icon" /></el-icon></span>
+          <span class="settings-group-icon"><el-icon :size="18"><component :is="g.icon" /></el-icon></span>
           <span class="settings-group-main">
             <span class="settings-group-name">{{ g.label }}</span>
             <span class="settings-group-desc">{{ g.desc }}</span>
           </span>
-          <el-icon class="settings-group-arrow" :size="14"><ArrowRight /></el-icon>
+          <el-icon class="settings-group-arrow" :size="15"><ArrowRight /></el-icon>
         </button>
       </div>
     </template>
@@ -68,7 +87,7 @@
             </div>
           </SettingRow>
           <SettingRow
-            v-if="canViewSystemSettings"
+            v-if="canViewSystemSettings && authStore.activationRequired"
             label="激活码"
             tip="查看当前授权状态，或粘贴新的激活码"
             tip-after
@@ -1094,13 +1113,23 @@
         </div>
       </el-tab-pane>
       <el-tab-pane label="关于" name="about" lazy>
-        <div class="about-section">
-          <h3>言智 (Yan-Zhi)</h3>
-          <p>版本：v{{ appVersion }}</p>
-          <p>语言可控的跨端智能体平台 · 桌面 / Web / 移动三端统一</p>
-          <p class="about-tip">开发者：yhfysun</p>
-          <p class="about-tip">源码：<a class="about-link" href="https://github.com/yhfysun/yan-zhi" target="_blank" rel="noopener">https://github.com/yhfysun/yan-zhi</a></p>
-          <p class="about-tip">许可协议：YAN-ZHI 商业授权协议（专有软件，非开源）</p>
+        <div class="about-section about-hero">
+          <div class="about-brand">
+            <span class="about-logo">言</span>
+            <div class="about-brand-text">
+              <h3>言智 <em>Yan-Zhi</em></h3>
+              <span class="about-version">v{{ appVersion }}</span>
+            </div>
+          </div>
+          <p class="about-desc">语言可控的跨端智能体平台 · 桌面 / Web / 移动三端统一</p>
+          <div class="about-meta">
+            <div class="about-meta-row"><span>开发者</span><strong>yhfysun</strong></div>
+            <div class="about-meta-row">
+              <span>源码</span>
+              <a class="about-link" href="https://github.com/yhfysun/yan-zhi" target="_blank" rel="noopener">github.com/yhfysun/yan-zhi</a>
+            </div>
+            <div class="about-meta-row"><span>许可协议</span><strong>YAN-ZHI 商业授权协议（专有软件，非开源）</strong></div>
+          </div>
         </div>
 
         <div v-if="canViewSystemSettings" class="about-section pressure-status-card" style="margin-top: 18px">
@@ -1797,13 +1826,14 @@ const MOBILE_GROUPS_BASE: SettingsGroup[] = [
   },
   // ★ 直达项（2026-10-25 用户反馈"埋太深没人找得到"）：不进子页，直接开 /remote 控制端。
   //   enterMobileGroup 里对 key==='remote' 特判路由跳转；tabs 空数组仅满足类型（不会进入）。
-  { key: 'remote', label: '远程控制', desc: '用手机实时观看并操作你的电脑', icon: Monitor, tabs: [] },
+  { key: 'remote', label: '远程控制 · 手机控手机', desc: '控制另一台手机 / 电脑，或让本机被控', icon: Monitor, tabs: [] },
   { key: 'phoneuse', label: '手机操作', desc: '用无障碍服务观察和操作当前 Android 页面', icon: Iphone, tabs: [], path: '/phone-use' },
-  { key: 'about', label: '关于', desc: '版本 · 开发者 · 授权与许可', icon: InfoFilled, tabs: [{ name: 'about', label: '关于' }] },
+  { key: 'about', label: '关于', desc: '版本 · 开发者 · 许可协议', icon: InfoFilled, tabs: [{ name: 'about', label: '关于' }] },
 ];
 const mobileGroups = computed<SettingsGroup[]>(() => {
   return MOBILE_GROUPS_BASE
-    .filter((g) => g.key !== 'remote' || canViewSystemSettings.value)
+    // 「远程控制」是手机控手机 / 账号中继的用户级入口：已登录账号都应可见（LAN 授权码等系统项仍在系统设置页）
+    .filter((g) => g.key !== 'remote' || canViewSystemSettings.value || authStore.isLoggedIn)
     .map((g) => ({
       ...g,
       desc: g.key === 'features' && mobileFeatureEntries.value.length
@@ -1816,6 +1846,8 @@ const mobileGroups = computed<SettingsGroup[]>(() => {
     }))
     .filter((g) => g.key === 'remote' || !!g.path || g.tabs.length > 0);
 });
+/** 首层列表不再重复「远程控制」行：顶部置顶直达卡已承担入口（用户反馈两项重复） */
+const mobileListGroups = computed<SettingsGroup[]>(() => mobileGroups.value.filter((g) => g.key !== 'remote'));
 const mobileGroup = ref<SettingsGroup | null>(null);
 /** 页面头标题：二级子页显示分组名，首层与桌面显示「设置」 */
 const shellTitle = computed(() => (pageShell.value && mobileGroup.value ? mobileGroup.value.label : '设置'));
@@ -3136,19 +3168,20 @@ watch(
 // 打开控制页：桌面端走独立子窗口（主窗口 window.open 同源地址会被 setWindowOpenHandler
 // 拦掉；且 /remote 是全屏裸路由，主窗口内跳转没有返回钮）——用完即关不打扰主界面；
 // Web 端新标签页（浏览器可后退）。
-function openRemotePage() {
+function openRemotePage(tab?: 'host' | 'android') {
+  const target = tab ? { path: '/remote', query: { tab } } : { path: '/remote' };
   const w = window as unknown as { electronAPI?: { childWindow?: { open?: (o: Record<string, unknown>) => Promise<unknown> } } };
   if (w.electronAPI?.childWindow?.open) {
-    void w.electronAPI.childWindow.open({ key: 'remote-control', route: '/remote', width: 1100, height: 760 });
+    void w.electronAPI.childWindow.open({ key: 'remote-control', route: target, width: 1100, height: 760 });
     return;
   }
   // ★ 移动端（2026-10-25）：应用内跳转 —— Capacitor WebView 的 window.open('_blank')
   //   不可靠（默认拦外部窗口），且 /remote 自带返回钮（history.back），直接推路由即可。
   if (isCapacitor) {
-    void router.push('/remote');
+    void router.push(target);
     return;
   }
-  const href = router?.resolve ? router.resolve({ path: '/remote' }).href : '/#/remote';
+  const href = router?.resolve ? router.resolve(target).href : (tab ? `/#/remote?tab=${tab}` : '/#/remote');
   window.open(href, '_blank');
 }
 
@@ -3458,6 +3491,45 @@ onMounted(async () => {
 .glass-tabs.is-mobile-group .settings-feature-pane.is-feature-tools :deep(.pf-toolbar) {
   display: none;
 }
+
+/* ===== 移动端首层置顶直达卡：手机控手机 / 远程控制（用户反馈入口难找） ===== */
+.rc-quick-entry {
+  margin-bottom: 14px;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 45%, var(--glass-border));
+  border-radius: 14px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--color-primary) 16%, var(--glass-bg)), var(--glass-bg));
+  backdrop-filter: var(--glass-filter);
+}
+.rc-quick-head { display: flex; align-items: center; gap: 12px; }
+.rc-quick-icon {
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  color: #fff;
+  background: var(--color-primary);
+}
+.rc-quick-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rc-quick-text strong { font-size: 15px; color: var(--color-text); }
+.rc-quick-text span { font-size: 12px; color: var(--color-text-secondary); line-height: 1.4; }
+.rc-quick-actions { display: flex; gap: 10px; margin-top: 12px; }
+.rc-quick-btn {
+  flex: 1;
+  min-height: 44px;
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  background: var(--glass-bg);
+  color: var(--color-text);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.rc-quick-btn.is-primary { background: var(--color-primary); border-color: var(--color-primary); color: #fff; }
+.rc-quick-btn:active { opacity: 0.85; }
 
 /* ===== 移动端首层分组入口列表 + 二级子页（spec「设置页双端布局」） =====
    仅移动外壳分支渲染这些类；行高 ≥44px 触控标准，样式全部走 token。 */
@@ -3919,37 +3991,235 @@ onMounted(async () => {
 </style>
 
 <style>
-/* 移动端设置二级页：SettingRow 默认的 160px 左标签改成上标签，所有固定宽度控件随列宽收缩。 */
+/* ===== 移动端设置页视觉优化（2026-12-27 用户反馈「设置页面很丑」）=====
+   统一设计语言：整卡分组列表 + 圆角图标 + 分段胶囊子页签 + 全宽控件 + 卡片化二级页。
+   兼容旧版 Android WebView：border/box-shadow 里不直接写 color-mix(var())（会回退成黑色）。 */
+.platform-mobile .mps .mps-body {
+  padding: 14px 14px 28px;
+  background-color: var(--color-bg);
+  background-image: radial-gradient(120% 42% at 100% 0%, color-mix(in srgb, var(--color-primary) 8%, transparent), transparent 64%);
+  background-repeat: no-repeat;
+}
+
+/* ---- 首层：置顶远控卡 ---- */
+.platform-mobile .mps .rc-quick-entry {
+  --rc-tint: color-mix(in srgb, var(--color-primary) 30%, var(--glass-border));
+  --rc-glow: color-mix(in srgb, var(--color-primary) 22%, transparent);
+  --rc-glow-strong: color-mix(in srgb, var(--color-primary) 40%, transparent);
+  position: relative;
+  overflow: hidden;
+  margin-bottom: 18px;
+  padding: 16px;
+  border: 1px solid var(--rc-tint);
+  border-radius: 18px;
+  background-color: var(--glass-bg);
+  background-image: linear-gradient(135deg, color-mix(in srgb, var(--color-primary) 15%, var(--glass-bg)) 0%, var(--glass-bg) 68%);
+  box-shadow: 0 10px 24px -14px var(--rc-glow-strong), 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.platform-mobile .mps .rc-quick-glow {
+  position: absolute;
+  top: -54px;
+  right: -42px;
+  width: 148px;
+  height: 148px;
+  border-radius: 50%;
+  background-color: color-mix(in srgb, var(--color-primary) 11%, transparent);
+  pointer-events: none;
+}
+.platform-mobile .mps .rc-quick-head { position: relative; z-index: 1; gap: 12px; }
+.platform-mobile .mps .rc-quick-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background-color: var(--color-primary);
+  box-shadow: 0 6px 14px -6px var(--rc-glow-strong);
+}
+.platform-mobile .mps .rc-quick-text strong { font-size: 16px; font-weight: 700; }
+.platform-mobile .mps .rc-quick-text span { font-size: 12.5px; line-height: 1.45; color: var(--color-text-secondary); }
+.platform-mobile .mps .rc-quick-actions { position: relative; z-index: 1; gap: 10px; margin-top: 14px; }
+.platform-mobile .mps .rc-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  background-color: var(--glass-bg);
+  color: var(--color-text);
+  font-size: 14px;
+  font-weight: 600;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+.platform-mobile .mps .rc-quick-btn:active { transform: scale(0.98); opacity: 0.9; }
+.platform-mobile .mps .rc-quick-btn.is-primary {
+  border-color: transparent;
+  background-color: var(--color-primary);
+  color: #fff;
+  box-shadow: 0 6px 14px -6px var(--rc-glow-strong);
+}
+
+/* ---- 首层：分组入口列表（整卡 + 分隔线）---- */
+.platform-mobile .mps .settings-group-title {
+  margin: 4px 4px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--color-text-tertiary);
+}
+.platform-mobile .mps .settings-group-list {
+  gap: 0;
+  border: 1px solid var(--glass-border);
+  border-radius: 18px;
+  background-color: var(--glass-bg);
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.platform-mobile .mps .settings-group-row {
+  min-height: 64px;
+  padding: 12px 14px;
+  border: none;
+  border-bottom: 1px solid var(--glass-border);
+  border-radius: 0;
+  background-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  transition: background-color 0.12s ease;
+}
+.platform-mobile .mps .settings-group-row:last-child { border-bottom: none; }
+.platform-mobile .mps .settings-group-row:active { background-color: var(--glass-bg-hover); transform: none; }
+.platform-mobile .mps .settings-group-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background-color: color-mix(in srgb, var(--color-primary) 11%, transparent);
+  color: var(--color-primary);
+}
+.platform-mobile .mps .settings-group-name { font-size: 15px; font-weight: 600; }
+.platform-mobile .mps .settings-group-desc { font-size: 12px; color: var(--color-text-secondary); }
+.platform-mobile .mps .settings-group-arrow { color: var(--color-text-tertiary); }
+
+/* ---- 二级页：子分段胶囊 ---- */
+.platform-mobile .mps .mobile-sub-tabs {
+  margin: 12px 0;
+  padding: 4px;
+  gap: 4px;
+  border: none;
+  border-radius: 13px;
+  background-color: color-mix(in srgb, var(--color-text) 5%, transparent);
+  overflow-x: auto;
+  flex-wrap: nowrap;
+}
+.platform-mobile .mps .mobile-sub-tab {
+  flex: 1 0 auto;
+  min-width: 76px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 10px;
+  background-color: transparent;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+.platform-mobile .mps .mobile-sub-tab.active {
+  background-color: var(--color-surface);
+  color: var(--color-primary);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
+}
+
+/* ---- 二级页：设置行卡片 ---- */
+.platform-mobile .mps .settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 100% !important;
+  padding-bottom: 20px;
+}
 .platform-mobile .mps .settings-form .setting-row {
   flex-direction: column;
-  gap: 6px;
+  align-items: stretch;
+  gap: 8px;
+  margin: 0;
+  padding: 13px 14px;
+  border: 1px solid var(--glass-border);
+  border-radius: 14px;
+  background-color: var(--glass-bg);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
+.platform-mobile .mps .settings-form .setting-row.is-label-less { padding: 12px; }
 .platform-mobile .mps .settings-form .setting-row-label {
   width: 100%;
   padding-right: 0;
-  line-height: 1.4;
+  line-height: 1.35;
   text-align: left;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text);
 }
 .platform-mobile .mps .settings-form .setting-row-body,
-.platform-mobile .mps .settings-form .setting-row-content {
-  width: 100%;
+.platform-mobile .mps .settings-form .setting-row-content { width: 100%; }
+.platform-mobile .mps .settings-form .setting-row-content { min-height: 0; gap: 10px; }
+.platform-mobile .mps .settings-form .setting-row-tip { font-size: 12px; line-height: 1.55; color: var(--color-text-secondary); }
+.platform-mobile .mps .settings-form .setting-row-tip-block { margin-top: 6px; }
+
+/* 纯开关行：标题左、开关右，说明落下一行（避免标题/开关/说明三行堆叠） */
+.platform-mobile .mps .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch):not(.setting-row-tip))) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  row-gap: 4px;
+  padding: 12px 14px;
+}
+.platform-mobile .mps .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch):not(.setting-row-tip))) .setting-row-body,
+.platform-mobile .mps .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch):not(.setting-row-tip))) .setting-row-content {
+  display: contents;
+}
+.platform-mobile .mps .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch):not(.setting-row-tip))) .setting-row-label {
+  grid-column: 1;
+  grid-row: 1;
+}
+.platform-mobile .mps .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch):not(.setting-row-tip))) .setting-row-content > .el-switch {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+  margin: 0;
+}
+.platform-mobile .mps .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch):not(.setting-row-tip))) .setting-row-tip {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  margin: 0;
+}
+
+.platform-mobile .mps .settings-form .el-switch { height: 26px; }
+.platform-mobile .mps .settings-form .el-input__wrapper,
+.platform-mobile .mps .settings-form .el-select__wrapper {
+  min-height: 40px;
+  border-radius: 10px;
+}
+.platform-mobile .mps .settings-form .el-button {
+  min-height: 36px;
+  border-radius: 10px;
 }
 .platform-mobile .mps .settings-form .setting-row-content > .el-select,
 .platform-mobile .mps .settings-form .setting-row-content > .el-input,
 .platform-mobile .mps .settings-form .setting-row-content > .el-input-number,
-.platform-mobile .mps .settings-form .setting-row-content > .el-autocomplete {
+.platform-mobile .mps .settings-form .setting-row-content > .el-autocomplete,
+.platform-mobile .mps .settings-form .setting-row-content > .el-date-editor {
   width: 100% !important;
   max-width: 100%;
 }
+.platform-mobile .mps .settings-form .setting-row-content > div { max-width: 100%; }
 .platform-mobile .mps .settings-form .el-radio-group {
   max-width: 100%;
   display: flex;
   flex-wrap: wrap;
 }
-.platform-mobile .mps .connect-url-box {
-  max-width: 100%;
-  flex-wrap: wrap;
-}
+.platform-mobile .mps .settings-form .el-radio-button { flex: 1 1 auto; }
+.platform-mobile .mps .settings-form .el-radio-button__inner { width: 100%; padding: 8px 10px; }
+.platform-mobile .mps .connect-url-box { max-width: 100%; flex-wrap: wrap; }
 .platform-mobile .mps .connect-url-box code {
   min-width: 0;
   flex: 1 1 140px;
@@ -3957,8 +4227,195 @@ onMounted(async () => {
   word-break: break-all;
 }
 .platform-mobile .mps .server-base-row { flex-wrap: wrap; }
-.platform-mobile .mps .server-base-row .el-input {
-  width: 100% !important;
+.platform-mobile .mps .server-base-row .el-input { width: 100% !important; max-width: 100%; }
+.platform-mobile .mps .clip-actions { margin: 4px 0 14px; flex-wrap: wrap; gap: 8px; }
+
+/* 主题色：三列等宽网格，点按目标 ≥40px */
+.platform-mobile .mps .theme-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+.platform-mobile .mps .theme-chip {
+  justify-content: center;
+  min-height: 40px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  font-size: 13px;
+  background-color: var(--color-bg);
+}
+.platform-mobile .mps .theme-chip.active {
+  border-color: var(--chip-color);
+  background-color: color-mix(in srgb, var(--chip-color) 14%, transparent);
+  font-weight: 600;
+}
+
+/* ---- 数据页：卡片化操作区 ---- */
+.platform-mobile .mps .data-section {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--glass-border);
+  border-radius: 16px;
+  background-color: var(--glass-bg);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.platform-mobile .mps .data-section .el-button {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  border-radius: 12px;
+}
+.platform-mobile .mps .data-section .el-button:first-child { grid-column: 1 / -1; }
+
+/* ---- 功能与扩展 ---- */
+.platform-mobile .mps .mobile-feature-row,
+.platform-mobile .mps .mobile-feature-manage {
+  min-height: 64px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.platform-mobile .mps .mobile-feature-manage { border-style: solid; }
+.platform-mobile .mps .mobile-feature-empty {
+  padding: 30px 14px;
+  border-radius: 14px;
+  background-color: var(--glass-bg);
+  font-size: 13px;
+}
+
+/* ---- 外观与宠物 / 皮肤页 ---- */
+.platform-mobile .mps .skin-page { gap: 14px; }
+.platform-mobile .mps .skin-page-tip {
+  padding: 12px 14px;
+  border: 1px solid var(--glass-border);
+  border-radius: 14px;
+  background-color: var(--glass-bg);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.platform-mobile .mps .skin-section-label { font-size: 14px; }
+.platform-mobile .mps .skin-section-hint { display: block; margin-top: 4px; font-size: 12px; line-height: 1.5; }
+.platform-mobile .mps .skin-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+
+/* ---- 关于页：品牌卡 + 信息卡 ---- */
+.platform-mobile .mps .about-section {
+  margin: 0 0 12px;
+  padding: 16px;
+  border: 1px solid var(--glass-border);
+  border-radius: 16px;
+  background-color: var(--glass-bg);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.platform-mobile .mps .about-section[style*="margin-top"] { margin-top: 12px !important; }
+.platform-mobile .mps .about-hero {
+  --about-glow: color-mix(in srgb, var(--color-primary) 45%, transparent);
+  padding: 18px 16px;
+}
+.platform-mobile .mps .about-brand { display: flex; align-items: center; gap: 12px; }
+.platform-mobile .mps .about-logo {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background-color: var(--color-primary);
+  color: #fff;
+  font-size: 22px;
+  font-weight: 700;
+  box-shadow: 0 6px 14px -6px var(--about-glow);
+}
+.platform-mobile .mps .about-brand-text h3 { margin: 0; font-size: 18px; }
+.platform-mobile .mps .about-brand-text em {
+  margin-left: 4px;
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+.platform-mobile .mps .about-version {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--color-primary);
+  background-color: color-mix(in srgb, var(--color-primary) 11%, transparent);
+}
+.platform-mobile .mps .about-desc {
+  margin: 12px 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--color-text-secondary);
+}
+.platform-mobile .mps .about-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--glass-border);
+}
+.platform-mobile .mps .about-meta-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.platform-mobile .mps .about-meta-row > span { flex: 0 0 62px; color: var(--color-text-tertiary); }
+.platform-mobile .mps .about-meta-row > strong,
+.platform-mobile .mps .about-meta-row > a {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  color: var(--color-text);
+  word-break: break-all;
+}
+.platform-mobile .mps .about-meta-row > a { color: var(--color-primary); text-decoration: none; }
+.platform-mobile .mps .about-section h3 { font-size: 15px; margin-bottom: 10px; }
+.platform-mobile .mps .about-section p { font-size: 12.5px; }
+.platform-mobile .mps .pressure-status-card { padding: 14px; }
+.platform-mobile .mps .pressure-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* ---- 内嵌管理页（模型 / 智能体 / 技能 / 工具）：tab 换行平铺、筛选控件换行，窄屏不截断 ---- */
+.platform-mobile .mps .glass-tabs.is-mobile-group { padding-top: 8px; }
+.platform-mobile .mps .settings-feature-pane { padding-bottom: 24px; }
+.platform-mobile .mps .settings-feature-pane .el-tabs__header { margin-bottom: 10px; }
+.platform-mobile .mps .settings-feature-pane .el-tabs__nav-wrap::after { display: none; }
+.platform-mobile .mps .settings-feature-pane .el-tabs__nav-scroll { overflow: visible; }
+.platform-mobile .mps .settings-feature-pane .el-tabs__nav {
+  flex-wrap: wrap;
+  transform: none !important;
+  gap: 4px;
+}
+.platform-mobile .mps .settings-feature-pane .el-tabs__nav-prev,
+.platform-mobile .mps .settings-feature-pane .el-tabs__nav-next { display: none; }
+.platform-mobile .mps .settings-feature-pane .el-tabs__active-bar { display: none; }
+.platform-mobile .mps .settings-feature-pane .el-tabs__item {
+  height: 32px;
+  line-height: 32px;
+  padding: 0 12px !important;
+}
+/* 内嵌页的 SearchToolbar：操作区换行平铺（原窄屏是横向滚动，右侧下拉会被截断一半） */
+.platform-mobile .mps .settings-feature-pane .st-actions {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+.platform-mobile .mps .settings-feature-pane .st-actions .tool-side-segment {
+  flex: 1 1 100%;
   max-width: 100%;
+  overflow-x: auto;
+}
+.platform-mobile .mps .settings-feature-pane .st-actions .yz-cat-select {
+  flex: 1 1 100%;
+  width: 100%;
+}
+.platform-mobile .mps .settings-feature-pane .st-actions .el-button {
+  flex: 1 1 100%;
+  margin-left: 0;
 }
 </style>

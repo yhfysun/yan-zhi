@@ -1,6 +1,6 @@
 <template>
-  <div class="setting-row">
-    <label v-if="label" class="setting-row-label">{{ label }}</label>
+  <div class="setting-row" :class="{ 'is-label-less': !label || !label.trim() }">
+    <label v-if="label && label.trim()" class="setting-row-label">{{ label }}</label>
     <div class="setting-row-body">
       <div class="setting-row-content">
         <slot />

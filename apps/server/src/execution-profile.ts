@@ -58,6 +58,30 @@ export function ensureHostedWorkspaceRoot(userId?: string | null): string {
   return root;
 }
 
+/** 本机多用户部署下每个用户独立的文件目录（与全局工作目录隔离，避免跨用户读写/删除）。 */
+export function localUserWorkspaceRootForUser(userId?: string | null): string {
+  return path.join(resolveHostedDataRoot(), 'user-workspaces', safeSegment(String(userId || 'guest')));
+}
+
+/** 当前用户执行后台任务/文件的沙箱目录：网络版用受管工作区，本机多用户用独立用户目录。 */
+export function userSandboxRootFor(
+  userId?: string | null,
+  profile: ExecutionProfile = getExecutionProfile(),
+): string {
+  return isHostedNetworkProfile(profile)
+    ? hostedWorkspaceRootForUser(userId)
+    : localUserWorkspaceRootForUser(userId);
+}
+
+export function ensureUserSandboxRoot(
+  userId?: string | null,
+  profile: ExecutionProfile = getExecutionProfile(),
+): string {
+  const root = userSandboxRootFor(userId, profile);
+  fs.mkdirSync(root, { recursive: true });
+  return root;
+}
+
 /**
  * hosted_network 下仍可能被模型直接调用、但会落到 Web 宿主机文件/进程的工具。
  * 这些能力在网络版必须先硬拒绝；完成壳能力桥/隔离 worker 后从清单移除并重新登记。
@@ -151,6 +175,8 @@ const HOSTED_HARD_DENY_EXACT = new Set([
 export const HOSTED_WEB_EXECUTABLE_TOOLS = new Set([
   // 图片与 OCR
   'image_analyze',
+  // 独立隔离执行 worker：仅在启用时执行，不触碰 Web 宿主机
+  'sandbox_worker',
   'api_tool_ocr',
   'api_image_generate',
   'api_codex_image_generate',

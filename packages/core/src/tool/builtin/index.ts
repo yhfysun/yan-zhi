@@ -20,6 +20,7 @@ export { CodeDiagnosticsTool, runCodeDiagnostics, invalidateDiagnosticsCache, ty
 export { CodeVerifyTool, buildCodeVerifyPlan, detectPackageManager, type CodeVerifyMode, type PackageManager } from './code-verify';
 export { CodeDebtScanTool, type CodeDebtItem } from './code-debt-scan';
 export { SandboxExecTool, buildDockerSandboxArgs } from './sandbox-exec';
+export { SandboxWorkerTool } from './sandbox-worker';
 export { GitWorktreeTool, buildGitWorktreeArgs } from './git-worktree';
 export { loadTsCompiler, tryParseAst, parseWithTs, type AstFileSummary } from './code-ast';
 export { JsExecTool } from './js-exec';
@@ -89,7 +90,7 @@ export { AppOpenWindowTool } from './app-open-window';
 export { ScreenRecordTool } from './screen-record';
 export { DemoComposeTool } from './demo-compose';
 export { AnimComposeTool } from './anim-compose';
-export { PublishEnqueueTool } from './publish-enqueue';
+export { PublishEnqueueTool, PublishDispatchTool } from './publish-enqueue';
 export { PublishMarkPublishedTool } from './publish-mark-published';
 export { PublishRecordStatsTool } from './publish-record-stats';
 export { DesignAssetSitesTool } from './design-asset-sites';
@@ -175,7 +176,8 @@ import { AppOpenWindowTool } from './app-open-window';
 import { ScreenRecordTool } from './screen-record';
 import { DemoComposeTool } from './demo-compose';
 import { AnimComposeTool } from './anim-compose';
-import { PublishEnqueueTool } from './publish-enqueue';
+import { PublishEnqueueTool, PublishDispatchTool } from './publish-enqueue';
+import { SandboxWorkerTool } from './sandbox-worker';
 import { PublishMarkPublishedTool } from './publish-mark-published';
 import { PublishRecordStatsTool } from './publish-record-stats';
 import { DesignAssetSitesTool } from './design-asset-sites';
@@ -219,6 +221,8 @@ export function registerBuiltInTools(registry: ToolRegistry): void {
   // 保留实现供后续显式启用的可选集成，但绝不默认注册为代码智能体能力。
   registry.register(new GitWorktreeTool());
   registry.register(new JsExecTool());
+  // 独立隔离执行 worker（2026-12-27）：仅在服务端启用且宿主 Docker 可用时执行，否则 fail-closed
+  registry.register(new SandboxWorkerTool());
   // 网络安全工具族（port_scan/lan_scan/tcp_send/udp_send/dns_lookup/security）已停止注册（2026-09-14 工具瘦身：
   // 渗透调试向、日常任务用不到，security 还依赖 python 运行时；源码保留，需要时恢复下一行即可）。
   // registry.register(new PortScanTool());
@@ -306,6 +310,7 @@ export function registerBuiltInTools(registry: ToolRegistry): void {
   registry.register(new AnimComposeTool());
   // 发布队列入队（只入队不发布；server executeTool 拦截写库）
   registry.register(new PublishEnqueueTool());
+  registry.register(new PublishDispatchTool());
   // 发布完成回写（approved → published；server executeTool 拦截）
   registry.register(new PublishMarkPublishedTool());
   // 发布后数据回传（复盘链路；server executeTool 拦截）

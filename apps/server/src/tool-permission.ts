@@ -65,7 +65,7 @@ const WRITE_TOOLS = new Set([
   //   model_inspect / model_spec 只读，不进本清单。
   'model_eval', 'model_tx',
   // —— 任意代码执行 ——
-  'cmd_exec', 'python_exec',
+  'cmd_exec', 'python_exec', 'sandbox_worker',
   // —— 浏览器：会改变页面/远端状态的操作 ——
   'browser_click', 'browser_type', 'browser_press_key', 'browser_hover',
   'browser_fill_form', 'browser_submit_form', 'browser_select_option',
@@ -105,6 +105,8 @@ const WRITE_TOOLS = new Set([
   'plugin_computer-use__computer_control_app_approval',
   // 控制统一后台任务（暂停/恢复/取消）会改变真实进程/下载状态。
   'job_control',
+  // 凭证保管箱：vault_request 会带密钥出网，vault_forget 不可逆删凭证 —— 只读会话必须走授权。
+  'vault_request', 'vault_forget',
   // 脚本与确定性循环都能点击/输入/改页面，按写操作授权
   'browser_run_script', 'browser_run_loop',
   // 配方会执行上传/填表/点发布（可能改变远端状态）——按写操作管控
@@ -144,6 +146,7 @@ const WRITE_TOOLS = new Set([
   'anim_compose',
   // —— 发布队列：新建待发布条目（写库）——
   'publish_enqueue',
+  'publish_dispatch',
   // —— 发布队列：完成回写（写库）——
   'publish_mark_published',
   // —— 发布队列：数据回传（写库）——
@@ -312,6 +315,42 @@ const WRITE_TOOLS = new Set([
 ]);
 
 /**
+ * 会读取/改写/新增**用户本机数据**的工具（文件、文档、数据产物、Git 工作区、空间记忆）。
+ *
+ * ★ 2026-12-27 用户口径：任务页的权限控制的是用户本机数据 ——
+ *   默认安全档（readonly）允许读取本机数据，但改写/新增/删除必须先经用户授权；
+ *   网络客户端通过壳端文件能力读写用户本机文件时同样受此权限控制。
+ *   Web 纯浏览器没有本机文件能力，受管工作区写入不在此列（保持 Web 业务能力可用）。
+ */
+const USER_LOCAL_DATA_WRITE_TOOLS = new Set([
+  // 文件系统
+  'file_write', 'file_edit', 'file_transcode',
+  'api_artifact_save',
+  // 办公文档 / 数据产物
+  'office_create', 'office_write',
+  'doyz', 'data_save', 'build_chart_dsl', 'build_dashboard_dsl',
+  'novel_write_chapter', 'novel_tuiwen',
+  // 几何/模型工程落盘
+  'model_eval', 'model_tx',
+  // 剪辑草稿导出（写工作目录外的剪映草稿目录）；录屏/成片合成属于正常业务产物，不在此列
+  'clip_jianying',
+  // Git 写操作（改动用户本机仓库）
+  'git_worktree',
+  'api_git_add', 'api_git_commit', 'api_git_push', 'api_git_pull', 'api_git_fetch',
+  'api_git_stage_hunks', 'api_git_checkout', 'api_git_restore',
+  'api_git_stash_save', 'api_git_stash_pop',
+  'api_git_tag_create', 'api_git_tag_delete', 'api_git_revert', 'api_git_reset',
+  'api_git_cherry_pick', 'api_git_rebase', 'api_git_merge',
+  // 空间记忆 / 经验档案（写用户磁盘上的 .md）
+  'api_space_memory_append', 'api_experience_write',
+]);
+
+export function isUserLocalDataWriteTool(toolName: string): boolean {
+  const variants = toolNameVariants(toolName);
+  return variants.some((n) => USER_LOCAL_DATA_WRITE_TOOLS.has(n));
+}
+
+/**
  * 会话挂载但副作用不可静态判定的来源（readonly 模式拒绝执行）。
  *
  * `wf_` 工作流必须算进来：一条 DAG 里可能有 tool 节点（file_write / api_image_generate /
@@ -372,7 +411,7 @@ export interface ToolPermissionVerdict {
 /** 命令执行类工具：目标路径藏在命令/代码字符串里，静态抽不出来（与 path-guard 的 COMMAND_TOOLS 同义） */
 export const COMMAND_TOOL_NAMES = new Set([
   'cmd_exec', 'python_exec', 'py_save_exec', 'code_verify', 'code_diagnostics',
-  'codex_exec', 'sandbox_exec', 'api_custom_tool_execute',
+  'codex_exec', 'sandbox_exec', 'sandbox_worker', 'api_custom_tool_execute',
 ]);
 
 // ───────────────────────── 审批矩阵（2026-10-19，对标 Codex 的 sandbox × approval）─────────
@@ -406,7 +445,7 @@ export const PERMISSION_MATRIX: Record<PermissionMode, PermissionPolicy> = {
   readonly: {
     sandbox: 'workspace-write',
     approval: 'always',
-    summary: '正常业务工具直接执行；只有能直接执行命令/代码的工具、不可控外部来源与越界访问先问用户。',
+    summary: '可读取本机数据；改写/新增/删除本机数据、执行命令/代码、不可控外部来源与越界访问先问用户。',
   },
   default: {
     sandbox: 'workspace-write',
@@ -485,35 +524,43 @@ export function checkToolPermission(
 ): ToolPermissionVerdict {
   const hostedDeny = hostedToolHardDenyReason(toolName, profile, opts);
   if (hostedDeny) return { allowed: false, reason: hostedDeny };
+  const hosted = isHostedNetworkProfile(profile);
+  const requirements = deviceBridgeRequirements(toolName);
+  const bridgedToDevice = hosted
+    && requirements.length > 0
+    && requirements.every((cap) => opts?.deviceCapabilities?.[cap] === true);
   // 图片、文件与数据分析是所有 Web 成员可用的产品能力，只落在其受管工作区；
   // python_exec 的用户代码另走 bwrap 无网络沙箱。
-  if (isHostedNetworkProfile(profile) && isHostedWebExecutableTool(toolName)) {
+  // ★ 但如果该工具已桥接到用户自己的本机壳，它读写的是**用户本机数据**，
+  //   必须继续受输入框权限控制（见下方 USER_LOCAL_DATA_WRITE_TOOLS）。
+  if (hosted && isHostedWebExecutableTool(toolName) && !bridgedToDevice) {
     return { allowed: true };
   }
   // ★★ 2026-12-24 用户拍板：权限闸只严格审查「能直接执行命令/任意代码」的工具，以及副作用
   //   无法静态判定的外部来源；其它正常业务工具（文件/办公/图片/视频/媒体/浏览器/电脑操作/委派）
   //   全部直接放行。默认档不能再把视频生成、文档处理等应用功能一刀切拦成“只读”。
+  // ★★★ 2026-12-27 用户口径：任务页权限控制的是**用户本机数据**（读/改写/新增）。
+  //   默认安全档允许读取本机数据；改写/新增/删除本机文件（含网络客户端经壳端读写）需授权确认。
   const effectiveMode: PermissionMode = mode;
   const action = classifyToolAction(toolName);
   const variants = toolNameVariants(toolName);
   const uncontrollablePrefix = UNCONTROLLABLE_PREFIXES.find(
     (p) => variants.some((n) => n.startsWith(p)),
   );
-  if (action !== 'exec' && !uncontrollablePrefix) return { allowed: true };
+  const localDataWrite = isUserLocalDataWriteTool(toolName);
+  const touchesUserLocalData = localDataWrite && (!hosted || bridgedToDevice);
+  if (action !== 'exec' && !uncontrollablePrefix && !touchesUserLocalData) return { allowed: true };
   if (effectiveMode === 'all' || effectiveMode === 'full') return { allowed: true };
   // default（标准档）：命令工具由 path-guard 做「本会话首次确认」，危险工具由 DANGEROUS_TOOLS 确认；
-  // 这里不提前拦截，避免同一次命令弹两次确认卡。
+  // 本机数据写入在工作目录内直接放行、越界由路径守卫询问。
   if (effectiveMode === 'default') return { allowed: true };
 
-  if (isHostedNetworkProfile(profile)) {
-    const requirements = deviceBridgeRequirements(toolName);
-    const bridged = requirements.length > 0
-      && requirements.every((cap) => opts?.deviceCapabilities?.[cap] === true);
-    if (bridged) {
+  if (hosted) {
+    if (bridgedToDevice) {
       return {
         allowed: false,
         needsAuthorization: true,
-        reason: `工具 \`${toolName}\` 将在绑定的本机壳执行，网络版只读模式需用户授权后执行。`,
+        reason: `工具 \`${toolName}\` 将在绑定的本机壳读写/执行用户本机数据，默认安全档需用户授权后执行。`,
       };
     }
     return {
@@ -530,6 +577,13 @@ export function checkToolPermission(
       allowed: false,
       needsAuthorization: true,
       reason: `外部来源工具 \`${toolName}\`（${uncontrollablePrefix.slice(0, -1)}）的副作用不可判定，需用户确认后执行。`,
+    };
+  }
+  if (touchesUserLocalData) {
+    return {
+      allowed: false,
+      needsAuthorization: true,
+      reason: `工具 \`${toolName}\` 会改写/新增用户本机数据，默认安全档需用户确认后执行。`,
     };
   }
   return { allowed: true };
@@ -589,6 +643,41 @@ export function parseToolAuthResult(raw: string): 'allow' | 'deny' {
   } catch { /* 非 JSON，走文本兜底 */ }
   if (/^allow$/i.test(s) || s === '允许' || s === '批准') return 'allow';
   return 'deny';
+}
+
+// ============================================================
+// 运维模式工具边界（2026-12-27 用户口径）
+// ============================================================
+
+/**
+ * 运维模式只允许操作**用户已连接的远程服务器**（SSH / Docker / 数据库 / SFTP），
+ * 绝不允许把「应用运行的服务器（后端宿主机）」当作运维目标：
+ * 本地命令/代码、宿主机文件、系统监控、进程/应用启停等工具一律拒绝。
+ */
+const OPS_MODE_ALLOWED_TOOL_NAMES = new Set([
+  'ssh_exec', 'ssh_upload', 'ssh_download',
+  'docker_ps', 'docker_logs', 'docker_restart',
+  'db_query',
+  'monitor_overview', 'monitor_run',
+  'runbook_list', 'runbook_run', 'runbook_get_run', 'runbook_cancel_run',
+  'conn_list', 'conn_create', 'conn_update', 'conn_delete', 'conn_move',
+  'group_create', 'group_rename', 'group_delete',
+  'sftp_list', 'sftp_mkdir', 'sftp_rename', 'sftp_backup', 'sftp_delete',
+]);
+
+const OPS_MODE_ALLOWED_PREFIXES = ['plugin_ops-shell__'];
+
+export function isOpsModeAllowedTool(toolName: string): boolean {
+  const variants = toolNameVariants(toolName);
+  if (variants.some((n) => OPS_MODE_ALLOWED_PREFIXES.some((p) => n.startsWith(p)))) return true;
+  if (variants.some((n) => OPS_MODE_ALLOWED_TOOL_NAMES.has(n) || INTERACTION_TOOLS.has(n))) return true;
+  return false;
+}
+
+/** 返回非空 = 该工具在运维模式下必须拒绝（不得作用于应用所在服务器）。 */
+export function opsModeToolDenyReason(toolName: string): string | null {
+  if (isOpsModeAllowedTool(toolName)) return null;
+  return `运维模式只能操作已连接的远程服务器（SSH/Docker/数据库/SFTP），禁止在应用运行的服务器上执行命令、读写本机文件或启停应用：${toolName}`;
 }
 
 // ============================================================

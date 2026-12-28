@@ -4,8 +4,9 @@
 // 这是「写入 ≠ 生效」的主战场：表里必须真的长出预期的行。
 import { describe, it, expect } from 'vitest';
 import {
-  ensureCategory, listCategories, renameCategory, deleteCategory,
-  createNote, updateNote, listNotes, toggleStar, togglePin, deleteNote,
+  ensureCategory, listCategories, renameCategory, deleteCategory, updateCategoryColor,
+  createNote, updateNote, listNotes, toggleStar, togglePin, deleteNote, getNote,
+  listTrashNotes, restoreNote, purgeNote,
   dueReminders, drainReminders, ackReminders,
 } from '../src/notes/service';
 
@@ -88,6 +89,40 @@ describe('笔记 CRUD · 收藏/置顶分离', () => {
     deleteNote(uidA, n.id);
     expect(listNotes(uidA, { q: '待删除' }).length).toBe(0);
     expect(() => updateNote(uidA, 'nt_not_exist', { title: 'x' })).toThrow(/不存在/);
+  });
+});
+
+describe('★ 回收站（软删可恢复）与分类颜色', () => {
+  const uidC = `note-user-c-${Date.now()}`;
+  it('删除进回收站：普通列表查不到，回收站可查并可恢复', () => {
+    const n = createNote(uidC, { title: '回收站样本', content: '正文' });
+    deleteNote(uidC, n.id);
+    expect(listNotes(uidC, { q: '回收站样本' }).length).toBe(0);
+    expect(getNote(uidC, n.id)).toBeNull();
+    expect(listTrashNotes(uidC).some((x) => x.id === n.id)).toBe(true);
+    expect(() => updateNote(uidC, n.id, { title: 'x' })).toThrow(/不存在/);
+
+    const restored = restoreNote(uidC, n.id);
+    expect(restored.deletedAt).toBeNull();
+    expect(listNotes(uidC, { q: '回收站样本' }).some((x) => x.id === n.id)).toBe(true);
+    expect(listTrashNotes(uidC).some((x) => x.id === n.id)).toBe(false);
+  });
+
+  it('回收站永久删除：只有回收站里的笔记才能永久删', () => {
+    const n = createNote(uidC, { title: '永久删除样本' });
+    expect(() => purgeNote(uidC, n.id)).toThrow(/回收站/);
+    deleteNote(uidC, n.id);
+    purgeNote(uidC, n.id);
+    expect(getNote(uidC, n.id, { includeDeleted: true })).toBeNull();
+  });
+
+  it('分类颜色标签：只接受 #rrggbb，可清除', () => {
+    const c = ensureCategory(uidC, '彩色分类');
+    const colored = updateCategoryColor(uidC, c.id, '#3B82F6');
+    expect(colored.color).toBe('#3b82f6');
+    expect(listCategories(uidC).find((x) => x.id === c.id)?.color).toBe('#3b82f6');
+    // 非法颜色值被归一化为空（拒绝任意 CSS 注入）
+    expect(updateCategoryColor(uidC, c.id, 'url(javascript:alert(1))').color).toBeNull();
   });
 });
 

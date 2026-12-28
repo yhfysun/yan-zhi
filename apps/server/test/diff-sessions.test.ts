@@ -9,6 +9,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import express from 'express';
+import jwt from 'jsonwebtoken';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,11 +29,12 @@ function write(p: string, content: string): void {
   fs.writeFileSync(p, content);
 }
 
-/** 测试用身份注入：x-test-user 头 → req.user（生产由 auth 中间件填） */
+/** 测试用身份：签真实 Bearer JWT，走生产同一条 authMiddleware 校验路径 */
+const JWT_SECRET = process.env.JWT_SECRET || 'yan-zhi-secret-change-in-production';
 function headers(user?: string, json = false): Record<string, string> {
   const h: Record<string, string> = {};
   if (json) h['content-type'] = 'application/json';
-  if (user) h['x-test-user'] = user;
+  if (user) h['authorization'] = `Bearer ${jwt.sign({ userId: user, username: user }, JWT_SECRET, { expiresIn: '1h' })}`;
   return h;
 }
 
@@ -59,7 +61,14 @@ function seedSession(id: string, userId: string, createdAt: number): void {
   ).run(id, userId, '{"path":"a.txt"}', '{"path":"b.txt"}', '{"ignoreWhitespace":false}', '{"added":1,"deleted":0,"truncated":false}', createdAt);
 }
 
+let prevAuthMode: string | undefined;
+
 beforeAll(async () => {
+  // 本文件验证 multi 模式下的 user_id 隔离：setup-env-isolation 默认钉 guest，
+  // guest 模式下 authMiddleware 会把所有请求身份统一成 LOCAL_USER，隔离无法被验证。
+  prevAuthMode = process.env.YZ_AUTH_MODE;
+  process.env.YZ_AUTH_MODE = 'multi';
+
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-diff-session-'));
   dirA = path.join(tmp, 'a');
   dirB = path.join(tmp, 'b');
@@ -70,12 +79,6 @@ beforeAll(async () => {
 
   const app = express();
   app.use(express.json({ limit: '16mb' }));
-  // 身份注入：与 auth.ts 一样把身份挂到 req.user（只是这里换成测试头）
-  app.use((req, _res, next) => {
-    const u = req.headers['x-test-user'];
-    if (typeof u === 'string' && u) (req as any).user = { userId: u, username: u };
-    next();
-  });
   app.use('/api/diff', diffRouter);
   await new Promise<void>((resolve) => {
     server = app.listen(0, '127.0.0.1', () => resolve());
@@ -85,6 +88,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
+  if (prevAuthMode === undefined) delete process.env.YZ_AUTH_MODE;
+  else process.env.YZ_AUTH_MODE = prevAuthMode;
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 清理失败不影响结论 */ }
 });
 

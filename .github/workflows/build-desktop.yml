@@ -80,6 +80,9 @@ jobs:
     runs-on: macos-latest
     strategy:
       fail-fast: false
+      # GitHub 托管 macOS arm64 并发额度很小，一次排队 22 个会因容量约束
+      # 排队近 1 小时后被取消（2026-12 实测）。限流让任务有序消化而不是被取消。
+      max-parallel: 3
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     # 受限网络：可用仓库 Secrets 覆盖下载源 / pip 源（与本地 build-python-runtime.mjs 约定一致）
     env:

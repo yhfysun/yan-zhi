@@ -2,7 +2,7 @@
   <div class="task-board">
     <div class="tb-toolbar">
       <div class="tb-toolbar-left">
-        <el-button size="small" text @click="goBack">返回任务</el-button>
+        <el-button v-if="!isMobileShell" size="small" text @click="goBack">返回任务</el-button>
         <el-select
           v-model="store.activeProjectId"
           size="small"
@@ -13,7 +13,7 @@
           <el-option v-for="p in store.projects" :key="p.id" :label="p.name" :value="p.id" />
         </el-select>
         <el-button v-if="!isMobileShell" size="small" @click="projectDialog = true">新建项目</el-button>
-        <el-button size="small" type="primary" :disabled="!store.activeProjectId" @click="issueDialog = true">新建议题</el-button>
+        <el-button size="small" type="primary" class="tb-new-issue" @click="openIssueDialog">新建议题</el-button>
         <el-button v-if="!isMobileShell" size="small" type="danger" plain :disabled="!store.activeProjectId" @click="onDeleteProject">删除项目</el-button>
         <el-dropdown v-if="isMobileShell" trigger="click" @command="onMobileToolbarCommand">
           <el-button size="small" class="tb-more-btn">
@@ -42,9 +42,11 @@
         v-if="isMobileShell"
         size="small"
         class="tb-mobile-filter-toggle"
+        :class="{ 'is-active': mobileFiltersOpen || activeFilterCount > 0 }"
         @click="mobileFiltersOpen = !mobileFiltersOpen"
       >
         <el-icon><Filter /></el-icon><span>{{ mobileFiltersOpen ? '收起' : '筛选' }}</span>
+        <span v-if="activeFilterCount" class="tb-filter-badge">{{ activeFilterCount }}</span>
       </el-button>
 
       <div v-if="!isMobileShell" class="tb-toolbar-right">
@@ -78,7 +80,9 @@
     </div>
 
     <div class="tb-workspace">
-      <el-empty v-if="!store.projects.length && !store.loading" description="还没有看板项目，先新建一个" class="tb-empty" />
+      <el-empty v-if="!store.projects.length && !store.loading" description="还没有看板项目，先新建一个" class="tb-empty">
+        <el-button type="primary" @click="projectDialog = true">新建看板项目</el-button>
+      </el-empty>
 
       <!-- 看板视图 -->
       <div v-else-if="viewMode === 'board'" class="tb-columns">
@@ -231,7 +235,7 @@
     </div>
 
     <!-- 议题详情 -->
-    <el-drawer v-model="drawerOpen" size="580px" :title="detailTitle" destroy-on-close append-to-body>
+    <el-drawer v-model="drawerOpen" :size="isMobileShell ? '100%' : '580px'" :title="detailTitle" destroy-on-close append-to-body>
       <template v-if="store.detail">
         <div class="tb-detail-actions">
           <el-button size="small" @click="openInNewConversation">在新对话打开</el-button>
@@ -1244,6 +1248,27 @@ function resetFilters(): void {
   filters.priority = '';
   filters.assignee = '';
   filters.label = '';
+}
+
+/** 移动端筛选角标：提示当前生效的筛选条件数量 */
+const activeFilterCount = computed(() => {
+  let count = 0;
+  if (filters.query.trim()) count++;
+  if (filters.status) count++;
+  if (filters.priority) count++;
+  if (filters.assignee) count++;
+  if (filters.label.trim()) count++;
+  return count;
+});
+
+/** 新建议题：没有项目时先引导新建项目（移动端按钮不再灰掉无反馈） */
+function openIssueDialog(): void {
+  if (!store.activeProjectId) {
+    ElMessage.info('先新建一个看板项目，再创建议题');
+    projectDialog.value = true;
+    return;
+  }
+  issueDialog.value = true;
 }
 
 function onMobileToolbarCommand(command: string): void {
@@ -3235,51 +3260,98 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
-/* 移动端任务看板：主操作常驻，低频操作收进“更多”，筛选默认收起，避免工具条挤成半屏。 */
+/* 移动端任务看板：工具条改两列网格 ——
+   第 1 行「项目选择 + 更多」、第 2 行「新建议题 + 筛选」、第 3 行「视图切换」整行；
+   筛选面板展开为独立卡片，不再让「更多」「筛选」各自独占一行。 */
 .platform-mobile .task-board {
   gap: 10px;
-  padding: 10px 12px 14px;
+  padding: 10px 12px 16px;
   overflow-y: auto;
 }
 .platform-mobile .tb-toolbar {
-  padding: 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   gap: 8px;
+  padding: 10px;
+  border-radius: 14px;
+  background-color: var(--color-surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 .platform-mobile .tb-toolbar-left {
-  display: flex;
-  width: 100%;
-  flex-wrap: wrap;
-  gap: 6px;
+  display: contents;
 }
 .platform-mobile .tb-toolbar-left > .el-button,
 .platform-mobile .tb-toolbar-left .el-dropdown {
   margin: 0;
 }
-.platform-mobile .tb-toolbar-left > .el-button:first-child {
-  flex: 0 0 auto;
-  min-height: 40px;
-}
 .platform-mobile .tb-project-select {
-  width: auto;
+  grid-column: 1;
+  grid-row: 1;
+  width: 100%;
   min-width: 0;
-  flex: 1 1 180px;
 }
-.platform-mobile .tb-toolbar-left > .el-button:nth-of-type(2),
-.platform-mobile .tb-more-btn {
+.platform-mobile .tb-project-select .el-select__wrapper {
   min-height: 40px;
+  border-radius: 10px;
 }
-.platform-mobile .tb-toolbar-left > .el-button:nth-of-type(2) {
-  flex: 1 1 auto;
+.platform-mobile .tb-toolbar-left > .el-dropdown {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
 }
 .platform-mobile .tb-more-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 40px;
+  padding: 0 10px;
+  border-radius: 10px;
+}
+.platform-mobile .tb-new-issue {
+  grid-column: 1;
+  grid-row: 2;
+  width: 100%;
+  min-height: 42px;
+  margin: 0;
+  border-radius: 11px;
+  font-weight: 600;
+}
+.platform-mobile .tb-mobile-filter-toggle {
+  grid-column: 2;
+  grid-row: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   gap: 4px;
+  min-width: 84px;
+  min-height: 42px;
+  margin: 0;
+  border-radius: 11px;
+}
+.platform-mobile .tb-mobile-filter-toggle.is-active {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  background-color: color-mix(in srgb, var(--color-primary) 9%, transparent);
+}
+.platform-mobile .tb-filter-badge {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background-color: var(--color-primary);
+  color: #fff;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
 }
 .platform-mobile .tb-view-switch {
+  grid-column: 1 / -1;
+  grid-row: 3;
   display: flex;
+  width: 100%;
   min-width: 0;
-  flex: 1 1 calc(100% - 76px);
 }
 .platform-mobile .tb-view-switch .el-radio-button {
   min-width: 0;
@@ -3288,19 +3360,18 @@ onBeforeUnmount(() => {
 .platform-mobile .tb-view-switch .el-radio-button__inner {
   width: 100%;
   padding: 8px 4px;
-}
-.platform-mobile .tb-mobile-filter-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 40px;
-  margin: 0;
-  flex: 0 0 auto;
+  font-size: 12.5px;
 }
 .platform-mobile .tb-filters {
+  grid-column: 1 / -1;
+  grid-row: 4;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background-color: var(--color-bg);
 }
 .platform-mobile .tb-filters-collapsed { display: none; }
 .platform-mobile .tb-search {
@@ -3312,16 +3383,20 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .platform-mobile .tb-filters > .el-button {
-  min-height: 40px;
-  margin: 0;
   grid-column: 1 / -1;
+  justify-self: end;
+  min-height: 32px;
+  margin: 0;
+  padding: 0 8px;
+  color: var(--color-text-secondary);
 }
 .platform-mobile .tb-workspace {
   min-height: 320px;
   flex: 1 0 320px;
+  border-radius: 14px;
 }
 .platform-mobile .tb-columns { padding: 10px; gap: 10px; }
-.platform-mobile .tb-col { flex-basis: 82vw; }
+.platform-mobile .tb-col { flex-basis: 82vw; border-radius: 12px; }
 .platform-mobile .tb-list,
 .platform-mobile .tb-dashboard,
 .platform-mobile .tb-gantt { padding: 10px; }
@@ -3332,4 +3407,6 @@ onBeforeUnmount(() => {
 .platform-mobile .tb-kpi { min-width: 0; }
 .platform-mobile .tb-dash-grid { grid-template-columns: 1fr; }
 .platform-mobile .tb-gantt-name { width: 120px; }
+.platform-mobile .tb-empty { padding: 0 12px; }
+.platform-mobile .tb-empty .el-empty__description { margin-bottom: 12px; }
 </style>

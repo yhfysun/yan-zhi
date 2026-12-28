@@ -279,6 +279,37 @@ describe('微信公众号官方适配器', () => {
     expect(queried.status).toBe('published');
     expect(queried.platformUrl).toContain('article-1');
   });
+
+  it('内容修订后更新已有草稿（不新建第二份草稿）并回传 remoteRef', async () => {
+    const coverPath = media('wechat-cover-2.jpg', 'wechat-cover-2');
+    const calls: PublishHttpRequest[] = [];
+    const http: PublishHttp = async (request) => {
+      calls.push(request);
+      const pathname = new URL(request.url).pathname;
+      if (pathname === '/cgi-bin/token') return response({ access_token: 'wx-token', expires_in: 7200 });
+      if (pathname === '/cgi-bin/material/add_material') return response({ media_id: 'thumb-media-id-2' });
+      if (pathname === '/cgi-bin/draft/update') return response({ errcode: 0, errmsg: 'ok' });
+      if (pathname === '/cgi-bin/freepublish/submit') return response({ errcode: 0, errmsg: 'ok', publish_id: 'publish-id-2' });
+      return response({ errcode: 4000, errmsg: `unexpected ${pathname}` }, 500);
+    };
+    const adapter = new WechatOfficialPublishAdapter({ http });
+    const ctx = context({
+      platform: 'wechat',
+      format: 'article',
+      coverPath,
+      title: '修订后的标题',
+      content: '修订后的正文',
+      credentials: { appId: 'wx-app', appSecret: 'wx-secret' },
+    });
+    const result = await adapter.updateRemote(ctx, 'draft-media-id');
+    expect(result.platformContentId).toBe('publish-id-2');
+    expect(result.remoteRef).toBe('draft-media-id');
+    const updateCall = calls.find((call) => new URL(call.url).pathname === '/cgi-bin/draft/update')!;
+    const updateBody = JSON.parse(String(updateCall.body));
+    expect(updateBody).toEqual(expect.objectContaining({ media_id: 'draft-media-id', index: 0 }));
+    expect(updateBody.articles.title).toBe('修订后的标题');
+    expect(calls.some((call) => new URL(call.url).pathname === '/cgi-bin/draft/add')).toBe(false);
+  });
 });
 
 describe('微博官方文本适配器', () => {

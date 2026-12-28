@@ -364,4 +364,80 @@ describe('Android 打包链接线', () => {
     expect(workflow).toContain('正式发行目录出现了调试包 app-debug.apk');
     expect(workflow).toContain('正式发行目录出现了 x86/x86_64 调试包');
   });
+
+  it('★ 移动端内嵌后端是个人版（免登录/免激活），并保留旧 data.db 数据', () => {
+    const serverBuild = read('scripts/build-mobile-server.cjs');
+    expect(serverBuild).toContain("process.env.YZ_PRODUCT_MODE = 'personal'");
+    expect(serverBuild).toContain("const legacyDb = path.join(dataDir, 'data.db')");
+    expect(serverBuild).toContain("const personalDb = path.join(dataDir, 'personal.db')");
+    expect(serverBuild).toContain('fs.renameSync(from, personalDb + suffix)');
+  });
+
+  it('★ 原生语音识别插件铺进所有 Android 构建链且排在 cap sync 之前（含 Android 11+ queries）', () => {
+    const c = chain();
+    const dev = devChain();
+    expect(c).toContain('apply-native-asr.cjs');
+    expect(dev).toContain('apply-native-asr.cjs');
+    expect(c.indexOf('apply-native-asr.cjs')).toBeLessThan(c.indexOf('cap sync android'));
+    expect(dev.indexOf('apply-native-asr.cjs')).toBeLessThan(dev.indexOf('cap sync android'));
+    const patch = read('scripts/apply-native-asr.cjs');
+    expect(patch).toContain('com.yanzhi.mobile.asr.AsrPlugin');
+    expect(patch).toContain('android.speech.RecognitionService');
+    expect(patch).toContain('<queries>');
+    const java = read('native/android-asr/AsrPlugin.java');
+    expect(java).toContain('name = "YzAsr"');
+    expect(java).toContain('@Permission(alias = "microphone"');
+    expect(java).toContain('@PermissionCallback');
+    expect(java).toContain('SpeechRecognizer.createSpeechRecognizer');
+    // 真机坑①：插件方法在后台线程，SpeechRecognizer 必须切主线程
+    expect(java).toContain('main.post');
+    // 真机坑②：系统未设默认识别服务时显式解析组件，避免 ERROR_CLIENT
+    expect(java).toContain('createSpeechRecognizer(ctx, service)');
+    expect(java).toContain('voice_recognition_service');
+    expect(java).toContain('Manifest.permission.RECORD_AUDIO');
+    const adapter = read('src/platform.ts');
+    expect(adapter).toContain('nativeAsr:');
+    expect(adapter).toContain('nativeTranscribeSpeech');
+  });
+
+  it('★ 远控被控端双通道免弹窗采集：adb 优先 → 无障碍截图 → MediaProjection 兜底', () => {
+    const apply = read('scripts/apply-native-screen-host.cjs');
+    // 前台类型必须同时声明 mediaProjection 与 specialUse，否则非投屏通道 startForeground 抛异常
+    expect(apply).toContain('mediaProjection|specialUse');
+    expect(apply).toContain('PROPERTY_SPECIAL_USE_FGS_SUBTYPE');
+    // 自闭合 <service ... /> 与规范 XML 不一致都要被替换（幂等）
+    expect(apply).toContain('xml.match(SERVICE_BLOCK_RE)[0] !== SERVICE_XML');
+
+    const plugin = read('native/android-screen-host/ScreenHostPlugin.java');
+    expect(plugin).toContain('launchCaptureService(call, "adb"');
+    expect(plugin).toContain('launchCaptureService(call, "a11y"');
+    expect(plugin).toContain('prepareWakeUnlock(');
+    // 通道顺序：已在采集只调档 → adb → a11y → 投屏兜底
+    expect(plugin.indexOf('if (canUseAdb())')).toBeLessThan(plugin.indexOf('if (canUseA11y())'));
+    expect(plugin.indexOf('if (canUseA11y())')).toBeLessThan(plugin.indexOf('if (pendingResult == null)'));
+
+    const service = read('native/android-screen-host/ScreenHostService.java');
+    expect(service).toContain('startAccessibility(');
+    expect(service).toContain('startAdb(');
+    expect(service).toContain('FOREGROUND_SERVICE_TYPE_SPECIAL_USE');
+    expect(service).toContain('grabA11yFrame(');
+    expect(service).toContain('grabAdbFrame(');
+    // 非投屏通道系统限频约 3fps，间隔下限 380ms
+    expect(service).toContain('Math.max(380L, 1000L / Math.max(1, fps))');
+
+    const a11y = read('native/android-phone-use/YzAccessibilityService.java');
+    expect(a11y).toContain('takeScreenshot(Display.DEFAULT_DISPLAY');
+    // 系统限频 333ms，留 10ms 余量避免 ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT
+    expect(a11y).toContain('SHOT_MIN_INTERVAL_MS = 345L');
+
+    const adbBridge = read('native/android-phone-use/AdbShellBridge.java');
+    expect(adbBridge).toContain('"screencap -p"');
+    expect(adbBridge).toContain('yz_phone_use');
+    expect(adbBridge).toContain('wireless_connect_port');
+    // 固定命令：不接受外部传入 command
+    expect(adbBridge).not.toContain('String command');
+    const client = read('native/android-phone-use/AdbWirelessClient.java');
+    expect(client).toContain('runShellBytes(');
+    expect(client).toContain('output.toByteArray()');
+  });
 });

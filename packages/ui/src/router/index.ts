@@ -9,7 +9,8 @@ import {
   MODE_VIEW_LOADERS,
   SHELL_VIEW_LOADERS,
 } from '../generated/build-modes';
-import { isCapacitor, isElectron, isShellMode } from '../api/client';
+import { isCapacitor, isElectron, isShellMode, hasRemoteBackendConfigured } from '../api/client';
+import { waitForBackend } from '../api/backend-ready';
 import { isNetworkEditionProduct } from '../composables/useNetworkEdition';
 import { useAuthStore } from '../stores/auth';
 import { activeMode, modeRoute, visibleModeDefs, isModeAvailable, setMode, type AppMode } from '../stores/mode';
@@ -235,6 +236,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '定时任务' },
   },
   {
+    path: '/audit',
+    name: 'audit-timeline',
+    component: () => import('../views/AuditTimeline.vue'),
+    meta: { title: '审计时间线' },
+  },
+  {
     // 任务看板（议题层）：跨会话的项目层。刻意不进 App.vue / WebTopBar.vue 的
     // 侧栏白名单 —— 那两个数组有测试按字面量断言，且看板要完整宽度。
     path: '/task-board',
@@ -270,14 +277,14 @@ const routes: RouteRecordRaw[] = [
     path: '/phone-use',
     name: 'phone-use',
     component: () => import('../views/PhoneUseSettings.vue'),
-    meta: { title: '手机操作', mobileSettingsChild: true },
+    meta: { title: '手机操作', mobileSettingsChild: true, mobileOwnHeader: true },
   },
   {
     // 跨设备剪贴板（2026-12-10,P0）：移动端同步历史列表；从设置「剪贴板」分区进入
     path: '/clip-sync',
     name: 'clip-sync',
     component: () => import('../views/ClipSyncMobile.vue'),
-    meta: { title: '跨设备剪贴板', mobileSettingsChild: true },
+    meta: { title: '跨设备剪贴板', mobileSettingsChild: true, mobileOwnHeader: true },
   },
   {
     // 多设备协同中心（2026-12-11）：设备列表 / KVM 布局画布 / 通知过滤 / 互传入口
@@ -298,14 +305,14 @@ const routes: RouteRecordRaw[] = [
     path: '/transfer-mobile',
     name: 'transfer-mobile',
     component: () => import('../views/TransferMobile.vue'),
-    meta: { title: '文件互传', mobileSettingsChild: true },
+    meta: { title: '文件互传', mobileSettingsChild: true, mobileOwnHeader: true },
   },
   {
     // 移动版通知同步（2026-12-11，P1）：权限状态显性化 + 去系统设置授权入口
     path: '/notif-sync',
     name: 'notif-sync',
     component: () => import('../views/NotifSyncMobile.vue'),
-    meta: { title: '手机通知同步', mobileSettingsChild: true },
+    meta: { title: '手机通知同步', mobileSettingsChild: true, mobileOwnHeader: true },
   },
   {
     path: '/pet-settings',
@@ -586,6 +593,7 @@ const MODE_ROUTE_KEYS: Record<string, AppMode> = {
   '/live': 'live',
   '/pet-settings': 'office',
   '/scheduled-tasks': 'office',
+  '/audit': 'office',
   '/task-board': 'office',
   '/publish-queue': 'office',
   '/office': 'office',
@@ -722,7 +730,12 @@ router.beforeEach(async (to) => {
   // /license、/login、/setup、meta.guest 页面放行。
   // guest 本地单机没有登录概念：即使手输 /login 或 /setup，也必须回应用主页。
   const authStore = useAuthStore();
-  if (!authStore.statusLoaded) await authStore.fetchStatus();
+  if (!authStore.statusLoaded) {
+    // 本机内嵌后端（桌面/移动端）是异步拉起的：先等端口就绪再探鉴权状态，
+    // 否则冷启动首个 /auth/status 会打空，导致「线上后端误免登录 / 个人版本机误判」。
+    if (!hasRemoteBackendConfigured()) await waitForBackend();
+    await authStore.fetchStatus();
+  }
   const guestAuthRedirect = guestAuthEntryRedirect(to.path, authStore.authRequired);
   if (guestAuthRedirect) return { path: guestAuthRedirect };
   if (authStore.authRequired) {
@@ -735,11 +748,15 @@ router.beforeEach(async (to) => {
       if (!authStore.isLoggedIn) return { path: '/login' };
     }
   }
-  // 授权码门禁：未激活时拦截到授权页（license/login 页本身放行）
+  // 不需要激活码的产品形态（个人版 / 移动端 / 企业登录版）：授权页与授权管理页不再可达。
+  if ((to.path === '/license' || to.path === '/license-manage') && !authStore.activationRequired) {
+    return { path: authStore.authRequired && !authStore.isLoggedIn ? '/login' : '/chat' };
+  }
+  // 授权码门禁：仅旧式单机试用包需要；未激活时拦截到授权页（license/login 页本身放行）
   if (to.path !== '/license' && to.path !== '/login' && !to.meta.guest) {
     const licenseStore = useLicenseStore();
     await licenseStore.init();
-    if (!licenseStore.verified) {
+    if (authStore.activationRequired && !licenseStore.verified) {
       return { path: '/license' };
     }
   }

@@ -39,6 +39,8 @@ import { matchesModelSlot, type ModelPoolRouting, type ModelPools as SharedModel
 import { TOKEN_DEAD_PLATFORM_IDS_SQL } from './token-pool.js';
 import { loadModelHealthMap, modelHealthScoreAt, stableHealthOrder } from './model-health.js';
 import { compareModelPriority } from './model-ranking.js';
+import { resolveGatewayPricePair } from './gateway-pricing.js';
+import { DEFAULT_USD_TO_CNY, type ModelPricing } from '@yan-zhi/shared';
 
 const logger = createLogger('model-pools');
 
@@ -74,7 +76,7 @@ export function parsePoolsJson(raw: string | null | undefined): ModelPools {
       if (Array.isArray(arr)) out[slot] = sanitizeIds(arr);
     }
     const routing = (v as Record<string, unknown>).routing;
-    if (routing === 'priority' || routing === 'health' || routing === 'modelPriority') {
+    if (routing === 'priority' || routing === 'health' || routing === 'modelPriority' || routing === 'cost') {
       out.routing = routing;
     }
     return out;
@@ -174,6 +176,28 @@ function mapPoolIds(
 }
 
 /**
+ * 候选的成本分（元 / 百万 token，input+output+perRequest 混合）。
+ * 取价顺序与计费一致（网关成本表 → 模型行手动价 → 内置参考价）。
+ * ★ 未配价 ≠ 免费 —— 排最后（宁可被标未知，也不冒充便宜，与 model-cost.ts 同口径）。
+ */
+function costScoreOfEntry(db: YzSqliteDb, userId: string, entry: PoolEntry): number {
+  let pricing: ModelPricing | undefined;
+  try {
+    pricing = resolveGatewayPricePair(db, {
+      platformId: entry.platformId,
+      modelIds: [entry.model.modelId, entry.model.alias, entry.model.id],
+      userId,
+    }).costPricing;
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+  if (!pricing?.configured) return Number.POSITIVE_INFINITY;
+  const rate = pricing.currency === 'USD' ? DEFAULT_USD_TO_CNY : 1;
+  const unit = (v: number | undefined) => (Number.isFinite(v) && (v as number) > 0 ? (v as number) : 0);
+  return (unit(pricing.input) + unit(pricing.output) + unit(pricing.perRequest)) * rate;
+}
+
+/**
  * 按用户在候选池保存的策略排序。
  * 健康优先只调整同一层的其余候选，不改变“当前模型永远排首位”的故障转移契约。
  */
@@ -188,6 +212,26 @@ export function orderPoolEntries(
   if (routing === 'health') {
     const health = loadModelHealthMap(db, userId, entries.map((entry) => entry.model.id));
     return stableHealthOrder(entries, (entry) => modelHealthScoreAt(health.get(entry.model.id), now));
+  }
+  if (routing === 'cost') {
+    // 分级分包：便宜优先；冷却中的排最后；未配价（未知）排最后；同价稳定保持池内顺序。
+    const health = loadModelHealthMap(db, userId, entries.map((entry) => entry.model.id));
+    return entries
+      .map((entry, index) => ({
+        entry,
+        index,
+        health: modelHealthScoreAt(health.get(entry.model.id), now),
+        cost: costScoreOfEntry(db, userId, entry),
+      }))
+      .sort((a, b) => {
+        const aCooling = a.health <= 0 ? 1 : 0;
+        const bCooling = b.health <= 0 ? 1 : 0;
+        if (aCooling !== bCooling) return aCooling - bCooling;
+        if (a.cost !== b.cost) return a.cost < b.cost ? -1 : 1; // Infinity 相减是 NaN，必须用比较式
+        if (b.health !== a.health) return b.health - a.health;
+        return a.index - b.index;
+      })
+      .map((item) => item.entry);
   }
   if (routing !== 'modelPriority') return entries;
 
@@ -360,10 +404,10 @@ export function validateModelPools(db: YzSqliteDb, userId: string, raw: unknown)
   }
   const src = raw as Record<string, unknown>;
   const pools: ModelPools = {};
-  if (src.routing === 'priority' || src.routing === 'health' || src.routing === 'modelPriority') {
+  if (src.routing === 'priority' || src.routing === 'health' || src.routing === 'modelPriority' || src.routing === 'cost') {
     pools.routing = src.routing;
   } else if (src.routing !== undefined && src.routing !== null && src.routing !== '') {
-    return { ok: false, error: 'routing 只能是 priority、health 或 modelPriority' };
+    return { ok: false, error: 'routing 只能是 priority、health、modelPriority 或 cost' };
   }
   for (const slot of SLOTS) {
     const arr = src[slot];

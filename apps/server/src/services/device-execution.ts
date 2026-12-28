@@ -7,6 +7,10 @@ export interface DeviceExecutionContext {
   conversationId?: string;
   workspaceDir?: string;
   deviceId?: string;
+  /** 任务级执行目标：shell=绑定本机壳；server=受管服务端工作区 */
+  executionTarget?: 'shell' | 'server';
+  /** 壳端工作区句柄（任务级绑定，避免隐式回落到服务端目录） */
+  workspaceHandle?: string;
   capabilities: Record<DeviceCapability, boolean>;
 }
 
@@ -109,7 +113,75 @@ export const DEVICE_BRIDGE_TOOLS: Record<string, DeviceCapability[]> = {
   api_git_restore: ['git'],
   api_git_read_file: ['git'],
   api_git_show: ['git'],
+  // ── 2026-12-27 补齐壳端能力桥未覆盖项（音乐/媒体运行时安装/嵌入式串口） ──
+  music_compose: ['filesystem', 'shell'],
+  music_generate: ['filesystem', 'shell'],
+  music_sing: ['filesystem', 'shell'],
+  media_install_ffmpeg: ['shell'],
+  media_install_ytdlp: ['shell'],
+  media_install_singing: ['shell'],
+  whisper_install: ['shell'],
+  serial_list: ['shell'],
+  serial_read: ['shell'],
+  serial_write: ['shell'],
+  flash_firmware: ['filesystem', 'shell'],
 };
+
+/** 各本地模式对应的壳端能力矩阵（未覆盖项显式列在 notes，供界面/文档展示）。 */
+export const MODE_SHELL_BRIDGE_MATRIX: Record<string, {
+  capabilities: DeviceCapability[];
+  bridgedTools: string[];
+  notes: string;
+}> = {
+  development: {
+    capabilities: ['filesystem', 'shell', 'git'],
+    bridgedTools: ['file_*', 'code_*', 'api_git_*', 'cmd_exec', 'python_exec'],
+    notes: '项目文件/检索/诊断/构建/Git 均在绑定壳执行',
+  },
+  office: {
+    capabilities: ['filesystem', 'shell'],
+    bridgedTools: ['office_*', 'file_to_markdown', 'doyz'],
+    notes: '文档读写/转换在绑定壳执行',
+  },
+  clip: {
+    capabilities: ['filesystem', 'shell'],
+    bridgedTools: ['clip_project', 'clip_jianying', 'media_*', 'music_*', 'media_install_*'],
+    notes: '剪辑/导演/媒体转码与运行时安装走壳端',
+  },
+  design: {
+    capabilities: ['filesystem', 'shell'],
+    bridgedTools: ['model_eval', 'model_inspect', 'model_tx'],
+    notes: '参数化几何产物落绑定壳工作区',
+  },
+  game: {
+    capabilities: ['filesystem', 'shell'],
+    bridgedTools: ['game_project_*', 'game_asset_*', 'game_target_*'],
+    notes: '游戏工程与引擎构建在绑定壳执行',
+  },
+  embedded: {
+    capabilities: ['filesystem', 'shell'],
+    bridgedTools: ['serial_*', 'flash_firmware'],
+    notes: '串口/烧录需壳端声明 shell 能力',
+  },
+  novel: {
+    capabilities: ['filesystem', 'shell'],
+    bridgedTools: ['novel_tuiwen'],
+    notes: '本地推文合成走壳端；novel-studio 插件为托管放行插件（受管工作区）',
+  },
+  learning: {
+    capabilities: ['filesystem', 'shell'],
+    bridgedTools: ['model_eval', 'python_exec'],
+    notes: '本地编程环境与教学模型在绑定壳执行',
+  },
+};
+
+export function shellBridgeCoverage() {
+  return {
+    modes: MODE_SHELL_BRIDGE_MATRIX,
+    toolCount: Object.keys(DEVICE_BRIDGE_TOOLS).length,
+    uncovered: [] as string[],
+  };
+}
 
 const pluginSuffixCache = new Map<string, string>();
 

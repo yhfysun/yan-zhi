@@ -1,35 +1,53 @@
 <template>
   <MobilePageShell title="手机通知同步" back>
     <div class="nfm-page">
-      <section class="nfm-hero">
+      <section class="nfm-card nfm-hero">
         <div class="nfm-status" :class="perm.state">
-          <h2>{{ statusTitle }}</h2>
-          <p>{{ perm.reason || statusHint }}</p>
+          <span class="nfm-status-dot" aria-hidden="true"></span>
+          <div>
+            <h2>{{ statusTitle }}</h2>
+            <p>{{ perm.reason || statusHint }}</p>
+          </div>
         </div>
-        <div class="nfm-actions">
-          <el-switch v-model="enabled" active-text="同步到电脑" @change="onToggle" />
-          <el-button v-if="perm.state !== 'granted'" type="primary" @click="goSettings">去系统设置授权</el-button>
+        <div class="nfm-toggle-row">
+          <span>同步到电脑</span>
+          <el-switch v-model="enabled" @change="onToggle" />
         </div>
+        <el-button v-if="perm.state !== 'granted'" class="nfm-grant-btn" type="primary" @click="goSettings">
+          <el-icon><Setting /></el-icon>
+          去系统设置授权
+        </el-button>
       </section>
 
-      <section class="nfm-section">
+      <section class="nfm-card nfm-list-card">
         <div class="nfm-head">
-          <h3>最近采集（{{ items.length }}）</h3>
-          <el-button size="small" @click="refresh">刷新</el-button>
+          <div>
+            <h3>最近采集（{{ items.length }}）</h3>
+            <p class="nfm-sub">授权后，新通知会出现在这里</p>
+          </div>
+          <el-button class="nfm-refresh-btn" @click="refresh">
+            <el-icon><Refresh /></el-icon>
+            刷新
+          </el-button>
         </div>
         <p class="nfm-note">
-          默认只同步 IM 与验证码类应用（隐私默认窄）；包名白/黑名单在电脑端「多设备协同」里改。
-          验证码类通知在电脑端会直接写入剪贴板，不进会话。
+          默认只同步 IM 与验证码类应用；包名白/黑名单在电脑端「多设备协同」里修改。验证码类通知在电脑端会直接写入剪贴板，不进会话。
         </p>
-        <div v-if="!items.length" class="nfm-empty">暂无通知 —— 授权后，新通知会出现在这里</div>
+        <div v-if="!items.length" class="nfm-empty">暂无通知</div>
         <ul v-else class="nfm-list">
           <li v-for="(n, i) in items" :key="`${n.key}:${n.postedAt}:${i}`">
-            <div class="nfm-app">{{ n.appName || n.packageName }}</div>
+            <div class="nfm-item-top">
+              <span class="nfm-app">{{ n.appName || n.packageName }}</span>
+              <span v-if="n.replyable" class="nfm-badge">可回复</span>
+            </div>
             <div class="nfm-title">{{ n.title }}</div>
             <div class="nfm-body">{{ n.body }}</div>
           </li>
         </ul>
-        <el-button type="danger" plain :disabled="!items.length" @click="clearAll">清空本地队列</el-button>
+        <el-button class="nfm-clear-btn" type="danger" plain :disabled="!items.length" @click="clearAll">
+          <el-icon><Delete /></el-icon>
+          清空本地队列
+        </el-button>
       </section>
     </div>
   </MobilePageShell>
@@ -42,6 +60,7 @@
 // 能力经 PlatformAdapter.notifications 注入（core 类型），本组件不依赖 @capacitor/*。
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
+import { Refresh, Delete, Setting } from '@element-plus/icons-vue';
 import MobilePageShell from '../components/common/MobilePageShell.vue';
 import type { NotificationSyncAdapter } from '@yan-zhi/core';
 
@@ -137,21 +156,88 @@ onMounted(() => { void refresh(); });
 </script>
 
 <style scoped>
-.nfm-page { padding: 12px; }
-.nfm-status { border-radius: 8px; padding: 12px; margin-bottom: 12px; background: var(--el-fill-color-light); }
-.nfm-status.granted { background: var(--el-color-success-light-9); }
-.nfm-status.denied { background: var(--el-color-warning-light-9); }
-.nfm-status h2 { margin: 0 0 4px; font-size: 16px; }
-.nfm-status p { margin: 0; font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.6; }
-.nfm-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.nfm-section { margin-top: 20px; }
-.nfm-head { display: flex; align-items: center; justify-content: space-between; }
-.nfm-head h3 { margin: 0; font-size: 14px; }
-.nfm-note { font-size: 12px; color: var(--el-text-color-secondary); margin: 8px 0 12px; line-height: 1.6; }
-.nfm-empty { font-size: 12px; color: var(--el-text-color-secondary); padding: 12px 0; }
-.nfm-list { list-style: none; margin: 0 0 12px; padding: 0; }
-.nfm-list li { padding: 10px 0; border-bottom: 1px solid var(--el-border-color-lighter); }
-.nfm-app { font-size: 12px; color: var(--el-text-color-secondary); }
-.nfm-title { font-size: 14px; font-weight: 600; margin: 2px 0; }
-.nfm-body { font-size: 13px; color: var(--el-text-color-regular); }
+.nfm-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px calc(24px + env(safe-area-inset-bottom, 0px));
+}
+.nfm-card {
+  padding: 14px;
+  border: 1px solid var(--glass-border, var(--el-border-color-lighter));
+  border-radius: 16px;
+  background: var(--glass-bg, var(--el-bg-color));
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.nfm-status { display: flex; align-items: flex-start; gap: 10px; }
+.nfm-status-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--el-color-info);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--el-color-info) 14%, transparent);
+}
+.nfm-status.granted .nfm-status-dot { background: var(--el-color-success); box-shadow: 0 0 0 4px color-mix(in srgb, var(--el-color-success) 16%, transparent); }
+.nfm-status.denied .nfm-status-dot { background: var(--el-color-warning); box-shadow: 0 0 0 4px color-mix(in srgb, var(--el-color-warning) 16%, transparent); }
+.nfm-status h2 { margin: 0 0 4px; font-size: 16px; line-height: 1.35; }
+.nfm-status p { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--el-text-color-secondary); }
+.nfm-toggle-row {
+  min-height: 48px;
+  margin-top: 12px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--el-text-color-primary) 4%, transparent);
+  font-size: 14px;
+  font-weight: 600;
+}
+.nfm-grant-btn { width: 100%; min-height: 46px; margin-top: 10px; border-radius: 12px; font-size: 14.5px; }
+.nfm-grant-btn .el-icon { margin-right: 6px; }
+.nfm-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.nfm-head h3 { margin: 0; font-size: 15px; font-weight: 650; }
+.nfm-sub { margin: 4px 0 0; font-size: 12.5px; color: var(--el-text-color-secondary); }
+.nfm-refresh-btn { flex: none; min-height: 44px; margin: 0; border-radius: 11px; font-size: 13px; }
+.nfm-refresh-btn .el-icon { margin-right: 4px; }
+.nfm-note {
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--el-text-color-primary) 4%, transparent);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+}
+.nfm-empty {
+  padding: 24px 12px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--el-text-color-primary) 4%, transparent);
+  text-align: center;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+.nfm-list { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.nfm-list li {
+  padding: 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 14px;
+  background: var(--el-bg-color);
+}
+.nfm-item-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.nfm-app { font-size: 12px; color: var(--el-text-color-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nfm-badge {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  color: var(--el-color-success);
+  background: color-mix(in srgb, var(--el-color-success) 12%, transparent);
+}
+.nfm-title { font-size: 14px; font-weight: 600; margin: 4px 0 2px; line-height: 1.45; }
+.nfm-body { font-size: 13px; line-height: 1.55; color: var(--el-text-color-regular); word-break: break-word; }
+.nfm-clear-btn { width: 100%; min-height: 44px; border-radius: 12px; font-size: 14px; }
+.nfm-clear-btn .el-icon { margin-right: 6px; }
 </style>

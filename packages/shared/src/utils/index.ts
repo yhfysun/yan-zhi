@@ -37,6 +37,8 @@ export * from './agent-defaults';
 export * from './tool-taxonomy';
 // 下载源与体积常量（2026-10-22）：国内优先口径的单点定义
 export * from './download-sources';
+// 页面代理安全模型（观察 TTL/失效/结果限长/错误脱敏/敏感页/动作风险分级）
+export * from './agent-observation';
 
 /** 生成唯一 ID */
 export function uid(prefix = ''): string {

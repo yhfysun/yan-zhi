@@ -26,6 +26,7 @@ describe('media API tools · drama production', () => {
       'remove-background',
       'erase-region',
       'layer-separation',
+      'ai-region-edit',
     ]);
     expect(tool.inputSchema.properties.skillIds.type).toBe('array');
     expect(tool.inputSchema.properties.skillScope.enum).toEqual(['once', 'project', 'session']);

@@ -17,6 +17,7 @@ import { resolve } from 'node:path';
 
 // 不碰真库（与 task-memory-and-pending.test.ts 同款手法）
 vi.mock('../src/db.js', () => ({
+  dataDir: '/tmp/yz-test-data',
   db: { prepare: () => ({ get: () => undefined, all: () => [], run: () => {} }) },
   // 2026-10-02：补齐 db.js 导出（手写白名单 mock 必须与生产代码同步，否则报
   //   `No "X" export is defined on the "../src/db.js" mock`，表象却是「任务 failed」）。

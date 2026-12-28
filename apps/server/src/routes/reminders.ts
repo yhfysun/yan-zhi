@@ -10,6 +10,11 @@ import {
 } from '../notes/service.js';
 import { listNotifications, markNotificationRead } from '../services/task-board.js';
 import { calendarService } from '../calendar/service.js';
+import {
+  dueExamReminders, drainExamReminders, ackExamReminders,
+  dueLearningReminders, drainLearningReminders, ackLearningReminders,
+  type ExamReminderRow, type LearningReminderRow,
+} from '../learning/service.js';
 
 const router = Router();
 
@@ -27,10 +32,35 @@ router.use((req, res, next) => {
 
 export interface UnifiedReminder {
   id: string;
-  feature: 'note' | 'task' | 'ledger' | 'calendar';
+  feature: 'note' | 'task' | 'ledger' | 'calendar' | 'learning';
   title: string;
   text: string;
   at: number;
+}
+
+// 英语词书考试日提醒（考前一晚）：复用聚合提醒通道，与笔记/任务同一 drain/ack 范式。
+function mapExam(items: ExamReminderRow[]): UnifiedReminder[] {
+  return items.map((r) => {
+    const days = Math.max(0, Math.ceil((r.examAt - Date.now()) / 86_400_000));
+    return {
+      id: `exam:${r.bookId}`,
+      feature: 'learning' as const,
+      title: `明天考试：${r.bookName}`,
+      text: `《${r.bookName}》考试日还剩 ${days} 天，今晚把到期词过一遍。`,
+      at: r.remindAt,
+    };
+  });
+}
+
+// 每日固定学习包提醒：与考试日提醒共用 learning feature，id 用 daily: 前缀区分。
+function mapDailyLearning(items: LearningReminderRow[]): UnifiedReminder[] {
+  return items.map((r) => ({
+    id: `daily:${r.bookId}`,
+    feature: 'learning' as const,
+    title: `今日单词学习包：${r.bookName}`,
+    text: `《${r.bookName}》今日学习包还有 ${r.totalWords} 词待练（到期复习 + 错题 + 新词）。`,
+    at: r.remindAt,
+  }));
 }
 
 function uid(req: Request): string {
@@ -86,7 +116,9 @@ router.get('/due', async (req: Request, res: Response) => {
       fetchLedger(LEDGER_DUE_URL, 'POST'),
     ]);
     const c = mapCalendar(calendarService.dueReminders(u, Date.now()));
-    res.json({ ok: true, items: [...n, ...t, ...l, ...c] });
+    const e = mapExam(dueExamReminders(Date.now()).filter((r) => !u || r.userId === u || u === 'local'));
+    const d = mapDailyLearning(dueLearningReminders(Date.now()).filter((r) => !u || r.userId === u || u === 'local'));
+    res.json({ ok: true, items: [...n, ...t, ...l, ...c, ...e, ...d] });
   } catch (e) {
     res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
   }
@@ -105,7 +137,9 @@ router.post('/drain', async (req: Request, res: Response) => {
     for (const it of boardUnread) { try { markNotificationRead(u, it.id); } catch { /* 尽力而为 */ } }
     const calDue = calendarService.dueReminders(u, Date.now());
     calendarService.markFired(u, calDue.map((x: any) => ({ eventId: x.eventId, occ: x.occ })));
-    res.json({ ok: true, items: [...n, ...mapBoard(boardUnread), ...l, ...mapCalendar(calDue)] });
+    const examDue = drainExamReminders(Date.now());
+    const dailyDue = drainLearningReminders(Date.now());
+    res.json({ ok: true, items: [...n, ...mapBoard(boardUnread), ...l, ...mapCalendar(calDue), ...mapExam(examDue), ...mapDailyLearning(dailyDue)] });
   } catch (e) {
     res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
   }
@@ -116,7 +150,7 @@ router.post('/ack', async (req: Request, res: Response) => {
   try {
     const u = uid(req);
     const items = Array.isArray(req.body?.items) ? req.body.items : [];
-    const byFeature: Record<string, string[]> = { note: [], task: [], ledger: [], calendar: [] };
+    const byFeature: Record<string, string[]> = { note: [], task: [], ledger: [], calendar: [], learning: [] };
     for (const it of items) {
       const f = String(it?.feature || '');
       const id = String(it?.id || '');
@@ -124,6 +158,10 @@ router.post('/ack', async (req: Request, res: Response) => {
     }
     let acked = 0;
     if (byFeature.note.length) acked += notesAck(byFeature.note);
+    if (byFeature.learning.length) {
+      acked += ackExamReminders(u, byFeature.learning.filter((id) => id.startsWith('exam:')));
+      acked += ackLearningReminders(u, byFeature.learning.filter((id) => id.startsWith('daily:')));
+    }
     if (byFeature.task.length) { for (const id of byFeature.task) { try { markNotificationRead(u, id); acked += 1; } catch { /* skip */ } } }
     if (byFeature.calendar.length) {
       const pairs = byFeature.calendar.map((id) => { const i = id.indexOf(':'); return { eventId: id.slice(0, i), occ: id.slice(i + 1) }; });

@@ -172,7 +172,7 @@ jobs:
           const catalog = require('./build/mobile.catalog.json');
           const rawProfile = catalog.profiles?.default || catalog;
           const profile = { ...(catalog.defaults || {}), ...rawProfile };
-          const expected = ['office', 'design-studio', 'novel', 'learning', 'visual-learning', 'career'];
+          const expected = ['office', 'qa', 'design-studio', 'novel', 'learning', 'visual-learning', 'career'];
           if (JSON.stringify(profile.modes) !== JSON.stringify(expected)) {
             throw new Error(`移动默认模式必须固定为 ${expected.join(',')}，实际 ${profile.modes?.join(',')}`);
           }

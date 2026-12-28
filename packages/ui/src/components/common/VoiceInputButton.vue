@@ -1,4 +1,4 @@
-<!-- 语音输入按钮：录音 → 上传 /notes/media/audio → /notes/transcribe(zh) → emit('text')。
+<!-- 语音输入按钮：录音 → 自动准备转写引擎 → 上传 /notes/media/audio → /notes/transcribe(zh) → emit('text')。
      复用笔记的转写链路；自包含，可挂到任意输入框旁（任务/随手记/…）。 -->
 <template>
   <button
@@ -19,25 +19,51 @@ import { ref, computed, onBeforeUnmount, onMounted } from 'vue';
 import { ElMessage } from 'element-plus';
 import { Microphone } from '@element-plus/icons-vue';
 import { apiFetch } from '../../api/client';
+import { ensureTranscribeEngine, getNativeAsr, nativeAsrReasonMessage, nativeVoiceTranscribe } from '../../utils/voice-engine';
 
 const props = defineProps<{ holdKey?: string }>();
 const emit = defineEmits<{ (e: 'text', t: string): void }>();
 
 const recording = ref(false);
 const busy = ref(false);
+const preparing = ref(false);
 let stream: MediaStream | null = null;
 let rec: MediaRecorder | null = null;
 let chunks: BlobPart[] = [];
 let keyPressed = false;
 
-const label = computed(() => (busy.value ? '识别中' : recording.value ? '停止' : '语音'));
-const tip = computed(() => (busy.value ? '转写中…' : recording.value ? '点击停止并转写' : '语音输入（说完自动填入）'));
+const label = computed(() => (preparing.value ? '准备引擎' : busy.value ? '识别中' : recording.value ? '停止' : '语音'));
+const tip = computed(() => (preparing.value ? '正在自动准备语音转写引擎…' : busy.value ? '转写中…' : recording.value ? '点击停止并转写' : '语音输入（说完自动填入）'));
 
 const pickMime = (is: (c: string) => boolean) =>
   ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(is) || '';
 
+function releaseStream() {
+  stream?.getTracks().forEach((t) => t.stop());
+  stream = null;
+}
+
+/** Android 原生壳：系统 SpeechRecognizer 自行录音并识别，不进 MediaRecorder/whisper 链路。 */
+async function runNativeAsr() {
+  busy.value = true;
+  try {
+    const r = await nativeVoiceTranscribe('zh-CN');
+    if (!r) return;
+    if (!r.ok) {
+      ElMessage.error(nativeAsrReasonMessage(r.reason));
+      return;
+    }
+    const text = String(r.text || '').trim();
+    if (!text) ElMessage.warning('没识别到语音内容');
+    else emit('text', text);
+  } finally {
+    busy.value = false;
+  }
+}
+
 async function start(hold = false) {
-  if (busy.value || recording.value) return;
+  if (busy.value || recording.value || preparing.value) return;
+  if (getNativeAsr()) { void runNativeAsr(); return; }
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch (e) {
@@ -45,29 +71,46 @@ async function start(hold = false) {
     return;
   }
   if (hold && !keyPressed) {
-    stream.getTracks().forEach((t) => t.stop());
-    stream = null;
+    releaseStream();
     return;
   }
-  chunks = [];
-  const mime = pickMime((c) => MediaRecorder.isTypeSupported(c));
-  rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-  rec.ondataavailable = (ev) => { if (ev.data.size) chunks.push(ev.data); };
-  rec.onstop = onStopped;
-  rec.start();
-  recording.value = true;
+  try {
+    chunks = [];
+    const mime = pickMime((c) => MediaRecorder.isTypeSupported(c));
+    rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+    rec.ondataavailable = (ev) => { if (ev.data.size) chunks.push(ev.data); };
+    rec.onerror = () => {
+      recording.value = false;
+      releaseStream();
+      ElMessage.error('麦克风录音失败，请检查系统输入设备');
+    };
+    rec.onstop = onStopped;
+    // ★ 定时吐数据：不传 timeslice 时部分 WebView 在 stop() 不 flush 缓冲，
+    //   录了半天却得到空 blob（提示"录音太短"→ 用户以为没反应）。
+    rec.start(250);
+    recording.value = true;
+  } catch (e) {
+    recording.value = false;
+    releaseStream();
+    ElMessage.error('启动录音失败：' + (e instanceof Error ? e.message : String(e)));
+  }
 }
 
 function stop() { try { rec?.stop(); } catch { /* noop */ } }
 
 async function onStopped() {
   recording.value = false;
-  stream?.getTracks().forEach((t) => t.stop());
-  stream = null;
+  releaseStream();
   const blob = new Blob(chunks, { type: rec?.mimeType || 'audio/webm' });
-  if (blob.size < 2000) { ElMessage.warning('录音太短，请再说一次'); return; }
+  if (blob.size < 2000) { ElMessage.warning('没录到声音，请检查麦克风后重试'); return; }
   busy.value = true;
   try {
+    // 首次使用自动探测/下载转写引擎（ffmpeg + whisper-cli + 模型），装好即缓存；
+    // 不再要求用户先去笔记页手动点「准备转写引擎」。
+    preparing.value = true;
+    const engine = await ensureTranscribeEngine();
+    if (!engine.ok) throw new Error(engine.error || '语音转写引擎准备失败');
+    preparing.value = false;
     const up = await apiFetch<any>('/notes/media/audio', {
       method: 'POST',
       headers: { 'Content-Type': blob.type || 'audio/webm', 'X-Note-Filename': encodeURIComponent(`task-voice-${Date.now()}.webm`) },
@@ -87,6 +130,7 @@ async function onStopped() {
   } catch (e) {
     ElMessage.error('语音识别失败：' + (e instanceof Error ? e.message : String(e)));
   } finally {
+    preparing.value = false;
     busy.value = false;
   }
 }
@@ -124,7 +168,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown);
   window.removeEventListener('keyup', onKeyUp);
   try { if (rec?.state === 'recording') rec.stop(); } catch { /* noop */ }
-  stream?.getTracks().forEach((t) => t.stop());
+  releaseStream();
 });
 </script>
 

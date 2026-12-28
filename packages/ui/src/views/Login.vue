@@ -212,6 +212,9 @@
         <transition name="form-fade">
           <el-alert v-if="authStore.error" :title="authStore.error" type="error" show-icon :closable="false" />
         </transition>
+        <div v-if="authStore.statusError" class="retry-connection-row">
+          <el-button size="small" text @click="retryConnection">重试连接</el-button>
+        </div>
         <el-form-item>
           <el-button class="submit-btn" type="primary" size="large" native-type="submit" :loading="authStore.loading">
             <span>{{ isLogin ? '登录' : '完成注册' }}</span>
@@ -253,14 +256,25 @@
       </el-form>
 
       <template v-else>
-      <!-- 服务器地址：轻量壳连远程后端（打包内置地址在此显示，可修改；保存后刷新生效） -->
+      <!-- 服务器地址：轻量壳/移动端连远程后端（打包内置地址在此显示，可修改；保存后刷新生效） -->
       <div v-if="showServerBase" class="server-field">
-        <el-divider content-position="left">服务器地址</el-divider>
+        <el-divider content-position="left">{{ isCapacitor ? '后端地址' : '服务器地址' }}</el-divider>
         <div class="server-row">
-          <el-input v-model="serverBase" placeholder="http://192.168.1.100:3001" clearable size="small" />
+          <el-input
+            v-model="serverBase"
+            :placeholder="isCapacitor ? '留空 = 本机内嵌后端；云端填 https://vigorduovex.xyz' : 'http://192.168.1.100:3001'"
+            clearable size="small"
+          />
           <el-button size="small" @click="saveServerBase">保存</el-button>
         </div>
-        <p v-if="bakedBase" class="server-hint">出厂默认：{{ bakedBase }}（如需恢复，清空此处保存）</p>
+        <template v-if="isCapacitor">
+          <p class="server-hint">当前：{{ getMobileApiBase() || '本机内嵌后端' }}。清空保存，或点下方按钮，即可恢复本机模式（无需登录）。</p>
+          <el-button
+            v-if="getMobileApiBase()" size="small" text class="restore-local-btn"
+            @click="restoreLocalBackend"
+          >恢复本机内嵌后端</el-button>
+        </template>
+        <p v-else-if="bakedBase" class="server-hint">出厂默认：{{ bakedBase }}（如需恢复，清空此处保存）</p>
       </div>
       </template>
       </div>
@@ -286,20 +300,25 @@ import {
   getEffectiveServerBase,
   getBakedServerBase,
   setServerBase,
+  getMobileApiBase,
+  setMobileApiBase,
   setToken,
   setWorkspaceId,
   API_BASE,
   isElectron,
   isShellMode,
+  isCapacitor,
 } from '../api/client';
 import { api } from '../api/client';
 
 const router = useRouter();
 const authStore = useAuthStore();
 // 显示"生效地址"（打包内置的或用户改过的），可直接改成新地址保存
-const serverBase = ref(getEffectiveServerBase());
+// 2026-12-27：移动端也要能在登录页切换/恢复后端——配了云端地址后若想回本机内嵌模式，
+// 原先只能登录后进设置清，停在登录页会「退出登录也没用」。移动端读写 mobile_api_base。
+const serverBase = ref(isCapacitor ? getMobileApiBase() : getEffectiveServerBase());
 const bakedBase = getBakedServerBase();
-const showServerBase = isShellMode;
+const showServerBase = isShellMode || isCapacitor;
 const authReady = ref(false);
 const oidcEnabled = ref(false);
 const oidcError = ref('');
@@ -446,6 +465,13 @@ onMounted(async () => {
     return;
   }
   if (!authStore.statusLoaded) await authStore.fetchStatus();
+  // 远程/线上后端探测失败时 authStore 已按「需要登录」封口；把原因显示出来，
+  // 用户可在下方改后端地址或一键恢复本机内嵌后端。
+  if (authStore.statusError && !authStore.error) {
+    authStore.error = authStore.statusError === 'NETWORK_UNREACHABLE'
+      ? '无法连接后端服务，请检查网络或后端地址（移动端可点下方「恢复本机内嵌后端」）'
+      : `无法连接后端服务：${authStore.statusError}`;
+  }
   // 路由守卫已经拦 guest；组件内再兜底，避免 HMR/直接挂载时闪现登录表单。
   if (!authStore.authRequired) {
     await router.replace('/chat');
@@ -512,12 +538,45 @@ function startOidcLogin() {
 
 function saveServerBase() {
   try {
+    if (isCapacitor) {
+      const v = setMobileApiBase(serverBase.value);
+      ElMessage.success(v ? '已保存，即将刷新生效' : '已切回本机内嵌后端，即将刷新生效');
+      setTimeout(() => window.location.reload(), 600);
+      return;
+    }
     const v = setServerBase(serverBase.value);
     ElMessage.success(v ? '已保存，即将刷新生效' : '已清除，即将刷新生效');
     setTimeout(() => window.location.reload(), 600);
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '地址格式不正确');
   }
+}
+
+/** 移动端一键恢复本机内嵌后端：清掉 mobile_api_base 并重载，回到免登录的本机模式 */
+function restoreLocalBackend() {
+  try {
+    setMobileApiBase('');
+    serverBase.value = '';
+    ElMessage.success('已恢复本机内嵌后端，即将刷新生效');
+    setTimeout(() => window.location.reload(), 300);
+  } catch {
+    ElMessage.error('恢复失败：本地存储不可用');
+  }
+}
+
+/** 后端状态探测失败后重试；网络恢复后免登录形态直接回主页，登录形态刷新为正常表单。 */
+async function retryConnection() {
+  authStore.error = '';
+  const ok = await authStore.fetchStatus();
+  if (!ok) {
+    authStore.error = '仍无法连接后端服务，请检查网络/后端地址，或刷新页面后重试';
+    return;
+  }
+  if (!authStore.authRequired) {
+    await router.replace('/chat');
+    return;
+  }
+  ElMessage.success('后端服务已连接');
 }
 
 // 返回上一页；若无历史则回到聊天主页
@@ -629,9 +688,11 @@ async function submitChangePwd() {
 async function submit() {
   // ★ 服务器地址草稿先落袋（2026-11-01）：API 基址在页面加载时确定，改了地址不保存
   //   就点登录会打到旧后端（看着像"账号密码错误"）。检测到差异 → 保存并刷新重进。
-  if (serverBase.value.trim().replace(/\/+$/, '') !== getEffectiveServerBase()) {
+  const activeBase = isCapacitor ? getMobileApiBase() : getEffectiveServerBase();
+  if (serverBase.value.trim().replace(/\/+$/, '') !== activeBase) {
     try {
-      setServerBase(serverBase.value);
+      if (isCapacitor) setMobileApiBase(serverBase.value);
+      else setServerBase(serverBase.value);
       ElMessage.success('服务器地址已切换，页面刷新后请再次登录');
       setTimeout(() => window.location.reload(), 600);
       return;
@@ -1131,6 +1192,7 @@ async function submit() {
 
 .server-field { margin-top: 16px; }
 .server-row { display: flex; gap: 8px; }
+.retry-connection-row { margin: -8px 0 12px; text-align: center; }
 
 /* Form transitions */
 .form-expand-enter-active { transition: all 0.3s ease; }

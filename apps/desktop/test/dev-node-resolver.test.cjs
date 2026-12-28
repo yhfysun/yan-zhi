@@ -54,7 +54,13 @@ test('Node 解析器在 PATH 缺失时选择已安装的最新可用版本', { s
     );
 
     assert.strictEqual(result.status, 0, result.stderr);
-    assert.strictEqual(result.stdout.trim(), expected);
+    // Windows 可能把临时目录的 8.3 短路径（ADMINI~1）展开为长路径（Administrator），
+    // 两者指向同一文件即视为一致。
+    const normalizePath = (value) => {
+      const raw = String(value || '').trim();
+      try { return fs.realpathSync.native(raw).toLowerCase(); } catch { return path.resolve(raw).toLowerCase(); }
+    };
+    assert.strictEqual(normalizePath(result.stdout), normalizePath(expected));
 
     const probe = path.join(temp, 'probe.cmd');
     fs.writeFileSync(
@@ -72,7 +78,8 @@ test('Node 解析器在 PATH 缺失时选择已安装的最新可用版本', { s
       windowsHide: true,
     });
     assert.strictEqual(batch.status, 0, batch.stderr);
-    assert.match(batch.stdout, new RegExp(`NODE_BIN=${expected.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}`));
+    const nodeBinLine = batch.stdout.split(/\r?\n/).find((line) => line.startsWith('NODE_BIN=')) || '';
+    assert.strictEqual(normalizePath(nodeBinLine.slice('NODE_BIN='.length)), normalizePath(expected));
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }

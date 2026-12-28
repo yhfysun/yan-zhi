@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { estimateTokens } from '@yan-zhi/shared';
 import { db } from '../src/db';
 import { createMemoryNode, updateNodeSummary } from '../src/services/memory-map';
-import { formatNodeOverview, getMemoryMapIndex } from '../src/services/memory-service';
+import { formatNodeOverview, getMemoryMapIndex, formatMemoryInjectionLayers } from '../src/services/memory-service';
 
 function uid(prefix = 'inject'): string {
   return `${prefix}_${randomUUID()}`;
@@ -56,6 +56,21 @@ describe('记忆地图：L0 稳定前缀索引', () => {
       expect(after).not.toBe(before);
       expect(after).toContain('新摘要');
     } finally { cleanup(userId); }
+  });
+});
+
+describe('记忆注入分层对齐（指针 → 摘要 → 正文）', () => {
+  it('固定顺序拼接三层，空层省略，正文在摘要之后', () => {
+    const out = formatMemoryInjectionLayers({
+      body: 'BODY',
+      summary: 'SUMMARY',
+      pointer: 'POINTER',
+    });
+    expect(out).toBe('POINTER\n\nSUMMARY\n\nBODY');
+    expect(out.indexOf('POINTER')).toBeLessThan(out.indexOf('SUMMARY'));
+    expect(out.indexOf('SUMMARY')).toBeLessThan(out.indexOf('BODY'));
+    expect(formatMemoryInjectionLayers({ body: 'only-body' })).toBe('only-body');
+    expect(formatMemoryInjectionLayers({})).toBe('');
   });
 });
 

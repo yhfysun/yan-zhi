@@ -254,6 +254,17 @@ describe('外部引擎构建（Task 9.2/9.3）', () => {
     tempRoots.push(projectRoot);
     fs.writeFileSync(path.join(projectRoot, 'Demo.uproject'), '{}');
     const project = createGameProject({ title: 'Unreal Demo', runtime: 'external-unreal', engine: 'unreal', externalPath: projectRoot, userId: 'guest' });
+    if (process.platform !== 'win32') {
+      // 非 Windows 主机：代码故意拒绝「Linux/mac 主机打 Unreal Win64 包」（缺对应引擎工具链），
+      // 这里断言拒绝语义本身，真实 BuildCookRun 只在 Windows 主机验收。
+      await expect(buildExternalGame({
+        projectId: project.id,
+        targetId: 'steam-windows',
+        runner: async () => ({ exitCode: 0, output: 'should not run' }),
+      })).rejects.toThrow(/Unreal Win64 打包需要 Win64 主机/);
+      deleteGameProject(project.id);
+      return;
+    }
     let seen: { cmd: string; args: string[] } | null = null;
     const result = await buildExternalGame({
       projectId: project.id,

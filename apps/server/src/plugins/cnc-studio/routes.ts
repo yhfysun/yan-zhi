@@ -46,7 +46,7 @@ import {
   writeThreeMf,
   type HoleInspectOptions,
 } from './threemf.js';
-import { listSerialPorts } from '../embedded-mode/serial-bridge.js';
+import { listSerialPorts } from '../../services/serial-bridge.js';
 
 function userIdOf(req: Request): string {
   return String((req as Request & { user?: { userId?: string } }).user?.userId || 'guest');

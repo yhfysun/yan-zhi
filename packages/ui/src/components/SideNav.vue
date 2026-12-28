@@ -83,7 +83,7 @@
               <el-icon><component :is="resolvePluginIcon(it.icon)" /></el-icon>
               <span>{{ it.label }}</span>
             </el-dropdown-item>
-            <el-dropdown-item divided @click="$router.push('/license-manage')">
+            <el-dropdown-item v-if="authStore.activationRequired" divided @click="$router.push('/license-manage')">
               <el-icon><Key /></el-icon>
               <span>授权管理</span>
             </el-dropdown-item>
@@ -188,7 +188,7 @@
               <el-icon><component :is="resolvePluginIcon(it.icon)" /></el-icon>
               <span>{{ it.label }}</span>
             </el-dropdown-item>
-            <el-dropdown-item divided @click="$router.push('/license-manage')">
+            <el-dropdown-item v-if="authStore.activationRequired" divided @click="$router.push('/license-manage')">
               <el-icon><Key /></el-icon>
               <span>授权管理</span>
             </el-dropdown-item>

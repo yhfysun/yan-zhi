@@ -109,8 +109,8 @@ const rectStyle = computed(() => {
 .drp-rect {
   position: absolute;
   box-sizing: border-box;
-  border: 1.5px solid #fff;
-  box-shadow: 0 0 0 9999px rgba(0, 0, 0, .38);
+  border: 1.5px solid var(--color-surface);
+  box-shadow: 0 0 0 9999px color-mix(in srgb, var(--color-text) 38%, transparent);
   pointer-events: none;
 }
 </style>

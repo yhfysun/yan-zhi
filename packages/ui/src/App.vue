@@ -36,7 +36,7 @@
              竖屏下既挤又和 TabBar 语义重复。
              （对话页的搜索在会话列表抽屉里，不在此重复造一个入口。） -->
         <header
-          v-if="mobileShellAsRoot && isMobileSettingsChild"
+          v-if="mobileShellAsRoot && isMobileSettingsChild && !route.meta?.mobileOwnHeader"
           class="mobile-topbar mobile-settings-child-topbar"
         >
           <button class="mobile-icon-btn" type="button" aria-label="返回设置" @click="backToSettings">
@@ -49,7 +49,7 @@
              （.no-shell-topbar 让位规则只保留 safe-area）。聊天页有自己的 chat-topbar，
              模式页（工作等）顶栏仍保留模式切换与身份位。 -->
         <header
-          v-else-if="mobileShellAsRoot && route.name !== 'chat' && !isShellPage && !hidesMobileWorkspaceControls"
+          v-else-if="mobileShellAsRoot && route.name !== 'chat' && !isShellPage && !isMobileSettingsChild && !hidesMobileWorkspaceControls"
           class="mobile-topbar"
           :class="{ 'has-workspace-controls': showMobileModeControls }"
         >
@@ -67,7 +67,7 @@
                  这两个常驻按钮只占空间没有独立价值（聊天页 ChatTopbar 的「更多」保留）。 -->
           </div>
         </header>
-        <main data-yz-id="app-main-content" class="main-content" :class="{ 'is-chat': route.name === 'chat', 'no-shell-topbar': isShellPage || hidesMobileWorkspaceControls, 'is-office-ai-shell': officeAiShellActive }">
+        <main data-yz-id="app-main-content" class="main-content" :class="{ 'is-chat': route.name === 'chat', 'no-shell-topbar': isShellPage || hidesMobileWorkspaceControls || hasMobileOwnHeader, 'is-office-ai-shell': officeAiShellActive }">
           <router-view v-slot="{ Component }">
             <!-- ★★ 2026-10-16 页面切换**不再用 `<transition>`**（用户实报「切模式黑屏、无任何报错」
                  ＋「切换有点慢」）。原因：`mode="out-in"` 把"旧视图可以退场了"这件事交给 Vue 的
@@ -123,9 +123,10 @@
     <MobileNavDrawer v-if="!isShelllessRoute" v-model="mobileNavDrawerOpen" />
 
     <!-- 远程控制被控端伴生（remote-control 插件）：配对确认弹窗 + WebRTC 采集应答。
-         bare 路由（控制端页 /remote 本身、独立子窗口）不挂载。 -->
+         bare 路由（控制端页 /remote 本身、独立子窗口）不挂载；但手机被控端的 /remote 页
+         同时承载「被连·本机」协助码/锁屏密码，必须保持被控信令在线，故手机端例外挂载。 -->
     <!-- 远控外壳随 remote-control 插件进包（选择集驱动）；未选该插件时这个节点根本不存在 -->
-    <component :is="RcShellHost" v-if="!isShelllessRoute && RcShellHost" />
+    <component :is="RcShellHost" v-if="showRcShellHost && RcShellHost" />
 
     <!-- 智能体首次下载：必须先由应用内弹窗确认目录，不能直接弹系统目录框。 -->
     <el-dialog
@@ -191,6 +192,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { ArrowLeft } from '@element-plus/icons-vue';
 import AppStatusBar from './components/AppStatusBar.vue';
 import { activeMode } from './stores/mode';
+import { isRcMobileHostSupported } from './native/rc-host';
 import { officeAiSidebarCollapsed } from './stores/officeWorkbench';
 import { useAuthStore } from './stores/auth';
 import { useSettingsStore } from './stores/settings';
@@ -298,11 +300,25 @@ const showStatusBar = computed(() =>
  * 远程控制外壳组件（被控端悬浮/接管层）。
  * 来源是**打包期生成表**：未选 remote-control 插件的包，这一段是 undefined ——
  * 既不渲染、也不会把 RemoteControlHost 的 chunk 带进产物（verify-plugin-prune 断言）。
+ * 手机被控端（注册了原生 ScreenHost 桥）换用 hostMobile 槽（RcMobileHost.vue），
+ * 桌面 / Web 走原 host 槽，行为不变。
  */
-const RcShellHost =
-  SHELL_VIEW_LOADERS['remote-control']
-    ? defineAsyncComponent(SHELL_VIEW_LOADERS['remote-control'].host as () => Promise<never>)
-    : null;
+const rcShellLoader = isRcMobileHostSupported()
+  ? SHELL_VIEW_LOADERS['remote-control']?.hostMobile
+  : SHELL_VIEW_LOADERS['remote-control']?.host;
+const RcShellHost = rcShellLoader
+  ? defineAsyncComponent(rcShellLoader as () => Promise<never>)
+  : null;
+/**
+ * 手机被控端在 /remote 页（bare 路由）也要挂被控信令：移动端的「远程控制 → 被连·本机」
+ * 页要显示协助码/换码/锁屏密码，若按 bare 路由卸载，被控端一打开这页就离线、协助码消失。
+ * 桌面端 /remote 是控制端独立窗口，仍不挂被控端伴生。
+ */
+const showRcShellHost = computed(() => {
+  if (!RcShellHost) return false;
+  if (!isShelllessRoute.value) return true;
+  return route.name === 'remote' && isRcMobileHostSupported();
+});
 
 // 宠物伴星：把任务状态推给独立宠物窗（宠物窗自己加载 App.vue，内部会跳过）
 usePetBridge();
@@ -342,6 +358,8 @@ void useRouter().isReady().then(() => { appBooted.value = true; });
 const isShellPage = computed(() => route.meta?.mobilePageShell === true);
 /** 从移动设置进入的管理页：使用设置子页顶栏，不能继续显示当前业务模式切换。 */
 const isMobileSettingsChild = computed(() => route.meta?.mobileSettingsChild === true);
+/** 自带 MobilePageShell 页头的设置子页（手机操作 / 剪贴板 / 互传 / 通知同步）：不再叠全局顶栏与顶部留白 */
+const hasMobileOwnHeader = computed(() => route.meta?.mobileOwnHeader === true);
 /** 效率、资讯/舆情与学习是完整内容页，自带页头，不再叠一层全局顶栏。 */
 const hidesMobileWorkspaceControls = computed(
   () => route.name === 'efficiency'

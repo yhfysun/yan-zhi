@@ -39,3 +39,17 @@ export {
   executePhoneUseTool,
 } from '../native/phone-use';
 export type { PhoneUseDriver, PhoneUseAppInfo, PhoneUseToolResult } from '../native/phone-use';
+export {
+  registerRcMobileHostBridge,
+  getRcMobileHostBridge,
+  isRcMobileHostSupported,
+  mobileMaxWidthFor,
+} from '../native/rc-host';
+export type {
+  RcNativeHostBridge,
+  RcHostScreen,
+  RcHostStreamConfig,
+  RcHostInputOp,
+  RcHostFiles,
+  RcHostFileEntry,
+} from '../native/rc-host';

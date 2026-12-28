@@ -11,6 +11,10 @@ import {
   countDueWords, getReviewDrill, submitReviewDrill,
   listErrors, addError,
   listBookWords, deleteCustomBook,
+  listAllBookWords,
+  getWordDetail, getDictationWords, submitDictation, setBookExamAt,
+  getDailyPlan, setDailyPlanQuotas, submitDailyPlan, setDailyPlanReminder,
+  setWordMark, getWordReport, createLearningBackup, listLearningBackups, restoreLearningBackup,
   getLearningContext, getCourses, getSubjects,
   checkDrillAnswer, checkReviewAnswer,
   listLessonProgress, updateLessonProgress,
@@ -20,8 +24,16 @@ import { ENGLISH_TRACKS, getEnglishPath, normalizeEnglishTrack } from '../learni
 import { LEARNING_EDGE_VOICE, LEARNING_TTS_SPEEDS, normalizeEnglishTtsText, normalizeLearningTtsSpeed, resolveBundledEdgeTts, resolveBundledPython, synthesizeBundledEnglishEdge } from '../learning/english-tts.js';
 import { ENGLISH_PHONIC_CHART } from '../learning/phonics-chart.js';
 import { previewTtsPack } from '../services/tts-packs.js';
-import { fetchOutbound } from '../services/outbound-url.js';
+import { fetchOutbound, readResponseBytesLimited } from '../services/outbound-url.js';
 import { aiExtractWords, aiLookupWord, aiTranslateParagraphs } from '../learning/ai.js';
+import {
+  normalizeReadingTranslateMode, translateReadingParagraphs, buildReadingQuiz, gradeReadingQuiz, askReadingQuestion,
+} from '../learning/reading-extra.js';
+import {
+  WORD_IMPORT_PROMPT, parseThreeFieldWords, getStudyPref, setStudyPref, aiBilingualExamples,
+  createVocabSelfTest, submitVocabSelfTest, getVocabSelfTestResult, getWordActivity,
+  exportBookCsv, rebuildBuiltinBook,
+} from '../learning/vocab-extra.js';
 import { listExamPapers, getExamPaper, submitExamPaper, type ExamType } from '../learning/exams.js';
 import { SOFT_MATERIALS, getSoftMaterial } from '../learning/exam-papers-extra.js';
 import { SOFT_EXAM_REGIONS, getSoftExamLiveInfo } from '../learning/soft-exam-live.js';
@@ -40,6 +52,15 @@ import {
 } from '../learning/book-source-service.js';
 import { ingestChaptersToKb } from '../learning/book-knowledge-ingest.js';
 import type { DrillAnswer } from '../learning/srs.js';
+import {
+  listDictionaries, importStarDict, importMdx, deleteDictionary, lookupDictionary,
+} from '../learning/dictionary.js';
+import {
+  createAnnotation, listAnnotations, updateAnnotation, deleteAnnotation, promoteAnnotationToNote,
+  listReadingStates, upsertReadingState, deleteReadingState, syncReadingState,
+  listBookmarks, createBookmark, updateBookmark, deleteBookmark,
+  addReadingStats, getReadingStats, getReadingBookMeta, upsertReadingBookMeta,
+} from '../learning/reading.js';
 import { listSystemVoices, pickSystemVoiceByLanguage, systemSpeak } from '../mcp/tts-sapi.js';
 import { getLearningV2BookSources, type LearningV2BookSource } from '@yan-zhi/shared';
 import fs from 'node:fs';
@@ -176,14 +197,205 @@ router.delete('/books/:bookId', (req, res) => {
   } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
 });
 
-// GET /api/learning/books/:bookId/words —— 词书全量词汇浏览（?page=&size=&q=，分页+搜索）
+// GET /api/learning/books/:bookId/words —— 词书全量词汇浏览（?page=&size=&q=&filter=starred|wrong|unlearned|banned）
 router.get('/books/:bookId/words', (req, res) => {
   try {
     const page = Number(req.query.page ?? 0) || 0;
     const size = Number(req.query.size ?? 50) || 50;
     const q = typeof req.query.q === 'string' ? req.query.q : '';
-    res.json({ data: listBookWords(userIdOf(req), String(req.params.bookId), page, size, q) });
+    const filter = typeof req.query.filter === 'string' ? req.query.filter : '';
+    res.json({ data: listBookWords(userIdOf(req), String(req.params.bookId), page, size, q, filter) });
   } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// GET /api/learning/books/:bookId/words/:wordId —— 单词卡详情（发音/音标/释义/例句/最近答题/距掌握/熟词僻义/易混词）
+router.get('/books/:bookId/words/:wordId', (req, res) => {
+  try {
+    res.json({ data: getWordDetail(userIdOf(req), String(req.params.bookId), String(req.params.wordId)) });
+  } catch (e) { res.status(404).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// PATCH /api/learning/books/:bookId/words/:wordId/mark —— 星标 / 屏蔽 / 助记笔记
+router.patch('/books/:bookId/words/:wordId/mark', (req, res) => {
+  try {
+    const body = req.body as { starred?: boolean; banned?: boolean; note?: string };
+    res.json({ data: setWordMark(userIdOf(req), String(req.params.bookId), String(req.params.wordId), body || {}) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// GET /api/learning/books/:bookId/report —— 单词学习报告（分题型正确率 / 近 7 天 / 三态统计）
+router.get('/books/:bookId/report', (req, res) => {
+  try {
+    res.json({ data: getWordReport(userIdOf(req), String(req.params.bookId)) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// GET /api/learning/books/:bookId/dictation?size=10|20|all —— 听写选词
+router.get('/books/:bookId/dictation', (req, res) => {
+  try {
+    const raw = String(req.query.size ?? '10');
+    const size = raw === 'all' ? 'all' : Number(raw) || 10;
+    res.json({ data: { words: getDictationWords(userIdOf(req), String(req.params.bookId), size) } });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// POST /api/learning/books/:bookId/dictation/submit —— 听写统一对答案（服务端判分 + 更新 SRS）
+router.post('/books/:bookId/dictation/submit', (req, res) => {
+  try {
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    if (!items.length) { res.status(400).json({ error: 'items 必填' }); return; }
+    res.json({ data: submitDictation(userIdOf(req), String(req.params.bookId), items) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// PATCH /api/learning/books/:bookId/exam —— 设置/清除考试日 { examAt: number | null }
+router.patch('/books/:bookId/exam', (req, res) => {
+  try {
+    const raw = req.body?.examAt;
+    const examAt = raw === null || raw === '' || raw === undefined ? null : Number(raw);
+    res.json({ data: setBookExamAt(userIdOf(req), String(req.params.bookId), examAt) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// GET /api/learning/books/:bookId/daily-plan —— 今日学习包（到期复习 + 错题 + 新词按配额组合）
+router.get('/books/:bookId/daily-plan', (req, res) => {
+  try {
+    res.json({ data: getDailyPlan(userIdOf(req), String(req.params.bookId)) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// PUT /api/learning/books/:bookId/daily-plan/config —— 调整学习包配额 { newWords?, review?, wrong? }
+router.put('/books/:bookId/daily-plan/config', (req, res) => {
+  try {
+    const body = req.body as { newWords?: number; new?: number; review?: number; wrong?: number };
+    res.json({ data: setDailyPlanQuotas(userIdOf(req), String(req.params.bookId), body || {}) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// PUT /api/learning/books/:bookId/daily-plan/reminder —— 每日固定复习提醒 { enabled?, time? }
+router.put('/books/:bookId/daily-plan/reminder', (req, res) => {
+  try {
+    const body = req.body as { enabled?: boolean; time?: string };
+    res.json({ data: setDailyPlanReminder(userIdOf(req), String(req.params.bookId), body || {}) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// POST /api/learning/books/:bookId/daily-plan/submit —— 交卷（服务端判分 + 自评三档更新 SRS）
+router.post('/books/:bookId/daily-plan/submit', (req, res) => {
+  try {
+    const body = req.body as { questions?: unknown; answers?: unknown };
+    if (!Array.isArray(body.questions) || !Array.isArray(body.answers)) {
+      res.status(400).json({ error: 'questions 与 answers 必为数组' });
+      return;
+    }
+    res.json({
+      data: submitDailyPlan(
+        userIdOf(req), String(req.params.bookId),
+        body.answers as DrillAnswer[],
+        body.questions as Parameters<typeof submitDailyPlan>[3],
+      ),
+    });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// ── 学习数据备份快照（自动每 6 小时最多一份 + 手动 + 合并恢复） ───────────────
+router.post('/backup/snapshot', (req, res) => {
+  try { res.json({ data: createLearningBackup(userIdOf(req)) }); }
+  catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+router.get('/backup/snapshots', (req, res) => {
+  try { res.json({ data: listLearningBackups(userIdOf(req)) }); }
+  catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+router.post('/backup/restore', (req, res) => {
+  try {
+    const id = String(req.body?.id || '');
+    if (!id) { res.status(400).json({ error: 'id 必填' }); return; }
+    res.json({ data: restoreLearningBackup(userIdOf(req), id) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// ── 英语 P1：AI 导入解析 / AI 双语例句 / 词汇量自测 / 热力图成就 / CSV 导出 / 词库重建 ──
+router.get('/words/import/prompt', (_req, res) => {
+  res.json({ data: { prompt: WORD_IMPORT_PROMPT, format: '英文 | 词性 | 汉语' } });
+});
+
+// 三字段导入解析预览（纯本地解析，不联网；带 bookId 时标出与词书重复的词）
+router.post('/words/import/preview', (req, res) => {
+  try {
+    const text = String(req.body?.text || '');
+    const bookId = String(req.body?.bookId || '').trim();
+    const existing = bookId ? listAllBookWords(userIdOf(req), bookId).map((w) => w.word) : [];
+    res.json({ data: parseThreeFieldWords(text, existing) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.get('/study-pref', (req, res) => {
+  try { res.json({ data: getStudyPref(userIdOf(req)) }); }
+  catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.put('/study-pref', (req, res) => {
+  try {
+    const body = req.body as { aiExamples?: boolean };
+    res.json({
+      data: setStudyPref(userIdOf(req), typeof body.aiExamples === 'boolean' ? { aiExamples: body.aiExamples } : {}),
+    });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.post('/words/examples', async (req, res) => {
+  try {
+    const words = Array.isArray(req.body?.words) ? req.body.words.map((w: unknown) => String(w || '')) : [];
+    if (!words.length) { res.status(400).json({ error: 'words 必填（最多 30 个）' }); return; }
+    res.json({ data: await aiBilingualExamples(userIdOf(req), words, { force: req.body?.force === true }) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.get('/books/:bookId/vocab-test', (req, res) => {
+  try {
+    const count = Number(req.query.count) || undefined;
+    res.json({ data: createVocabSelfTest(userIdOf(req), String(req.params.bookId), count) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.get('/books/:bookId/vocab-test/result', (req, res) => {
+  try {
+    // 词书归属校验与导出同源：不存在或无权访问直接 400
+    listAllBookWords(userIdOf(req), String(req.params.bookId));
+    res.json({ data: getVocabSelfTestResult(userIdOf(req)) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.post('/books/:bookId/vocab-test/submit', (req, res) => {
+  try {
+    const body = req.body as { total?: number; known?: number };
+    res.json({
+      data: submitVocabSelfTest(userIdOf(req), {
+        bookId: String(req.params.bookId), total: Number(body.total), known: Number(body.known),
+      }),
+    });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.get('/books/:bookId/activity', (req, res) => {
+  try {
+    res.json({ data: getWordActivity(userIdOf(req), String(req.params.bookId), Number(req.query.days) || 365) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.get('/books/:bookId/export.csv', (req, res) => {
+  try {
+    const csv = exportBookCsv(userIdOf(req), String(req.params.bookId));
+    res.setHeader('content-type', 'text/csv; charset=utf-8');
+    res.setHeader('content-disposition', "attachment; filename*=UTF-8''vocab.csv");
+    res.send(csv);
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.post('/books/:bookId/rebuild', (req, res) => {
+  try { res.json({ data: rebuildBuiltinBook(userIdOf(req), String(req.params.bookId)) }); }
+  catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
 });
 
 // GET /api/learning/books/:bookId/levels —— 关卡地图（星级/通过/解锁）
@@ -246,7 +458,7 @@ router.post('/answer/check', (req, res) => {
     const body = req.body as { question?: unknown; answer?: unknown; bookId?: unknown; review?: unknown };
     const question = body.question as Parameters<typeof checkDrillAnswer>[2] | undefined;
     const answer = body.answer as DrillAnswer | undefined;
-    if (!question || !answer || !['choice', 'spelling', 'dictation', 'cloze'].includes(String(question.kind))
+    if (!question || !answer || !['choice', 'spelling', 'dictation', 'cloze', 'listening', 'word_form'].includes(String(question.kind))
       || typeof question.qid !== 'string' || typeof question.wordId !== 'string') {
       res.status(400).json({ error: 'question 与 answer 必填，且题型有效' });
       return;
@@ -465,6 +677,274 @@ router.get('/readings/:id', (req, res) => {
   const r = READING_PASSAGES.find((x) => x.id === req.params.id);
   if (!r) { res.status(404).json({ error: '范文不存在' }); return; }
   res.json({ data: r });
+});
+
+// ── 离线词典（MDX / StarDict）—— 英语阅读页划词查询 + 学习收词联动 ──────────
+router.get('/dictionary/list', (req, res) => {
+  try { res.json({ data: listDictionaries(userIdOf(req)) }); }
+  catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.post('/dictionary/import', async (req, res) => {
+  try {
+    const uid = userIdOf(req);
+    const body = req.body as { name?: string; format?: string; files?: Record<string, string>; base64?: string; url?: string };
+    const format = String(body.format || '').toLowerCase();
+    if (format === 'mdx') {
+      let base64 = body.base64 || '';
+      if (!base64 && typeof body.url === 'string' && /^https?:\/\//.test(body.url)) {
+        // 词典文件走既有资源下载链路（fetchOutbound：SSRF 校验 + 响应体上限）
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 60_000);
+        try {
+          const resp = await fetchOutbound(body.url, { signal: ctrl.signal }, {
+            profile: executionProfileForRequest(isLoopbackRequest(req)),
+            label: '词典下载 URL',
+          });
+          if (!resp.ok) { res.status(400).json({ error: `词典下载失败：HTTP ${resp.status}` }); return; }
+          const buf = await readResponseBytesLimited(resp, 128 * 1024 * 1024);
+          base64 = buf.toString('base64');
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      if (!base64) { res.status(400).json({ error: 'MDX 导入需要 base64 或 url' }); return; }
+      res.json({ data: importMdx(uid, String(body.name || 'MDX 词典'), base64) });
+      return;
+    }
+    if (!body.files || typeof body.files !== 'object') {
+      res.status(400).json({ error: 'StarDict 导入需要 files（{文件名: base64}）' });
+      return;
+    }
+    res.json({ data: importStarDict(uid, String(body.name || 'StarDict 词典'), body.files) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.delete('/dictionary/:id', (req, res) => {
+  try {
+    deleteDictionary(userIdOf(req), String(req.params.id));
+    res.json({ data: { ok: true } });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.get('/dictionary/lookup', (req, res) => {
+  try {
+    const word = String(req.query.word || '').trim();
+    if (!word) { res.status(400).json({ error: 'word 必填' }); return; }
+    res.json({ data: { word, entries: lookupDictionary(userIdOf(req), word) } });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// 划词收词：写入指定自定义词书；未指定则落到「生词本」（自动创建）
+router.post('/dictionary/collect', (req, res) => {
+  try {
+    const uid = userIdOf(req);
+    const body = req.body as { word?: string; gloss?: string; phonetic?: string; example?: string; bookId?: string };
+    const word = String(body.word || '').trim();
+    const gloss = String(body.gloss || '').trim() || '（待补充释义）';
+    if (!word) { res.status(400).json({ error: 'word 必填' }); return; }
+    let bookId = body.bookId ? String(body.bookId) : '';
+    if (bookId) {
+      addWordToBook(uid, bookId, { word, gloss, phonetic: body.phonetic, example: body.example });
+    } else {
+      const existing = listWordBooks(uid).find((b) => b.kind === 'custom' && b.name === '生词本');
+      bookId = existing?.id || createCustomBook(uid, '生词本', [{ word, gloss, phonetic: body.phonetic, example: body.example }]);
+      if (existing) addWordToBook(uid, bookId, { word, gloss, phonetic: body.phonetic, example: body.example });
+    }
+    res.json({ data: { ok: true, bookId, word } });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// ── 阅读标注（划线/批注）→ 沉淀到笔记 ─────────────────────────────────────
+router.get('/reading/annotations', (req, res) => {
+  try {
+    const bookId = typeof req.query.bookId === 'string' && req.query.bookId.trim() ? req.query.bookId.trim() : undefined;
+    res.json({ data: listAnnotations(userIdOf(req), bookId) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.post('/reading/annotations', (req, res) => {
+  try {
+    const b = req.body as any;
+    res.json({ data: createAnnotation(userIdOf(req), {
+      bookId: String(b?.bookId || ''),
+      chapterIndex: Number(b?.chapterIndex) || 0,
+      quote: String(b?.quote || ''),
+      note: b?.note != null ? String(b.note) : '',
+      color: b?.color != null ? String(b.color) : null,
+      source: b?.source != null ? String(b.source) : undefined,
+      anchor: b?.anchor && typeof b.anchor === 'object' ? b.anchor : null,
+    }) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.patch('/reading/annotations/:id', (req, res) => {
+  try {
+    const b = req.body as any;
+    res.json({ data: updateAnnotation(userIdOf(req), String(req.params.id), {
+      note: b?.note !== undefined ? String(b.note) : undefined,
+      color: b?.color !== undefined ? (b.color == null ? null : String(b.color)) : undefined,
+    }) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.delete('/reading/annotations/:id', (req, res) => {
+  try {
+    deleteAnnotation(userIdOf(req), String(req.params.id));
+    res.json({ data: { ok: true } });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.post('/reading/annotations/:id/to-note', (req, res) => {
+  try {
+    const categoryName = req.body?.categoryName ? String(req.body.categoryName) : undefined;
+    res.json({ data: promoteAnnotationToNote(userIdOf(req), String(req.params.id), categoryName) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// ── 阅读书签（位置 + 备注 + 颜色） / 阅读统计 / 来源元数据 ─────────────────
+router.get('/reading/bookmarks', (req, res) => {
+  try {
+    const bookId = String(req.query.bookId || '').trim();
+    if (!bookId) { res.status(400).json({ error: 'bookId 必填' }); return; }
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    res.json({ data: listBookmarks(userIdOf(req), bookId, q) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+router.post('/reading/bookmarks', (req, res) => {
+  try {
+    const b = req.body as any;
+    res.json({ data: createBookmark(userIdOf(req), {
+      bookId: String(b?.bookId || ''),
+      chapterIndex: Number(b?.chapterIndex) || 0,
+      scrollRatio: Number(b?.scrollRatio) || 0,
+      note: b?.note != null ? String(b.note) : '',
+      color: b?.color != null ? String(b.color) : null,
+    }) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+router.patch('/reading/bookmarks/:id', (req, res) => {
+  try {
+    const b = req.body as any;
+    res.json({ data: updateBookmark(userIdOf(req), String(req.params.id), {
+      note: b?.note !== undefined ? String(b.note) : undefined,
+      color: b?.color !== undefined ? (b.color == null ? null : String(b.color)) : undefined,
+    }) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+router.delete('/reading/bookmarks/:id', (req, res) => {
+  try {
+    deleteBookmark(userIdOf(req), String(req.params.id));
+    res.json({ data: { ok: true } });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+router.post('/reading/stats', (req, res) => {
+  try {
+    const b = req.body as any;
+    res.json({ data: addReadingStats(userIdOf(req), { seconds: b?.seconds, chars: b?.chars }) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+router.get('/reading/stats', (req, res) => {
+  try {
+    const days = Number(req.query.days) || 30;
+    res.json({ data: getReadingStats(userIdOf(req), days) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+router.get('/reading/book-meta/:bookId', (req, res) => {
+  try {
+    res.json({ data: getReadingBookMeta(userIdOf(req), String(req.params.bookId)) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+router.put('/reading/book-meta/:bookId', (req, res) => {
+  try {
+    const b = req.body as any;
+    res.json({ data: upsertReadingBookMeta(userIdOf(req), String(req.params.bookId), {
+      sourceKind: b?.sourceKind,
+      sourceUri: b?.sourceUri,
+      contentHash: b?.contentHash,
+      readonly: b?.readonly,
+    }) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// ── 书架/阅读进度同步（并入学习数据云同步通道） ───────────────────────────
+// ── 阅读 P1：逐段翻译（带缓存）/ 随读测验（规则出题+判分）/ 阅读问答（带引用定位） ──
+router.post('/reading/translate', async (req, res) => {
+  try {
+    const body = req.body as { bookId?: string; chapterIndex?: number; mode?: string; paragraphs?: unknown; force?: boolean };
+    const paragraphs = Array.isArray(body.paragraphs) ? body.paragraphs.map((p: unknown) => String(p || '')) : [];
+    if (!paragraphs.length) { res.status(400).json({ error: 'paragraphs 必填' }); return; }
+    res.json({
+      data: await translateReadingParagraphs(userIdOf(req), {
+        bookId: String(body.bookId || ''),
+        chapterIndex: Number(body.chapterIndex) || 0,
+        mode: normalizeReadingTranslateMode(body.mode),
+        paragraphs,
+        force: body.force === true,
+      }),
+    });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.post('/reading/quiz', (req, res) => {
+  try {
+    const body = req.body as { paragraphs?: unknown; count?: number };
+    const paragraphs = Array.isArray(body.paragraphs) ? body.paragraphs.map((p: unknown) => String(p || '')) : [];
+    if (!paragraphs.length) { res.status(400).json({ error: 'paragraphs 必填' }); return; }
+    res.json({ data: { questions: buildReadingQuiz(paragraphs, Number(body.count) || 5) } });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.post('/reading/quiz/grade', (req, res) => {
+  try {
+    const body = req.body as { questions?: unknown; answers?: Record<string, string> };
+    if (!Array.isArray(body.questions) || !body.questions.length) {
+      res.status(400).json({ error: 'questions 必填' });
+      return;
+    }
+    res.json({ data: gradeReadingQuiz(body.questions as Parameters<typeof gradeReadingQuiz>[0], body.answers || {}) });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.post('/reading/ask', async (req, res) => {
+  try {
+    const body = req.body as { question?: string; context?: unknown; selection?: string };
+    const context = Array.isArray(body.context) ? (body.context as Array<Record<string, unknown>>) : [];
+    const r = await askReadingQuestion(userIdOf(req), {
+      question: String(body.question || ''),
+      selection: String(body.selection || ''),
+      context: context.map((c) => ({
+        chapterIndex: Number(c.chapterIndex) || 0,
+        paragraphIndex: Number(c.paragraphIndex) || 0,
+        text: String(c.text || ''),
+      })),
+    });
+    res.json({ data: r });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.get('/library/state', (req, res) => {
+  try { res.json({ data: { states: listReadingStates(userIdOf(req)) } }); }
+  catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.put('/library/state', (req, res) => {
+  try {
+    const uid = userIdOf(req);
+    const b = req.body as any;
+    if (Array.isArray(b?.states) || Array.isArray(b?.annotations)) {
+      res.json({ data: syncReadingState(uid, { states: b.states || [], annotations: b.annotations || [] }) });
+      return;
+    }
+    res.json({ data: { state: upsertReadingState(uid, b || {}) } });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+router.delete('/library/state/:bookId', (req, res) => {
+  try {
+    deleteReadingState(userIdOf(req), String(req.params.bookId));
+    res.json({ data: { ok: true } });
+  } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
 });
 
 // POST /api/learning/library/sources/import —— 导入标准书源 JSON（url 或 json 二选一）

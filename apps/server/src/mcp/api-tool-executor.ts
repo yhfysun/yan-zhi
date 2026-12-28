@@ -19,6 +19,7 @@ import path from 'node:path';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { db, loadEffectiveTaskTypes } from '../db.js';
+import { getAuthMode, userIsSuperAdmin } from '../rbac.js';
 import { softDeleteRow, lifecycleClause } from '../services/conversation-lifecycle.js';
 import { aclExistsSql } from '../services/resource-acl.js';
 import { runtimePluginModes } from '../plugins/runtime-modes.js';
@@ -7807,7 +7808,9 @@ export async function executeApiTool(
         return p ? ok(pluginInfo(p)) : fail('插件不存在');
       }
       case 'api_plugin_enable': {
-        requireUser(userId);
+        const uid = requireUser(userId);
+        // 应用/插件的启停与卸载属于服务器级管理，多用户部署只允许超级管理员，任务页普通用户不得启停应用。
+        if (getAuthMode() === 'multi' && !userIsSuperAdmin(uid)) return fail('只有管理员可以启停、配置或卸载应用插件');
         const { getPluginManager } = await import('@yan-zhi/core');
         const target = getPluginManager().get(str(args, 'id'));
         // 高危权限插件（如 desktop-input）不允许智能体自行启用，必须用户在插件管理页手动操作
@@ -7818,19 +7821,22 @@ export async function executeApiTool(
         return ok({ ok: true });
       }
       case 'api_plugin_disable': {
-        requireUser(userId);
+        const uid = requireUser(userId);
+        if (getAuthMode() === 'multi' && !userIsSuperAdmin(uid)) return fail('只有管理员可以启停、配置或卸载应用插件');
         const { getPluginManager } = await import('@yan-zhi/core');
         await getPluginManager().disable(str(args, 'id'));
         return ok({ ok: true });
       }
       case 'api_plugin_set_config': {
-        requireUser(userId);
+        const uid = requireUser(userId);
+        if (getAuthMode() === 'multi' && !userIsSuperAdmin(uid)) return fail('只有管理员可以启停、配置或卸载应用插件');
         const { getPluginManager } = await import('@yan-zhi/core');
         await getPluginManager().setConfig(str(args, 'id'), obj(args, 'config'));
         return ok({ ok: true });
       }
       case 'api_plugin_uninstall': {
-        requireUser(userId);
+        const uid = requireUser(userId);
+        if (getAuthMode() === 'multi' && !userIsSuperAdmin(uid)) return fail('只有管理员可以启停、配置或卸载应用插件');
         const { getPluginManager } = await import('@yan-zhi/core');
         await getPluginManager().uninstall(str(args, 'id'));
         return ok({ ok: true });

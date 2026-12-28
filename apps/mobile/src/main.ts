@@ -1,5 +1,5 @@
 // 移动端入口（Capacitor）
-import { createApp } from 'vue';
+import { createApp, h } from 'vue';
 import { createPinia } from 'pinia';
 import ElementPlus from 'element-plus';
 import 'element-plus/dist/index.css';
@@ -23,6 +23,8 @@ import { registerAndroidM1NfcDriver } from './m1-nfc';
 import { createHistoryBackGuard } from './back-navigation';
 import { buildSharedDraftText, startShareInbox, type SharedInboxPayload } from './share-inbox';
 import { registerAndroidPhoneUseDriver } from './phone-use';
+import { registerRcMobileHost } from './rc-host-native';
+import { registerDeviceSignalBridge } from './device-signal';
 
 setPlatformAdapter(mobileAdapter);
 // 插件前端 bundle 依赖宿主桥提供共享依赖；必须在挂载/同步插件路由前就绪。
@@ -30,6 +32,11 @@ initPluginHostBridge();
 // M1 NFC 真机驱动：只有 Android 原生壳会注册，其余平台保持无驱动 → 课程自动走模拟器
 registerAndroidM1NfcDriver();
 registerAndroidPhoneUseDriver();
+// 手机被控端原生桥（2026-12-26 手机控手机）：必须在 App 挂载前注册，
+// App.vue 按桥是否存在决定被控外壳加载哪个槽（桌面拿不到桥 = 行为不变）。
+registerRcMobileHost();
+// 设备最近信号/位置桥（通讯录共享位置用；非原生环境自动跳过）
+registerDeviceSignalBridge();
 
 const pinia = createPinia();
 
@@ -115,20 +122,54 @@ function registerBackButton(): void {
       router.back();
       return;
     }
-    // 5) 已在首页：给出明确选择，避免连续返回的隐式退出规则误关应用
+    // 5) 已在首页：三选一（继续使用 / 后台运行 / 退出应用），避免连续返回的隐式退出规则误关应用
     if (exitPromptOpen) return;
     exitPromptOpen = true;
-    void ElMessageBox.confirm('确定退出言智吗？', '退出应用', {
-      confirmButtonText: '退出应用',
-      cancelButtonText: '继续使用',
-      type: 'warning',
-      closeOnClickModal: false,
-    })
-      .then(() => CapApp.exitApp())
-      .catch(() => {})
+    void promptExitChoice()
+      .then((choice) => {
+        if (choice === 'background') void CapApp.minimizeApp();
+        else if (choice === 'exit') void CapApp.exitApp();
+      })
       .finally(() => {
         exitPromptOpen = false;
       });
+  });
+}
+
+type ExitChoice = 'background' | 'exit' | 'continue';
+
+/**
+ * 首页按返回键的退出确认：继续使用 / 后台运行 / 退出应用。
+ * 后台运行 = App.minimizeApp()（Android moveTaskToBack）：App 退到后台但不杀进程，
+ * 被控端投屏服务、云端中继、剪贴板/通知同步等都保持在线；选「退出应用」才真正结束进程。
+ */
+function promptExitChoice(): Promise<ExitChoice> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const choose = (choice: ExitChoice) => {
+      if (settled) return;
+      settled = true;
+      ElMessageBox.close();
+      resolve(choice);
+    };
+    void ElMessageBox.confirm(
+      h('div', { class: 'yz-exit-dialog' }, [
+        h('p', { style: 'margin:0 0 14px;line-height:1.6' }, '确定退出言智吗？选「后台运行」可让言智留在后台，远程被控与同步不断开。'),
+        h('div', { style: 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap' }, [
+          h('button', { type: 'button', class: 'el-button', onClick: () => choose('continue') }, '继续使用'),
+          h('button', { type: 'button', class: 'el-button el-button--primary', onClick: () => choose('background') }, '后台运行'),
+          h('button', { type: 'button', class: 'el-button el-button--danger is-plain', onClick: () => choose('exit') }, '退出应用'),
+        ]),
+      ]),
+      '退出应用',
+      {
+        showConfirmButton: false,
+        showCancelButton: false,
+        showClose: true,
+        closeOnClickModal: false,
+        type: 'warning',
+      },
+    ).catch(() => { choose('continue'); });
   });
 }
 

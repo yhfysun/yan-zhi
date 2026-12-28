@@ -235,6 +235,14 @@
         </dl>
       </header>
 
+      <DramaCrewBoard
+        v-if="!canvasOpen"
+        :project="activeProject"
+        :model-label="crewModelLabel"
+        :layout="isMobile ? 'list' : 'building'"
+        @dispatch="handleCrewDispatch"
+      />
+
       <nav v-if="!canvasOpen" class="ds-stages" role="tablist" aria-label="短剧制作阶段">
         <button
           v-for="item in STAGES"
@@ -463,6 +471,8 @@ import {
 } from '@yan-zhi/shared';
 import { api } from '../../api/client';
 import DramaAssetsStage from './DramaAssetsStage.vue';
+import DramaCrewBoard from './DramaCrewBoard.vue';
+import type { DramaCrewStage } from './dramaCrewBoard';
 import DramaEpisodesStage from './DramaEpisodesStage.vue';
 import DramaProductionConfirmDialog from './DramaProductionConfirmDialog.vue';
 import DramaProposalStage from './DramaProposalStage.vue';
@@ -470,12 +480,14 @@ import DramaSceneStudio from './DramaSceneStudio.vue';
 import DramaCreativeCanvas from './DramaCreativeCanvas.vue';
 import DramaScriptStage from './DramaScriptStage.vue';
 import { useDramaLibtvChannel } from './useDramaLibtvChannel';
+import { useIsMobile } from '../../composables/useIsMobile';
 import { recipeContract } from './dramaLibtvUi';
 import {
   countPendingShots,
   type DirectorWorkbenchContext,
 } from './directorMode';
 
+const isMobile = useIsMobile();
 const STORAGE_KEY = 'yz:drama-projects:v1';
 interface DramaWebConnectorOption {
   id: string;
@@ -627,6 +639,12 @@ const allShotCount = computed(() => activeProject.value?.episodes.flatMap((episo
 const webConnectors = computed(() => props.webConnectors || []);
 const selectedWebConnector = computed(() => webConnectors.value.find((connector) => connector.id === selectedWebConnectorId.value));
 const selectedWebModels = computed(() => selectedWebConnector.value?.models || []);
+/** 岗位卡看板里 LLM 岗位的模型展示名：生产交接记录 > 当前选中的网页模型 > 首个可用模型。 */
+const crewModelLabel = computed(() => {
+  const project = activeProject.value;
+  const picked = selectedWebModels.value.find((m) => m.id === selectedWebModelRowId.value) || selectedWebModels.value[0];
+  return project?.productionHandoff?.modelLabel || picked?.name || webConnectors.value[0]?.models?.[0]?.name || '';
+});
 const currentProductionJob = computed(() => {
   const jobId = activeProject.value?.productionHandoff?.jobId;
   return jobId ? productionJobs.value.find((job) => job.jobId === jobId) || null : null;
@@ -1156,6 +1174,13 @@ function patchProject(mutator: (project: DramaProject) => void): void {
 
 function setStage(stage: DramaStageKey): void {
   patchProject((project) => { project.activeStage = stage; });
+}
+
+/** 岗位卡派活：切到该岗位对应的制作阶段，并提示当前负责模型。 */
+function handleCrewDispatch(stage: DramaCrewStage): void {
+  setStage(stage.targetStage);
+  const stageLabel = STAGES.find((item) => item.key === stage.targetStage)?.label || stage.targetStage;
+  notify(`已派活：${stage.label}（${stage.model}）→ 已切到「${stageLabel}」阶段`);
 }
 
 function selectEpisode(episodeId: string): void {

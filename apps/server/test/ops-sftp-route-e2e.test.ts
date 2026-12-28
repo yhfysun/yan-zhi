@@ -96,7 +96,12 @@ function findRoute(method: string, path: string): { handler: Handler; params: Re
 async function call(method: string, path: string, body: Record<string, unknown> = {}): Promise<MockRes> {
   const { handler, params } = findRoute(method, path);
   const res = mockRes();
-  await handler({ body, params, query: {} }, res);
+  // 模拟本机回环请求：缺 socket 会被 requestExecutionProfile 判成 hosted_network → 上传路由 403
+  await handler({
+    body, params, query: {},
+    socket: { remoteAddress: '127.0.0.1' },
+    headers: {},
+  } as never, res);
   return res;
 }
 

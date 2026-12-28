@@ -30,6 +30,7 @@ import {
   applyModelsDevPriceSync,
   previewModelsDevPriceSync,
 } from '../services/gateway-price-sync.js';
+import { computeContractorSavings } from '../services/contractor-savings.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -50,6 +51,17 @@ function fail(res: Response, error: unknown, fallback = '操作失败'): void {
   }
   res.status(500).json({ error: error instanceof Error ? error.message : fallback });
 }
+
+// GET /api/admin/gateway/contractor-savings —— 分包节省估算（cheap-ag 分级分包账单视图）
+router.get('/contractor-savings', (req: Request, res: Response) => {
+  try {
+    const since = Number(req.query.since) || undefined;
+    const until = Number(req.query.until) || undefined;
+    res.json({ data: computeContractorSavings({ since, until }) });
+  } catch (error) {
+    fail(res, error, '计算分包节省失败');
+  }
+});
 
 router.get('/accounts', (_req: Request, res: Response) => {
   const accounts = listGatewayAccounts(db).map((account) => ({

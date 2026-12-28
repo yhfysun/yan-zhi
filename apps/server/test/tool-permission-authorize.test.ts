@@ -17,12 +17,19 @@ function win(src: string, startMarker: string, maxLen: number): string {
   return src.slice(i, i + maxLen);
 }
 
-describe('① 判定层：只有能直接执行命令的工具走严格授权', () => {
-  it('正常业务工具（file_write / 媒体 / 委派）在默认档直接放行', () => {
-    for (const name of ['file_write', 'file_edit', 'office_create', 'api_video_generate', 'code_video_render', 'media_compose', 'call_agent', 'plan_tasks']) {
+describe('① 判定层：本机数据写入与命令执行走严格授权', () => {
+  it('正常业务工具（媒体 / 委派）在默认档直接放行', () => {
+    for (const name of ['api_video_generate', 'code_video_render', 'media_compose', 'call_agent', 'plan_tasks']) {
       const v = checkToolPermission('readonly', name);
       expect(v.allowed, name).toBe(true);
       expect(v.needsAuthorization, name).toBeFalsy();
+    }
+  });
+  it('改写/新增用户本机数据的文件/办公工具 → needsAuthorization=true（2026-12-27）', () => {
+    for (const name of ['file_write', 'file_edit', 'office_create', 'office_write', 'file_transcode']) {
+      const v = checkToolPermission('readonly', name);
+      expect(v.allowed, name).toBe(false);
+      expect(v.needsAuthorization, name).toBe(true);
     }
   });
   it('命令执行类工具 → allowed=false + needsAuthorization=true', () => {

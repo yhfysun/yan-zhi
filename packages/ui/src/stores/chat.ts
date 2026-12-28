@@ -292,6 +292,7 @@ function rowToMsg(r: any): Message {
     systemPromptSnapshot: r.system_prompt_snapshot,
     tokens: r.tokens,
     modelId: r.model_id,
+    agentId: r.agent_id,
     createdAt: r.created_at,
     parentToolCallId: r.parent_tool_call_id,
     subAgentId: r.sub_agent_id,
@@ -3755,6 +3756,7 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
                 toolCalls: msg.role === 'assistant' ? [] : undefined,
                 systemPromptSnapshot: msg.systemPromptSnapshot,
                 modelId: msg.modelId,
+                agentId: msg.agentId,
 
                 subAgentId: msg.subAgentId,
                 subAgentName: msg.subAgentName,

@@ -90,7 +90,22 @@ export interface GatewayPriceSyncPreview {
   unmatched: Array<{ platformId: string; modelId: string; reason: string }>;
 }
 
+export interface ContractorSavingsView {
+  conversations: number;
+  subAgentCalls: number;
+  subAgentTokens: number;
+  actualCny: number;
+  hypotheticalCny: number;
+  savedCny: number;
+  savedRatio: number;
+  mainModels: string[];
+}
+
 export const gatewayAdminApi = {
+  async contractorSavings(): Promise<ContractorSavingsView | null> {
+    const res = await api.get<{ data: ContractorSavingsView }>('/admin/gateway/contractor-savings');
+    return 'data' in res ? res.data.data : null;
+  },
   async accounts(): Promise<GatewayAccount[]> {
     const res = await api.get<{ data: GatewayAccount[] }>('/admin/gateway/accounts');
     return 'data' in res ? res.data.data : [];

@@ -48,9 +48,11 @@
 import { ref, onMounted, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useLicenseStore, EDITION_LABELS } from '../stores/license';
+import { useAuthStore } from '../stores/auth';
 
 const router = useRouter();
 const licenseStore = useLicenseStore();
+const authStore = useAuthStore();
 
 const code = ref('');
 const loading = ref(false);
@@ -82,7 +84,8 @@ onMounted(async () => {
   }
   // ★ 自愈（2026-10-07）：hash 停在 #/license 时守卫直接放行本页，若此前授权其实已生效
   // （启动期瞬时失败落坑后，reload 永远卡在这），verified=true 就主动送回对话页。
-  if (licenseStore.verified) {
+  // 不需要激活码的产品形态（个人版/移动端/企业登录）也不再停留在激活页。
+  if (licenseStore.verified || !authStore.activationRequired) {
     router.replace('/chat');
   }
 });

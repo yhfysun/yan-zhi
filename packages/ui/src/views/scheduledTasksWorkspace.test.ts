@@ -20,7 +20,8 @@ describe('scheduled task workspace navigation', () => {
     expect(sidebar).toContain("void router.push('/scheduled-tasks')");
     expect(app).toContain("'/scheduled-tasks', '/publish-queue'");
     expect(page).toContain('<ScheduledTaskDialog v-else ref="scheduledPanelRef" />');
-    expect(page).toContain('<GoalSchedulePanel v-if="activeKind === \'goal\'" />');
+    expect(page).toContain('<GoalSchedulePanel v-else-if="activeKind === \'goal\'" />');
+    expect(page).toContain('<GoalTrackPanel v-if="activeKind === \'track\'" />');
   });
 
   it('does not render the scheduled task editor inside the task sidebar', () => {

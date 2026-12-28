@@ -19,6 +19,7 @@ import { resolve } from 'node:path';
 // ── 轻量 mock：llm-task-manager 顶层会拉起 db / core / mcp 等重依赖 ──
 const noopStmt = () => ({ get: () => undefined, all: () => [], run: () => {} });
 vi.mock('../src/db.js', () => ({
+  dataDir: '/tmp/yz-test-data',
   db: { prepare: () => noopStmt(), exec: () => {}, pragma: () => {} },
   MESSAGE_LIST_COLS:
     'id, conversation_id, user_id, role, content, tool_calls_json, tool_call_id, reasoning_content, tokens, parent_tool_call_id, sub_agent_id, sub_agent_name, sub_agent_depth, created_at',
@@ -29,6 +30,9 @@ vi.mock('../src/db.js', () => ({
   hasSqliteVec: false,
 }));
 vi.mock('@yan-zhi/core', () => ({
+  // 2026-12 补：tool-juice（juiceMessages）进主链路；白名单 mock 不同步 →
+  //   `No "juiceMessages" export is defined on the "@yan-zhi/core" mock`。透传实现。
+  juiceMessages: (ms: any[]) => ({ messages: ms, stats: [] }),
   // 2026-12-05：artifact-hooks 在模块加载期建 conversation_file 级联触发器，
   //   DDL 常量从 @yan-zhi/core 取 ⇒ 白名单 mock 必须同步补（空串即可：mock 下不建表）。
   CONVERSATION_FILE_DDL: '',

@@ -196,6 +196,45 @@ export function shouldRetryWithoutTools(text: string, messages: any[], hasTools:
     && messages.some((m) => m?.role === 'tool' || (Array.isArray(m?.tool_calls) && m.tool_calls.length));
 }
 
+/**
+ * 从上游 400 响应体解析「单次输出 token 上限」（纯函数，可单测）。
+ *
+ * ★★★ 2026-12-26 用户实报（`code: 10163`）：
+ *   `{"error":{"code":10163,"message":"'max_tokens' value must be less or equal than 32768;","type":"invalid_request_error"}}`
+ *   智能体默认 `max_tokens=65536`（为推理模型 reasoning+content 共享预算留足，见
+ *   shared/utils/agent-defaults.ts），但不少模型/网关的输出上限只有 32768 ⇒ 400 直接打死任务。
+ *   不同模型上限不同（8K/16K/32K/64K），不能靠改全局默认值一刀切；从上游 400 学到真实上限
+ *   并自动收敛重试，才是对所有平台都成立的解法。
+ *   必须同时出现 max_tokens 类字段名与比较语义，避免把上下文长度/其他数字误判为输出上限。
+ */
+export function parseMaxTokensCap(text: string): number | null {
+  if (!text) return null;
+  const m = /(?:max_tokens|max_output_tokens|max_completion_tokens|maxOutputTokens)['"`\s]*(?:value\s+)?(?:must\s+be\s+)?(?:less\s+or\s+equal\s+than|less\s+than\s+or\s+equal\s+to|at\s+most|not\s+exceed|cannot\s+exceed|<=|≤|<|不超过|不得大于|不能超过|最大为|上限为)\s*[:=]?\s*(\d{2,7})/i.exec(text);
+  const n = m ? Number(m[1]) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/**
+ * 把请求体里的输出上限收敛到 cap（纯函数，就地改 body）。
+ * @returns 是否真的把某个字段改小了（false = 没有收敛动作，不得重试）
+ */
+export function applyMaxTokensCap(body: unknown, cap: number): boolean {
+  if (!body || typeof body !== 'object' || !Number.isFinite(cap) || cap <= 0) return false;
+  const b = body as Record<string, any>;
+  let changed = false;
+  for (const k of ['max_tokens', 'max_output_tokens', 'max_completion_tokens']) {
+    const n = Number(b[k]);
+    if (Number.isFinite(n) && n > cap) { b[k] = cap; changed = true; }
+  }
+  const gc = b.generationConfig ?? b.generation_config;
+  if (gc && typeof gc === 'object') {
+    const g = gc as Record<string, any>;
+    const n = Number(g.maxOutputTokens ?? g.max_output_tokens);
+    if (Number.isFinite(n) && n > cap) { g.maxOutputTokens = cap; delete g.max_output_tokens; changed = true; }
+  }
+  return changed;
+}
+
 export interface CapabilityTestResult {
   kind: CapabilityTestKind;
   label: string;
@@ -291,6 +330,15 @@ export function resolveReasoningField(m: {
  *   池里全是死 Key 时把一次调用拖成 N 次超时"，而不是"3 把就一定够"。
  */
 export const MAX_KEY_SWAPS = 3;
+
+/**
+ * 已探明的「平台 + 模型 → 输出 token 上限」进程内缓存。
+ * ★ LlmClient 每轮调用都新建实例 ⇒ 缓存只能挂模块级，否则每次都要先吃一个 400。
+ *   按 platform.id + model.modelId 作键：同一模型经不同网关上限可能不同。
+ */
+const MAX_TOKENS_CAP_CACHE = new Map<string, number>();
+/** 单请求内最多按 400 降级几次（防上游反复给出更低上限导致死循环） */
+const MAX_TOKENS_CAP_RETRIES = 3;
 
 export class LlmClient {
   constructor(
@@ -692,6 +740,11 @@ export class LlmClient {
     const pool = this.proxyBase ? undefined : (() => {
       try { return getPlatformAdapter().llmKeyPool; } catch { return undefined; }
     })();
+    // ★ 输出上限自适应：先用已探明的上限收敛 body（recipient 每轮新建，缓存挂模块级）
+    const capKey = `${this.platform.id}|${this.model.modelId}`;
+    const knownCap = MAX_TOKENS_CAP_CACHE.get(capKey);
+    if (knownCap) applyMaxTokensCap(body, knownCap);
+    let capRetries = 0;
     let tokenId: string | null = null;
     let apiKey: string | undefined;
     const triedIds: string[] = [];
@@ -744,6 +797,21 @@ export class LlmClient {
         tokenId = next.id; apiKey = next.apiKey; triedIds.push(next.id); keySwaps++;
         continue;
       }
+      // ★ 400 `max_tokens` 超上游硬上限 → 解析真实上限、收敛 body 后重发（2026-12-26）。
+      //   必须在 shouldRetryWithoutTools 之前处理：该判据命中 invalid_request_error 会先剥离 tools，
+      //   把「输出上限超限」误当「工具协议不支持」，白白降级一次仍失败。
+      if (res.status === 400 && capRetries < MAX_TOKENS_CAP_RETRIES) {
+        const text = await res.text().catch(() => '');
+        const cap = parseMaxTokensCap(text);
+        if (cap && applyMaxTokensCap(body, cap)) {
+          const prev = MAX_TOKENS_CAP_CACHE.get(capKey);
+          MAX_TOKENS_CAP_CACHE.set(capKey, prev ? Math.min(prev, cap) : cap);
+          capRetries++;
+          continue;
+        }
+        // 非上限类 400（或已收敛仍超限）：重建 Response 原样交回调用方，保持其错误处理不变
+        return new Response(text, { status: res.status, statusText: res.statusText, headers: res.headers });
+      }
       // ★ 可重试的 HTTP 状态（2026-10-07）：429（频率/过载）与 5xx（上游网关抖动）此前**原样返回**
       //   → 直接把长任务打死，用户看到「调用失败：429 Too Many Requests / The system is currently overloaded」。
       //   实测（10-07 12:58~13:08）上游过载高发，长任务被一次 429 杀掉代价过高。
@@ -795,6 +863,8 @@ export class LlmClient {
         }
       } catch { /* fall back to keyring */ }
     }
+    const knownCap = MAX_TOKENS_CAP_CACHE.get(`${this.platform.id}|${this.model.modelId}`);
+    if (knownCap && body) applyMaxTokensCap(body, knownCap);
     let keySwaps = 0;
     for (let attempt = 0; attempt < 3; attempt++) {
       const res = await this.directFetch(url, {

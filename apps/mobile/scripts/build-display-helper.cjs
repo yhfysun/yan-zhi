@@ -40,6 +40,7 @@ function resolveSdk() {
   const candidates = [
     process.env.ANDROID_HOME,
     process.env.ANDROID_SDK_ROOT,
+    'C:/Android/Sdk',
     process.env.LOCALAPPDATA
       ? path.join(process.env.LOCALAPPDATA, 'Android', 'Sdk')
       : '',

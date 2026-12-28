@@ -142,7 +142,12 @@ function pruneExcludedModeSources() {
     distRoot: NODEJS_DIST,
     keepRoots,
     excludedRoots,
-    dynamicSkipFiles: new Set([indexEntry, path.join(serverSrc, 'generated', 'build-routes.js')]),
+    // ★ 2026-12-27 真机实测：generated/build-routes.js 必须跟随动态 import！
+    //   它已由 select-backend-routes 按当前构建模式裁剪过（移动端只剩 learning-* 等选中路由），
+    //   把它列入 dynamicSkipFiles 会把选中的路由模块当不可达删掉 → 运行时
+    //   ERR_MODULE_NOT_FOUND（routes/learning-culture.js），整个内嵌后端起不来。
+    //   只有 index.js 的插件注册动态边需要跳过（未选插件由 YZ_BUILD_PLUGINS_EXCLUDED 在运行时跳过）。
+    dynamicSkipFiles: new Set([indexEntry]),
     extraRemovePatterns,
     // ★ 不设 failOnLeak：基座静态引用未选插件时会保留它（运行时需要），只告警。
     //   硬闸在 apps/mobile/scripts/build-android-slim.cjs 的 verifySlimBackend。
@@ -152,7 +157,12 @@ function pruneExcludedModeSources() {
   });
 
   // 插件入口的同名**目录**（plugins/<id>/）不在 .js 扫描范围内，单独删。
+  // ★ 2026-12-27 真机实测：入口 .js 若因基座静态引用被保留（leftoverEntries，如 ops-shell.js），
+  //   它的同名目录绝不能删 —— ops-shell.js 静态 import './ops-shell/seed.js'，
+  //   删了目录 = 内嵌后端起不来（ERR_MODULE_NOT_FOUND），表现为真机「尚未配置模型平台」。
+  //   只有入口本身确实被裁掉时才删专属目录。
   for (const { root } of excludedRoots) {
+    if (fs.existsSync(root)) continue;
     const sideDir = root.replace(/\.js$/, '');
     if (fs.existsSync(sideDir)) fs.rmSync(sideDir, { recursive: true, force: true });
   }
@@ -527,6 +537,41 @@ if (process.env.YZ_SKIP_MOBILE_NPM === '1' && fs.existsSync(path.join(NODEJS_DIR
   log('依赖安装完成');
 }
 
+// ── 步骤 3.52：为「静态 import 但移动端不随包」的可选依赖写最小 stub ──
+// ★ 2026-12-27 真机实报：career-mode 后端 / design-drawing-pdf / career/resume-export 在模块顶层
+//   静态 import 'playwright'，而 playwright 在 OPTIONAL 清单里不随包 → ESM 链接期直接
+//   ERR_MODULE_NOT_FOUND，整个内嵌后端起不来（真机表现：数据全空、「尚未配置模型平台」）。
+//   OPTIONAL 的语义是「缺失只降级该功能」，静态 import 必须能链接 → 写最小 stub，
+//   真正调用 chromium.launch 时抛可读中文错误（上层 catch 转成提示）。
+{
+  const pwDir = path.join(NODEJS_DIR, 'node_modules', 'playwright');
+  fs.mkdirSync(pwDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(pwDir, 'package.json'),
+    `${JSON.stringify({
+      name: 'playwright',
+      version: '0.0.0-mobile-stub',
+      type: 'module',
+      main: 'index.js',
+      exports: './index.js',
+    }, null, 2)}\n`,
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(pwDir, 'index.js'),
+    `// [build-mobile-server] 移动端内嵌后端无 Playwright 浏览器内核：静态 import 可链接，调用时明确报错。\n`
+    + `function unsupported() {\n`
+    + `  throw new Error('移动端内嵌后端不支持 Playwright 浏览器渲染（缺少 Playwright 浏览器内核）');\n`
+    + `}\n`
+    + `export const chromium = { launch: unsupported, launchPersistentContext: unsupported };\n`
+    + `export const firefox = { launch: unsupported, launchPersistentContext: unsupported };\n`
+    + `export const webkit = { launch: unsupported, launchPersistentContext: unsupported };\n`
+    + `export default { chromium, firefox, webkit };\n`,
+    'utf8',
+  );
+  log('已写入 playwright 移动端 stub（静态链接可过，调用时明确报错）');
+}
+
 // ── 步骤 3.55：剔除 sql.js 的非必需产物（省 ~20MB，零行为影响）──
 // sql.js 实际只用 dist/sql-wasm.js + dist/sql-wasm.wasm（0.67MB，services/sqlite-driver.ts
 // 的 locateFile 只找这两个）。包里另外还躺着：
@@ -720,8 +765,24 @@ const indexJs = [
   '',
   '// 移动端模式标记：server 据此禁用桌面专属能力',
   "process.env.MOBILE_MODE = '1';",
+  "process.env.YZ_PRODUCT_MODE = 'personal';",
   "process.env.DISABLE_PLAYWRIGHT = '1';",
   "process.env.DISABLE_COMPUTER_USE = '1';",
+  '',
+  '// ★ 移动端个人版：无需登录、无需激活码，使用独立的 personal.db。',
+  '// 旧版内嵌后端漏设 YZ_PRODUCT_MODE 时把数据写进了 data.db；首次升级时迁移到 personal.db，避免用户数据丢失。',
+  'try {',
+  "  const legacyDb = path.join(dataDir, 'data.db');",
+  "  const personalDb = path.join(dataDir, 'personal.db');",
+  '  if (!fs.existsSync(personalDb) && fs.existsSync(legacyDb)) {',
+  "    for (const suffix of ['', '-wal', '-shm']) {",
+  '      const from = legacyDb + suffix;',
+  '      if (fs.existsSync(from)) fs.renameSync(from, personalDb + suffix);',
+  '    }',
+  '  }',
+  '} catch (err) {',
+  "  console.warn('[mobile-server] 迁移旧数据库失败:', err);",
+  '}',
   ...(process.env.YZ_BUILD_MODES
     ? [`process.env.YZ_BUILD_MODES = '${String(process.env.YZ_BUILD_MODES).replace(/'/g, "\\'")}';`]
     : []),

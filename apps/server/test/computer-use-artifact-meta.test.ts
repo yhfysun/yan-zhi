@@ -54,20 +54,20 @@ describe('② computer_screenshot 三个返回分支全覆盖', () => {
 
   it('★★★ 全部返回路径都必须最终带上 _meta', () => {
     const blk = screenshotBlock();
-    // ★ 实测结构（4 个 return，3 个"终点"）：
+    // ★ 实测结构：
     //   · `return done({...})` ×2 → 走 `done()`，而 `done` 定义里已带 _meta（1 处）
-    //   · `return textResult({...})` ×2 → MAC 全屏、Windows 全屏（各带 _meta）
-    //   ⇒ _meta 出现处数应为 **3**（done 定义 1 + textResult 两个分支 2），
-    //     恰好覆盖全部 4 条 return 路径。
+    //   · 产图的 `return textResult({ file, screenshotUrl, ... })` ×3 → MAC 全屏 / 单屏 / Windows 全屏（各带 _meta）
+    //   · 其余 `return textResult({...})`（错误提示、display="list" 清单）不产图，不需要 _meta
+    //   ⇒ _meta 出现处数应为 done 定义 1 + 产图 textResult 分支数。
     const returnDone = (blk.match(/return done\(\{/g) || []).length;
-    const returnText = (blk.match(/return textResult\(\{/g) || []).length;
+    const shotTextReturns = (blk.match(/return textResult\(\{\s*file,\s*screenshotUrl/g) || []).length;
     const doneDef = (blk.match(/=> textResult\(\{/g) || []).length;
     const metas = (blk.match(/category:\s*'intermediate'/g) || []).length;
     expect(doneDef, '★ `done` 定义缺失（winKey 分支的两条 return 就没有 _meta 了）').toBe(1);
     expect(returnDone, '★ return done 数变了').toBe(2);
-    expect(returnText, '★ return textResult 数变了（MAC/Windows 两条）').toBe(2);
-    // _meta 覆盖：done 定义 1 处（覆盖那 2 条 return done）+ 2 条 return textResult 各 1 处
-    expect(metas, `★ _meta 覆盖不足（${metas}）→ 有返回路径的截图登记不进文件管理`).toBe(1 + returnText);
+    expect(shotTextReturns, '★ 产图 return textResult 数变了（MAC/单屏/Windows 全屏）').toBe(3);
+    // _meta 覆盖：done 定义 1 处（覆盖那 2 条 return done）+ 每个产图 textResult 分支 1 处
+    expect(metas, `★ _meta 覆盖不足（${metas}）→ 有返回路径的截图登记不进文件管理`).toBe(1 + shotTextReturns);
   });
 
   it('★★★ Windows 全屏分支（最后一个 return）必须带 _meta', () => {

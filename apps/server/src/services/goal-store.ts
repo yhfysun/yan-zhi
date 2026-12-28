@@ -242,6 +242,18 @@ export function getLatestGoalForConversation(conversationId: string): GoalRun | 
   return row ? mapGoal(row) : null;
 }
 
+/** 列出用户的最近目标（目标追踪总览用，2026-12-27）。 */
+export function listGoalsForUser(userId: string, limit = 30): GoalRun[] {
+  try {
+    const rows = db.prepare(
+      'SELECT * FROM goal_run WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?',
+    ).all(userId, Math.max(1, Math.min(Number(limit) || 30, 100))) as any[];
+    return rows.map(mapGoal);
+  } catch {
+    return [];
+  }
+}
+
 export function isGoalTerminal(status: GoalStatus): boolean {
   return TERMINAL_STATUSES.includes(status);
 }

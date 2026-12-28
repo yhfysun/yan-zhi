@@ -41,7 +41,7 @@ export const TOOL_ROUTE_CORE = new Set<string>([
   // 独立窗口 / 录屏 / 后期合成（演示视频生产线）
   'app_open_window', 'screen_record', 'demo_compose',
   // 科普动画 + 发布队列（内容矩阵）
-  'anim_compose', 'publish_enqueue', 'publish_mark_published', 'publish_record_stats',
+  'anim_compose', 'publish_enqueue', 'publish_dispatch', 'publish_mark_published', 'publish_record_stats', 'sandbox_worker',
   // 设计素材站点清单（纯读信息）
   'design_asset_sites',
   // 交互（在线任务）

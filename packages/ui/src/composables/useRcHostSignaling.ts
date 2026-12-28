@@ -14,12 +14,33 @@
  * 否则两条连接会互相顶掉。
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue';
-import { API_BASE, buildRequestHeaders, wsUrl } from '../api/client';
+import { API_BASE, buildRequestHeaders, getToken, wsUrl } from '../api/client';
 import {
   resolveRcHostEndpoint,
   rcHostWsUrl,
   type RcLocalCapabilityInfo,
 } from '../utils/rcLocalEndpoint';
+import { getRcMobileHostBridge, type RcNativeHostBridge, type RcHostInputOp } from '../native/rc-host';
+import { rcDeviceIdentity } from '../utils/rcDeviceIdentity';
+
+/** 云端中继文件分块（被控端侧）：与服务端 HOST_FILE_CHUNK_BYTES 同口径 */
+const RC_HOST_FILE_CHUNK_BYTES = 128 * 1024;
+
+function rcBytesToBase64(bytes: Uint8Array): string {
+  let bin = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    bin += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + step)) as unknown as number[]);
+  }
+  return btoa(bin);
+}
+
+function rcBase64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
 
 /** 多显示器：主进程枚举的单屏信息（bounds 为虚拟屏物理像素，与注入坐标同系） */
 export interface RcDisplayInfo {
@@ -94,15 +115,58 @@ export interface RcHostSignalingOptions {
 export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
   const enabled = options.enabled !== false && !isChildWindow;
 
+  /**
+   * 手机被控端原生桥（2026-12-26 手机控手机）：注册且支持 = 本机是 Android 被控端。
+   * 桌面 / Web 恒 null，下面所有分支自动退回原 Electron 流程（行为不变）。
+   */
+  const mobileBridge: RcNativeHostBridge | null = (() => {
+    const b = getRcMobileHostBridge();
+    try {
+      return b && b.isSupported() ? b : null;
+    } catch {
+      return null;
+    }
+  })();
+
   const pluginEnabled = ref(false);
   const connected = ref(false);
   const displays = ref<RcDisplayInfo[]>([]);
   const captureDisplayId = ref('');
+  /** 云端中继模式（账号登录 + 被控端 JWT 接入；false = 桌面本机 LAN 直连） */
+  const relayMode = ref(false);
+  /** 被控端授权码/协助码（云端中继下由 /status 下发，供跨账号协助方输入） */
+  const assistCode = ref('');
   /** 跨公网 ICE 配置（rtc.start 下发；LAN 会话为空数组 = 纯 host candidate 直连） */
   const rtcIceServers = ref<{ urls: string[]; username?: string; credential?: string }[]>([]);
+  /**
+   * 当前 granted 会话（被控端卡片的真相源）：原来只有 Electron 托盘一条路
+   * （electron()?.rcSessionState），手机被控端没有 electronAPI，必须把这层状态露给组件。
+   */
+  const activeSession = ref<{ device: string; since: number; via: string } | null>(null);
+  /** 手机被控端：当前原生采集是否在跑（组件据此显示「采集中」角标） */
+  const mobileCapturing = ref(false);
+  /** 帧出口：原生桥每采一帧回调它，直接以二进制写进 host WS（服务端转发给控制端） */
+  let mobileFrameSink: ((frame: ArrayBuffer | Uint8Array) => void) | null = null;
 
   let hostKey = '';
   let ws: WebSocket | null = null;
+  /** 帧发送唯一走这条：通道断开/未 open 直接丢帧（不排队不重试——下一帧 100ms 后就来） */
+  const sendMobileFrame = (frame: ArrayBuffer | Uint8Array): void => {
+    if (!ws || ws.readyState !== 1) return;
+    try {
+      ws.send(frame);
+    } catch { /* 发送即丢，close 事件负责收尾停采 */ }
+  };
+  mobileFrameSink = sendMobileFrame;
+  /** 云端中继文件上传：服务端分块暂存态 reqId → 文件名/声明大小 */
+  const activeFilePuts = new Map<string, { name: string; size: number }>();
+  /** 回一条 JSON 到 host WS（通道不在时静默丢弃：由服务端分步超时兜底） */
+  const sendHostJson = (msg: Record<string, unknown>): void => {
+    if (!ws || ws.readyState !== 1) return;
+    try {
+      ws.send(JSON.stringify(msg));
+    } catch { /* ignore */ }
+  };
   let hostApiBase = API_BASE;
   let usingLocalCapability = false;
   let endpointResolved = false;
@@ -178,10 +242,16 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
     try {
       await ensureEndpoint();
       await ensureHostKey();
-      if (!hostKey) return;
-      const res = await fetchJson('/plugin/remote-control/status', {
+      // 2026-12-27：桌面端也带设备身份查询——登录远端后端（云端）时桌面同样登记为同账号在线设备
+      const ident = rcDeviceIdentity();
+      const statusPath = ident.deviceId
+        ? `/plugin/remote-control/status?deviceId=${encodeURIComponent(ident.deviceId)}`
+        : '/plugin/remote-control/status';
+      // 桌面本机 LAN 用 hostKey 标识；云端中继（手机 / 登录远端的电脑）靠登录 JWT + deviceId
+      if (!hostKey && !mobileBridge && !getToken()) return;
+      const res = await fetchJson(statusPath, {
         method: 'GET',
-        headers: { 'x-rc-host-key': hostKey },
+        headers: hostKey ? { 'x-rc-host-key': hostKey } : {},
       });
       if (res.error) {
         pluginEnabled.value = false;
@@ -190,12 +260,14 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
       }
       const d = (res.data || {}) as Record<string, unknown>;
       pluginEnabled.value = true;
+      relayMode.value = d.relay === true;
+      assistCode.value = String((d.code as { current?: string } | undefined)?.current || '');
       syncSessionUi(d.session as Record<string, unknown> | null | undefined);
       // 采集层通道常驻：服务端按 hostConn.canCapture 决定会话模式，而 canCapture 只在
       // rtc.ready 之后才为真。等到「有会话/有待确认」才连的话，开放模式与白名单直连
       // （无确认弹窗、瞬时授予）永远落在 host 未就绪的那一刻 → 会话被定成 JPEG，
       // 只能靠事后升级。常驻一个隐藏窗口的 WS 成本可忽略（2026-10-31 两台 PC 实测）。
-      if (!connected.value) openHostWs();
+      if (!connected.value && (hostKey || relayMode.value)) openHostWs();
     } catch {
       pluginEnabled.value = false;
     }
@@ -209,11 +281,13 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
    * 以及 host WS 上的 session.started/ended（授权瞬间就推送，不用等下一轮 6s 轮询）。
    */
   function syncSessionUi(sess: Record<string, unknown> | null | undefined): void {
-    const api = electron();
-    if (!api) return;
     const device = String((sess as { device?: string })?.device || '');
     const since = Number((sess as { since?: number })?.since) || 0;
     const via = String((sess as { via?: string })?.via || '');
+    // 手机被控端卡片/状态：不依赖 electronAPI，先落响应式状态
+    activeSession.value = device ? { device, since, via } : null;
+    const api = electron();
+    if (!api) return;
     try {
       void api.rcSessionState?.(!!device, device, { since, via });
       if (device && device !== notifiedDevice) {
@@ -226,11 +300,39 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
     } catch { /* ignore */ }
   }
 
+  /** 手机被控端：自报 kind + 屏几何；旋转/分辨率变化后由服务端 screen.request 触发重发 */
+  function sendMobileHostKind(): void {
+    if (!ws || ws.readyState !== 1 || !mobileBridge) return;
+    try {
+      ws.send(JSON.stringify({
+        type: 'host.kind',
+        kind: 'android',
+        screen: mobileBridge.screen(),
+        // 文件收发能力：被控端提供 files 桥才上报（老包没有 → 服务端 /file/* 明确拒绝而非空等超时）
+        files: !!mobileBridge.files,
+      }));
+    } catch { /* ignore */ }
+  }
+
   function openHostWs(): void {
     if (ws) return;
     let sock: WebSocket;
     try {
-      const path = `/plugin/remote-control/session/ws?role=host&key=${encodeURIComponent(hostKey)}`;
+      let path: string;
+      // 云端中继被控端：手机始终走中继；电脑在连远端后端（无本机能力服务）且已登录时也走中继，
+      // 这样电脑在线时同样出现在「同账号设备」列表里（本机桌面版走 hostKey 局域网，不受影响）。
+      const useRelay = relayMode.value && (mobileBridge || !usingLocalCapability);
+      if (useRelay) {
+        const ident = rcDeviceIdentity();
+        const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+        const platform = mobileBridge
+          ? (/Android/i.test(ua) ? 'android' : 'mobile')
+          : (/Windows/i.test(ua) ? 'windows' : (/Macintosh|Mac OS X/i.test(ua) ? 'macos' : (/Linux/i.test(ua) ? 'linux' : 'desktop')));
+        path = `/plugin/remote-control/session/ws?role=host&deviceId=${encodeURIComponent(ident.deviceId)}`
+          + `&deviceName=${encodeURIComponent(ident.deviceName)}&platform=${encodeURIComponent(platform)}`;
+      } else {
+        path = `/plugin/remote-control/session/ws?role=host&key=${encodeURIComponent(hostKey)}`;
+      }
       sock = new WebSocket(usingLocalCapability ? rcHostWsUrl(hostApiBase, path) : wsUrl(path));
     } catch {
       return;
@@ -238,9 +340,15 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
     ws = sock;
     sock.onopen = () => {
       connected.value = true;
-      try {
-        sock.send(JSON.stringify({ type: 'rtc.ready' }));
-      } catch { /* ignore */ }
+      if (mobileBridge) {
+        // 手机被控端：不发 rtc.ready（那不是 WebRTC 采集端），改自报类型 + 屏几何，
+        // 服务端据此把会话定在 jpeg 帧流通道，并等 stream.start 再拉起原生采集。
+        sendMobileHostKind();
+      } else {
+        try {
+          sock.send(JSON.stringify({ type: 'rtc.ready' }));
+        } catch { /* ignore */ }
+      }
       // 上次通道不在时暂存的确认结果，连上立刻补发
       flushDecisions();
       if (pendingStopAll) {
@@ -269,6 +377,11 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
       const opened = wsOpened;
       wsOpened = false;
       connected.value = false;
+      // 手机被控端：信令断了采集必须立刻停（token 侧会话已被服务端终结，继续推流=白耗电+隐私风险）
+      if (mobileBridge && mobileCapturing.value) {
+        mobileCapturing.value = false;
+        void Promise.resolve(mobileBridge.stopStream()).catch(() => undefined);
+      }
       if (pingTimer) {
         clearInterval(pingTimer);
         pingTimer = null;
@@ -277,7 +390,7 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
       // 没连上就断了 = 多半 host key 已失效（被控端/插件重启后 key 会换）：
       // 丢掉缓存，下一轮 6s 轮询重新取一次再连，否则会拿着旧 key 永远连不上，
       // 控制端的确认请求也就永远送不到确认弹窗（实报「请求了对方没反应」）。
-      if (!opened) hostKey = '';
+      if (!opened && !relayMode.value) hostKey = '';
       teardownPcs();
       rtcIceServers.value = [];
       // 会话随 host WS 断开全部结束（服务端同口径）→ 托盘状态立即校正
@@ -287,6 +400,10 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
   }
 
   function teardownWs(): void {
+    if (mobileBridge && mobileCapturing.value) {
+      mobileCapturing.value = false;
+      void Promise.resolve(mobileBridge.stopStream()).catch(() => undefined);
+    }
     if (ws) {
       try {
         ws.close();
@@ -297,13 +414,15 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
   }
 
   async function onMessage(msg: Record<string, unknown>): Promise<void> {
-    const type = String(msg.type || '');
-    switch (type) {
-      case 'host.hello':
-        // 鉴权通过的唯一确证：服务端先校验 host key 才会回 hello
-        wsOpened = true;
-        // 待确认会话随后逐条以 session.pending 下发，这里无需处理
-        break;
+      const type = String(msg.type || '');
+      switch (type) {
+        case 'host.hello':
+          // 鉴权通过的唯一确证：服务端先校验 host key 才会回 hello
+          wsOpened = true;
+          // 手机被控端：重连后补报类型与几何（服务端 hostConn 可能已重置）
+          if (mobileBridge) sendMobileHostKind();
+          // 待确认会话随后逐条以 session.pending 下发，这里无需处理
+          break;
       case 'session.pending':
         // 确认要走宿主 UI（采集窗口不可见），不能阻塞在这里等 —— 交给异步流程
         void handlePending(msg);
@@ -351,7 +470,185 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
         }
         break;
       }
-      case 'audio.state': {
+        case 'stream.start': {
+          // 手机被控端专属（服务端 grant / use.jpeg 时下发）：拉起原生 MediaProjection 采集
+          if (!mobileBridge) break;
+          void (async () => {
+            try {
+              await mobileBridge.startStream(
+                { fps: Number(msg.fps) || 10, scale: Number(msg.scale) || 1, quality: Number(msg.quality) || 60 },
+                (frame) => sendMobileFrame(frame),
+              );
+              mobileCapturing.value = true;
+              // 采集起来再补一次几何（授权后屏尺寸才权威）
+              sendMobileHostKind();
+            } catch (e) {
+              mobileCapturing.value = false;
+              notify('warning', `屏幕采集启动失败：${(e as Error)?.message || e}`);
+              if (ws && ws.readyState === 1) {
+                try {
+                  ws.send(JSON.stringify({ type: 'input.result', ok: false, message: `采集启动失败: ${(e as Error)?.message || e}` }));
+                } catch { /* ignore */ }
+              }
+            }
+          })();
+          break;
+        }
+        case 'stream.config': {
+          if (!mobileBridge || !mobileCapturing.value) break;
+          void mobileBridge
+            .configStream({ fps: Number(msg.fps) || 10, scale: Number(msg.scale) || 1, quality: Number(msg.quality) || 60 })
+            .catch(() => undefined);
+          break;
+        }
+        case 'stream.stop': {
+          if (!mobileBridge) break;
+          mobileCapturing.value = false;
+          void Promise.resolve(mobileBridge.stopStream()).catch(() => undefined);
+          break;
+        }
+        case 'file.list.req': {
+          // 云端中继文件：控制端 /file/list → 服务端转成 file.list.req → 被控端列应用私有接收目录
+          const reqId = String(msg.reqId || '');
+          const files = mobileBridge?.files;
+          if (!files) {
+            sendHostJson({ type: 'file.list.res', reqId, ok: false, error: '当前被控端不支持文件传输' });
+            break;
+          }
+          void (async () => {
+            try {
+              const list = await files.list();
+              sendHostJson({ type: 'file.list.res', reqId, ok: true, data: list });
+            } catch (e) {
+              sendHostJson({ type: 'file.list.res', reqId, ok: false, error: (e as Error)?.message || '读取目录失败' });
+            }
+          })();
+          break;
+        }
+        case 'file.put.begin': {
+          const reqId = String(msg.reqId || '');
+          const files = mobileBridge?.files;
+          const name = String(msg.name || '');
+          const size = Number(msg.size) || 0;
+          if (!files) {
+            sendHostJson({ type: 'file.put.ack', reqId, ok: false, error: '当前被控端不支持文件传输' });
+            break;
+          }
+          void (async () => {
+            try {
+              const r = await files.putBegin(name, size);
+              if (r.ok) activeFilePuts.set(reqId, { name, size });
+              sendHostJson({ type: 'file.put.ack', reqId, ok: !!r.ok, ...(r.ok ? {} : { error: r.message || '无法创建文件' }) });
+            } catch (e) {
+              sendHostJson({ type: 'file.put.ack', reqId, ok: false, error: (e as Error)?.message || '无法创建文件' });
+            }
+          })();
+          break;
+        }
+        case 'file.put.chunk': {
+          const reqId = String(msg.reqId || '');
+          const files = mobileBridge?.files;
+          const put = activeFilePuts.get(reqId);
+          if (!files || !put) {
+            sendHostJson({ type: 'file.put.ack', reqId, seq: msg.seq, ok: false, error: '上传会话不存在（可能已超时中断）' });
+            break;
+          }
+          void (async () => {
+            try {
+              const r = await files.putChunk(put.name, String(msg.data || ''));
+              sendHostJson({ type: 'file.put.ack', reqId, seq: msg.seq, ok: !!r.ok, ...(r.ok ? {} : { error: r.message || '写入失败' }) });
+            } catch (e) {
+              sendHostJson({ type: 'file.put.ack', reqId, seq: msg.seq, ok: false, error: (e as Error)?.message || '写入失败' });
+            }
+          })();
+          break;
+        }
+        case 'file.put.end': {
+          const reqId = String(msg.reqId || '');
+          const files = mobileBridge?.files;
+          const put = activeFilePuts.get(reqId);
+          activeFilePuts.delete(reqId);
+          if (!files || !put) {
+            sendHostJson({ type: 'file.put.done', reqId, ok: false, error: '上传会话不存在（可能已超时中断）' });
+            break;
+          }
+          void (async () => {
+            try {
+              const r = await files.putEnd(put.name);
+              sendHostJson({
+                type: 'file.put.done',
+                reqId,
+                ok: !!r.ok,
+                ...(r.size !== undefined ? { size: r.size } : {}),
+                ...(r.ok ? {} : { error: r.message || '保存失败' }),
+              });
+            } catch (e) {
+              sendHostJson({ type: 'file.put.done', reqId, ok: false, error: (e as Error)?.message || '保存失败' });
+            }
+          })();
+          break;
+        }
+        case 'file.put.abort': {
+          const reqId = String(msg.reqId || '');
+          const put = activeFilePuts.get(reqId);
+          activeFilePuts.delete(reqId);
+          if (put && mobileBridge?.files) {
+            void Promise.resolve(mobileBridge.files.putAbort(put.name)).catch(() => undefined);
+          }
+          break;
+        }
+        case 'file.get.req': {
+          const reqId = String(msg.reqId || '');
+          const files = mobileBridge?.files;
+          if (!files) {
+            sendHostJson({ type: 'file.get.res', reqId, ok: false, error: '当前被控端不支持文件传输' });
+            break;
+          }
+          void (async () => {
+            try {
+              const r = await files.read(String(msg.name || ''));
+              if (!r.ok || typeof r.data !== 'string') {
+                sendHostJson({ type: 'file.get.res', reqId, ok: false, error: r.message || '文件不存在' });
+                return;
+              }
+              const bytes = rcBase64ToBytes(r.data);
+              sendHostJson({ type: 'file.get.res', reqId, ok: true, size: bytes.byteLength });
+              let seq = 0;
+              for (let off = 0; off < bytes.byteLength; off += RC_HOST_FILE_CHUNK_BYTES) {
+                const part = bytes.subarray(off, Math.min(off + RC_HOST_FILE_CHUNK_BYTES, bytes.byteLength));
+                sendHostJson({ type: 'file.get.chunk', reqId, seq, data: rcBytesToBase64(part) });
+                seq += 1;
+                // 让出事件循环，避免长循环把 WS 发送缓冲堆满、卡住采集/输入回执
+                if (seq % 8 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+              }
+              sendHostJson({ type: 'file.get.end', reqId, ok: true });
+            } catch (e) {
+              sendHostJson({ type: 'file.get.res', reqId, ok: false, error: (e as Error)?.message || '读取失败' });
+            }
+          })();
+          break;
+        }
+        case 'input.op': {
+          // 服务端 toMobileInputOp 归一化后的触控动作；失败必须回执（input.result），绝不静默
+          if (!mobileBridge) break;
+          const op = (msg.op || {}) as RcHostInputOp;
+          void (async () => {
+            try {
+              const r = await mobileBridge.applyInput(op);
+              if (!r.ok && ws && ws.readyState === 1) {
+                ws.send(JSON.stringify({ type: 'input.result', ok: false, message: r.message || '手机侧执行失败' }));
+              }
+            } catch (e) {
+              if (ws && ws.readyState === 1) {
+                try {
+                  ws.send(JSON.stringify({ type: 'input.result', ok: false, message: (e as Error)?.message || '手机侧执行异常' }));
+                } catch { /* ignore */ }
+              }
+            }
+          })();
+          break;
+        }
+        case 'audio.state': {
         // 音频转发开关：启停音频轨道发送（轨道存在但不发数据；关闭≠销毁，重新打开免重协商）
         const conn = pcs.get(String(msg.sessionId || ''));
         const on = !!msg.on;
@@ -388,14 +685,18 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
           }
         })();
         break;
-      case 'displays.request':
-        // 控制端主动要清单：重新枚举后回推（原来只在协商完成时推一次，推丢就没了「显示器」入口）
-        void refreshDisplays().then(() => announceDisplays(String(msg.sessionId || '')));
-        break;
-      case 'screen.request':
-        // 控制端要画面几何：重新枚举后重发 rtc.screen（不再赌 answer 之后那一次不丢）
-        void refreshDisplays().then(() => sendScreenAndDisplays(String(msg.sessionId || '')));
-        break;
+        case 'displays.request':
+          // 控制端主动要清单：重新枚举后回推（原来只在协商完成时推一次，推丢就没了「显示器」入口）
+          void refreshDisplays().then(() => announceDisplays(String(msg.sessionId || '')));
+          break;
+        case 'screen.request':
+          // 控制端要画面几何：重新枚举后重发 rtc.screen（不再赌 answer 之后那一次不丢）
+          if (mobileBridge) {
+            sendMobileHostKind();
+            break;
+          }
+          void refreshDisplays().then(() => sendScreenAndDisplays(String(msg.sessionId || '')));
+          break;
       case 'display.select':
         // 控制端切换采集显示器：重新采集并 replaceTrack（无需重协商）
         void switchCaptureDisplay(String(msg.sessionId || ''), String(msg.displayId || ''));
@@ -466,6 +767,15 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
 
   /** 显示器枚举（仅 Electron 宿主）：填充弹窗下拉框并把默认选择钉在主屏 */
   async function refreshDisplays(): Promise<void> {
+    if (mobileBridge) {
+      // 手机被控端：单屏「显示器」，几何取原生桥（供确认弹窗与 displays.info 清单复用）
+      const s = mobileBridge.screen();
+      if (s.w > 0 && s.h > 0) {
+        displays.value = [{ id: 'mobile-0', label: '手机屏幕', primary: true, x: 0, y: 0, w: s.w, h: s.h }];
+        captureDisplayId.value = 'mobile-0';
+      }
+      return;
+    }
     const api = electron();
     if (!api?.rcDisplays) return;
     try {
@@ -826,6 +1136,7 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
     return null;
   }
 
+  let onVisibilityResume: (() => void) | null = null;
   onMounted(() => {
     if (!enabled) return;
     // 托盘「一键断开」：主进程菜单 → 这里在 host WS 上发 session.stop {all:true}
@@ -840,11 +1151,28 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
       // 通道断了也要记住这次点击：连回来后补发，否则用户点了「断开」却什么都没发生
       pendingStopAll = true;
     });
+    if (mobileBridge) {
+      // 被控端常驻后台待命（2026-12-27）：前台服务 + wakelock，息屏/切后台后 host WS 不掉线
+      void Promise.resolve(mobileBridge.startKeepAlive?.()).catch(() => undefined);
+      // 无障碍开关被 ROM 重置时自动补开（有 WRITE_SECURE_SETTINGS 时静默生效）
+      void Promise.resolve(mobileBridge.ensureAccessibility?.()).catch(() => undefined);
+      onVisibilityResume = () => {
+        if (typeof document === 'undefined' || document.hidden) return;
+        void Promise.resolve(mobileBridge.ensureAccessibility?.()).catch(() => undefined);
+        if (!connected.value) void poll();
+      };
+      document.addEventListener('visibilitychange', onVisibilityResume);
+    }
     void poll();
     pollTimer = window.setInterval(() => void poll(), 6000);
   });
   onBeforeUnmount(() => {
     if (!enabled) return;
+    if (onVisibilityResume && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onVisibilityResume);
+      onVisibilityResume = null;
+    }
+    void Promise.resolve(mobileBridge?.stopKeepAlive?.()).catch(() => undefined);
     if (pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
@@ -866,6 +1194,19 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
     displays,
     captureDisplayId,
     rtcIceServers,
+    relayMode,
+    assistCode,
+    // 手机被控端状态与动作
+    mobileCapturing,
+    activeSession,
+    /** 被控端卡片/悬浮条的「断开全部」：直接走 host WS（无 electron 托盘可依赖） */
+    stopAll(): void {
+      if (ws && ws.readyState === 1) {
+        try {
+          ws.send(JSON.stringify({ type: 'session.stop', all: true }));
+        } catch { /* ignore */ }
+      }
+    },
     // 动作
     refreshDisplays,
     applyCaptureDisplay,

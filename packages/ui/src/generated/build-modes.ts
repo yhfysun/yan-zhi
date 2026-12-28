@@ -108,6 +108,7 @@ export const PLUGIN_VIEW_LOADERS: Record<string, () => Promise<unknown>> = {
 export const SHELL_VIEW_LOADERS: Record<string, Record<string, () => Promise<unknown>>> = {
   "remote-control": {
     host: () => import('../components/RemoteControlHost.vue'),
+    hostMobile: () => import('../components/RcMobileHost.vue'),
     page: () => import('../views/RemoteControl.vue'),
   },
 };

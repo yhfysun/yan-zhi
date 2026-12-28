@@ -482,7 +482,7 @@ async function menuDelete() {
       { confirmButtonText: '删除', confirmButtonClass: 'yz-confirm-danger', cancelButtonText: '取消', type: 'warning' },
     );
   } catch { return; }
-  const r = await api.post<{ ok: boolean }>('/workspace/delete', { path: m.abs });
+  const r = await api.post<{ ok: boolean }>('/workspace/delete', { path: m.abs, confirm: true });
   if ('error' in r) { ElMessage.error(r.error); return; }
   code.closeFile(m.abs);
   ElMessage.success('已删除');

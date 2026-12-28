@@ -26,16 +26,26 @@
           <el-icon><Flag /></el-icon>
           <span><b>目标计划</b><small>围绕目标持续复盘</small></span>
         </button>
+        <button
+          type="button"
+          :class="{ active: activeKind === 'track' }"
+          @click="activeKind = 'track'"
+        >
+          <el-icon><Aim /></el-icon>
+          <span><b>目标追踪</b><small>目标进度 + 网页监控</small></span>
+        </button>
       </nav>
 
       <div class="scheduled-main">
         <header class="scheduled-main-head">
           <div>
-            <h2>{{ activeKind === 'scheduled' ? '执行计划' : '目标节奏' }}</h2>
+            <h2>{{ activeKind === 'scheduled' ? '执行计划' : activeKind === 'goal' ? '目标节奏' : '目标追踪' }}</h2>
             <p>
               {{ activeKind === 'scheduled'
                 ? '查看启用状态、下次运行时间和最近一次结果。'
-                : '设置目标周期、验收标准与并行上限。' }}
+                : activeKind === 'goal'
+                  ? '设置目标周期、验收标准与并行上限。'
+                  : '查看目标推进进度，并定时监控网页内容变化。' }}
             </p>
           </div>
           <el-button
@@ -49,7 +59,8 @@
         </header>
 
         <div class="scheduled-content">
-          <GoalSchedulePanel v-if="activeKind === 'goal'" />
+          <GoalTrackPanel v-if="activeKind === 'track'" />
+          <GoalSchedulePanel v-else-if="activeKind === 'goal'" />
           <ScheduledTaskDialog v-else ref="scheduledPanelRef" />
         </div>
       </div>
@@ -60,11 +71,12 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Flag, Plus, Timer } from '@element-plus/icons-vue';
+import { Aim, Flag, Plus, Timer } from '@element-plus/icons-vue';
 import GoalSchedulePanel from '../components/chat/GoalSchedulePanel.vue';
+import GoalTrackPanel from '../components/chat/GoalTrackPanel.vue';
 import ScheduledTaskDialog from '../components/chat/ScheduledTaskDialog.vue';
 
-type PlanKind = 'scheduled' | 'goal';
+type PlanKind = 'scheduled' | 'goal' | 'track';
 
 const route = useRoute();
 const router = useRouter();

@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock('../src/db.js', () => ({
+  dataDir: '/tmp/yz-test-data',
   db: {
     prepare(sql: string) {
       if (sql.includes('INSERT INTO design_image_request_log')) {

@@ -84,6 +84,7 @@ import {
   isEmbeddedExperimentPassed,
 } from '../stores/embedded';
 import EnglishPathWorkbench from '../components/learning/EnglishPathWorkbench.vue';
+import VocabWorkbench from '../components/learning/VocabWorkbench.vue';
 import CyberSecurityWorkbench from '../components/learning/CyberSecurityWorkbench.vue';
 import CultureWorkbench from '../components/learning/CultureWorkbench.vue';
 import MusicWorkbench from '../components/learning/MusicWorkbench.vue';
@@ -219,6 +220,7 @@ const initialSubjectCategory = SUBJECT_CATEGORY_DEFS.find((category) =>
 const openSubjectCategoryKeys = ref<string[]>(initialSubjectCategory ? [initialSubjectCategory] : []);
 const openTrackNames = ref<string[]>([]);
 const activePage = ref<LearningV2PageKey>('overview');
+const vocabOpen = ref(false);
 const sessionReturnPage = ref<LearningV2PageKey>('overview');
 const lessonStep = ref(0);
 /* 完成本课后的就地选择状态：做练习 / 下一课 / 留在复习（声明提前供 immediate watch 复位） */
@@ -2537,6 +2539,15 @@ onBeforeUnmount(() => {
           <b>{{ currentPageLabel }}</b>
         </div>
         <template v-if="activePage === 'overview'">
+          <div v-if="vocabOpen" class="lv2-vocab-overlay" data-vocab-overlay>
+            <div class="lv2-vocab-panel">
+              <header class="lv2-vocab-panel-head">
+                <b>英语单词</b>
+                <button type="button" data-vocab-close @click="vocabOpen = false">关闭</button>
+              </header>
+              <VocabWorkbench />
+            </div>
+          </div>
           <!-- 2026-11-21：编程/算法科目此前在总览与课程地图渲染同一个 Hub，两个页签内容完全重复。
                2026-11-22：Hub 只留在「课程地图」，通用总览（继续学习 + 统计 + 接下来）对所有科目生效——
                否则编程/算法的总览会整页空白（用户截图实报）。 -->
@@ -2618,6 +2629,7 @@ onBeforeUnmount(() => {
               <button type="button" data-page="books" @click="selectPage('books')"><BookOpen :size="16" />书籍</button>
               <button type="button" data-page="review" @click="selectPage('review')"><Brain :size="16" />复习</button>
               <button type="button" data-page="coach" @click="selectPage('coach')"><NotebookPen :size="16" />陪练</button>
+              <button v-if="selectedSubjectKey === 'english'" type="button" data-vocab-entry data-mobile-vocab-entry @click="vocabOpen = true"><BookOpen :size="16" />单词</button>
             </div>
 
             <section class="lv2-mobile-course-strip">
@@ -2646,6 +2658,13 @@ onBeforeUnmount(() => {
           </div>
           <template v-else>
             <div class="lv2-overview">
+              <button
+                v-if="selectedSubjectKey === 'english'"
+                type="button"
+                class="lv2-vocab-entry"
+                data-vocab-entry
+                @click="vocabOpen = true"
+              >英语单词 · 单词卡 / 听写 / 考试倒数</button>
               <button class="lv2-continue" type="button" @click="selectPage('lesson')">
                 <span class="lv2-continue-body">
                   <span class="lv2-continue-eyebrow">继续学习 · {{ selectedCourse?.trackName }}<em>第 {{ selectedCourseOrder }} / {{ courses.length }} 课</em></span>
@@ -3595,3 +3614,61 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped src="./learning-v2.css"></style>
+<style scoped>
+.lv2-vocab-entry {
+  width: 100%;
+  min-height: 44px;
+  margin-bottom: 10px;
+  padding: 0 14px;
+  border: 1px solid var(--lv2-accent, #2563eb);
+  border-radius: 10px;
+  background: var(--lv2-card, #fff);
+  color: var(--lv2-accent, #2563eb);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.lv2-vocab-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3200;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, .48);
+}
+.lv2-vocab-panel {
+  width: min(920px, 100%);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--lv2-card, #fff);
+  color: var(--color-text, #1f2328);
+}
+.lv2-vocab-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-border, #e2e5e9);
+}
+.lv2-vocab-panel-head button {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border, #d6dae0);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.lv2-vocab-panel > :deep(.vocab-wb) {
+  overflow: auto;
+  min-height: 0;
+}
+@media (max-width: 600px) {
+  .lv2-vocab-overlay { padding: 0; }
+  .lv2-vocab-panel { width: 100%; height: 100%; max-height: none; border-radius: 0; }
+}
+</style>

@@ -215,6 +215,15 @@ export interface PlatformAdapter {
     speak(text: string, lang: string): Promise<boolean>;
     stop(): Promise<void>;
   };
+  /**
+   * 移动端原生语音识别（Android SpeechRecognizer，见 apps/mobile/src/speech-recognizer.ts）。
+   * ★ 为什么由外部注入：移动端内嵌 Node 无法运行 whisper.cpp，Web Speech API 在
+   *   Android WebView 不可用；系统原生识别零下载，差异由边缘层注入，core 只定义契约。
+   */
+  nativeAsr?: {
+    isSupported(): boolean;
+    transcribe(lang?: string): Promise<{ ok: boolean; text?: string; reason?: string }>;
+  };
   /** 剪贴板跨设备同步适配（仅移动端注入，见 ClipSyncAdapter 注释） */
   clipboardSync?: ClipSyncAdapter;
   /** 手机通知镜像适配（仅移动端注入，见 NotificationSyncAdapter 注释） */

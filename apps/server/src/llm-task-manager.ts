@@ -32,10 +32,11 @@ import { resolvePool, resolveFailoverChain, resolveFirstModel, selectSubAgentMod
 import { shouldRetryStatus, TOKEN_DEAD_PLATFORM_IDS_SQL } from './services/token-pool.js';
 import { recordModelFailure, recordModelSuccess, resolveModelPrimaryId } from './services/model-health.js';
 import { compareModelPriority, modelPriorityOrderSql } from './services/model-ranking.js';
-import { normalizePermissionMode, checkToolPermission, filterToolsByPermission, permissionModePrompt, checkWorkflowPermission, parseToolAuthResult, type PermissionMode } from './tool-permission.js';
+import { normalizePermissionMode, checkToolPermission, filterToolsByPermission, permissionModePrompt, checkWorkflowPermission, parseToolAuthResult, opsModeToolDenyReason, type PermissionMode } from './tool-permission.js';
 import { checkLiveTool, isLiveMode } from './live-mode.js';
 import {
   ensureHostedWorkspaceRoot,
+  ensureUserSandboxRoot,
   getExecutionProfile,
   isHostedNetworkProfile,
   type ExecutionProfile,
@@ -68,9 +69,9 @@ import { listRulePromptForAgent } from './enterprise/resources.js';
 import { listDesignResources } from './enterprise/design-resources.js';
 import {
   retrieveRelevantMemories, formatMemoryContext, bumpMemoryUsage,
-  flushMemoriesBeforeCompression, parseExtractedItems,
+  flushMemoriesBeforeCompression, parseExtractedItems, applyRecallOutcomes,
   getStableMemoryIndex, formatStableMemoryContext,
-  getMemoryMapIndex, formatNodeOverview, getInjectionConfig,
+  getMemoryMapIndex, formatNodeOverview, formatMemoryInjectionLayers, getInjectionConfig,
   startMemoryVectorBackfill,
 } from './services/memory-service.js';
 import { submitMemoryCandidates } from './services/memory-candidates.js';
@@ -131,6 +132,8 @@ import { setNoteToolUser, NOTE_TOOL_NAMES } from './notes/tools.js';
 import { NEWS_TOOL_NAMES } from './news/tools.js';
 import { DIFF_TOOL_NAMES } from './services/diff-tools.js';
 import { setOfficeToolUser, OFFICE_TOOL_NAMES } from './office/tools.js';
+import { setVaultToolUser } from './services/vault-tools.js';
+import { recordAuditEvent } from './services/audit-timeline.js';
 import { extractLearningErrorsFromTask } from './learning/extract.js';
 import { decideAgentRoute, recordAgentRouteDecision } from './services/agent-router.js';
 import {
@@ -169,6 +172,7 @@ import { serverState } from './state.js';
 import { buildOpsFieldContext, type OpsContextInput, type OpsConnectionInfo, type OpsReleaseProjectInfo } from './ops-context.js';
 // 产物登记钩子（P2-3）：把 file_write / 媒体登记的副作用从主循环里搬出去
 import { runAfterToolHooks, runBeforeToolHooks } from './services/tool-hooks.js';
+import { reviewOutboundAction } from './services/outbound-review.js';
 import {
   beginGoalOperation,
   finishGoalOperation,
@@ -262,7 +266,7 @@ import {
 import { promises as fsp } from 'node:fs';
 import {
   buildTaskSnapshot, atomicWriteJson, snapshotFileName, readTaskSnapshotSync,
-  type TaskSnapshotInput,
+  type TaskSnapshot, type TaskSnapshotInput,
 } from './services/task-snapshot.js';
 import {
   getPressureRuntime, shouldCheckpointEveryStep, shouldPauseTasksForPressure,
@@ -270,7 +274,10 @@ import {
 import {
   isNetworkFailure, probeNetworkReachable, abortableDelay,
 } from './services/network-recovery.js';
-import { claimTaskLease, renewTaskLease, releaseTaskLease, isLeaseEnabled } from './services/task-lease-store.js';
+import {
+  claimTaskLease, renewTaskLease, releaseTaskLease, isLeaseEnabled,
+  isTaskLeaseHeldByOther, renewActiveTaskLeases, LEASE_TTL_MS,
+} from './services/task-lease-store.js';
 // 运行时生成子智能体（AOrchestra 对齐）：四元组归一化 / 工具三重裁剪 / 预算闸 / 提示词渲染
 import {
   normalizeSubAgentSpec, resolveSpecTools, renderSpecSystemPrompt, checkSpawnBudget,
@@ -566,7 +573,8 @@ export const INTERACTIVE_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 export const DANGEROUS_TOOLS = new Set([
   'cmd_exec', 'python_exec', 'js_exec',
   'media_install_ffmpeg', 'media_install_singing', 'whisper_install', 'media_install_ytdlp',
-  'publish_enqueue', 'publish_mark_published',
+  'publish_enqueue', 'publish_dispatch', 'publish_mark_published',
+  'sandbox_worker', 'sandbox_exec',
   'tcp_send', 'udp_send',
   'browser_run_page_operation',
 ]);
@@ -681,6 +689,8 @@ interface LlmTask {
    */
   lastFinishReason?: string;
   agentId?: string | null;
+  /** 会话所属模式（office/dev/ops/...）；运维模式只允许操作已连接的远程服务器。 */
+  mode?: string | null;
   includeUiTools?: boolean;
   /** 会话级 MCP 挂载的 serverId 集合（无人值守时后端直连 MCP 兜底用） */
   mountedMcpServerIds?: string[];
@@ -1334,8 +1344,18 @@ function capToolResult(result: string, spillCtx?: {
 export function insertMessage(convId: string, userId: string, role: string, content: string, extra?: any): string {
   const id = 'msg_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const ts = Date.now();
+  // ★ 消息级智能体快照（2026-12-26）：优先取调用方显式传入的实际执行 agentId，
+  //   否则回退会话当前绑定的 agent_id —— 这样所有 insertMessage 调用点自动带上，
+  //   历史消息各自保留当时智能体，底部一换全局不再把所有回答头一起改掉。
+  let agentId: string | null = extra?.agentId || null;
+  if (!agentId) {
+    try {
+      const row = db.prepare('SELECT agent_id FROM conversation WHERE id = ?').get(convId) as { agent_id?: string } | undefined;
+      agentId = row?.agent_id || null;
+    } catch { /* 列缺失等异常不阻断落库 */ }
+  }
   db.prepare(
-    'INSERT INTO message (id, conversation_id, user_id, role, content, tool_calls_json, tool_call_id, reasoning_content, provider_state_json, system_prompt_snapshot, tokens, parent_tool_call_id, sub_agent_id, sub_agent_name, sub_agent_depth, model_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO message (id, conversation_id, user_id, role, content, tool_calls_json, tool_call_id, reasoning_content, provider_state_json, system_prompt_snapshot, tokens, parent_tool_call_id, sub_agent_id, sub_agent_name, sub_agent_depth, model_id, agent_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   ).run(
     id, convId, userId, role, content || null,
     extra?.toolCalls ? JSON.stringify(extra.toolCalls) : null,
@@ -1349,6 +1369,7 @@ export function insertMessage(convId: string, userId: string, role: string, cont
     extra?.subAgentName || null,
     extra?.subAgentDepth ?? null,
     extra?.modelId || null,
+    agentId,
     ts,
   );
   return id;
@@ -1624,6 +1645,19 @@ async function runToolCallAndPersist(opts: {
   // 激活命名空间内的成功调用刷新 LRU；失败结果不续命。状态落库后，主循环下一轮会重装工具面。
   const toolResultLooksFailed = executionFailed
     || /^(?:工具执行失败|API 工具执行失败|MCP 工具执行失败|浏览器工具执行失败)/.test(result);
+  // 全量审计时间线：记录每次工具调用（只记工具名/结果，不记参数原文，避免泄露密钥）。
+  try {
+    recordAuditEvent({
+      userId,
+      conversationId: convId,
+      taskId: task.id,
+      category: 'tool',
+      action: toolName,
+      target: toolName,
+      decision: toolResultLooksFailed ? 'failed' : 'ok',
+      detail: { toolCallId: tcId, depth },
+    });
+  } catch { /* fail-open */ }
   if (!toolResultLooksFailed) {
     try {
       touchConversationToolNamespace(convId, toolName);
@@ -1872,6 +1906,7 @@ export function resolveEffectiveWorkspaceDir(
   conversationId: string | null | undefined,
   explicit?: string | null,
   profile: ExecutionProfile = getExecutionProfile(),
+  userId?: string | null,
 ): string | undefined {
   if (isHostedNetworkProfile(profile)) {
     // 网络部署绝不能采信前端传来的服务器路径，也不继承进程级全局目录。
@@ -1882,6 +1917,10 @@ export function resolveEffectiveWorkspaceDir(
   const spaceDir = resolveConversationWorkspaceDir(conversationId, profile);
   if (spaceDir) return spaceDir;
   if (!isWorkspaceInheritingMode(resolveConversationMode(conversationId))) return undefined;
+  // 多用户本机部署：非 guest 用户使用自己的独立目录，不继承全局共享工作目录。
+  if (userId && userId !== 'guest') {
+    try { return ensureUserSandboxRoot(userId, profile); } catch { /* 退回全局目录 */ }
+  }
   return serverState.workspaceDir || undefined;
 }
 
@@ -2033,8 +2072,9 @@ export function createTask(params: {
   // 会话级权限模式：以 conversation 表持久化值为准（前端下拉选择后随会话保存）
   // ★ 查不到/异常时兜底 readonly（fail-safe）：宁可误收窄也不静默放行写操作
   let permissionMode: PermissionMode = 'readonly';
+  let conversationMode: string | null = null;
   try {
-    const row = db.prepare('SELECT permission_mode, execution_profile FROM conversation WHERE id = ?').get(params.conversationId) as any;
+    const row = db.prepare('SELECT permission_mode, execution_profile, mode FROM conversation WHERE id = ?').get(params.conversationId) as any;
     const storedProfile = row?.execution_profile === 'hosted_network' || row?.execution_profile === 'local_desktop'
       ? row.execution_profile as ExecutionProfile
       : null;
@@ -2044,6 +2084,7 @@ export function createTask(params: {
         .run(executionProfile, params.conversationId);
     }
     permissionMode = normalizePermissionMode(row?.permission_mode, executionProfile);
+    conversationMode = row?.mode ? String(row.mode) : null;
   } catch { /* 列未迁移等异常时按只读收窄 */ }
   let remoteWorkspace: RemoteWorkspaceConfig | undefined;
   let remoteWorkspaceError: string | undefined;
@@ -2084,6 +2125,7 @@ export function createTask(params: {
     webConnector: params.webConnector,
     offlinePolicy: params.offlinePolicy,
     agentId: params.agentId ?? null,
+    mode: conversationMode,
     includeUiTools: !!params.includeUiTools,
     executionProfile,
     memoryExtractPlatformId: params.memoryExtractPlatformId || undefined,
@@ -2096,7 +2138,7 @@ export function createTask(params: {
     //     目录），切会话不同步它 → A 会话的任务曾带着 B 空间目录跑（串工作目录）。
     //   ★ 2026-10-21 店铺模式不再回退全局（resolveEffectiveWorkspaceDir）：
     //     否则切到店铺运营时，助手会用办公项目的目录翻文件、聊到别的项目进度。
-    workspaceDir: resolveEffectiveWorkspaceDir(params.conversationId, params.workspaceDir, executionProfile),
+    workspaceDir: resolveEffectiveWorkspaceDir(params.conversationId, params.workspaceDir, executionProfile, params.userId),
     remoteWorkspace,
     remoteWorkspaceError,
     // ★ 越界守卫档位：非法/未下发 → ask（fail-safe，与 normalizePermissionMode 同取向）
@@ -2127,7 +2169,7 @@ export function createTask(params: {
     backgroundSubAgents: new Map<string, BackgroundSubAgentInfo>(),
   };
   tasks.set(taskId, task);
-  // 执行租约（§4.4，默认关 YZ_TASK_LEASE=1 才生效）：本进程认领，心跳续租，终态释放。
+  // 执行租约（§4.4，默认开，YZ_TASK_LEASE=0 可关）：本进程认领，心跳续租，终态释放。
   if (isLeaseEnabled()) claimTaskLease(db, taskId);
   // ★★★ 运行中任务必须落库（2026-10-07 修）：此前 llm_task 只有 UPDATE/UPSERT 收尾写入，
   //   createTask 从不 INSERT → 进程被重启（dev 退出、覆盖率 --force-exit 等）时，
@@ -3062,6 +3104,24 @@ function auditPathAccess(opts: {
   } catch (e: any) {
     logger.warn('[path-guard] 审计写入失败（不影响主链路）:', e?.message || e);
   }
+  // 全量审计时间线（2026-12-27）：把审查/授权/越界决策同步汇总到统一时间线。
+  try {
+    const decision = String(opts.decision || '');
+    const category = decision.startsWith('sentinel')
+      ? 'review'
+      : (decision.startsWith('user-hook') || decision.startsWith('danger')) ? 'tool' : 'path';
+    const first = opts.items?.[0];
+    recordAuditEvent({
+      userId: opts.userId,
+      conversationId: opts.conversationId,
+      taskId: opts.taskId,
+      category,
+      action: opts.toolName,
+      target: first?.absPath || first?.rawPath || opts.toolName,
+      decision,
+      reason: opts.reason || '',
+    });
+  } catch { /* fail-open */ }
 }
 
 /**
@@ -4340,12 +4400,15 @@ export function markOrphanTasksInterrupted(): number {
   const hotReload = process.env.YZ_HOT_RELOAD === '1';
   try {
     const rows = db.prepare(
-      "SELECT id, conversation_id, user_id, goal_id, step FROM llm_task WHERE status IN ('running','waiting_tool','paused')",
+      "SELECT id, conversation_id, user_id, goal_id, step, lease_owner, lease_until FROM llm_task WHERE status IN ('running','waiting_tool','paused')",
     ).all() as Array<{ id: string; conversation_id: string; user_id?: string; goal_id?: string | null; step?: number | null }>;
     for (const r of rows) {
       try {
         // 目标批次由 Goal Runner 在启动后按租约恢复，不能在这里变成普通 interrupted。
         if (r.goal_id) continue;
+        // 租约被其他存活实例有效持有 → 这不是孤儿，是别的节点正在跑的任务，不能回收。
+        // （OpenMuse 式「只领回租约过期的执行中任务」；租约未开启时该判定恒 false，行为不变。）
+        if (isTaskLeaseHeldByOther(db, r.id)) continue;
         // 第二层兜底：压力模式下每一步/工具边界都会原子写快照，重启时读回最近一次，
         // 把步骤号校准到磁盘现场，并在提示里标出可能“执行了但结果未落库”的在途工具。
         const snapshot = readTaskSnapshotSync(TASK_SNAPSHOT_DIR, r.id);
@@ -4358,6 +4421,8 @@ export function markOrphanTasksInterrupted(): number {
         const nextStatus = hotReload ? 'resumable' : 'interrupted';
         db.prepare('UPDATE llm_task SET status = ?, step = ?, error = ?, updated_at = ? WHERE id = ?')
           .run(nextStatus, checkpointStep, errText, Date.now(), r.id);
+        // 回收即交回租约：死进程残留的 lease_owner/lease_until 一并清空，避免后续误判被占用。
+        if (isLeaseEnabled()) releaseTaskLease(db, r.id);
         // ★ 可见提示（2026-10-07）：重启把任务打断时，此前**界面零痕迹**（用户只看到任务凭空消失）。
         //   这里往原会话补一条说明，用户知道发生了什么、能直接重发。
         try {
@@ -4400,19 +4465,69 @@ export function isResumableTask(taskId: string): boolean {
 }
 
 /**
+ * 把断点快照压成一句可注入续跑消息的提示（OpenMuse 式检查点：告诉模型从哪继续、哪些已完成）。
+ * 纯函数，便于单测；无快照返回空串。
+ */
+export function buildResumeCheckpointHint(snapshot: TaskSnapshot | null | undefined): string {
+  if (!snapshot) return '';
+  const parts: string[] = [];
+  parts.push(`最近检查点在第 ${Number(snapshot.step) || 0} 步`);
+  if (snapshot.phase) parts.push(`阶段 ${snapshot.phase}`);
+  if (snapshot.scope && snapshot.scope !== 'main') {
+    parts.push(`作用域 ${snapshot.scope}${Number.isFinite(snapshot.scopeStep) ? ` / 第 ${snapshot.scopeStep} 步` : ''}`);
+  }
+  const steps = snapshot.plan?.steps;
+  if (steps?.length) {
+    const isDone = (s: { status: string }) => s.status === 'done' || s.status === 'completed';
+    const done = steps.filter(isDone).length;
+    const remaining = steps.filter((s) => !isDone(s));
+    parts.push(`计划进度 ${done}/${steps.length}`);
+    if (remaining.length) {
+      parts.push(`待完成：${remaining.slice(0, 6).map((s) => s.title).join('、')}${remaining.length > 6 ? ' 等' : ''}`);
+    }
+  }
+  if (snapshot.activeTools?.length) {
+    parts.push(`中断时有在途工具 ${snapshot.activeTools.slice(0, 8).join('、')}，若可能已产生副作用请先核实再继续`);
+  }
+  if (snapshot.pendingTools?.length) {
+    parts.push(`当时在等待 ${snapshot.pendingTools.slice(0, 8).map((p) => p.toolName).join('、')}`);
+  }
+  return parts.join('；');
+}
+
+/**
+ * 活跃任务租约心跳（OpenMuse 式续租）：长 LLM 调用期间没有工具活动，租约不能过期被其他实例接管。
+ * 默认开（YZ_TASK_LEASE=0 可关）；每 TTL/3 续一次，返回停止函数。
+ */
+export function startTaskLeaseHeartbeat(intervalMs: number = Math.max(10_000, Math.floor(LEASE_TTL_MS / 3))): () => void {
+  if (!isLeaseEnabled()) return () => {};
+  const timer = setInterval(() => {
+    try {
+      const active: string[] = [];
+      for (const t of tasks.values()) {
+        if (t.status === 'running' || (t.status as string) === 'waiting_tool' || t.status === 'paused') active.push(t.id);
+      }
+      if (active.length) renewActiveTaskLeases(db, active);
+    } catch { /* 心跳失败不影响主流程 */ }
+  }, intervalMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
+}
+
+/**
  * 自动续跑（2026-12-15 §4.4）：启动时把**热重载产生的 resumable 任务**自动"替用户发一句继续"，
  * 复用 createTask 重放已入库的会话历史 + 计划，从断点接着跑。
  *
  * ★ 安全边界（务必守住，否则会酿成生产事故）：
  * - **只认 status='resumable'**（=开发热重载，进度/产物都在，重放安全）；生产崩溃是 'interrupted'，
  *   可能含已触发未确认的副作用（发消息/下单/写文件），**绝不自动重放**，仍由用户手动决定。
- * - **默认关**：需显式 `YZ_AUTORESUME_RESUMABLE=1`；未设 = 完全跳过，零行为变化。
+ * - **默认开（2026-12-26）**：`YZ_AUTORESUME_RESUMABLE=0` 可显式关闭。
  * - 有界：单次启动最多续 `maxN` 个，跳过 goal 任务（由 Goal Runner 租约负责）。
  * - 若该会话已有新的运行中任务则跳过（避免同会话并发双跑）。
  * 返回已重新派发的任务数。
  */
 export function autoResumeResumableTasks(opts: { maxN?: number } = {}): number {
-  if (process.env.YZ_AUTORESUME_RESUMABLE !== '1') return 0;
+  if (process.env.YZ_AUTORESUME_RESUMABLE === '0') return 0;
   const maxN = Math.max(0, opts.maxN ?? 5);
   let resumed = 0;
   try {
@@ -4428,13 +4543,15 @@ export function autoResumeResumableTasks(opts: { maxN?: number } = {}): number {
       let p: any;
       try { p = r.params_json ? JSON.parse(r.params_json) : null; } catch { p = null; }
       if (!p?.platformId || !p?.modelId) continue;
+      // 检查点续跑：把磁盘快照的步骤/阶段/计划进度/在途工具写进续跑消息，模型据此跳过已完成步骤。
+      const checkpointHint = buildResumeCheckpointHint(readTaskSnapshotSync(TASK_SNAPSHOT_DIR, r.id));
       try {
         createTask({
           conversationId: r.conversation_id,
           userId: r.user_id,
           platformId: p.platformId,
           modelId: p.modelId,
-          userContent: '（系统：检测到上次开发热重载中断，请从中断处继续完成任务。）',
+          userContent: `（系统：检测到上次开发热重载中断，请从中断处继续完成任务，不要重做已完成步骤。${checkpointHint ? ` ${checkpointHint}。` : ''}）`,
           agentId: p.agentId ?? null,
           includeUiTools: !!p.includeUiTools,
           options: undefined,
@@ -4869,10 +4986,13 @@ async function runReActLoop(task: LlmTask, params: {
           mems = filterByFieldAssertion(params.userContent, mems);
         }
         if (mems.length) {
-          dynamicMemoryContext = formatMemoryContext(mems);
-          // 记忆地图 L1：本轮命中主题概览，随 query 变化 → 只进动态段
+          // 注入分层对齐：摘要（命中主题概览 L1）在正文（本轮相关记忆 L2）之前；
+          // 指针（记忆地图 L0）已在稳定前缀。顺序固定为 指针 → 摘要 → 正文。
           const overview = formatNodeOverview(mems[0]?.trace, userId);
-          if (overview) dynamicMemoryContext += '\n\n' + overview;
+          dynamicMemoryContext = formatMemoryInjectionLayers({
+            summary: overview,
+            body: formatMemoryContext(mems),
+          });
           bumpMemoryUsage(mems.map((m) => m.id));
         }
       } catch { /* 记忆注入失败不影响任务 */ }
@@ -5070,8 +5190,8 @@ async function runReActLoop(task: LlmTask, params: {
     // 也避免只返回图片、没有文字时被聊天回答探测器误判超时。
     if (isWebMainTask && task.webConnector?.modelType === 'image') {
       emit(task, { type: 'step', step: 0, batch: 0 });
-      const assistantMsgId = insertMessage(convId, userId, 'assistant', '', { modelId: task.modelId });
-      emit(task, { type: 'message:added', message: { id: assistantMsgId, role: 'assistant', content: '', modelId: task.modelId } });
+      const assistantMsgId = insertMessage(convId, userId, 'assistant', '', { modelId: task.modelId, agentId: task.agentId || undefined });
+      emit(task, { type: 'message:added', message: { id: assistantMsgId, role: 'assistant', content: '', modelId: task.modelId, agentId: task.agentId || undefined } });
       const prompt = String(params.userContent || '').trim();
       const toolResult = await runToolCallAndPersist({
         task,
@@ -5391,7 +5511,7 @@ async function runReActLoop(task: LlmTask, params: {
         }, null, 2);
 
         // 添加助手占位消息
-        const assistantMsgId = insertMessage(convId, userId, 'assistant', '', { systemPromptSnapshot: snap, modelId: model.id });
+        const assistantMsgId = insertMessage(convId, userId, 'assistant', '', { systemPromptSnapshot: snap, modelId: model.id, agentId: task.agentId || undefined });
         // ★ 每会话只保留最近 N 条快照（删最旧的派生物，不删 message 行）。
         //   快照是纯调试产物（模型与业务逻辑都不读），保留策略把单会话上限从 ~175MB 收到 ~17MB。
         //   ★ 必须 try/catch：清理失败不该让整个生成失败（本项目既有约定）。
@@ -5405,7 +5525,7 @@ async function runReActLoop(task: LlmTask, params: {
         //   内存没有（历史消息必有此情况）就按需拉 GET /api/messages/:mid/snapshot。
         //   此前每个 step 都把这个大对象经 SSE 推一次，纯属为极低频操作付高频代价。
         //   ★ 注意前端 message:added 分支只取 role/id/content，不读该字段，去掉无副作用。
-        emit(task, { type: 'message:added', message: { id: assistantMsgId, role: 'assistant', content: '', modelId: model.id } });
+        emit(task, { type: 'message:added', message: { id: assistantMsgId, role: 'assistant', content: '', modelId: model.id, agentId: task.agentId || undefined } });
 
         // 流式请求
         let fullContent = '';
@@ -6206,7 +6326,7 @@ async function runReActLoop(task: LlmTask, params: {
             task.status = 'completed';
             void recordTaskProgress(task, 'max_steps', tipText, { steps: budgetReached });
             void consolidateOnTaskEnd(task, summaryText || tipText);
-            scheduleMemoryExtraction(task);
+            scheduleMemoryExtraction(task, 'max_steps');
             return;
           }
           // ★★★ 循环闸门硬停优先于一切接力决策（2026-10-10）：
@@ -6221,7 +6341,7 @@ async function runReActLoop(task: LlmTask, params: {
             task.status = 'completed';
             void recordTaskProgress(task, 'loop_guard_stop', tipText, { steps: budgetReached });
             void consolidateOnTaskEnd(task, summaryText || tipText);
-            scheduleMemoryExtraction(task);
+            scheduleMemoryExtraction(task, 'loop_guard_stop');
             return;
           }
           // 停滞判定（见 autoContinueHardCap 说明）：autoContinueMaxRounds 是"连续无进展"上限
@@ -6248,7 +6368,7 @@ async function runReActLoop(task: LlmTask, params: {
             task.status = 'completed';
             void recordTaskProgress(task, 'max_steps', tipText, { steps: budgetReached });
             void consolidateOnTaskEnd(task, summaryText || tipText);
-            scheduleMemoryExtraction(task);
+            scheduleMemoryExtraction(task, 'max_steps');
             return;
           }
           // 结构化记账：把「做到哪 + 还剩什么」落进空间记忆与进度明细（跨会话可见），
@@ -6320,7 +6440,7 @@ async function runReActLoop(task: LlmTask, params: {
       // 收尾记忆整理（P0-4）：把本批新增记忆做一次轻量整理（light 扫描 + 合并去重），
       // 把「已完成 / 待办」拆出来，别让收尾只剩一团流水账。
       void consolidateOnTaskEnd(task, summaryText || tipText);
-      scheduleMemoryExtraction(task);
+      scheduleMemoryExtraction(task, 'max_steps');
       return;
     } // ← 自动接力批次循环
 
@@ -6356,12 +6476,12 @@ async function runReActLoop(task: LlmTask, params: {
       // 空间记忆里完全无痕 → 同目录新会话读到的还是"从没做过这个任务"。
       // 取最后一条助手消息当"做到哪"的线索（不额外调 LLM，终止路径要快）。
       void recordTaskProgress(task, 'aborted', lastAssistantText(convId));
-      scheduleMemoryExtraction(task);
+      scheduleMemoryExtraction(task, 'aborted');
     } else {
       task.status = 'failed';
       task.error = e?.message || String(e);
       void recordTaskProgress(task, 'failed', `${task.error}｜${lastAssistantText(convId)}`);
-      scheduleMemoryExtraction(task);
+      scheduleMemoryExtraction(task, 'failed');
       // 失败留痕：LLM 调用失败（429/401/超时/网络错误等）也要落库——本轮助手占位消息
       // 内容为空时直接把错误写进去，前端实时可见、刷新后也有记录；无占位消息则新增一条。
       const errText = `（调用失败：${task.error}）`;
@@ -6773,7 +6893,7 @@ const ALWAYS_ALLOWED_BUILTINS = new Set([
   // 演示后期合成（P1：录屏 → 成片）
   'demo_compose',
   // 科普动画渲染 + 发布队列入队/回写/数据回传（P1 内容矩阵）
-  'anim_compose', 'publish_enqueue', 'publish_mark_published', 'publish_record_stats',
+  'anim_compose', 'publish_enqueue', 'publish_dispatch', 'publish_mark_published', 'publish_record_stats', 'sandbox_worker',
   // 设计素材站点清单（纯读信息）
   'design_asset_sites',
   // buildToolsForBackend 无条件暴露的两条委派入口（不依赖挂载）
@@ -6908,6 +7028,16 @@ async function executeTool(
     if (!live.allowed) {
       logger.warn(`[live] 直播模式拦截: conv=${task.conversationId} tool=${toolName}`);
       return live.reason;
+    }
+  }
+
+  // ★ 运维模式边界（2026-12-27）：运维只针对用户已连接的远程服务器（SSH/Docker/数据库/SFTP），
+  //   不得把应用运行的服务器当运维目标 —— 本机命令/脚本、宿主机文件、系统监控、进程/应用启停一律拒绝。
+  if (task.mode === 'ops' || task.agentId === 'a_builtin_ops_agent') {
+    const opsDenied = opsModeToolDenyReason(toolName);
+    if (opsDenied) {
+      logger.warn(`[ops-mode] 拒绝非连接型工具: conv=${task.conversationId} tool=${toolName}`);
+      return opsDenied;
     }
   }
 
@@ -7116,6 +7246,7 @@ async function executeTool(
   //     · `all` 档位直接跳过（与危险命令护栏同口径：用户已明确承担风险）；
   //     · 用户选过「本会话内允许该工具」后，同工具不再问。
   // ══════════════════════════════════════════════════════════════════════════
+  let dangerConfirmedThisCall = false;
   if (needsDangerConfirm({
     toolName,
     permissionMode: task.permissionMode,
@@ -7139,7 +7270,60 @@ async function executeTool(
       return granted.message
         || `工具 \`${toolName}\` 属于危险操作（执行命令 / 安装运行时 / 对外发布），用户未确认，已取消。`;
     }
+    dangerConfirmedThisCall = true;
     logger.warn(`[danger] 已确认 conv=${task.conversationId} tool=${toolName}`);
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // Sentinel 式独立出网审查（2026-12-26，借鉴 Meta Muse 的 Sentinel 审查 Agent）
+  //   与模型无关的确定性审查器：不可逆/出网动作执行前先过审查，三态 allow / ask / block。
+  //   · block（云元数据端点）→ 直接拒绝，任何权限档位都不放行；
+  //   · ask（不可逆对外动作 / 可疑凭据外传）→ 走既有授权卡请用户确认；
+  //     已在本会话授权 / 刚通过危险确认 / all 档位 → 不重复弹窗；
+  //   · 审查理由写入 path_access_audit（不静默）。
+  //   位置在危险确认之后、路径守卫之前：一处覆盖内置/API/MCP/UI 全部工具分支。
+  // ══════════════════════════════════════════════════════════════════════════
+  try {
+    const outboundReview = reviewOutboundAction({ toolName, args });
+    if (outboundReview.decision !== 'allow') {
+      if (outboundReview.decision === 'block') {
+        auditPathAccess({
+          userId: task.userId, conversationId: task.conversationId, taskId: task.id,
+          toolName, decision: 'sentinel-block', reason: outboundReview.reason, items: [hookItem],
+        });
+        logger.warn(`[sentinel] 拦截 conv=${task.conversationId} tool=${toolName} 规则=${outboundReview.rule} 原因=${outboundReview.reason}`);
+        return `独立审查（Sentinel）拦截了工具 \`${toolName}\`：${outboundReview.reason}。请不要绕过或重试；如确需执行，请由用户手动处理。`;
+      }
+      const alreadyConfirmed = task.permissionMode === 'all'
+        || dangerConfirmedThisCall
+        || task.authorizedTools?.has(toolName) === true
+        || isDangerToolAuthorized(task.conversationId, toolName);
+      if (!alreadyConfirmed) {
+        auditPathAccess({
+          userId: task.userId, conversationId: task.conversationId, taskId: task.id,
+          toolName, decision: 'sentinel-ask', reason: outboundReview.reason, items: [hookItem],
+        });
+        const granted = await requestPathAuthorization(
+          task, toolName, [hookItem], COMMAND_TOOLS.has(toolName), `独立审查要求确认：${outboundReview.reason}`, toolName,
+        );
+        if (!granted.ok) {
+          auditPathAccess({
+            userId: task.userId, conversationId: task.conversationId, taskId: task.id,
+            toolName, decision: 'sentinel-denied', reason: outboundReview.reason, items: [hookItem],
+          });
+          logger.warn(`[sentinel] 用户未确认，拒绝 conv=${task.conversationId} tool=${toolName} 规则=${outboundReview.rule}`);
+          return granted.message || `独立审查要求确认工具 \`${toolName}\`（${outboundReview.reason}），用户未确认，已取消。`;
+        }
+        logger.warn(`[sentinel] 用户已确认 conv=${task.conversationId} tool=${toolName} 规则=${outboundReview.rule}`);
+      }
+    }
+  } catch (e: any) {
+    // fail-open 但留痕：审查器自身异常不能卡死主流程（与 tool-hooks 的 fail-open 同取向）。
+    logger.warn(`[sentinel] 审查器异常（已放行并留痕）conv=${task.conversationId} tool=${toolName}: ${e?.message || e}`);
+    auditPathAccess({
+      userId: task.userId, conversationId: task.conversationId, taskId: task.id,
+      toolName, decision: 'sentinel-error-allow', reason: `审查器异常: ${e?.message || e}`, items: [hookItem],
+    });
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -7335,6 +7519,7 @@ async function executeTool(
         setLearningToolSubject(learningSubjectOfAgentId(task.agentId));
         setNoteToolUser(task.userId);
         setOfficeToolUser(task.userId);
+        setVaultToolUser(task.userId);
         setBrowserToolWorkspaceDir(task.workspaceDir || '');
         recipeResult = await new BrowserRunRecipeTool().execute(recipeArgs, {
           conversationId: task.conversationId,
@@ -7452,6 +7637,35 @@ async function executeTool(
   // ── 发布队列（2026-10-17）：模型只入队，发布必须人工确认 ──
   if (toolName === 'publish_enqueue') {
     return publishEnqueue(task, args || {});
+  }
+  if (toolName === 'sandbox_worker') {
+    const mod = await import('./services/isolated-exec-worker.js');
+    const a = args || {};
+    const result = await mod.runIsolatedWorkerJob({
+      userId: task.userId,
+      runtime: String(a.runtime || ''),
+      script: String(a.script || ''),
+      timeoutMs: Number(a.timeoutMs) || undefined,
+    });
+    if (!result.ok) {
+      return `❌ sandbox_worker 未执行：${result.error || `exit=${result.exitCode}`}${result.stderr ? `\n[stderr]\n${result.stderr}` : ''}`;
+    }
+    return [
+      `✅ sandbox_worker exit=${result.exitCode} ${result.durationMs}ms（job ${result.jobId}）`,
+      result.stdout ? `[stdout]\n${result.stdout}` : '',
+      result.stderr ? `[stderr]\n${result.stderr}` : '',
+    ].filter(Boolean).join('\n');
+  }
+  if (toolName === 'publish_dispatch') {
+    const a = args || {};
+    const targets = Array.isArray(a.targets)
+      ? a.targets.map((t: any) => (typeof t === 'string' ? t : t?.platform)).filter(Boolean)
+      : [];
+    const mode = String(a.mode || 'draft');
+    if (mode !== 'draft' && mode !== 'update-draft') {
+      return 'mode 只能是 draft 或 update-draft。';
+    }
+    return publishEnqueue(task, { ...a, platforms: Array.isArray(a.platforms) && a.platforms.length ? a.platforms : targets });
   }
   if (toolName === 'publish_mark_published') {
     return publishMarkPublished(task, args || {});
@@ -8288,6 +8502,8 @@ async function executeTool(
     setNoteToolUser(task.userId);
     // 办公·邮件/通讯录工具的用户态同源透传（2026-12-15）：同款解法，按 uid 隔离
     setOfficeToolUser(task.userId);
+    // 凭证保管箱工具的用户态同源透传（2026-12-27）
+    setVaultToolUser(task.userId);
     // 工作目录同源透传（2026-10-26）：Playwright 链路的「导出/下载」据此落进
     // <工作目录>/downloads/，模型才能用文件工具直接读到导出的 Excel。
     setBrowserToolWorkspaceDir(effectiveWorkspaceDir);
@@ -10567,8 +10783,20 @@ function hasActiveConversationTasks(conversationId: string): boolean {
  * 任务收尾只登记持久快照，不直接调 LLM。会话静默后由后台 worker 批量抽取；
  * 服务重启会从 memory_extract_job 继续，活动任务期间的新快照通过 revision 保留。
  */
-function scheduleMemoryExtraction(task: LlmTask): void {
+function scheduleMemoryExtraction(
+  task: LlmTask,
+  endReason: 'completed' | 'max_steps' | 'loop_guard_stop' | 'aborted' | 'failed' = 'completed',
+): void {
   try {
+    // ★ 邪修AI融入 ③（amp 结局反馈）：只有正常完成算 success、调用失败算 failure；
+    //   停滞/墙钟/循环闸/用户中止都是中性，不回写——防把"没跑完"误杀成"记忆没用"。
+    if (endReason === 'completed' || endReason === 'failed') {
+      applyRecallOutcomes(
+        task.userId, task.conversationId,
+        endReason === 'completed' ? 'success' : 'failure',
+        task.createdAt || Date.now(),
+      );
+    }
     if (task.webConnector) return;
     const recent = loadMessages(task.conversationId)
       .filter((m) => m.content || m.toolCalls?.length)

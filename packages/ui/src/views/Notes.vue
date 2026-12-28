@@ -41,6 +41,7 @@ import {
   type NoteTemplateDefinition,
   type NoteTemplateField,
 } from '@yan-zhi/shared';
+import { ElMessage } from 'element-plus';
 import { api, apiFetch } from '../api/client';
 import MarkdownPreview from '../components/code/MarkdownPreview.vue';
 import NoteQuickCreate from '../components/notes/NoteQuickCreate.vue';
@@ -74,6 +75,7 @@ type CategoryItem = {
   id: string;
   name: string;
   parentId: string | null;
+  color?: string | null;
   path: string[];
   depth: number;
   sort: number;
@@ -140,6 +142,9 @@ const SHOW_PLAN_VIEW = false; // 已迁移到效率中心「任务」段；P2 �
 const leftSel = ref<string>('__all__');
 const q = ref('');
 const sort = ref<'updated' | 'created' | 'plan'>('updated');
+// 回收站（软删笔记，30 天内可恢复）
+const trashMode = ref(false);
+const trashNotes = ref<NoteItem[]>([]);
 
 // 主区编辑副本（保存时才落库）
 const draft = ref<NoteItem | null>(null);
@@ -181,7 +186,15 @@ const mainBodyRef = ref<HTMLElement | null>(null);
 // 统一走 POST /notes/media（落 /api/generated/images），光标处插 Markdown 图片。
 const editorRef = ref<HTMLTextAreaElement | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
+const scanInputRef = ref<HTMLInputElement | null>(null);
 const uploadingImg = ref(false);
+// 私密笔记 / 扫描入笔记 / 导出（2026-12-27）
+const lockPassword = ref('');
+const lockError = ref('');
+const unlockedId = ref('');
+const scanBusy = ref(false);
+const exportBusy = ref(false);
+const exportFormat = ref<'md' | 'pdf' | 'longimage'>('md');
 
 // ── 录音笔记：工作区底部非阻塞录音条；停止后可试听，再落为 Markdown 内联音频 ──
 type NoteRecordingState = 'idle' | 'requesting' | 'recording' | 'transcribing' | 'review' | 'saving' | 'error';
@@ -844,6 +857,124 @@ async function uploadAndInsertImage(file: File): Promise<void> {
   finally { uploadingImg.value = false; }
 }
 
+// ── 扫描/照片入笔记：拍照或选图 → OCR 文本 + 原图附件（复用现有 OCR 栈） ──
+async function onPickScan(ev: Event): Promise<void> {
+  const input = ev.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  scanBusy.value = true;
+  try {
+    const base64 = await new Promise<string>((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result).split(',')[1] ?? '');
+      fr.onerror = () => reject(fr.error);
+      fr.readAsDataURL(file);
+    });
+    const res: any = await api.post('/notes/scan', {
+      name: file.name || `scan-${Date.now()}.png`,
+      base64,
+      create: true,
+      categoryName: categoryInput.value || undefined,
+    });
+    if (res?.error) throw new Error(String(res.error));
+    ElMessage.success(`已识别并写入笔记（${res?.data?.provider || 'OCR'}）`);
+    await loadNotes();
+    const created = res?.data?.note;
+    if (created?.id) {
+      unlockedId.value = created.id;
+      selectNote(created as NoteItem);
+    }
+  } catch (e: any) {
+    ElMessage.error('扫描入笔记失败：' + (e?.message || e));
+  } finally {
+    scanBusy.value = false;
+  }
+}
+
+// ── 私密笔记：本地口令解锁（只解锁展示，不上云） ──
+async function toggleDraftLock(): Promise<void> {
+  if (!draft.value) return;
+  const next = !draft.value.locked;
+  try {
+    if (next) {
+      const status: any = await api.get('/notes/lock/status');
+      if (!status?.data?.enabled) {
+        const pwd = lockPassword.value.trim();
+        if (pwd.length < 4) {
+          ElMessage.warning('请先在下方输入应用锁口令（至少 4 位）');
+          return;
+        }
+        const setup: any = await api.post('/notes/lock/setup', { password: pwd });
+        if (setup?.error) throw new Error(String(setup.error));
+      }
+      const res: any = await api.post(`/notes/notes/${draft.value.id}/lock`, { locked: true });
+      if (res?.error) throw new Error(String(res.error));
+      draft.value.locked = true;
+      unlockedId.value = '';
+      ElMessage.success('已设为私密笔记');
+    } else {
+      const res: any = await api.post(`/notes/notes/${draft.value.id}/lock`, { locked: false });
+      if (res?.error) throw new Error(String(res.error));
+      draft.value.locked = false;
+      unlockedId.value = draft.value.id;
+      ElMessage.success('已取消私密标记');
+    }
+    await loadNotes();
+  } catch (e: any) {
+    ElMessage.error(e?.message || '设置私密失败');
+  }
+}
+
+async function unlockDraft(): Promise<void> {
+  if (!draft.value) return;
+  lockError.value = '';
+  try {
+    const res: any = await api.post(`/notes/notes/${draft.value.id}/unlock`, { password: lockPassword.value });
+    if (res?.error) throw new Error(String(res.error));
+    draft.value = res.data as NoteItem;
+    unlockedId.value = draft.value.id;
+    lockPassword.value = '';
+  } catch (e: any) {
+    lockError.value = e?.message || '解锁失败';
+  }
+}
+
+// ── 导出：Markdown / PDF / 长图 ──
+async function exportDraft(): Promise<void> {
+  if (!draft.value) return;
+  if (draft.value.locked && unlockedId.value !== draft.value.id) {
+    ElMessage.warning('请先解锁私密笔记再导出');
+    return;
+  }
+  exportBusy.value = true;
+  try {
+    const res: any = await api.get(`/notes/notes/${draft.value.id}/export?format=${encodeURIComponent(exportFormat.value)}`);
+    if (res?.error) throw new Error(String(res.error));
+    const data = res.data as { filename: string; mime: string; content?: string; base64?: string };
+    let blob: Blob;
+    if (data.base64) {
+      const bytes = Uint8Array.from(atob(data.base64), (c) => c.charCodeAt(0));
+      blob = new Blob([bytes], { type: data.mime });
+    } else {
+      blob = new Blob([data.content || ''], { type: data.mime });
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = data.filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    ElMessage.success(`已导出 ${data.filename}`);
+  } catch (e: any) {
+    ElMessage.error('导出失败：' + (e?.message || e));
+  } finally {
+    exportBusy.value = false;
+  }
+}
+
 function onEditorPaste(ev: ClipboardEvent): void {
   const file = [...(ev.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'));
   if (!file) return;
@@ -1082,7 +1213,7 @@ async function saveMobileRecord(): Promise<void> {
 async function deleteMobileRecord(): Promise<void> {
   const note = mobileDetailNote.value;
   if (!note) return;
-  if (!window.confirm(`删除「${note.title}」？不可恢复。`)) return;
+  if (!window.confirm(`删除「${note.title}」？将移入回收站，30 天内可恢复。`)) return;
   await api.delete(`/notes/notes/${note.id}`);
   closeMobileNote();
   await refreshAll();
@@ -1104,8 +1235,41 @@ async function toggleTaskFromList(note: NoteItem): Promise<void> {
 
 // ── 左栏 ──
 async function selectLeft(id: string) {
+  trashMode.value = false;
   leftSel.value = id;
   await loadNotes();
+}
+
+async function loadTrash() {
+  const data = unwrap<NoteItem[]>(await api.get('/notes/notes/trash'));
+  trashNotes.value = data || [];
+}
+
+async function openTrash() {
+  trashMode.value = true;
+  await loadTrash();
+}
+
+async function restoreTrash(n: NoteItem) {
+  const r = await api.post(`/notes/notes/${n.id}/restore`);
+  if (r && typeof r === 'object' && 'error' in r) { window.alert(String((r as any).error)); return; }
+  await Promise.all([loadTrash(), refreshAll()]);
+}
+
+async function purgeTrash(n: NoteItem) {
+  if (!window.confirm(`永久删除「${n.title}」？此操作不可恢复。`)) return;
+  const r = await api.delete(`/notes/notes/${n.id}/permanent`);
+  if (r && typeof r === 'object' && 'error' in r) { window.alert(String((r as any).error)); return; }
+  await loadTrash();
+}
+
+const CATEGORY_COLORS = ['#ef4444', '#f59e0b', '#10b981', '#3b82f6', '#8b5cf6', '#ec4899'];
+async function cycleCategoryColor(c: CategoryItem) {
+  const idx = c.color ? CATEGORY_COLORS.indexOf(c.color) : -1;
+  const next = idx + 1 >= CATEGORY_COLORS.length ? null : CATEGORY_COLORS[idx + 1];
+  const r = await api.patch(`/notes/categories/${c.id}`, { color: next });
+  if (r && typeof r === 'object' && 'error' in r) { window.alert(String((r as any).error)); return; }
+  await loadCategories();
 }
 
 async function createCategory() {
@@ -1277,7 +1441,7 @@ async function togglePinDraft() {
 
 async function removeDraft() {
   if (!draft.value) return;
-  if (!window.confirm(`删除「${draft.value.title}」？不可恢复。`)) return;
+  if (!window.confirm(`删除「${draft.value.title}」？将移入回收站，30 天内可恢复。`)) return;
   await api.delete(`/notes/notes/${draft.value.id}`);
   draft.value = null;
   editing.value = false;
@@ -1439,6 +1603,13 @@ const isGuest = computed(() => !auth.isLoggedIn);
         <button class="np-side-tool" type="button" title="录音笔记" :disabled="recordingState !== 'idle'" @click="startNoteRecording">
           <Mic :size="14" /><span>录音</span>
         </button>
+        <button class="np-side-tool" type="button" title="扫描/照片入笔记" :disabled="scanBusy" data-notes-scan @click="scanInputRef?.click()">
+          <ImagePlus :size="14" /><span>{{ scanBusy ? '识别中…' : '扫描' }}</span>
+        </button>
+        <input ref="scanInputRef" type="file" accept="image/png,image/jpeg,image/webp" capture="environment" class="np-img-input" data-notes-scan-input @change="onPickScan" />
+        <button class="np-side-tool" type="button" title="回收站" :class="{ active: trashMode }" @click="openTrash">
+          <Trash2 :size="14" /><span>回收站</span>
+        </button>
         <select v-model="sort" class="np-sort" aria-label="笔记排序" @change="loadNotes">
           <option value="updated">最近更新</option>
           <option value="created">创建时间</option>
@@ -1477,6 +1648,13 @@ const isGuest = computed(() => !auth.isLoggedIn);
             @keydown.enter="selectLeft(c.id)"
             @keydown.space.prevent="selectLeft(c.id)"
           >
+            <button
+              class="np-cat-color"
+              type="button"
+              title="颜色标签"
+              :style="{ background: c.color || 'transparent' }"
+              @click.stop="cycleCategoryColor(c)"
+            ></button>
             <span class="np-cat-name">{{ c.name }}</span>
             <span class="np-count">{{ c.count }}</span>
             <span class="np-cat-ops" @click.stop>
@@ -1492,8 +1670,9 @@ const isGuest = computed(() => !auth.isLoggedIn);
 
       <div class="np-side-top">
         <div class="np-list-heading">
-          <span>笔记列表</span>
-          <small>{{ notes.length }} 条</small>
+          <span>{{ trashMode ? '回收站' : '笔记列表' }}</span>
+          <small>{{ trashMode ? trashNotes.length : notes.length }} 条</small>
+          <button v-if="trashMode" class="np-mini" type="button" @click="trashMode = false">返回笔记</button>
         </div>
       </div>
       <div v-if="dueItems.length" class="np-due-bar">
@@ -1506,6 +1685,25 @@ const isGuest = computed(() => !auth.isLoggedIn);
         <button class="np-mini" @click="dismissRecoveredRecording">忽略</button>
       </div>
       <div class="np-list">
+        <template v-if="trashMode">
+          <div v-if="!trashNotes.length" class="np-empty">回收站为空</div>
+          <div v-for="n in trashNotes" :key="n.id" class="np-row is-trash">
+            <div class="np-row-main">
+              <div class="np-row-title">
+                <span class="np-row-title-text">{{ n.title }}</span>
+              </div>
+              <div class="np-row-sub">
+                <span class="np-row-summary">{{ n.content.slice(0, 50) || '（无正文）' }}</span>
+              </div>
+              <div class="np-row-chips">
+                <button class="np-mini" type="button" @click="restoreTrash(n)">恢复</button>
+                <button class="np-mini np-danger" type="button" @click="purgeTrash(n)">永久删除</button>
+                <span class="np-row-time">{{ n.deletedAt ? noteTimeLabel(n.deletedAt) : '' }}</span>
+              </div>
+            </div>
+          </div>
+        </template>
+        <template v-else>
         <div v-if="loading" class="np-empty">加载中…</div>
         <div v-else-if="!notes.length" class="np-empty">暂无笔记</div>
         <div
@@ -1537,6 +1735,7 @@ const isGuest = computed(() => !auth.isLoggedIn);
             </div>
           </div>
         </div>
+        </template>
       </div>
     </aside>
 
@@ -1589,6 +1788,17 @@ const isGuest = computed(() => !auth.isLoggedIn);
             <Check :size="14" />会议收口
             <span v-if="meetingReview.actions.length"> · {{ meetingReview.actions.length }} 项</span>
           </button>
+          <button class="np-mini" :class="{ on: draft.locked }" type="button" data-notes-lock @click="toggleDraftLock">
+            {{ draft.locked ? '取消私密' : '设为私密' }}
+          </button>
+          <select v-model="exportFormat" class="np-mini" aria-label="导出格式" data-notes-export-format>
+            <option value="md">Markdown</option>
+            <option value="pdf">PDF</option>
+            <option value="longimage">长图</option>
+          </select>
+          <button class="np-mini" type="button" :disabled="exportBusy" data-notes-export @click="exportDraft">
+            {{ exportBusy ? '导出中…' : '导出' }}
+          </button>
           <button class="np-mini np-focus-btn" @click="toggleImmersive">
             <Minimize2 v-if="immersive" :size="14" />
             <Maximize2 v-else :size="14" />
@@ -1597,7 +1807,24 @@ const isGuest = computed(() => !auth.isLoggedIn);
         </div>
       </header>
 
-      <template v-if="draft">
+      <template v-if="draft && draft.locked && unlockedId !== draft.id">
+        <div class="np-lock-gate" data-notes-lock-gate>
+          <h2>🔒 私密笔记</h2>
+          <p>输入本地应用锁口令后查看正文（仅解锁展示，不上云）。</p>
+          <input
+            v-model="lockPassword"
+            type="password"
+            class="np-cat-input"
+            placeholder="应用锁口令"
+            data-notes-lock-password
+            @keyup.enter="unlockDraft"
+          />
+          <button type="button" class="np-primary" data-notes-unlock @click="unlockDraft">解锁查看</button>
+          <p v-if="lockError" class="np-lock-error">{{ lockError }}</p>
+          <p v-if="!draft.locked" class="np-lock-hint">如需首次设置口令，可先输入口令后点「设为私密」。</p>
+        </div>
+      </template>
+      <template v-else-if="draft">
         <div class="np-doc-stage">
           <article class="np-doc-paper" :class="`view-mode-${viewMode}`">
             <header class="np-doc-titlebar">
@@ -2325,6 +2552,16 @@ const isGuest = computed(() => !auth.isLoggedIn);
   background: var(--np-selected);
   color: var(--np-accent);
   font-weight: 650;
+}
+
+.np-cat-color {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid var(--np-line);
+  padding: 0;
+  cursor: pointer;
 }
 
 .np-cat-name {
@@ -3579,4 +3816,13 @@ const isGuest = computed(() => !auth.isLoggedIn);
   margin-top: 12px; padding: 9px 11px; border-radius: 7px; font-size: 12px;
   color: #15803d; background: rgba(34, 197, 94, 0.1);
 }
+.np-lock-gate {
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  max-width: 420px; margin: 48px auto; padding: 24px; text-align: center;
+  border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface);
+}
+.np-lock-gate h2 { margin: 0; font-size: 18px; }
+.np-lock-gate p { margin: 0; font-size: 12.5px; color: var(--color-text-secondary); }
+.np-lock-gate input { width: 100%; }
+.np-lock-error { color: #b91c1c !important; }
 </style>

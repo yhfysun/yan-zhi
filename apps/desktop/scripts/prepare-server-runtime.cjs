@@ -461,15 +461,17 @@ const totalBytes = (() => {
   const members = ['python'];
   if (fs.existsSync(toolsDir)) members.push('python-tools');
   try { fs.rmSync(zipPath, { force: true }); } catch { /* 首次 */ }
+  // Windows 用系统自带 bsdtar（tar.exe）；macOS/Linux 用系统 tar（macOS 同为 bsdtar）。
+  const tarBin = process.platform === 'win32' ? 'tar.exe' : 'tar';
   try {
-    execFileSync('tar.exe', ['-acf', zipPath, '-C', resDir, ...excludes, ...members], {
+    execFileSync(tarBin, ['-acf', zipPath, '-C', resDir, ...excludes, ...members], {
       stdio: 'inherit',
       timeout: 15 * 60 * 1000,
     });
   } catch (err) {
     throw new Error(
-      `[prepare-server-runtime] Python 归档失败（tar.exe）：${err && err.message}\n` +
-        '请确认系统自带 tar.exe（Win10 1803+）。',
+      `[prepare-server-runtime] Python 归档失败（${tarBin}）：${err && err.message}\n` +
+        '请确认系统自带 tar（Windows 需 Win10 1803+ 的 tar.exe）。',
     );
   }
   const hash = crypto.createHash('sha256').update(fs.readFileSync(zipPath)).digest('hex');

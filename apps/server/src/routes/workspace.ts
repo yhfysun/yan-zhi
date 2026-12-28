@@ -15,6 +15,9 @@ import { listExecutionCheckpoints } from '../services/execution-checkpoints.js';
 import { TREE_IGNORED, TREE_MAX_DEPTH, TREE_PAGE_MAX } from '../services/workspace-tree.js';
 import { authMiddleware } from '../auth.js';
 import { currentDeviceExecution } from '../services/device-execution.js';
+import { getAuthMode } from '../rbac.js';
+import { getExecutionProfile } from '../execution-profile.js';
+import { currentRequestExecutionProfile } from '../services/request-provenance.js';
 import {
   basenameAnyPath,
   dirnameAnyPath,
@@ -512,11 +515,29 @@ router.post('/copy', async (req, res) => {
   }
 });
 
-// POST /api/workspace/delete  { path } —— 删除文件 / 递归删除目录
+// POST /api/workspace/delete  { path, confirm } —— 删除文件 / 递归删除目录
+// ★ 2026-12-27：只能删除属于当前用户的文件（多用户/网络版越权一律 403），
+//   且删除自己的文件必须显式带 confirm: true（前端弹窗确认后携带）。
 router.post('/delete', async (req, res) => {
   const abs = toAbs(req.body?.path);
   if (!abs) return res.status(400).json({ error: '缺少 path 参数' });
   if (abs === dirnameAnyPath(abs)) return res.status(400).json({ error: '拒绝删除磁盘根目录' });
+  if (inDeviceFilesystem()) {
+    const deviceRoot = currentDeviceExecution()?.workspaceDir || '';
+    if (!deviceRoot || !isWithinAnyRoot(abs, deviceRoot)) {
+      return res.status(403).json({ error: '只能删除当前用户工作区内的文件', code: 'DELETE_NOT_OWNER' });
+    }
+  } else if (getAuthMode() === 'multi') {
+    const uid = String(req.user?.userId || '');
+    const profile = currentRequestExecutionProfile() || getExecutionProfile();
+    const roots = allowedRootsForUser(uid, profile);
+    if (!roots.some((root) => isWithinRoot(abs, root))) {
+      return res.status(403).json({ error: '无权删除不属于当前用户的文件', code: 'DELETE_NOT_OWNER' });
+    }
+  }
+  if (req.body?.confirm !== true) {
+    return res.status(428).json({ error: '删除文件需要确认，请携带 confirm: true 重试', code: 'DELETE_CONFIRM_REQUIRED' });
+  }
   try {
     await platformFs().remove(abs);
     res.json({ ok: true, path: abs });

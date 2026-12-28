@@ -23,14 +23,19 @@ import {
   resolveWhisper,
 } from '../mcp/whisper-runtime.js';
 import {
-  listCategories, ensureCategory, renameCategory, deleteCategory, moveCategory,
-  listNotes, createNote, updateNote, toggleStar, togglePin, deleteNote, getNote,
+  listCategories, ensureCategory, renameCategory, deleteCategory, moveCategory, updateCategoryColor,
+  listNotes, createNote, updateNote, toggleStar, togglePin, deleteNote, getNote, getNoteForView,
+  listTrashNotes, restoreNote, purgeNote, purgeExpiredTrash,
   toggleTaskDone, getNoteAnalytics,
   dueReminders, drainReminders, ackReminders,
   listNoteTemplates, createNoteTemplate, updateNoteTemplate, deleteNoteTemplate,
   listNoteDictionaries, createNoteDictionary, updateNoteDictionary, deleteNoteDictionary,
+  hasNoteLockPassword, setNoteLockPassword, verifyNoteLockPassword, clearNoteLockPassword,
+  setNoteLocked, unlockNote,
   type NoteKind,
 } from '../notes/service.js';
+import { exportNote } from '../notes/export.js';
+import { runOcr } from '../services/ocr.js';
 
 const router = Router();
 
@@ -72,7 +77,7 @@ router.post('/categories', (req, res) => {
     const body = req.body as any;
     const name = String(body?.name || '');
     const parentId = body?.parentId != null && String(body.parentId) ? String(body.parentId) : null;
-    res.json({ data: ensureCategory(userIdOf(req), name, parentId) });
+    res.json({ data: ensureCategory(userIdOf(req), name, parentId, body?.color != null ? String(body.color) : null) });
   } catch (e) { res.status(400).json({ error: errOf(e) }); }
 });
 
@@ -91,6 +96,9 @@ router.patch('/categories/:id', (req, res) => {
         id,
         body.parentId == null || String(body.parentId) === '' ? null : String(body.parentId),
       );
+    }
+    if (body?.color !== undefined) {
+      item = updateCategoryColor(userIdOf(req), id, body.color == null ? null : String(body.color));
     }
     res.json({ data: item });
   } catch (e) { res.status(400).json({ error: errOf(e) }); }
@@ -225,12 +233,109 @@ router.post('/notes', (req, res) => {
   } catch (e) { res.status(400).json({ error: errOf(e) }); }
 });
 
-// GET /api/notes/notes/:id —— 详情
+// GET /api/notes/notes/trash —— 回收站列表（须定义在 /notes/:id 之前，避免被当成 id）
+router.get('/notes/trash', (req, res) => {
+  try { res.json({ data: listTrashNotes(userIdOf(req)) }); }
+  catch (e) { res.status(400).json({ error: errOf(e) }); }
+});
+
+// GET /api/notes/notes/:id —— 详情（私密笔记返回锁定壳，正文需 /unlock 口令解锁）
 router.get('/notes/:id', (req, res) => {
   try {
-    const item = getNote(userIdOf(req), String(req.params.id));
+    const item = getNoteForView(userIdOf(req), String(req.params.id));
     if (!item) { res.status(404).json({ error: '笔记不存在' }); return; }
     res.json({ data: item });
+  } catch (e) { res.status(400).json({ error: errOf(e) }); }
+});
+
+// GET /api/notes/notes/:id/export?format=md|pdf|png|longimage|html —— 导出
+router.get('/notes/:id/export', async (req, res) => {
+  try {
+    const note = getNote(userIdOf(req), String(req.params.id));
+    if (!note) { res.status(404).json({ error: '笔记不存在' }); return; }
+    if (note.locked) {
+      res.status(403).json({ error: '私密笔记需先解锁后再导出' });
+      return;
+    }
+    const result = await exportNote(note, String(req.query.format || 'md'));
+    if (req.query.download === '1') {
+      const buf = result.base64
+        ? Buffer.from(result.base64, 'base64')
+        : Buffer.from(result.content || '', 'utf8');
+      res.setHeader('Content-Type', result.mime);
+      res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(result.filename)}`);
+      res.send(buf);
+      return;
+    }
+    res.json({ data: result });
+  } catch (e) { res.status(400).json({ error: errOf(e) }); }
+});
+
+// ── 私密笔记 / 应用锁（本地口令；不上云、不加第三方） ───────────────────────
+router.get('/lock/status', (req, res) => {
+  try { res.json({ data: { enabled: hasNoteLockPassword(userIdOf(req)) } }); }
+  catch (e) { res.status(400).json({ error: errOf(e) }); }
+});
+
+router.post('/lock/setup', (req, res) => {
+  try {
+    setNoteLockPassword(userIdOf(req), String((req.body as any)?.password || ''));
+    res.json({ data: { ok: true } });
+  } catch (e) { res.status(400).json({ error: errOf(e) }); }
+});
+
+router.post('/lock/verify', (req, res) => {
+  try {
+    res.json({ data: { ok: verifyNoteLockPassword(userIdOf(req), String((req.body as any)?.password || '')) } });
+  } catch (e) { res.status(400).json({ error: errOf(e) }); }
+});
+
+router.delete('/lock', (req, res) => {
+  try {
+    clearNoteLockPassword(userIdOf(req), String((req.body as any)?.password || ''));
+    res.json({ data: { ok: true } });
+  } catch (e) { res.status(400).json({ error: errOf(e) }); }
+});
+
+// POST /api/notes/notes/:id/lock { locked: boolean } —— 设置/取消私密标记
+router.post('/notes/:id/lock', (req, res) => {
+  try {
+    res.json({ data: setNoteLocked(userIdOf(req), String(req.params.id), req.body?.locked !== false) });
+  } catch (e) { res.status(400).json({ error: errOf(e) }); }
+});
+
+// POST /api/notes/notes/:id/unlock { password } —— 本地口令解锁（仅解锁展示）
+router.post('/notes/:id/unlock', (req, res) => {
+  try {
+    res.json({ data: unlockNote(userIdOf(req), String(req.params.id), String((req.body as any)?.password || '')) });
+  } catch (e) { res.status(400).json({ error: errOf(e) }); }
+});
+
+// POST /api/notes/scan { name, base64, title?, create? } —— 拍照/选图 OCR 入笔记（复用现有 OCR 栈）
+router.post('/scan', async (req, res) => {
+  try {
+    const uid = userIdOf(req);
+    const body = req.body as { name?: string; base64?: string; title?: string; create?: boolean; categoryName?: string };
+    const name = String(body.name || `scan-${Date.now()}.png`);
+    const base64 = String(body.base64 || '');
+    if (!base64) { res.status(400).json({ error: 'base64 必填' }); return; }
+    const comma = base64.indexOf(',');
+    const raw = base64.startsWith('data:') && comma >= 0 ? base64.slice(comma + 1) : base64;
+    const buffer = Buffer.from(raw, 'base64');
+    if (!buffer.length) { res.status(400).json({ error: '图片为空' }); return; }
+    const media = saveNoteMedia(name, raw);
+    const ocr = await runOcr(buffer);
+    let note: ReturnType<typeof createNote> | null = null;
+    if (body.create) {
+      const text = String(ocr.text || '').trim();
+      note = createNote(uid, {
+        title: String(body.title || '').trim() || text.split(/\r?\n/)[0]?.slice(0, 30) || '扫描笔记',
+        content: [text, '', `![${name}](${media.url})`].join('\n').trim(),
+        categoryName: body.categoryName ? String(body.categoryName) : undefined,
+        source: 'scan',
+      });
+    }
+    res.json({ data: { url: media.url, text: ocr.text, provider: ocr.provider, confidence: ocr.confidence, note } });
   } catch (e) { res.status(400).json({ error: errOf(e) }); }
 });
 
@@ -268,12 +373,32 @@ router.post('/notes/:id/task-done', (req, res) => {
   catch (e) { res.status(400).json({ error: errOf(e) }); }
 });
 
-// DELETE /api/notes/notes/:id —— 删除
+// DELETE /api/notes/notes/:id —— 软删除（进回收站，30 天内可恢复）
 router.delete('/notes/:id', (req, res) => {
   try {
     deleteNote(userIdOf(req), String(req.params.id));
     res.json({ data: { ok: true } });
   } catch (e) { res.status(400).json({ error: errOf(e) }); }
+});
+
+// POST /api/notes/notes/:id/restore —— 从回收站恢复
+router.post('/notes/:id/restore', (req, res) => {
+  try { res.json({ data: restoreNote(userIdOf(req), String(req.params.id)) }); }
+  catch (e) { res.status(400).json({ error: errOf(e) }); }
+});
+
+// DELETE /api/notes/notes/:id/permanent —— 永久删除（仅回收站中的笔记）
+router.delete('/notes/:id/permanent', (req, res) => {
+  try {
+    purgeNote(userIdOf(req), String(req.params.id));
+    res.json({ data: { ok: true } });
+  } catch (e) { res.status(400).json({ error: errOf(e) }); }
+});
+
+// POST /api/notes/notes/trash/purge —— 手动清理超过保留期的回收站笔记
+router.post('/notes/trash/purge', (req, res) => {
+  try { res.json({ data: { removed: purgeExpiredTrash(userIdOf(req)) } }); }
+  catch (e) { res.status(400).json({ error: errOf(e) }); }
 });
 
 // GET /api/notes/analytics?from=&to= —— 账本、库存、时间和任务区间汇总

@@ -45,6 +45,7 @@ vi.mock('../src/auth.js', () => ({
 }));
 
 vi.mock('../src/db.js', () => ({
+  dataDir: '/tmp/yz-test-data',
   // 坑②：getter 延迟取值 —— 工厂执行时（首次 import db.js）顶层已建好连接
   get db() {
     return hoisted.conn;
@@ -124,6 +125,7 @@ function seed(n: number): Array<{ id: string; createdAt: number }> {
       sub_agent_id TEXT,
       sub_agent_name TEXT,
       sub_agent_depth INTEGER,
+      agent_id TEXT,
       data_view_json TEXT,
       created_at INTEGER NOT NULL
     );

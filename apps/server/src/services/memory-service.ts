@@ -308,6 +308,12 @@ export interface MemoryInjectionConfig {
    * 剔除正文不含该类型具体值的候选，压制"词面高重合但答非所问"的误注入。默认开启，可置 false 回退。
    */
   enableFieldVerify: boolean;
+  /**
+   * ★ 邪修AI融入 ③（2026-12-26，amp 结局反馈）：召回结局对打分的最大加成幅度。
+   * 最终得分乘以 (1 - outcomeGain) + 2·outcomeGain·成功率(拉普拉斯平滑)；
+   * 从未回写过结局的记忆乘子恒为 1（零行为变化）。0 = 整体关闭本回路。
+   */
+  outcomeGain: number;
 }
 
 const DEFAULT_INJECTION_CONFIG: MemoryInjectionConfig = {
@@ -323,6 +329,8 @@ const DEFAULT_INJECTION_CONFIG: MemoryInjectionConfig = {
   // 保守默认：中文二元组下约要求命中 ≥2 个 query 分词，压掉单高频词撑底分；可回退 0 关闭。
   minTokenCoverage: 0.16,
   enableFieldVerify: true,
+  // 幅度刻意小（±10%）：一次失败不误杀常用记忆，靠多次结局缓慢分化；0 可整体回滚。
+  outcomeGain: 0.10,
 };
 
 /** 向量检索的最小相关性：余弦低于此值视为主题无关，不注入 */
@@ -361,6 +369,8 @@ interface CachedMemItem {
   rowid: number; id: string; type: string; agentId: string | null; content: string;
   vec: number[] | null; createdAt: number; lastUsedAt: number; useCount: number;
   metadata: any; kind: string; status: string; confidence: number;
+  /** 邪修AI融入 ③：召回后任务成败回写计数（amp 结局反馈），参与打分乘子 */
+  win: number; loss: number;
   /** 记忆地图节点；NULL = 存量未分类，始终保底参与召回 */
   nodeId: string | null;
   /**
@@ -438,7 +448,8 @@ function loadCachedItems(userId: string): CachedMemItem[] {
   const rows = db.prepare(
     `SELECT rowid, id, agent_id, content, embedding, metadata_json, created_at, last_used_at, type, node_id,
             COALESCE(use_count, 0) AS use_count, COALESCE(kind, 'fact') AS kind,
-            COALESCE(status, 'active') AS status, COALESCE(confidence, 1) AS confidence, search_phrases
+            COALESCE(status, 'active') AS status, COALESCE(confidence, 1) AS confidence,
+                   COALESCE(win_count, 0) AS win_count, COALESCE(loss_count, 0) AS loss_count, search_phrases
      FROM memory WHERE user_id = ? AND COALESCE(status, 'active') = 'active'`,
   ).all(userId) as any[];
   const items: CachedMemItem[] = rows.map((r) => ({
@@ -456,6 +467,8 @@ function loadCachedItems(userId: string): CachedMemItem[] {
     kind: r.kind || 'fact',
     status: r.status || 'active',
     confidence: Number(r.confidence ?? 1),
+    win: Number(r.win_count || 0),
+    loss: Number(r.loss_count || 0),
     nodeId: r.node_id || null,
     searchText: buildSearchText(r.content || '', r.search_phrases),
   }));
@@ -480,6 +493,8 @@ function cachedItemFromRow(r: any): CachedMemItem {
     kind: r.kind || 'fact',
     status: r.status || 'active',
     confidence: Number(r.confidence ?? 1),
+    win: Number(r.win_count || 0),
+    loss: Number(r.loss_count || 0),
     nodeId: r.node_id || null,
     searchText: buildSearchText(r.content || '', r.search_phrases),
   };
@@ -570,6 +585,8 @@ export function recordMemoryRecallMetric(input: {
   durationMs: number;
   fallbackReason?: string | null;
   trace?: MemoryTraceItem[] | null;
+  /** ★ 邪修AI融入 ③：本轮实际注入的记忆 id 清单（召回清单），任务收尾时按成败回写 win/loss */
+  resultIds?: string[] | null;
   now?: number;
 }): void {
   try {
@@ -577,8 +594,8 @@ export function recordMemoryRecallMetric(input: {
     db.prepare(
       `INSERT INTO memory_recall_metric
        (id, user_id, conversation_id, agent_id, query_hash, vector_available, vector_hits,
-        keyword_hits, candidate_count, result_count, duration_ms, fallback_reason, trace_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        keyword_hits, candidate_count, result_count, duration_ms, fallback_reason, trace_json, created_at, result_ids_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       `memrecall_${randomUUID()}`,
       input.userId,
@@ -594,6 +611,7 @@ export function recordMemoryRecallMetric(input: {
       input.fallbackReason || null,
       input.trace?.length ? JSON.stringify(input.trace) : null,
       input.now || Date.now(),
+      input.resultIds?.length ? JSON.stringify(input.resultIds.slice(0, 50)) : null,
     );
   } catch { /* 观测写入绝不影响召回 */ }
 }
@@ -631,6 +649,45 @@ export function getMemoryRecallMetrics(userId: string, days = 7, now = Date.now(
     avgDurationMs: total ? durations.reduce((sum, value) => sum + value, 0) / total : 0,
     p95DurationMs: p95,
   };
+}
+
+/**
+ * ★ 邪修AI融入 ③（2026-12-26，amp 结局反馈）：任务收尾时把成败回写给本轮实际注入过的记忆。
+ * success → win_count+1；failure → loss_count+1；停滞/墙钟/中止等中性结局**不回写**（防误杀）。
+ * 只处理时间窗内该会话的召回清单，同一记忆同次收尾去重只计一次；失败静默，绝不阻断收尾。
+ */
+export function applyRecallOutcomes(
+  userId: string,
+  conversationId: string,
+  outcome: 'success' | 'failure',
+  sinceMs: number,
+  now = Date.now(),
+): number {
+  try {
+    const rows = db.prepare(
+      `SELECT result_ids_json FROM memory_recall_metric
+       WHERE user_id = ? AND conversation_id = ? AND created_at >= ? AND created_at <= ?
+         AND result_ids_json IS NOT NULL`,
+    ).all(userId, conversationId, sinceMs, now) as Array<{ result_ids_json: string }>;
+    const ids = new Set<string>();
+    for (const row of rows) {
+      try {
+        const arr = JSON.parse(row.result_ids_json);
+        if (Array.isArray(arr)) for (const id of arr) if (typeof id === 'string') ids.add(id);
+      } catch { /* 坏 JSON 跳过 */ }
+    }
+    if (!ids.size) return 0;
+    const column = outcome === 'success' ? 'win_count' : 'loss_count';
+    const stmt = db.prepare(`UPDATE memory SET ${column} = COALESCE(${column}, 0) + 1 WHERE user_id = ? AND id = ?`);
+    let touched = 0;
+    db.transaction(() => {
+      for (const id of ids) touched += stmt.run(userId, id).changes;
+    })();
+    if (touched) bumpMemoryCache(userId);
+    return touched;
+  } catch {
+    return 0;
+  }
 }
 
 export function getMemoryVectorHealth(userId: string): MemoryVectorHealth {
@@ -752,6 +809,7 @@ export async function retrieveRelevantMemories(
       durationMs: Date.now() - startedAt,
       fallbackReason,
       trace: recallTrace.length ? recallTrace : null,
+      resultIds: items.map((item) => item.id),
     });
     return items;
   };
@@ -767,7 +825,8 @@ export async function retrieveRelevantMemories(
         keywordRows.push(...db.prepare(
           `SELECT rowid, id, agent_id, content, embedding, metadata_json, created_at, last_used_at, type, node_id,
                   COALESCE(use_count, 0) AS use_count, COALESCE(kind, 'fact') AS kind,
-                  COALESCE(status, 'active') AS status, COALESCE(confidence, 1) AS confidence, search_phrases
+                  COALESCE(status, 'active') AS status, COALESCE(confidence, 1) AS confidence,
+                   COALESCE(win_count, 0) AS win_count, COALESCE(loss_count, 0) AS loss_count, search_phrases
            FROM memory
            WHERE user_id = ? AND COALESCE(status, 'active') = 'active' AND (${where})
            ORDER BY last_used_at DESC LIMIT 100`,
@@ -783,7 +842,8 @@ export async function retrieveRelevantMemories(
         const rows = db.prepare(
           `SELECT rowid, id, agent_id, content, embedding, metadata_json, created_at, last_used_at, type, node_id,
                   COALESCE(use_count, 0) AS use_count, COALESCE(kind, 'fact') AS kind,
-                  COALESCE(status, 'active') AS status, COALESCE(confidence, 1) AS confidence, search_phrases
+                  COALESCE(status, 'active') AS status, COALESCE(confidence, 1) AS confidence,
+                   COALESCE(win_count, 0) AS win_count, COALESCE(loss_count, 0) AS loss_count, search_phrases
            FROM memory WHERE user_id = ? AND rowid IN (${ph})`,
         ).all(userId, ...rowids) as any[];
         for (const row of rows) byRowid.set(Number(row.rowid), row);
@@ -853,14 +913,24 @@ export async function retrieveRelevantMemories(
     if (qTokens.length && hits > 0) rel = Math.min(1, rel + 0.1 * Math.min(hits / qTokens.length, 1));
 
     // recency
+    // ★ 邪修AI融入 ④（amp 永久记忆层）：metadata.neverDecay=true 的身份/长期偏好类记忆跳过时间衰减，
+    //   也不会因结局反馈被降权；未标记的记忆行为完全不变。
+    const permanent = m.metadata?.neverDecay === true;
     const tau = (cfg.taus as any)[m.type] ?? 30;
-    const ageDays = Math.max(0, (now - Math.max(m.lastUsedAt, m.createdAt)) / 86_400_000);
+    const ageDays = permanent ? 0 : Math.max(0, (now - Math.max(m.lastUsedAt, m.createdAt)) / 86_400_000);
     const rec = Math.exp(-ageDays / tau);
 
     // type base
     let tb = typeBaseScore(m.type);
 
-    const score = cfg.weights.rel * rel + cfg.weights.rec * rec + cfg.weights.type * tb;
+    let score = cfg.weights.rel * rel + cfg.weights.rec * rec + cfg.weights.type * tb;
+    // ★ 邪修AI融入 ③（amp 结局反馈）：按历史召回成功率做有界乘子。
+    // 拉普拉斯平滑防一次失败误杀；从未回写过（win+loss=0）乘子恒为 1，默认零行为变化。
+    const n = m.win + m.loss;
+    if (!permanent && n > 0 && cfg.outcomeGain > 0) {
+      const rate = (m.win + 0.5) / (n + 1);
+      score *= (1 - cfg.outcomeGain) + 2 * cfg.outcomeGain * rate;
+    }
     return {
       id: m.id, type: m.type, agentId: m.agentId, content: m.content,
       score, rel, rec, typeBase: tb,
@@ -1055,6 +1125,18 @@ export function formatNodeOverview(traces: MemoryTraceItem[] | undefined, userId
   } catch {
     return '';
   }
+}
+
+/**
+ * 记忆注入三层对齐（2026-12-27，对标 amp INDEX 分层）：
+ * 指针（记忆地图 L0：主题/标题）→ 摘要（命中主题概览 L1）→ 正文（本轮相关记忆 L2）。
+ * 固定顺序拼接，空层自动省略；不改变各层自身预算与内容。
+ */
+export function formatMemoryInjectionLayers(parts: { pointer?: string; summary?: string; body?: string }): string {
+  return [parts.pointer, parts.summary, parts.body]
+    .map((layer) => String(layer || '').trim())
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 /** 生成注入 system prompt 的紧凑记忆段 */

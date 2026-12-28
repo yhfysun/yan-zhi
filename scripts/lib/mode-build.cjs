@@ -160,6 +160,9 @@ function jsString(v) {
 const SHELL_VIEWS = {
   'remote-control': {
     host: 'components/RemoteControlHost.vue',
+    // 手机被控端伴生（2026-12-26 手机控手机）：仅在移动端注册了 ScreenHost 桥时真正激活，
+    // 桌面/Web 挂载即空转。信令跑在主窗（手机没有隐藏采集窗）。
+    hostMobile: 'components/RcMobileHost.vue',
     page: 'views/RemoteControl.vue',
   },
 };

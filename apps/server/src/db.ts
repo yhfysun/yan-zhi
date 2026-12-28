@@ -67,6 +67,8 @@ import { VISUAL_PERSISTENCE_SKILL_SEEDS } from './skills/visual-persistence-skil
 import { MENGTO_GAME_SKILL_SEEDS } from './skills/mengto-game-skills.js';
 // 2026-12-23：多设备并行操控（四项目融入方案 §3 NOCA，复用既有 deviceId 会话隔离 + spawn_subagent + verify，不造新编排）。
 import { NOCA_MULTI_DEVICE_SKILL_SEEDS } from './skills/noca-multi-device-skills.js';
+// 2026-12-26：包工头式分级分包（GitHub邪修AI融入方案 §1，提炼 cheap-ag 方法论，配合候选池 routing=cost 落地）
+import { CONTRACTOR_COST_SKILL_SEEDS } from './skills/contractor-cost-skills.js';
 import { KNOWLEDGE_CAPTURE_SKILL_SEED } from './skills/knowledge-capture-skill.js';
 import { ARCHIFY_SKILL_SEEDS } from './skills/archify-skills.js';
 const logger = createLogger('db');
@@ -1257,6 +1259,59 @@ CREATE INDEX IF NOT EXISTS idx_space_user ON space(user_id);
   CREATE INDEX IF NOT EXISTS idx_path_audit_decision ON path_access_audit(decision);
 `);
 
+// 统一凭证保管箱（2026-12-27，Muse 融入 P1-4「用而不见」）：
+// 所有密钥统一用 utils/crypto.ts 的 AES-256-GCM 加密存储，列表/模型侧只拿凭证句柄（id），
+// 明文只在后端执行注入时解密，永不进入模型上下文。
+db.exec(`
+  CREATE TABLE IF NOT EXISTS vault_credential (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'generic',
+    secret_enc TEXT NOT NULL,
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_vault_credential_user ON vault_credential(user_id, updated_at DESC);
+
+  -- 全量审计时间线（2026-12-27，Muse 融入 P1-6）：工具调用 / 出网动作 / 审查 / 凭证使用统一入表。
+  CREATE TABLE IF NOT EXISTS audit_event (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    conversation_id TEXT,
+    task_id TEXT,
+    category TEXT NOT NULL,             -- tool / outbound / review / path / credential / goal
+    action TEXT NOT NULL,
+    target TEXT,
+    decision TEXT,
+    reason TEXT,
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_audit_event_user_time ON audit_event(user_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_audit_event_conv ON audit_event(conversation_id, created_at DESC);
+
+  -- 目标网页变化监控（2026-12-27，Muse 融入 P1-5）：定时抓取 + 内容哈希比对，变化写入审计/通知。
+  CREATE TABLE IF NOT EXISTS web_watch (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    goal_id TEXT,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    interval_minutes INTEGER NOT NULL DEFAULT 60,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_hash TEXT,
+    last_excerpt TEXT,
+    last_checked_at INTEGER,
+    last_changed_at INTEGER,
+    last_error TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_web_watch_due ON web_watch(enabled, last_checked_at);
+`);
+
 try { db.exec('ALTER TABLE task_plan_item ADD COLUMN verify_json TEXT'); } catch {}
 try { db.exec("ALTER TABLE task_plan_item ADD COLUMN evidence_json TEXT NOT NULL DEFAULT '[]'"); } catch {}
 try { db.exec('ALTER TABLE task_plan_item ADD COLUMN tool_ids_json TEXT'); } catch {}
@@ -1713,6 +1768,9 @@ for (const col of ['duration_ms INTEGER', 'prompt_tokens INTEGER', 'completion_t
 // ★ 每条 assistant 消息记录**真实执行模型**（model 表主键 id），供消息头按消息展示模型，
 //   修复「切模型后历史消息标签跟着变/丢失」。可空，存量行 NULL → 前端回退会话模型。与 schema.ts 成对。
 try { db.exec('ALTER TABLE message ADD COLUMN model_id TEXT'); } catch {}
+// ★ 每条消息记录**当时的执行智能体**（agent 表主键 id），供消息头按消息展示真实智能体名，
+//   修复「底部一换智能体，历史所有回答头全跟着变」。可空，存量行 NULL → 前端回退会话 agent_id。与 schema.ts 成对。
+try { db.exec('ALTER TABLE message ADD COLUMN agent_id TEXT'); } catch {}
 
 // 迁移 skill 表（添加商城相关字段）
 for (const col of ['source', 'remote_source_id']) {
@@ -2661,10 +2719,7 @@ const CICD_AGENT_BUILTIN_TOOLS = [
   'plugin_ops-shell__conn_create',
   'plugin_ops-shell__ssh_exec',
   'plugin_ops-shell__ssh_upload',
-  // 文件操作（读取项目文件确认构建配置）
-  'file_read', 'file_list', 'file_grep',
-  // 本地命令执行（检测构建工具版本等）
-  'cmd_exec', 'python_exec',
+  // 运维模式只针对已连接的远程服务器，不再挂载会在应用所在服务器执行的本地文件/命令工具。
   // 任务规划与用户交互
   'task_plan', 'task_step', 'ask_user', 'confirm_user',
 ];
@@ -2678,7 +2733,7 @@ const CICD_AGENT_SYSTEM_PROMPT = `你是发布助手（cicdAgent），负责帮�
 - 查看执行历史和日志
 
 ## 工作流程
-1. **了解项目**：用 cicd_detect_project 检测项目类型，file_list/file_read 查看构建文件（pom.xml/build.gradle/package.json/Dockerfile）
+1. **了解项目**：用 cicd_detect_project 检测项目类型；只通过已连接的远程服务器（ssh_exec/sftp_*）查看构建文件，不要在应用所在服务器读写本地文件或执行本地命令
 2. **了解部署目标**：用 conn_list 查看已有 SSH 连接；如果没有，帮用户创建（conn_create）
 3. **创建流水线**：
    - 先用 cicd_list_templates 查看可用模板
@@ -5462,39 +5517,41 @@ AI 做界面最可靠的失败模式是只交付 **Populated**（有数据时的
 - 长片先出一镜样片定风格与预算，再批量，避免一次烧光。
 
 ## 事实纪律（这是"知识大赏"的口碑护城河，逐句硬规则）
-产出 \`facts.md\`，旁白文稿每一句都能回指到它。规则：
+产出 \`facts.md\`，旁白文稿每一句都能回指到它（结构示例见 references/facts-example.md）。规则：
 - **每句有出处**：旁白里每个事实性陈述标注来源编号，\`facts.md\` 里给出该来源。没有可靠出处的句子要么删掉、要么显式转成"观点/类比"并说明。
 - **来源分级**：T1 一手/权威（论文、官方文档、原始数据）> T2 可信二手（权威媒体、专业百科）> T3 参考但需交叉（论坛、自媒体）。正文优先 T1/T2；只有 T3 要说明。
 - **有分歧就两说**：学界/业界对某点存在不同结论时，旁白和 facts.md 都呈现两方观点与各自出处，不替用户拍板成单一定论。
 - **AI 示意标注**：示意图、模拟动画、比例夸张等"非真实影像"的画面，必须在片内或 facts.md 注明"AI 生成/示意，非实拍/非真实比例"，不得让观众误以为是真实素材。
 - **查证卡点**：脚本门交付前自查——逐句问"这句的来源是什么、等级几、有没有反例"。拿不准的数字/时间/专名先查证（可委派联网），查不到就不用或标注不确定。
-\`\`\`
-facts.md 结构示例：
-# 事实与出处
-- [S1] 观点句原文 …… 来源：T1《某论文》2024；备注：数值取均值
-- [S2] 观点句原文 …… 来源：T2 某权威媒体 2025-xx；存在分歧：另见 T2b 的相反结论（已在旁白两说）
-- [V1] 画面-第3镜 细胞分裂动画 …… 标注：AI 示意，非真实显微影像
-\`\`\`
 
 ## 6 种叙事母版（选题门里选一个骨架，决定前 3 秒钩子和节奏）
-1. **猜谜式**：抛一个反直觉问题→层层给线索→结尾揭底。适合冷知识/常见误解纠正。
-2. **两难式**：摆一个没有标准答案的抉择（伦理/取舍）→给两边论据→留开放结尾。适合思辨类。
-3. **痛点式**：戳一个真实痛点→解释为什么会这样→给机理或解法。适合实用科普。
-4. **主线式**：一条时间线/因果链讲透一件事的来龙去脉。适合历史、原理、流程。
-5. **闯关式**：把概念拆成逐级递进的关卡，每过一关解锁更深一层。适合分层知识/进阶概念。
-6. **六面轮转**：同一主题从 6 个切面（定义/原理/应用/误区/边界/意义）各给一镜。适合全景速览。
+猜谜式 / 两难式 / 痛点式 / 主线式 / 闯关式 / 六面轮转 —— 各自适用场景与节奏见 references/narrative-templates.md。
 > 每个母版都套：开头 3 秒是一个**具体钩子**（一个问题/冲突/画面），不是标题卡；单镜 2–6 秒；文字主导镜头 ≤30%；结尾留一个可传播的金句或反问。
 
 ## 与言智引擎的接法（复用，不另起炉灶）
 - 画面：走「代码艺术动画」技能 + \`code_video_render\`（写裸 JS \`window.renderAt(t)\` 页，确定性、禁 Date.now/无种子随机）。风格从随技能落盘的风格 INDEX 选层，一帧先行定构图配色。
-- 旁白：\`api_tts_speak\` 逐镜（全片同音色）→ 按音频实际时长回填每镜 \`durationSec\`。**可选 MiMo 等克隆/付费音色：走模型层，零代码** —— 用户在「模型/平台设置」加一个 OpenAI 兼容平台（api_url=MiMo 兼容端点、Key=注册拿到的 \`sk-\` 值），在其下注册一个 TTS 模型（type=audio / capabilities 含 tts）；\`api_tts_speak\` 会优先用模型层 \`/v1/audio/speech\`（返回 engine=model），voice 传克隆音色 id 即可。没配平台时自动回退 Edge/本地，不阻断成片。用 MiMo 前先告知"限时免费但需绑支付方式、后续可能收费"。
+- 旁白：\`api_tts_speak\` 逐镜（全片同音色）→ 按音频实际时长回填每镜 \`durationSec\`。**可选 MiMo 等克隆/付费音色：走模型层，零代码**（配置步骤与收费提示见 references/tts-mimo.md）。
 - 字幕：\`api_srt_generate\`；合成：\`media_compose\` 烧旁白+字幕；卡点 BGM：\`music_sing\`/\`api_sfx\` 压在主音之下。
 - 发布：确认后进发布链（委派发布执行员），标题/话题/封面随片产出。
 
 ## 护栏
 - 只交付用户要的范围；宁可一镜样片也别闷头烧钱。
 - 不为了炫技堆运镜：看得清就停镜，成片别是"切一张推一下"的 PPT 感。
-- 诚实边界：缺模型/缺素材/查证不到，如实说明并给配置入口或降级方案，不编数据、不编出处。`
+- 诚实边界：缺模型/缺素材/查证不到，如实说明并给配置入口或降级方案，不编数据、不编出处。`,
+      filesJson: JSON.stringify([
+        {
+          path: 'references/facts-example.md',
+          content: '# facts.md 结构示例\n\n# 事实与出处\n- [S1] 观点句原文 …… 来源：T1《某论文》2024；备注：数值取均值\n- [S2] 观点句原文 …… 来源：T2 某权威媒体 2025-xx；存在分歧：另见 T2b 的相反结论（已在旁白两说）\n- [V1] 画面-第3镜 细胞分裂动画 …… 标注：AI 示意，非真实显微影像\n',
+        },
+        {
+          path: 'references/tts-mimo.md',
+          content: '# MiMo 等克隆/付费音色（走模型层，零代码）\n\n用户在「模型/平台设置」加一个 OpenAI 兼容平台（api_url=MiMo 兼容端点、Key=注册拿到的 `sk-` 值），在其下注册一个 TTS 模型（type=audio / capabilities 含 tts）；`api_tts_speak` 会优先用模型层 `/v1/audio/speech`（返回 engine=model），voice 传克隆音色 id 即可。没配平台时自动回退 Edge/本地，不阻断成片。用 MiMo 前先告知"限时免费但需绑支付方式、后续可能收费"。\n',
+        },
+        {
+          path: 'references/narrative-templates.md',
+          content: '# 6 种叙事母版\n\n1. **猜谜式**：抛一个反直觉问题→层层给线索→结尾揭底。适合冷知识/常见误解纠正。\n2. **两难式**：摆一个没有标准答案的抉择（伦理/取舍）→给两边论据→留开放结尾。适合思辨类。\n3. **痛点式**：戳一个真实痛点→解释为什么会这样→给机理或解法。适合实用科普。\n4. **主线式**：一条时间线/因果链讲透一件事的来龙去脉。适合历史、原理、流程。\n5. **闯关式**：把概念拆成逐级递进的关卡，每过一关解锁更深一层。适合分层知识/进阶概念。\n6. **六面轮转**：同一主题从 6 个切面（定义/原理/应用/误区/边界/意义）各给一镜。适合全景速览。\n',
+        },
+      ]),
     },
     {
       id: 'skill_email_compose', name: '邮件撰写', category: '办公',
@@ -7129,6 +7186,8 @@ theme
   ...MENGTO_GAME_SKILL_SEEDS,
   // 2026-12-23：多设备并行操控（四项目融入方案 §3 NOCA，把既有 deviceId 会话 + spawn_subagent + verify 组合成群控纪律）。
   ...NOCA_MULTI_DEVICE_SKILL_SEEDS,
+  // 2026-12-26：包工头式分级分包（GitHub邪修AI融入方案 §1，配合候选池 routing=cost 的成本分包方法论）
+  ...CONTRACTOR_COST_SKILL_SEEDS,
   // 2026-12-24：Archify 项目架构可视化方法融入（内置离线交互模板，不引入上游 27MB CLI 依赖）。
   ...ARCHIFY_SKILL_SEEDS,
   // 轻量提醒：用户明确要求知识沉淀时，按需发现并调用 api_kb_document_add；普通聊天不自动入库。
@@ -7249,6 +7308,8 @@ const SKILL_BODY_REFRESH_IDS = ['skill_anime_storyboard', 'skill_knowledge_award
   ...MENGTO_GAME_SKILL_SEEDS.map((s) => s.id),
   // 2026-12-23：多设备并行操控（新内置一律进白名单）。
   ...NOCA_MULTI_DEVICE_SKILL_SEEDS.map((s) => s.id),
+  // 2026-12-26：包工头式分级分包——一律进入正文刷新，旧库同 id 行可被刷成新 body。
+  ...CONTRACTOR_COST_SKILL_SEEDS.map((s) => s.id),
   // 2026-12-24：Archify 架构可视化（新内置一律进白名单，老库同步拿到模板文件）。
   ...ARCHIFY_SKILL_SEEDS.map((s) => s.id),
   // 2026-12-23：文件格式转换——正文重写为言智原生链路（去掉 pandoc/.claude 错层指引），
@@ -7407,6 +7468,18 @@ try {
     db.exec('ALTER TABLE memory ADD COLUMN search_phrases TEXT');
   }
 } catch {}
+// ★ 邪修AI融入 ③（2026-12-26，amp 结局反馈）：召回后任务成败回写计数。
+// win_count/loss_count 只在「注入过该记忆的任务收尾」时 +1；检索打分按成功率做有界乘子，
+// 未回写过（两者皆 0）乘子恒为 1 —— 默认零行为变化，可经 outcomeGain=0 整体关闭。
+try {
+  const cols = db.prepare(`SELECT name FROM pragma_table_info('memory')`).all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === 'win_count')) {
+    db.exec('ALTER TABLE memory ADD COLUMN win_count INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!cols.some((c) => c.name === 'loss_count')) {
+    db.exec('ALTER TABLE memory ADD COLUMN loss_count INTEGER NOT NULL DEFAULT 0');
+  }
+} catch {}
 
 // ===== 记忆治理：候选 → 人工/策略决策 → 正式记忆 =====
 // 候选、决策、墓碑三张表与 memory 分权：只有候选能等待批准，只有决策能改变正式记忆，
@@ -7536,6 +7609,10 @@ try {
   const cols = db.prepare(`SELECT name FROM pragma_table_info('memory_recall_metric')`).all() as Array<{ name: string }>;
   if (!cols.some((c) => c.name === 'trace_json')) {
     db.exec('ALTER TABLE memory_recall_metric ADD COLUMN trace_json TEXT');
+  }
+  // ★ 邪修AI融入 ③：召回清单（本轮实际注入的记忆 id 数组），任务收尾时按成败回写 win/loss。
+  if (!cols.some((c) => c.name === 'result_ids_json')) {
+    db.exec('ALTER TABLE memory_recall_metric ADD COLUMN result_ids_json TEXT');
   }
 } catch {}
 
@@ -7745,6 +7822,7 @@ db.exec(`
     user_id TEXT NOT NULL,
     name TEXT NOT NULL,                    -- 唯一索引按 (user_id, name)：同名不同用户不冲突
     parent_id TEXT,                        -- 空 = 根目录；支持用户目录树
+    color TEXT,                            -- 分类颜色标签（#rrggbb）
     sort INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     UNIQUE(user_id, name)
@@ -7767,6 +7845,7 @@ db.exec(`
     plan_at INTEGER,                       -- kind='plan'：计划时间(ms)
     remind_at INTEGER,                     -- 提醒时间(ms)；到点未处理 → 智能提醒
     remind_done INTEGER NOT NULL DEFAULT 0,
+    deleted_at INTEGER,                    -- 软删时间(ms)：进回收站，30 天内可恢复
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   );
@@ -7874,6 +7953,11 @@ db.exec(`
 `);
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_note_remind ON note(remind_at) WHERE remind_done = 0'); } catch {}
 try { db.exec('ALTER TABLE note_category ADD COLUMN parent_id TEXT'); } catch {}
+try { db.exec('ALTER TABLE note_category ADD COLUMN color TEXT'); } catch {}
+try { db.exec('ALTER TABLE note ADD COLUMN deleted_at INTEGER'); } catch {}
+try { db.exec('ALTER TABLE publish_target ADD COLUMN remote_ref TEXT'); } catch {}
+try { db.exec('ALTER TABLE publish_target ADD COLUMN remote_content_sha TEXT'); } catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_note_deleted ON note(user_id, deleted_at)'); } catch {}
 try { db.exec('ALTER TABLE note_ledger_entry ADD COLUMN category_dictionary_id TEXT'); } catch {}
 try { db.exec('ALTER TABLE note_inventory_movement ADD COLUMN category_dictionary_id TEXT'); } catch {}
 try { db.exec('ALTER TABLE note_time_log ADD COLUMN category_dictionary_id TEXT'); } catch {}
@@ -7883,6 +7967,205 @@ try { db.exec('ALTER TABLE note ADD COLUMN template_snapshot_json TEXT'); } catc
 try { db.exec('ALTER TABLE note ADD COLUMN occurred_at INTEGER'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_note_occurred ON note(user_id, occurred_at DESC)'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_note_template ON note(user_id, template_id, updated_at DESC)'); } catch {}
+
+// ===== 2026-12-27 网盘与工具包调研融入：单词线 / 阅读线 / 笔记增强 / 发布增强 =====
+// 增量迁移：词书考试日、笔记私密锁、发布来源。
+try { db.exec('ALTER TABLE word_book ADD COLUMN exam_at INTEGER'); } catch {}
+try { db.exec('ALTER TABLE word_book ADD COLUMN exam_reminded_at INTEGER'); } catch {}
+try { db.exec('ALTER TABLE note ADD COLUMN locked INTEGER NOT NULL DEFAULT 0'); } catch {}
+
+db.exec(`
+  -- 词书考试日（按用户覆盖，内置词书共享目录行不串用户）
+  CREATE TABLE IF NOT EXISTS word_book_exam (
+    user_id TEXT NOT NULL,
+    book_id TEXT NOT NULL,
+    exam_at INTEGER,
+    reminded_at INTEGER,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, book_id)
+  );
+
+  -- 单词答题历史（单词卡详情「最近答题记录」与听写闭环）
+  CREATE TABLE IF NOT EXISTS learning_word_answer (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    book_id TEXT NOT NULL,
+    word_id TEXT NOT NULL,
+    word TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'dictation',
+    correct INTEGER NOT NULL DEFAULT 0,
+    given TEXT,
+    expected TEXT,
+    self_rating TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_learning_word_answer_user_word
+    ON learning_word_answer(user_id, book_id, word_id, created_at DESC);
+
+  -- 每日学习包配额（按用户 × 词书保存；缺省走 DEFAULT_DAILY_PLAN_QUOTAS）
+  CREATE TABLE IF NOT EXISTS learning_daily_plan_pref (
+    user_id TEXT NOT NULL,
+    book_id TEXT NOT NULL,
+    new_quota INTEGER NOT NULL DEFAULT 10,
+    review_quota INTEGER NOT NULL DEFAULT 20,
+    wrong_quota INTEGER NOT NULL DEFAULT 10,
+    remind_enabled INTEGER NOT NULL DEFAULT 0,
+    remind_time TEXT NOT NULL DEFAULT '20:00',
+    last_reminded_on TEXT,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, book_id)
+  );
+
+  -- 单词星标 / 屏蔽 / 助记笔记（按用户 × 词书 × 词保存，内置词未作答也有行）
+  CREATE TABLE IF NOT EXISTS learning_word_mark (
+    user_id TEXT NOT NULL,
+    book_id TEXT NOT NULL,
+    word_id TEXT NOT NULL,
+    word TEXT NOT NULL,
+    starred INTEGER NOT NULL DEFAULT 0,
+    banned INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, book_id, word_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_learning_word_mark_user ON learning_word_mark(user_id, book_id);
+
+  -- 英语学习数据自动/手动备份快照
+  CREATE TABLE IF NOT EXISTS learning_backup_snapshot (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_learning_backup_user ON learning_backup_snapshot(user_id, created_at DESC);
+
+  -- AI 双语例句缓存（按词缓存，跨用户共享；关闭 AI 后只读缓存不联网）
+  CREATE TABLE IF NOT EXISTS learning_word_example_cache (
+    word TEXT PRIMARY KEY,
+    example TEXT NOT NULL,
+    translation TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'ai',
+    created_at INTEGER NOT NULL
+  );
+
+  -- 学习偏好（按用户单行：AI 例句开关等）
+  CREATE TABLE IF NOT EXISTS learning_study_pref (
+    user_id TEXT PRIMARY KEY,
+    ai_examples INTEGER NOT NULL DEFAULT 1,
+    updated_at INTEGER NOT NULL
+  );
+
+  -- 阅读标注（划线/批注）与书架/进度同步状态
+  CREATE TABLE IF NOT EXISTS reading_annotation (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    book_id TEXT NOT NULL,
+    chapter_index INTEGER NOT NULL DEFAULT 0,
+    quote TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    color TEXT,
+    source TEXT,
+    anchor_json TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_reading_annotation_user_book
+    ON reading_annotation(user_id, book_id, chapter_index);
+
+  -- 书签（位置 + 备注 + 颜色）
+  CREATE TABLE IF NOT EXISTS reading_bookmark (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    book_id TEXT NOT NULL,
+    chapter_index INTEGER NOT NULL DEFAULT 0,
+    scroll_ratio REAL NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    color TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_reading_bookmark_user_book
+    ON reading_bookmark(user_id, book_id, chapter_index);
+
+  -- 阅读统计（按日聚合：时长/字数）
+  CREATE TABLE IF NOT EXISTS reading_stats_daily (
+    user_id TEXT NOT NULL,
+    date TEXT NOT NULL,
+    seconds INTEGER NOT NULL DEFAULT 0,
+    chars INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, date)
+  );
+
+  -- 阅读来源元数据（原位只读/本地导入/内置/书源）
+  CREATE TABLE IF NOT EXISTS reading_book_meta (
+    user_id TEXT NOT NULL,
+    book_id TEXT NOT NULL,
+    source_kind TEXT NOT NULL DEFAULT 'local',
+    source_uri TEXT,
+    content_hash TEXT,
+    readonly INTEGER NOT NULL DEFAULT 1,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, book_id)
+  );
+
+  CREATE TABLE IF NOT EXISTS reading_state (
+    user_id TEXT NOT NULL,
+    book_id TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    author TEXT NOT NULL DEFAULT '',
+    language TEXT NOT NULL DEFAULT '',
+    content_kind TEXT NOT NULL DEFAULT 'text',
+    chapter_index INTEGER NOT NULL DEFAULT 0,
+    scroll_ratio REAL NOT NULL DEFAULT 0,
+    added_at INTEGER,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, book_id)
+  );
+
+  -- 阅读译文缓存（按用户×书×模式×段落哈希；命中不重复请求模型）
+  CREATE TABLE IF NOT EXISTS reading_translation_cache (
+    user_id TEXT NOT NULL,
+    book_id TEXT NOT NULL,
+    chapter_index INTEGER NOT NULL DEFAULT 0,
+    para_hash TEXT NOT NULL,
+    target_lang TEXT NOT NULL,
+    text TEXT NOT NULL,
+    provider TEXT NOT NULL DEFAULT 'ai',
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, book_id, target_lang, para_hash)
+  );
+
+  -- 离线词典（MDX/StarDict）：文件落盘在 DATA_DIR/dictionaries，这里只存元数据
+  CREATE TABLE IF NOT EXISTS learning_dictionary (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    format TEXT NOT NULL,
+    base_path TEXT NOT NULL,
+    entry_count INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_learning_dictionary_user ON learning_dictionary(user_id, created_at DESC);
+
+  -- 笔记本地口令（仅存加盐哈希；不上云、不进第三方）
+  CREATE TABLE IF NOT EXISTS note_lock (
+    user_id TEXT PRIMARY KEY,
+    password_hash TEXT NOT NULL,
+    salt TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+`);
+// 旧库补列：答后自评三档（know/fuzzy/forgot）
+try { db.exec('ALTER TABLE learning_word_answer ADD COLUMN self_rating TEXT'); } catch {}
+try { db.exec('ALTER TABLE learning_daily_plan_pref ADD COLUMN remind_enabled INTEGER NOT NULL DEFAULT 0'); } catch {}
+try { db.exec("ALTER TABLE learning_daily_plan_pref ADD COLUMN remind_time TEXT NOT NULL DEFAULT '20:00'"); } catch {}
+try { db.exec('ALTER TABLE learning_daily_plan_pref ADD COLUMN last_reminded_on TEXT'); } catch {}
+try { db.exec('ALTER TABLE reading_annotation ADD COLUMN anchor_json TEXT'); } catch {}
+// 词汇量自测结果（P1 英语线）
+try { db.exec('ALTER TABLE learning_profile ADD COLUMN vocab_estimate INTEGER'); } catch {}
+try { db.exec('ALTER TABLE learning_profile ADD COLUMN vocab_tested_at INTEGER'); } catch {}
 
 // ===== 任务（独立待办，从笔记解耦） =====
 // 任务已统一收敛到「任务看板」(board_issue)，旧 todo 模块已下线，不再建表。
@@ -7946,6 +8229,7 @@ try { db.exec('ALTER TABLE scheduled_task ADD COLUMN precheck_cmd TEXT'); } catc
 try { db.exec('ALTER TABLE scheduled_task ADD COLUMN precheck_timeout_ms INTEGER'); } catch {}
 try { db.exec('ALTER TABLE scheduled_task ADD COLUMN last_result TEXT'); } catch {}
 try { db.exec('ALTER TABLE scheduled_task ADD COLUMN last_error TEXT'); } catch {}
+try { db.exec('ALTER TABLE scheduled_task ADD COLUMN template_id TEXT'); } catch {}
 db.exec(`
   CREATE TABLE IF NOT EXISTS scheduled_task_group (
     id TEXT PRIMARY KEY,
@@ -8060,6 +8344,8 @@ db.exec(`
     published_at INTEGER,
     platform_content_id TEXT,
     platform_url TEXT,
+    remote_ref TEXT,
+    remote_content_sha TEXT,
     last_error_code TEXT,
     last_error_message TEXT,
     legacy_source INTEGER NOT NULL DEFAULT 0,
@@ -8105,6 +8391,9 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_publish_metric_target
     ON publish_metric(target_id, captured_at DESC);
 `);
+// 内容来源（url_clip 采集翻新等）：表建好后再补列，避免首次建库时 ALTER 早于 CREATE 静默失败
+try { db.exec('ALTER TABLE publish_content ADD COLUMN source_type TEXT'); } catch {}
+try { db.exec('ALTER TABLE publish_content ADD COLUMN source_url TEXT'); } catch {}
 
 // ===== 应用全局配置（key-value）=====
 db.exec(`

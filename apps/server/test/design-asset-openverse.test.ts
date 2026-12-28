@@ -2,7 +2,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { searchOpenverseAssets } from '../src/services/design-asset-openverse.js';
 
 function jsonResponse(body: unknown, status = 200) {
-  return { ok: status >= 200 && status < 300, status, json: async () => body } as Response;
+  // 服务端走 readResponseBytesLimited：需要 headers（content-length）+ arrayBuffer/body，
+  // 只给 json() 的旧 mock 会在读响应时抛 TypeError 被归一成 ok=false。
+  const bytes = new TextEncoder().encode(JSON.stringify(body));
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: new Headers({ 'content-type': 'application/json', 'content-length': String(bytes.byteLength) }),
+    arrayBuffer: async () => bytes.buffer,
+    json: async () => body,
+  } as unknown as Response;
 }
 
 afterEach(() => {

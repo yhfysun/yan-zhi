@@ -16,9 +16,11 @@ import { getAutomationScript } from './automation.js';
 import { startAutomationRun } from './automation-runner.js';
 import { cancelAgentJob, createAgentJob } from './agent-jobs.js';
 import { userIsSuperAdmin } from '../rbac.js';
-import { getExecutionProfile, isHostedNetworkProfile, type ExecutionProfile } from '../execution-profile.js';
+import { ensureUserSandboxRoot, getExecutionProfile, isHostedNetworkProfile, type ExecutionProfile } from '../execution-profile.js';
+import { checkBackgroundTaskCommand } from './host-command-guard.js';
 import { acquireClusterLease, releaseClusterLease } from './cluster-leader-lease.js';
 import { getLeaseOwner } from './task-lease-store.js';
+import { tickWebWatches } from './web-watch.js';
 const logger = createLogger('scheduled-tasks');
 
 const MINUTE_MS = 60_000;
@@ -424,19 +426,28 @@ async function runRpaScheduledTask(
   }
 }
 
-async function runScheduledPrecheck(task: any): Promise<{
+async function runScheduledPrecheck(
+  task: any,
+  executionProfile: ExecutionProfile = getExecutionProfile(),
+): Promise<{
   ran: boolean;
   passed: boolean;
   reason?: string;
 }> {
   const command = String(task.precheck_cmd || '').trim();
   if (!command) return { ran: false, passed: true };
+  // ★ 后台任务宿主命令守卫（2026-12-27）：破坏性命令、系统版本/探测/进程与服务控制命令一律不执行。
+  const blocked = checkBackgroundTaskCommand(command);
+  if (blocked) {
+    logger.warn(`[scheduled-task] 预检命令被安全守卫拒绝: task=${task.id} why=${blocked.why}`);
+    return { ran: true, passed: false, reason: `预检命令被安全守卫拒绝：${blocked.why}` };
+  }
   const timeoutMs = Math.max(1_000, Math.min(Number(task.precheck_timeout_ms) || 60_000, 300_000));
+  // ★ 每个用户只在自己的沙箱目录里执行（不再采信配置里的服务器任意路径）。
   let cwd = process.cwd();
   try {
-    const config = JSON.parse(task.agent_job_config_json || '{}');
-    cwd = String(config.workspaceDir || config.repoRoot || '').trim() || cwd;
-  } catch { /* 使用服务进程工作目录 */ }
+    cwd = ensureUserSandboxRoot(String(task.user_id || 'guest'), executionProfile);
+  } catch { /* 沙箱目录创建失败时退回进程目录（命令守卫仍生效） */ }
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
     if (key === 'YZ_RUNTIME_TOKEN' || key === 'YZ_LICENSE' || key === 'JWT_SECRET'
@@ -485,7 +496,7 @@ export async function runScheduledTask(
   const userId = task.user_id;
   const executionProfile = effectiveTaskExecutionProfile(task, requestedProfile);
   if (!opts.bypassPrecheck) {
-    const precheck = await runScheduledPrecheck(task);
+    const precheck = await runScheduledPrecheck(task, executionProfile);
     if (precheck.ran && !precheck.passed) {
       logger.info(`[scheduled-task] 任务「${task.name}」被预检跳过：${precheck.reason || '未通过'}`);
       return finishTask(task, '', now, true, precheck.reason, 'skipped_precheck');
@@ -741,6 +752,13 @@ async function tick() {
         logger.error(`[scheduled-task] 任务「${task.name}」执行异常: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
+    // 目标网页变化监控（2026-12-27）：与定时任务共用同一调度租约与 60s 轮询。
+    try {
+      const checked = await tickWebWatches(now);
+      if (checked) logger.info(`[web-watch] 已检查 ${checked} 个网页监控`);
+    } catch (e) {
+      logger.warn(`[web-watch] 检查异常: ${e instanceof Error ? e.message : String(e)}`);
+    }
   } finally {
     ticking = false;
   }
@@ -749,7 +767,9 @@ async function tick() {
 function hasEnabledTask(): boolean {
   try {
     const row = db.prepare('SELECT COUNT(*) AS c FROM scheduled_task WHERE enabled = 1').get() as any;
-    return !!(row && row.c > 0);
+    if (row && row.c > 0) return true;
+    const watch = db.prepare('SELECT COUNT(*) AS c FROM web_watch WHERE enabled = 1').get() as any;
+    return !!(watch && watch.c > 0);
   } catch {
     return false;
   }

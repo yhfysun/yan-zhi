@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
-  BookOpen, ChevronLeft, ChevronRight, Languages, Library, List, LoaderCircle, NotebookText,
-  RotateCcw, SlidersHorizontal, X,
+  Bookmark, BookOpen, ChevronLeft, ChevronRight, Languages, Library, List, LoaderCircle, NotebookText,
+  Pause, Play, RotateCcw, SlidersHorizontal, X,
 } from 'lucide-vue-next';
+import { toTraditional } from '../../../utils/zh-convert';
 import type { LearningV2ReaderBook, StoryLibraryBookSnapshot } from '@yan-zhi/shared';
 import { BUILTIN_BOOK_LOADERS, type BuiltinBookAsset } from '../../../assets/learning-library/book-assets.generated';
-import { api } from '../../../api/client';
+import { api, apiFetch } from '../../../api/client';
 import { ElMessage } from 'element-plus';
 import type { ImportedBookChapter } from './library-import';
 import {
@@ -35,6 +36,17 @@ const lineHeight = ref(1.95);
 const letterSpacing = ref(0);
 const pageWidth = ref<ReaderPageWidth>('standard');
 const comicZoom = ref(100);
+type ReaderTextAlign = 'left' | 'justify';
+type ReaderFontFamily = 'default' | 'serif' | 'sans' | 'custom';
+const textAlign = ref<ReaderTextAlign>('justify');
+const brightness = ref(1);
+const traditional = ref(false);
+const fontFamily = ref<ReaderFontFamily>('default');
+const customFontName = ref('');
+const customFontData = ref('');
+const autoScroll = ref(false);
+const autoScrollSpeed = ref(30);
+let autoScrollTimer: ReturnType<typeof setInterval> | null = null;
 const settingsOpen = ref(false);
 const chaptersOpen = ref(true);
 const notesOpen = ref(true);
@@ -49,6 +61,315 @@ const chapterError = ref('');
 let restoreScrollRatio = 0;
 let bodyOverflow = '';
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let cloudSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+// ── 阅读线增强（2026-12-27）：划词词典 / 标注沉淀笔记 / 书架进度并入云同步 ──
+const selectionWord = ref('');
+const selectionQuote = ref('');
+const dictionaryEntries = ref<Array<{ word: string; definition: string; dictionaryName: string; format: string }>>([]);
+const dictionaryLoading = ref(false);
+const dictionaryQueried = ref(false);
+const readingAnnotations = ref<Array<{ id: string; quote: string; note: string; chapterIndex: number; createdAt: number }>>([]);
+const annotationNote = ref('');
+const annotationBusy = ref(false);
+const cloudSyncNote = ref('');
+const locateQuote = ref('');
+// 书签 / 阅读统计（阅读线 P0）
+interface ReaderBookmark { id: string; chapterIndex: number; scrollRatio: number; note: string; color: string | null; createdAt: number }
+const readingBookmarks = ref<ReaderBookmark[]>([]);
+const bookmarkNote = ref('');
+const bookmarkColor = ref('#2563eb');
+const bookmarkQuery = ref('');
+const bookmarkBusy = ref(false);
+const readingStats = ref<Array<{ date: string; seconds: number; chars: number }>>([]);
+let readingSessionStart = Date.now();
+let readingSessionChars = 0;
+
+function extractSelectionWord(raw: string): string {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  if (/^[A-Za-z][A-Za-z'-]{0,30}$/.test(text)) return text;
+  const match = /[A-Za-z][A-Za-z'-]{1,30}/.exec(text);
+  return match ? match[0] : '';
+}
+
+async function onSelectText(): Promise<void> {
+  const raw = typeof window !== 'undefined' ? (window.getSelection()?.toString() || '') : '';
+  const word = extractSelectionWord(raw);
+  if (!word) { selectionWord.value = ''; return; }
+  selectionWord.value = word;
+  selectionQuote.value = raw.trim().slice(0, 200);
+  annotationNote.value = '';
+  dictionaryEntries.value = [];
+  dictionaryQueried.value = false;
+  dictionaryLoading.value = true;
+  try {
+    const res = await apiFetch<{ entries: Array<{ word: string; definition: string; dictionaryName: string; format: string }> }>(
+      `/learning/dictionary/lookup?word=${encodeURIComponent(word)}`,
+      {},
+      { retry: false },
+    );
+    if (!('error' in res)) dictionaryEntries.value = res.data?.entries || [];
+  } catch { /* 无词典时静默 */ } finally {
+    dictionaryLoading.value = false;
+    dictionaryQueried.value = true;
+  }
+}
+
+async function collectSelectedWord(): Promise<void> {
+  if (!selectionWord.value) return;
+  const gloss = dictionaryEntries.value[0]?.definition?.slice(0, 120) || '（待补充释义）';
+  try {
+    const res = await api.post('/learning/dictionary/collect', { word: selectionWord.value, gloss });
+    if ('error' in res) throw new Error(res.error);
+    ElMessage.success(`已收词：${selectionWord.value}`);
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '收词失败');
+  }
+}
+
+async function createAnnotationFromSelection(): Promise<void> {
+  if (!selectionQuote.value) return;
+  annotationBusy.value = true;
+  try {
+    const paragraphs = currentChapter.value?.paragraphs || [];
+    const paragraphIndex = paragraphs.findIndex((p) => p.includes(selectionQuote.value));
+    const scrollRatio = contentRef.value
+      ? contentRef.value.scrollTop / Math.max(1, contentRef.value.scrollHeight - contentRef.value.clientHeight)
+      : 0;
+    const res = await api.post('/learning/reading/annotations', {
+      bookId: props.book.id,
+      chapterIndex: chapterIndex.value,
+      quote: selectionQuote.value,
+      note: annotationNote.value,
+      source: props.book.readingMode,
+      anchor: {
+        chapterIndex: chapterIndex.value,
+        paragraphIndex: paragraphIndex >= 0 ? paragraphIndex : null,
+        scrollRatio: Math.max(0, Math.min(1, scrollRatio)),
+        quote: selectionQuote.value,
+      },
+    });
+    if ('error' in res) throw new Error(res.error);
+    await loadReadingAnnotations();
+    selectionWord.value = '';
+    annotationNote.value = '';
+    ElMessage.success('已划线标注');
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '标注失败');
+  } finally {
+    annotationBusy.value = false;
+  }
+}
+
+async function loadReadingAnnotations(): Promise<void> {
+  try {
+    const res = await apiFetch<Array<{ id: string; quote: string; note: string; chapterIndex: number; createdAt: number }>>(
+      `/learning/reading/annotations?bookId=${encodeURIComponent(props.book.id)}`,
+      {},
+      { retry: false },
+    );
+    if (!('error' in res)) readingAnnotations.value = res.data || [];
+  } catch { /* ignore */ }
+}
+
+/** 按文本锚点定位标注：切章后滚动到命中段落并短暂高亮 */
+async function locateAnnotation(item: { quote: string; chapterIndex: number }): Promise<void> {
+  if (item.chapterIndex !== chapterIndex.value) selectChapter(item.chapterIndex);
+  locateQuote.value = item.quote;
+  await nextTick();
+  const el = contentRef.value?.querySelector('.lbr-locate-hit') as HTMLElement | null;
+  el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  setTimeout(() => { if (locateQuote.value === item.quote) locateQuote.value = ''; }, 2600);
+}
+
+async function loadBookmarks(): Promise<void> {
+  try {
+    const q = bookmarkQuery.value.trim() ? `&q=${encodeURIComponent(bookmarkQuery.value.trim())}` : '';
+    const res = await apiFetch<ReaderBookmark[]>(
+      `/learning/reading/bookmarks?bookId=${encodeURIComponent(props.book.id)}${q}`,
+      {},
+      { retry: false },
+    );
+    if (!('error' in res)) readingBookmarks.value = res.data || [];
+  } catch { /* ignore */ }
+}
+
+async function addBookmark(): Promise<void> {
+  if (bookmarkBusy.value) return;
+  bookmarkBusy.value = true;
+  try {
+    const ratio = contentRef.value
+      ? contentRef.value.scrollTop / Math.max(1, contentRef.value.scrollHeight - contentRef.value.clientHeight)
+      : 0;
+    const res = await api.post('/learning/reading/bookmarks', {
+      bookId: props.book.id,
+      chapterIndex: chapterIndex.value,
+      scrollRatio: Math.max(0, Math.min(1, ratio)),
+      note: bookmarkNote.value,
+      color: bookmarkColor.value,
+    });
+    if ('error' in res) throw new Error(res.error);
+    bookmarkNote.value = '';
+    await loadBookmarks();
+    ElMessage.success('已添加书签');
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '添加书签失败');
+  } finally {
+    bookmarkBusy.value = false;
+  }
+}
+
+async function removeBookmark(item: { id: string }): Promise<void> {
+  try {
+    const res = await api.delete(`/learning/reading/bookmarks/${item.id}`);
+    if ('error' in res) throw new Error(res.error);
+    await loadBookmarks();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '删除书签失败');
+  }
+}
+
+function jumpBookmark(item: ReaderBookmark): void {
+  if (item.chapterIndex !== chapterIndex.value) selectChapter(item.chapterIndex);
+  nextTick(() => {
+    if (!contentRef.value) return;
+    contentRef.value.scrollTop = item.scrollRatio * Math.max(0, contentRef.value.scrollHeight - contentRef.value.clientHeight);
+  });
+}
+
+async function loadReadingStats(): Promise<void> {
+  try {
+    const res = await apiFetch<Array<{ date: string; seconds: number; chars: number }>>('/learning/reading/stats?days=30', {}, { retry: false });
+    if (!('error' in res)) readingStats.value = res.data || [];
+  } catch { /* ignore */ }
+}
+
+function flushReadingStats(): void {
+  const seconds = Math.round((Date.now() - readingSessionStart) / 1000);
+  const chars = readingSessionChars;
+  readingSessionStart = Date.now();
+  readingSessionChars = 0;
+  if (seconds < 5 && chars < 50) return;
+  void api.post('/learning/reading/stats', { seconds, chars }).catch(() => { /* 离线忽略 */ });
+}
+
+function startAutoScroll(): void {
+  stopAutoScroll();
+  if (!autoScroll.value) return;
+  autoScrollTimer = setInterval(() => {
+    const el = contentRef.value;
+    if (!el) return;
+    const max = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (el.scrollTop >= max - 1) { stopAutoScroll(); autoScroll.value = false; return; }
+    el.scrollTop = Math.min(max, el.scrollTop + autoScrollSpeed.value / 20);
+  }, 50);
+}
+
+function stopAutoScroll(): void {
+  if (autoScrollTimer) { clearInterval(autoScrollTimer); autoScrollTimer = null; }
+}
+
+function toggleAutoScroll(): void {
+  autoScroll.value = !autoScroll.value;
+  if (autoScroll.value) startAutoScroll(); else stopAutoScroll();
+}
+
+function displayParagraph(text: string): string {
+  return traditional.value ? toTraditional(text) : text;
+}
+
+function onPickCustomFont(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  if (!/\.(ttf|otf)$/i.test(file.name)) { ElMessage.warning('请选择 TTF 或 OTF 字体文件'); return; }
+  if (file.size > 1.5 * 1024 * 1024) { ElMessage.warning('字体文件过大（上限 1.5MB）'); return; }
+  const reader = new FileReader();
+  reader.onload = async () => {
+    const dataUrl = String(reader.result || '');
+    if (!dataUrl) return;
+    customFontData.value = dataUrl;
+    customFontName.value = file.name.replace(/\.(ttf|otf)$/i, '');
+    fontFamily.value = 'custom';
+    persistPreferences();
+    try {
+      const face = new FontFace('YzReaderCustom', `url(${dataUrl})`);
+      await face.load();
+      (document as any).fonts?.add(face);
+      ElMessage.success(`已应用字体：${customFontName.value}`);
+    } catch {
+      ElMessage.warning('字体加载失败，已保留字体文件但可能无法预览');
+    }
+  };
+  reader.readAsDataURL(file);
+}
+
+function restoreCustomFont(): void {
+  if (!customFontData.value) return;
+  try {
+    const face = new FontFace('YzReaderCustom', `url(${customFontData.value})`);
+    face.load().then(() => (document as any).fonts?.add(face)).catch(() => { /* ignore */ });
+  } catch { /* ignore */ }
+}
+
+async function promoteAnnotation(item: { id: string }): Promise<void> {
+  try {
+    const res = await api.post(`/learning/reading/annotations/${item.id}/to-note`, {});
+    if ('error' in res) throw new Error(res.error);
+    ElMessage.success('已沉淀到笔记');
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '沉淀笔记失败');
+  }
+}
+
+async function removeAnnotation(item: { id: string }): Promise<void> {
+  try {
+    const res = await api.delete(`/learning/reading/annotations/${item.id}`);
+    if ('error' in res) throw new Error(res.error);
+    await loadReadingAnnotations();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '删除标注失败');
+  }
+}
+
+function scheduleCloudState(chapterIdx: number, scrollRatio: number): void {
+  if (props.book.readingMode === 'publication' || props.book.readingMode === 'source') return;
+  if (cloudSaveTimer) clearTimeout(cloudSaveTimer);
+  cloudSaveTimer = setTimeout(() => {
+    void api.put('/learning/library/state', {
+      bookId: props.book.id,
+      title: props.book.title,
+      author: props.book.author,
+      language: props.book.language,
+      contentKind: props.book.contentKind || 'text',
+      chapterIndex: chapterIdx,
+      scrollRatio,
+    }).catch(() => { /* 离线时仅保留本地进度 */ });
+  }, 400);
+}
+
+async function syncCloudReadingState(): Promise<void> {
+  try {
+    const res = await apiFetch<{ states: Array<{ bookId: string; chapterIndex: number; scrollRatio: number; updatedAt: number }> }>(
+      '/learning/library/state',
+      {},
+      { retry: false },
+    );
+    if ('error' in res) return;
+    const remote = (res.data?.states || []).find((s) => s.bookId === props.book.id);
+    if (!remote) return;
+    const local = readReaderProgress(props.book.id);
+    if (!local || remote.updatedAt > local.updatedAt) {
+      chapterIndex.value = Math.min(Math.max(0, remote.chapterIndex), Math.max(0, chapters.value.length - 1));
+      restoreScrollRatio = Math.max(0, Math.min(1, remote.scrollRatio));
+      saveReaderProgress(props.book.id, { chapterIndex: chapterIndex.value, scrollRatio: restoreScrollRatio });
+      await nextTick();
+      restoreScroll();
+      cloudSyncNote.value = '已从云端同步阅读进度';
+    }
+  } catch { /* 离线/未登录时保持本地进度 */ }
+}
 
 // 加入知识库（接入向量 RAG）
 const kbPickerOpen = ref(false);
@@ -138,13 +459,25 @@ const progressPercent = computed(() =>
 const totalPages = computed(() => isComic.value ? comicPages.value.length : chapters.value.length);
 const currentComicPage = computed(() => comicPages.value[chapterIndex.value] || '');
 const canTranslate = computed(() => props.book.language === 'en');
-const readerStyle = computed<Record<string, string>>(() => ({
-  '--reader-font-size': `${fontSize.value}px`,
-  '--reader-line-height': String(lineHeight.value),
-  '--reader-letter-spacing': `${letterSpacing.value}px`,
-  '--reader-page-width': pageWidth.value === 'narrow' ? '640px' : pageWidth.value === 'wide' ? '900px' : '760px',
-  '--comic-zoom': String(comicZoom.value / 100),
-}));
+const readerStyle = computed<Record<string, string>>(() => {
+  const family = fontFamily.value === 'custom'
+    ? "'YzReaderCustom', 'Songti SC', serif"
+    : fontFamily.value === 'serif'
+      ? "'Source Han Serif SC', 'Songti SC', 'SimSun', serif"
+      : fontFamily.value === 'sans'
+        ? "'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+        : "system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif";
+  return {
+    '--reader-font-size': `${fontSize.value}px`,
+    '--reader-line-height': String(lineHeight.value),
+    '--reader-letter-spacing': `${letterSpacing.value}px`,
+    '--reader-page-width': pageWidth.value === 'narrow' ? '640px' : pageWidth.value === 'wide' ? '900px' : '760px',
+    '--comic-zoom': String(comicZoom.value / 100),
+    '--reader-font-family': family,
+    '--reader-text-align': textAlign.value === 'left' ? 'left' : 'justify',
+    '--reader-brightness': String(brightness.value),
+  };
+});
 
 const READER_THEMES: Array<{ key: ReaderTheme; label: string; hint: string }> = [
   { key: 'paper', label: '纸张', hint: '明亮纸白' },
@@ -163,6 +496,13 @@ function restorePreferences() {
       letterSpacing?: number;
       pageWidth?: ReaderPageWidth;
       comicZoom?: number;
+      textAlign?: ReaderTextAlign;
+      brightness?: number;
+      traditional?: boolean;
+      fontFamily?: ReaderFontFamily;
+      customFontName?: string;
+      customFontData?: string;
+      autoScrollSpeed?: number;
     };
     if (READER_THEMES.some((item) => item.key === saved.theme)) theme.value = saved.theme as ReaderTheme;
     if (Number.isFinite(saved.fontSize)) fontSize.value = Math.min(26, Math.max(16, Number(saved.fontSize)));
@@ -172,6 +512,16 @@ function restorePreferences() {
       pageWidth.value = saved.pageWidth;
     }
     if (Number.isFinite(saved.comicZoom)) comicZoom.value = Math.min(180, Math.max(70, Number(saved.comicZoom)));
+    if (saved.textAlign === 'left' || saved.textAlign === 'justify') textAlign.value = saved.textAlign;
+    if (Number.isFinite(saved.brightness)) brightness.value = Math.min(1, Math.max(0.6, Number(saved.brightness)));
+    traditional.value = !!saved.traditional;
+    if (saved.fontFamily === 'default' || saved.fontFamily === 'serif' || saved.fontFamily === 'sans' || saved.fontFamily === 'custom') {
+      fontFamily.value = saved.fontFamily;
+    }
+    customFontName.value = String(saved.customFontName || '');
+    customFontData.value = String(saved.customFontData || '');
+    if (Number.isFinite(saved.autoScrollSpeed)) autoScrollSpeed.value = Math.min(80, Math.max(10, Number(saved.autoScrollSpeed)));
+    restoreCustomFont();
   } catch {
     // Preferences are optional.
   }
@@ -186,6 +536,13 @@ function persistPreferences() {
       letterSpacing: letterSpacing.value,
       pageWidth: pageWidth.value,
       comicZoom: comicZoom.value,
+      textAlign: textAlign.value,
+      brightness: brightness.value,
+      traditional: traditional.value,
+      fontFamily: fontFamily.value,
+      customFontName: customFontName.value,
+      customFontData: customFontData.value,
+      autoScrollSpeed: autoScrollSpeed.value,
     }));
   } catch {
     // Preferences are optional.
@@ -334,6 +691,10 @@ function restoreScroll() {
 
 function selectChapter(index: number) {
   if (index < 0 || index >= chapters.value.length) return;
+  readingSessionChars += (currentChapter.value?.paragraphs || []).join('').length;
+  flushReadingStats();
+  stopAutoScroll();
+  autoScroll.value = false;
   chapterIndex.value = index;
   translationOpen.value = false;
   translatedParagraphs.value = [];
@@ -343,6 +704,7 @@ function selectChapter(index: number) {
   nextTick(() => {
     if (contentRef.value) contentRef.value.scrollTop = 0;
     saveReaderProgress(props.book.id, { chapterIndex: index, scrollRatio: 0 });
+    scheduleCloudState(index, 0);
   });
   if (props.book.readingMode === 'source') void loadSourceChapter(index);
 }
@@ -352,6 +714,7 @@ function goComicPage(index: number) {
   chapterIndex.value = index;
   nextTick(() => {
     saveReaderProgress(props.book.id, { chapterIndex: index, scrollRatio: 0 });
+    scheduleCloudState(index, 0);
   });
 }
 
@@ -413,10 +776,12 @@ function persistScroll() {
   saveTimer = setTimeout(() => {
     if (!contentRef.value) return;
     const range = Math.max(1, contentRef.value.scrollHeight - contentRef.value.clientHeight);
+    const ratio = contentRef.value.scrollTop / range;
     saveReaderProgress(props.book.id, {
       chapterIndex: chapterIndex.value,
-      scrollRatio: contentRef.value.scrollTop / range,
+      scrollRatio: ratio,
     });
+    scheduleCloudState(chapterIndex.value, ratio);
   }, 180);
 }
 
@@ -447,6 +812,13 @@ function resetReaderPreferences() {
   letterSpacing.value = 0;
   pageWidth.value = 'standard';
   comicZoom.value = 100;
+  textAlign.value = 'justify';
+  brightness.value = 1;
+  traditional.value = false;
+  fontFamily.value = 'default';
+  autoScroll.value = false;
+  autoScrollSpeed.value = 30;
+  stopAutoScroll();
   persistPreferences();
 }
 
@@ -492,12 +864,28 @@ onMounted(() => {
   document.body.style.overflow = 'hidden';
   restorePreferences();
   window.addEventListener('keydown', onKeydown);
-  void loadBook();
+  if (props.book.readingMode === 'publication' || props.book.readingMode === 'source') {
+    // 已发布快照/规则书源：正文走外部/远端通道，不额外请求标注/云同步
+    void loadBook();
+  } else {
+    void loadBook().then(() => syncCloudReadingState());
+    void loadReadingAnnotations();
+    void loadBookmarks();
+    void loadReadingStats();
+    void api.put(`/learning/reading/book-meta/${encodeURIComponent(props.book.id)}`, {
+      sourceKind: props.book.readingMode,
+      sourceUri: props.book.url || null,
+      readonly: true,
+    }).catch(() => { /* 离线忽略 */ });
+  }
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown);
   if (saveTimer) clearTimeout(saveTimer);
+  if (cloudSaveTimer) clearTimeout(cloudSaveTimer);
+  stopAutoScroll();
+  flushReadingStats();
   document.body.style.overflow = bodyOverflow;
 });
 </script>
@@ -616,7 +1004,7 @@ onBeforeUnmount(() => {
         </nav>
       </aside>
 
-      <main ref="contentRef" class="lbr-content" data-reader-content @scroll.passive="persistScroll">
+      <main ref="contentRef" class="lbr-content" data-reader-content @scroll.passive="persistScroll" @mouseup="onSelectText" @touchend="onSelectText">
         <article class="lbr-paper">
           <header>
             <span>{{ progressPercent }}% · {{ sourceMeta }}</span>
@@ -634,8 +1022,11 @@ onBeforeUnmount(() => {
               <button type="button" @click="loadSourceChapter(chapterIndex)">重试本章</button>
             </div>
             <template v-for="(paragraph, index) in currentChapter?.paragraphs" :key="index">
-              <p>
-                <template v-for="(part, partIndex) in annotatedParts(paragraph)" :key="partIndex">
+              <p
+                :data-para-index="index"
+                :class="{ 'lbr-locate-hit': locateQuote && displayParagraph(paragraph).includes(locateQuote) }"
+              >
+                <template v-for="(part, partIndex) in annotatedParts(displayParagraph(paragraph))" :key="partIndex">
                   <abbr v-if="part.gloss" :title="part.gloss" tabindex="0">{{ part.text }}</abbr>
                   <template v-else>{{ part.text }}</template>
                 </template>
@@ -646,6 +1037,25 @@ onBeforeUnmount(() => {
             </template>
             <p v-if="translationLoading" class="lbr-translation loading" role="status">正在生成简体中文对照…</p>
             <p v-else-if="translationError" class="lbr-translation error" role="alert">{{ translationError }}</p>
+            <div v-if="selectionWord" class="lbr-dict-popup" data-dict-popup>
+              <header>
+                <b>{{ selectionWord }}</b>
+                <button type="button" aria-label="关闭划词查询" @click="selectionWord = ''"><X :size="14" /></button>
+              </header>
+              <div v-if="dictionaryLoading" class="lbr-dict-hint">查询中…</div>
+              <div v-else-if="dictionaryEntries.length" class="lbr-dict-entries">
+                <div v-for="(entry, index) in dictionaryEntries" :key="index">
+                  <p>{{ entry.definition }}</p>
+                  <small>{{ entry.dictionaryName }}</small>
+                </div>
+              </div>
+              <div v-else-if="dictionaryQueried" class="lbr-dict-hint">离线词典未命中（可在书源/词典导入 MDX 或 StarDict）</div>
+              <textarea v-model="annotationNote" class="lbr-dict-note" rows="2" placeholder="批注（可选）" data-annotation-note />
+              <div class="lbr-dict-actions">
+                <button type="button" data-dict-collect @click="collectSelectedWord">收词到生词本</button>
+                <button type="button" data-annotation-save :disabled="annotationBusy" @click="createAnnotationFromSelection">划线标注</button>
+              </div>
+            </div>
           </div>
           <footer>
             <button type="button" :disabled="chapterIndex <= 0 || chapterLoading" @click="selectChapter(chapterIndex - 1)">
@@ -672,7 +1082,55 @@ onBeforeUnmount(() => {
               <dd>{{ annotation.gloss }}</dd>
             </div>
           </dl>
-          <small>{{ sourceMeta }}</small>
+          <section v-if="readingAnnotations.length" class="lbr-user-annotations" data-reader-annotations>
+            <h4>我的标注</h4>
+            <div v-for="item in readingAnnotations" :key="item.id" class="lbr-user-annotation">
+              <blockquote>{{ item.quote }}</blockquote>
+              <p v-if="item.note">{{ item.note }}</p>
+              <div class="lbr-user-annotation-actions">
+                <button type="button" data-annotation-locate @click="locateAnnotation(item)">定位</button>
+                <button type="button" @click="promoteAnnotation(item)">沉淀到笔记</button>
+                <button type="button" @click="removeAnnotation(item)">删除</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="lbr-bookmarks" data-reader-bookmarks>
+            <h4>书签</h4>
+            <div class="lbr-bookmark-form">
+              <input v-model="bookmarkNote" type="text" maxlength="200" placeholder="书签备注（可选）" data-bookmark-note />
+              <input v-model="bookmarkColor" type="color" aria-label="书签颜色" data-bookmark-color />
+              <button type="button" data-bookmark-add :disabled="bookmarkBusy" @click="addBookmark">
+                <Bookmark :size="14" />加书签
+              </button>
+            </div>
+            <input v-model="bookmarkQuery" type="search" placeholder="搜索书签备注" data-bookmark-search @input="loadBookmarks" />
+            <div v-if="readingBookmarks.length" class="lbr-bookmark-list">
+              <div v-for="item in readingBookmarks" :key="item.id" class="lbr-bookmark-item">
+                <i :style="{ background: item.color || '#2563eb' }"></i>
+                <button type="button" class="lbr-bookmark-jump" @click="jumpBookmark(item)">
+                  <b>第 {{ item.chapterIndex + 1 }} 章</b>
+                  <span>{{ item.note || '（无备注）' }}</span>
+                </button>
+                <button type="button" aria-label="删除书签" @click="removeBookmark(item)">删除</button>
+              </div>
+            </div>
+            <p v-else class="lbr-dict-hint">还没有书签</p>
+          </section>
+
+          <section class="lbr-reading-stats" data-reader-stats>
+            <h4>阅读统计 · 近 30 天</h4>
+            <div class="lbr-stats-heat">
+              <i
+                v-for="d in readingStats"
+                :key="d.date"
+                :title="`${d.date} · ${Math.round(d.seconds / 60)} 分钟`"
+                :style="{ opacity: d.seconds ? Math.min(1, 0.25 + d.seconds / 1800) : 0.12 }"
+              ></i>
+            </div>
+          </section>
+          <small v-if="cloudSyncNote">{{ cloudSyncNote }}</small>
+          <small>{{ sourceMeta }} · 只读来源</small>
         </div>
       </aside>
       <button
@@ -731,6 +1189,42 @@ onBeforeUnmount(() => {
             <div class="lbr-setting-head"><h3>字间距</h3><b>{{ letterSpacing.toFixed(1) }} px</b></div>
             <input v-model.number="letterSpacing" type="range" min="0" max="3" step="0.1" @change="persistPreferences" />
           </section>
+          <section>
+            <h3>字体</h3>
+            <div class="lbr-width-options">
+              <button type="button" :class="{ active: fontFamily === 'default' }" data-font-family="default" @click="fontFamily = 'default'; persistPreferences()">默认</button>
+              <button type="button" :class="{ active: fontFamily === 'serif' }" data-font-family="serif" @click="fontFamily = 'serif'; persistPreferences()">宋体</button>
+              <button type="button" :class="{ active: fontFamily === 'sans' }" data-font-family="sans" @click="fontFamily = 'sans'; persistPreferences()">黑体</button>
+              <button type="button" :class="{ active: fontFamily === 'custom' }" data-font-family="custom" @click="fontFamily = 'custom'; persistPreferences()">导入字体</button>
+            </div>
+            <label class="lbr-font-upload">
+              <input type="file" accept=".ttf,.otf,font/ttf,font/otf" data-font-upload @change="onPickCustomFont" />
+              <span>{{ customFontName ? `已选：${customFontName}` : '选择 TTF / OTF 字体文件（≤1.5MB）' }}</span>
+            </label>
+          </section>
+          <section>
+            <h3>对齐与亮度</h3>
+            <div class="lbr-width-options">
+              <button type="button" :class="{ active: textAlign === 'left' }" data-text-align="left" @click="textAlign = 'left'; persistPreferences()">左对齐</button>
+              <button type="button" :class="{ active: textAlign === 'justify' }" data-text-align="justify" @click="textAlign = 'justify'; persistPreferences()">两端对齐</button>
+            </div>
+            <div class="lbr-setting-head"><h3>亮度</h3><b>{{ Math.round(brightness * 100) }}%</b></div>
+            <input v-model.number="brightness" type="range" min="0.6" max="1" step="0.05" data-reader-brightness @change="persistPreferences" />
+            <label class="lbr-toggle-row">
+              <input v-model="traditional" type="checkbox" data-reader-traditional @change="persistPreferences" />
+              简繁转换（仅影响显示，不改原文）
+            </label>
+          </section>
+          <section>
+            <div class="lbr-setting-head">
+              <h3>自动滚动</h3>
+              <button type="button" class="lbr-autoscroll-btn" data-reader-autoscroll @click="toggleAutoScroll">
+                <Pause v-if="autoScroll" :size="14" /><Play v-else :size="14" />{{ autoScroll ? '暂停' : '开始' }}
+              </button>
+            </div>
+            <input v-model.number="autoScrollSpeed" type="range" min="10" max="80" step="5" data-autoscroll-speed @change="persistPreferences" />
+            <small class="lbr-dict-hint">速度 {{ autoScrollSpeed }} px/s；翻章自动停止。</small>
+          </section>
         </template>
         <section>
           <h3>{{ isComic ? '画面宽度' : '正文页宽' }}</h3>
@@ -769,4 +1263,47 @@ onBeforeUnmount(() => {
 <style scoped>
 .lbr-kb-hint { margin: 0 0 10px; font-size: 12.5px; line-height: 1.6; color: var(--color-text-secondary, #888); }
 .lbr-kb-note { margin: 10px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--el-color-primary); }
+.lbr-dict-popup {
+  margin: 14px 0 0;
+  padding: 12px;
+  border: 1px solid var(--color-border, #d6dae0);
+  border-radius: 10px;
+  background: var(--lv2-card, #fff);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.lbr-dict-popup header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.lbr-dict-popup header button { border: 0; background: transparent; cursor: pointer; color: inherit; }
+.lbr-dict-entries p { margin: 0 0 4px; white-space: pre-wrap; }
+.lbr-dict-entries small { color: var(--color-text-tertiary, #6b7280); }
+.lbr-dict-hint { color: var(--color-text-tertiary, #6b7280); font-size: 12px; }
+.lbr-dict-note {
+  width: 100%;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--color-border, #d6dae0);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+.lbr-dict-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.lbr-dict-actions button,
+.lbr-user-annotation-actions button {
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border, #d6dae0);
+  border-radius: 8px;
+  background: var(--lv2-card, #fff);
+  color: inherit;
+  cursor: pointer;
+  font-size: 12px;
+}
+.lbr-user-annotations { margin-top: 14px; }
+.lbr-user-annotations h4 { margin: 0 0 8px; font-size: 13px; }
+.lbr-user-annotation { padding: 8px; margin-bottom: 8px; border-radius: 8px; background: rgba(148, 163, 184, .12); }
+.lbr-user-annotation blockquote { margin: 0 0 4px; padding-left: 8px; border-left: 3px solid var(--color-primary, #2563eb); font-size: 12.5px; }
+.lbr-user-annotation p { margin: 0 0 6px; font-size: 12.5px; }
+.lbr-user-annotation-actions { display: flex; gap: 6px; }
 </style>

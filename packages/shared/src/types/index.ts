@@ -356,6 +356,12 @@ export interface Message {
    *   旧数据 / 非模型产出（如系统提示条）为空 → 展示端回退到会话模型。
    */
   modelId?: string;
+  /**
+   * 本条消息**当时的执行智能体**（agent 表主键 id）。
+   * ★ 与 modelId 同理：消息头按消息展示真实智能体名，底部切换全局智能体后
+   *   历史回答不会跟着变；旧数据为空 → 展示端回退会话 agent_id。
+   */
+  agentId?: string | null;
   createdAt: number;
   subAgentId?: string;
   subAgentName?: string;
@@ -545,9 +551,11 @@ export type ModelPoolSlot = 'llm' | 'vision' | 'image' | 'video';
  * 模型池路由策略：
  * - priority：严格按用户排序，保持现有行为；
  * - health：按近期成功率/冷却状态动态排序；
- * - modelPriority：冷却中的模型排最后，其余按模型自定义优先级降序，同级时稳定模型优先。
+ * - modelPriority：冷却中的模型排最后，其余按模型自定义优先级降序，同级时稳定模型优先；
+ * - cost：分级分包（cheap-ag 式）——单价低的候选优先，冷却中与未配价的排最后；
+ *   适合把机械实现类子任务路由到便宜模型，规划/验收仍由主模型承担（见包工头技能）。
  */
-export type ModelPoolRouting = 'priority' | 'health' | 'modelPriority';
+export type ModelPoolRouting = 'priority' | 'health' | 'modelPriority' | 'cost';
 /** 三层同构池结构：槽位 → 有序 model 主键数组（[0] 首选）；缺失槽位 = 未配置，回退下一层 */
 export interface ModelPools {
   llm?: string[];

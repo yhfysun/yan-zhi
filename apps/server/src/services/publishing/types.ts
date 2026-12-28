@@ -49,6 +49,9 @@ export interface PublishContentRecord {
   mediaPaths: string[];
   collection: string | null;
   contentHash: string;
+  /** 内容来源：manual | url_clip | ... */
+  sourceType?: string | null;
+  sourceUrl?: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -71,6 +74,10 @@ export interface PublishTargetRecord {
   publishedAt: number | null;
   platformContentId: string | null;
   platformUrl: string | null;
+  /** 平台远端草稿/内容引用（如公众号 draft media_id）：内容修订后优先更新该草稿而不是新建 */
+  remoteRef: string | null;
+  /** 上次同步到远端草稿的内容哈希 */
+  remoteContentSha: string | null;
   lastErrorCode: string | null;
   lastErrorMessage: string | null;
   legacySource: boolean;
@@ -150,6 +157,8 @@ export interface PublishSubmitResult {
   platformContentId: string;
   platformUrl?: string | null;
   status: 'submitted' | 'under_review' | 'published';
+  /** 平台草稿/远端内容引用（如公众号 draft media_id），用于后续修订更新而非新建 */
+  remoteRef?: string | null;
   raw: Record<string, unknown>;
 }
 
@@ -181,6 +190,10 @@ export interface PublishAdapter {
   readonly capabilities: ChannelCapabilities;
   validate(context: PublishAdapterContext): Promise<PreflightResult>;
   publish(context: PublishAdapterContext): Promise<PublishSubmitResult>;
+  /** 可选：内容修订后更新已有远端草稿（不新建重复草稿） */
+  updateRemote?(context: PublishAdapterContext, remoteRef: string): Promise<PublishSubmitResult>;
+  /** 可选：media_relay 图片转存——把正文图片上传到目标平台图床并返回新 URL */
+  uploadMedia?(context: PublishAdapterContext, media: { src: string; buffer: Buffer; mime: string; filename: string }): Promise<string>;
   query(input: PublishQueryInput): Promise<PublishQueryResult>;
   collectMetrics?(input: PublishQueryInput): Promise<RawPublishMetric | null>;
 }

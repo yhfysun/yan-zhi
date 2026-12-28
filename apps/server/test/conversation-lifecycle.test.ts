@@ -43,6 +43,7 @@ vi.mock('../src/auth.js', () => ({
 }));
 
 vi.mock('../src/db.js', () => ({
+  dataDir: '/tmp/yz-test-data',
   get db() { return hoisted.conn; },
   MESSAGE_LIST_COLS: hoisted.messageListCols,
   clearMessageSummaries: () => {},
@@ -108,7 +109,7 @@ function seed() {
       tool_calls_json TEXT, tool_call_id TEXT, reasoning_content TEXT,
       system_prompt_snapshot TEXT, tokens INTEGER DEFAULT 0,
       parent_tool_call_id TEXT, sub_agent_id TEXT, sub_agent_name TEXT,
-      sub_agent_depth INTEGER, data_view_json TEXT, created_at INTEGER NOT NULL
+      sub_agent_depth INTEGER, agent_id TEXT, data_view_json TEXT, created_at INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS message_summary (
       id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, user_id TEXT,

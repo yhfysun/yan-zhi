@@ -41,6 +41,10 @@ const NOT_DESKTOP_ACTIONS: Record<string, string> = {
   browser_login_saved: '用已保存密码登录，本身不是单个页面动作（已知缺口：走服务端 /login-saved 流程）',
   browser_run_recipe: '编排器：内部再发一整套动作 —— 已改造为服务端编排 + 子动作逐个走桥（见本文件下半）',
   browser_run_page_operation: 'PageAsset 编排器：服务端解析资产版本与输入后复用 recipe，子动作逐个走桥',
+  browser_identity_list: '身份管理：读服务端 /identities 身份清单（独立 cookie/代理档案），不是页面动作',
+  browser_identity_use: '身份切换：服务端 /action identity_use 切换后续操作的会话分区/代理，不是单个页面动作',
+  browser_forge_from_trajectory: '技能铸造：服务端 /api/skill-forge/from-trajectory 把轨迹铸成配方，不是页面动作',
+  browser_forge_test: '技能铸造：服务端 /api/skill-forge/test/:id 验证配方，不是页面动作',
 };
 
 describe('浏览器工具的执行通道必须逐个可解释', () => {
