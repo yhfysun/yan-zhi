@@ -80,6 +80,12 @@ export interface RcNativeHostBridge {
   applyInput(op: RcHostInputOp): Promise<{ ok: boolean; message?: string }>;
   /** 后台保活引导（Android 打开电池优化设置；其他平台不提供） */
   requestKeepAlive?(): Promise<{ ok: boolean; message?: string }>;
+  /** 被控端常驻后台待命（Android 前台服务 + wakelock）：息屏/切后台后 host WS 不掉线 */
+  startKeepAlive?(): Promise<{ ok: boolean; message?: string }>;
+  /** 停止常驻待命（退出登录/离开页面壳时释放通知与 wakelock） */
+  stopKeepAlive?(): Promise<void>;
+  /** 自动修复无障碍服务开关（有 WRITE_SECURE_SETTINGS 时静默生效，否则返回 false 走手动） */
+  ensureAccessibility?(): Promise<boolean>;
   /** 文件收发（云端中继）：提供则 host.kind 上报 files:true，服务端才放行 /file/* 走 host WS */
   files?: RcHostFiles;
 }

@@ -29,6 +29,44 @@ interface ScreenHostPluginApi {
 
 const ScreenHost = registerPlugin<ScreenHostPluginApi>('ScreenHost');
 
+interface RcKeepAlivePluginApi {
+  start(): Promise<{ ok: boolean; running?: boolean }>;
+  stop(): Promise<{ ok: boolean }>;
+  status(): Promise<{ running: boolean; batteryExempt: boolean; accessibility: boolean }>;
+  requestBatteryExempt(): Promise<{ ok: boolean; already?: boolean; opened?: boolean; fallback?: boolean }>;
+  ensureAccessibility(): Promise<{ ok: boolean; enabled?: boolean; message?: string }>;
+}
+
+const RcKeepAlive = registerPlugin<RcKeepAlivePluginApi>('RcKeepAlive');
+
+/** 自动修复无障碍服务开关：有系统写权限（adb 授予 WRITE_SECURE_SETTINGS）时静默开启 */
+async function ensureAccessibilityQuiet(): Promise<boolean> {
+  try {
+    const r = await RcKeepAlive.ensureAccessibility();
+    return !!r?.enabled;
+  } catch {
+    return false;
+  }
+}
+
+/** 被控端常驻后台待命：前台服务 + 唤醒锁，息屏/切后台保持 host WS 在线 */
+async function startKeepAliveNative(): Promise<{ ok: boolean; message?: string }> {
+  try {
+    const r = await RcKeepAlive.start();
+    return { ok: !!r?.ok };
+  } catch (e) {
+    return { ok: false, message: (e as Error)?.message || '后台待命服务启动失败' };
+  }
+}
+
+async function stopKeepAliveNative(): Promise<void> {
+  try {
+    await RcKeepAlive.stop();
+  } catch {
+    /* 未打包该插件时忽略 */
+  }
+}
+
 function base64ToBytes(b64: string): Uint8Array {
   const bin = atob(b64);
   const out = new Uint8Array(bin.length);
@@ -378,6 +416,9 @@ export function registerRcMobileHost(): void {
         return { ok: false, message: (e as Error)?.message || '无法打开电池优化设置' };
       }
     },
+    startKeepAlive: () => startKeepAliveNative(),
+    stopKeepAlive: () => stopKeepAliveNative(),
+    ensureAccessibility: () => ensureAccessibilityQuiet(),
     files: rcFiles,
   });
 }

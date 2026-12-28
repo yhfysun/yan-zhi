@@ -1136,6 +1136,7 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
     return null;
   }
 
+  let onVisibilityResume: (() => void) | null = null;
   onMounted(() => {
     if (!enabled) return;
     // 托盘「一键断开」：主进程菜单 → 这里在 host WS 上发 session.stop {all:true}
@@ -1150,11 +1151,28 @@ export function useRcHostSignaling(options: RcHostSignalingOptions = {}) {
       // 通道断了也要记住这次点击：连回来后补发，否则用户点了「断开」却什么都没发生
       pendingStopAll = true;
     });
+    if (mobileBridge) {
+      // 被控端常驻后台待命（2026-12-27）：前台服务 + wakelock，息屏/切后台后 host WS 不掉线
+      void Promise.resolve(mobileBridge.startKeepAlive?.()).catch(() => undefined);
+      // 无障碍开关被 ROM 重置时自动补开（有 WRITE_SECURE_SETTINGS 时静默生效）
+      void Promise.resolve(mobileBridge.ensureAccessibility?.()).catch(() => undefined);
+      onVisibilityResume = () => {
+        if (typeof document === 'undefined' || document.hidden) return;
+        void Promise.resolve(mobileBridge.ensureAccessibility?.()).catch(() => undefined);
+        if (!connected.value) void poll();
+      };
+      document.addEventListener('visibilitychange', onVisibilityResume);
+    }
     void poll();
     pollTimer = window.setInterval(() => void poll(), 6000);
   });
   onBeforeUnmount(() => {
     if (!enabled) return;
+    if (onVisibilityResume && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onVisibilityResume);
+      onVisibilityResume = null;
+    }
+    void Promise.resolve(mobileBridge?.stopKeepAlive?.()).catch(() => undefined);
     if (pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;

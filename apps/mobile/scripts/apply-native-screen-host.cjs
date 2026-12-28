@@ -13,17 +13,31 @@ const JAVA_DIR = path.join(ROOT, 'android', 'app', 'src', 'main', 'java', 'com',
 const MANIFEST = path.join(ROOT, 'android', 'app', 'src', 'main', 'AndroidManifest.xml');
 const MAIN_ACTIVITY = path.join(ROOT, 'android', 'app', 'src', 'main', 'java', 'com', 'yanzhi', 'mobile', 'MainActivity.java');
 const IMPORT_LINE = 'import com.yanzhi.mobile.screenhost.ScreenHostPlugin;';
+const KEEPALIVE_IMPORT_LINE = 'import com.yanzhi.mobile.screenhost.RcKeepAlivePlugin;';
 const SERVICE_BLOCK_RE = /<service\s+android:name="\.screenhost\.ScreenHostService"[\s\S]*?<\/service>\s*/g;
+const KEEPALIVE_BLOCK_RE = /<service\s+android:name="\.screenhost\.RcKeepAliveService"[\s\S]*?<\/service>\s*/g;
 const PERMISSIONS = [
   'android.permission.FOREGROUND_SERVICE',
   'android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION',
+  'android.permission.FOREGROUND_SERVICE_SPECIAL_USE',
   'android.permission.RECEIVE_BOOT_COMPLETED',
   'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
+  'android.permission.WAKE_LOCK',
+  'android.permission.WRITE_SECURE_SETTINGS',
 ];
 const SERVICE_XML = `<service
             android:name=".screenhost.ScreenHostService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        `;
+const KEEPALIVE_XML = `<service
+            android:name=".screenhost.RcKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="保持远程被控待命连接，接收同账号设备发起的远程控制" />
+        </service>
         `;
 const RECEIVER_BLOCK_RE = /<receiver\s+android:name="\.screenhost\.BootReceiver"[\s\S]*?<\/receiver>\s*/g;
 const RECEIVER_XML = `<receiver
@@ -33,6 +47,7 @@ const RECEIVER_XML = `<receiver
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
         `;
@@ -56,15 +71,27 @@ function patchManifest() {
     xml = xml.replace('</application>', `${SERVICE_XML}    </application>`);
     changed = true;
   }
+  const keepAliveCount = (xml.match(KEEPALIVE_BLOCK_RE) || []).length;
+  if (keepAliveCount === 1) {
+    // 已存在且唯一：不重复插
+  } else {
+    if (keepAliveCount > 1) xml = xml.replace(KEEPALIVE_BLOCK_RE, '');
+    if (!xml.includes('</application>')) throw new Error('AndroidManifest.xml 未找到 </application>');
+    xml = xml.replace('</application>', `${KEEPALIVE_XML}    </application>`);
+    changed = true;
+  }
   const receiverCount = (xml.match(RECEIVER_BLOCK_RE) || []).length;
   if (receiverCount === 0) {
     if (!xml.includes('</application>')) throw new Error('AndroidManifest.xml 未找到 </application>');
     xml = xml.replace('</application>', `${RECEIVER_XML}    </application>`);
     changed = true;
-  } else if (receiverCount > 1) {
-    xml = xml.replace(RECEIVER_BLOCK_RE, '');
-    xml = xml.replace('</application>', `${RECEIVER_XML}    </application>`);
-    changed = true;
+  } else {
+    const current = xml.match(RECEIVER_BLOCK_RE)[0];
+    if (current !== RECEIVER_XML) {
+      xml = xml.replace(RECEIVER_BLOCK_RE, '');
+      xml = xml.replace('</application>', `${RECEIVER_XML}    </application>`);
+      changed = true;
+    }
   }
   for (const permission of PERMISSIONS) {
     const declaration = `<uses-permission android:name="${permission}" />`;
@@ -93,6 +120,24 @@ function patchMainActivity() {
     src = src.replace(
       /(\n\s*)super\.onCreate\(/,
       '$1registerPlugin(ScreenHostPlugin.class);$1super.onCreate(',
+    );
+    changed = true;
+  }
+  if (!src.includes(KEEPALIVE_IMPORT_LINE)) {
+    if (src.includes(IMPORT_LINE)) {
+      src = src.replace(IMPORT_LINE, `${IMPORT_LINE}\n${KEEPALIVE_IMPORT_LINE}`);
+    } else if (/^import com\.getcapacitor\.BridgeActivity;$/m.test(src)) {
+      src = src.replace(/^import com\.getcapacitor\.BridgeActivity;$/m, `import com.getcapacitor.BridgeActivity;\n${KEEPALIVE_IMPORT_LINE}`);
+    } else {
+      throw new Error('MainActivity 未找到 ScreenHostPlugin import 落点');
+    }
+    changed = true;
+  }
+  if (!src.includes('RcKeepAlivePlugin.class')) {
+    if (!/super\.onCreate\(/.test(src)) throw new Error('MainActivity 未找到 super.onCreate');
+    src = src.replace(
+      /(\n\s*)super\.onCreate\(/,
+      '$1registerPlugin(RcKeepAlivePlugin.class);$1super.onCreate(',
     );
     changed = true;
   }
