@@ -63,6 +63,19 @@ final class AdbWirelessClient {
         String expectedPublicKeySha256,
         String command
     ) throws Exception {
+        byte[] data = runShellBytes(host, port, identity, expectedPublicKeySha256, command, 16 * 1024);
+        return new String(data, StandardCharsets.UTF_8);
+    }
+
+    /** 二进制安全版本：screencap -p 这类大输出（最多 maxBytes 字节，原始字节流） */
+    static byte[] runShellBytes(
+        String host,
+        int port,
+        AdbIdentity identity,
+        String expectedPublicKeySha256,
+        String command,
+        int maxBytes
+    ) throws Exception {
         if (expectedPublicKeySha256 == null || expectedPublicKeySha256.trim().isEmpty()) {
             throw new IllegalStateException("missing paired TLS public-key pin");
         }
@@ -110,7 +123,7 @@ final class AdbWirelessClient {
             }
             if (!connected) throw new IllegalStateException("ADB device did not complete TLS connection");
 
-            return runFixedShell(secureIn, secureOut, command);
+            return runFixedShell(secureIn, secureOut, command, maxBytes);
         } finally {
             if (secure != null) {
                 try {
@@ -159,7 +172,7 @@ final class AdbWirelessClient {
         return socket;
     }
 
-    private static String runFixedShell(DataInputStream in, OutputStream out, String command) throws Exception {
+    private static byte[] runFixedShell(DataInputStream in, OutputStream out, String command, int maxBytes) throws Exception {
         int localId = 1;
         byte[] service = ("shell:" + command + "\0").getBytes(StandardCharsets.US_ASCII);
         sendPacket(out, A_OPEN, localId, 0, service);
@@ -180,8 +193,8 @@ final class AdbWirelessClient {
             }
             if (packet.command == A_CLSE && packet.arg1 == localId) {
                 sendPacket(out, A_CLSE, packet.arg0, localId, new byte[0]);
-                if (output.size() > 16_384) throw new IllegalStateException("ADB shell output is too large");
-                return output.toString(StandardCharsets.UTF_8.name());
+                if (output.size() > maxBytes) throw new IllegalStateException("ADB shell output is too large");
+                return output.toByteArray();
             }
             if (packet.command == A_AUTH) {
                 throw new IllegalStateException("paired ADB key was not authorized");

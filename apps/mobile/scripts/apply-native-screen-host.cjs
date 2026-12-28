@@ -14,7 +14,7 @@ const MANIFEST = path.join(ROOT, 'android', 'app', 'src', 'main', 'AndroidManife
 const MAIN_ACTIVITY = path.join(ROOT, 'android', 'app', 'src', 'main', 'java', 'com', 'yanzhi', 'mobile', 'MainActivity.java');
 const IMPORT_LINE = 'import com.yanzhi.mobile.screenhost.ScreenHostPlugin;';
 const KEEPALIVE_IMPORT_LINE = 'import com.yanzhi.mobile.screenhost.RcKeepAlivePlugin;';
-const SERVICE_BLOCK_RE = /<service\s+android:name="\.screenhost\.ScreenHostService"[\s\S]*?<\/service>\s*/g;
+const SERVICE_BLOCK_RE = /<service\s+android:name="\.screenhost\.ScreenHostService"(?:[^>]*\/>|[\s\S]*?<\/service>)\s*/g;
 const KEEPALIVE_BLOCK_RE = /<service\s+android:name="\.screenhost\.RcKeepAliveService"[\s\S]*?<\/service>\s*/g;
 const PERMISSIONS = [
   'android.permission.FOREGROUND_SERVICE',
@@ -28,7 +28,11 @@ const PERMISSIONS = [
 const SERVICE_XML = `<service
             android:name=".screenhost.ScreenHostService"
             android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
+            android:foregroundServiceType="mediaProjection|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="远程控制屏幕采集：优先无障碍截图，备用系统投屏" />
+        </service>
         `;
 const KEEPALIVE_XML = `<service
             android:name=".screenhost.RcKeepAliveService"
@@ -63,19 +67,23 @@ function patchManifest() {
   let xml = fs.readFileSync(MANIFEST, 'utf8');
   let changed = false;
   const serviceCount = (xml.match(SERVICE_BLOCK_RE) || []).length;
-  if (serviceCount === 1) {
-    // 已存在且唯一：不重复插
-  } else {
-    if (serviceCount > 1) xml = xml.replace(SERVICE_BLOCK_RE, '');
+  if (serviceCount === 0) {
+    if (!xml.includes('</application>')) throw new Error('AndroidManifest.xml 未找到 </application>');
+    xml = xml.replace('</application>', `${SERVICE_XML}    </application>`);
+    changed = true;
+  } else if (serviceCount > 1 || xml.match(SERVICE_BLOCK_RE)[0] !== SERVICE_XML) {
+    xml = xml.replace(SERVICE_BLOCK_RE, '');
     if (!xml.includes('</application>')) throw new Error('AndroidManifest.xml 未找到 </application>');
     xml = xml.replace('</application>', `${SERVICE_XML}    </application>`);
     changed = true;
   }
   const keepAliveCount = (xml.match(KEEPALIVE_BLOCK_RE) || []).length;
-  if (keepAliveCount === 1) {
-    // 已存在且唯一：不重复插
-  } else {
-    if (keepAliveCount > 1) xml = xml.replace(KEEPALIVE_BLOCK_RE, '');
+  if (keepAliveCount === 0) {
+    if (!xml.includes('</application>')) throw new Error('AndroidManifest.xml 未找到 </application>');
+    xml = xml.replace('</application>', `${KEEPALIVE_XML}    </application>`);
+    changed = true;
+  } else if (keepAliveCount > 1 || xml.match(KEEPALIVE_BLOCK_RE)[0] !== KEEPALIVE_XML) {
+    xml = xml.replace(KEEPALIVE_BLOCK_RE, '');
     if (!xml.includes('</application>')) throw new Error('AndroidManifest.xml 未找到 </application>');
     xml = xml.replace('</application>', `${KEEPALIVE_XML}    </application>`);
     changed = true;

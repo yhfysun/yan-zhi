@@ -22,6 +22,7 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.yanzhi.mobile.phoneuse.AdbShellBridge;
 import com.yanzhi.mobile.phoneuse.YzAccessibilityService;
 
 /**
@@ -49,19 +50,60 @@ public class ScreenHostPlugin extends Plugin {
         JSObject out = new JSObject();
         out.put("api", Build.VERSION.SDK_INT);
         out.put("capturing", ScreenHostService.isRunning());
-        out.put("authorized", pendingResult != null);
+        out.put("a11y", canUseA11y());
+        out.put("adb", canUseAdb());
+        out.put("authorized", pendingResult != null || canUseAdb() || canUseA11y());
         call.resolve(out);
+    }
+
+    /** 无障碍通道能不能直接截图（Android 11+ 且无障碍服务已连接）——能就不用走 MediaProjection 弹窗 */
+    private boolean canUseA11y() {
+        if (Build.VERSION.SDK_INT < 30) return false;
+        YzAccessibilityService acc = YzAccessibilityService.getInstance();
+        return acc != null && acc.supportsScreenShot();
+    }
+
+    /** 是否已完成无线调试安全配对（ADB 截图通道就绪；实际连通性由采集失败自动回退兜底） */
+    private boolean canUseAdb() {
+        try {
+            return AdbShellBridge.isReady(getContext());
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /**
      * start({ fps?, quality?, maxWidth? })
-     * 未授权 → 拉起系统投屏授权；已授权（同一被控会话内）→ 直接起服务。
+     * ① 已在采集 → 只调档；
+     * ② 无线调试已配对 → ADB screencap（无系统弹窗、不依赖无障碍）；
+     * ③ 无障碍在线 → 无障碍截图（无系统弹窗、无单应用/整屏选择）；
+     * ④ 否则 → 拉起系统投屏授权；已授权（同一被控会话内）→ 直接起服务。
      */
     @PluginMethod
     public void start(PluginCall call) {
         int fps = clamp(call.getInt("fps", 10), 1, 30);
         int quality = clamp(call.getInt("quality", 60), 20, 95);
         int maxWidth = clamp(call.getInt("maxWidth", 1280), 320, 3840);
+        if (ScreenHostService.isRunning()) {
+            ScreenHostService.startAccessibility(getContext(), fps, quality, maxWidth);
+            JSObject out = new JSObject();
+            out.put("ok", true);
+            out.put("fps", fps);
+            out.put("quality", quality);
+            out.put("maxWidth", maxWidth);
+            call.resolve(out);
+            return;
+        }
+        if (canUseAdb()) {
+            prepareWakeUnlock(call.getString("pin", ""), call.getString("pattern", ""));
+            launchCaptureService(call, "adb", fps, quality, maxWidth);
+            return;
+        }
+        if (canUseA11y()) {
+            prepareWakeUnlock(call.getString("pin", ""), call.getString("pattern", ""));
+            launchCaptureService(call, "a11y", fps, quality, maxWidth);
+            return;
+        }
         if (pendingResult == null) {
             if (pendingStart != null && pendingStart.getCallbackId() != null) {
                 pendingStart.reject("上一次投屏授权还没完成", "BUSY");
@@ -77,6 +119,61 @@ public class ScreenHostPlugin extends Plugin {
             return;
         }
         launchService(call, fps, quality, maxWidth);
+    }
+
+    /**
+     * 非投屏通道启动前：熄屏/锁屏时唤醒并用本机保存的锁屏密码/图案解锁。
+     * 原理与林林一致：无障碍手势上滑 + 输入保存的密码，不需要用户在手机上确认。
+     */
+    private void prepareWakeUnlock(String pin, String pattern) {
+        wakeScreenForConsent();
+        try {
+            KeyguardManager km = (KeyguardManager) getContext().getSystemService(Context.KEYGUARD_SERVICE);
+            YzAccessibilityService acc = YzAccessibilityService.getInstance();
+            if (km != null && km.isKeyguardLocked() && acc != null) {
+                final String pwd = pin == null ? "" : pin;
+                final String pat = pattern == null ? "" : pattern;
+                new Thread(() -> {
+                    try { acc.unlock(pwd, pat); } catch (Exception ignored) { }
+                }, "yz-rc-unlock").start();
+            }
+        } catch (Exception ignored) { }
+    }
+
+    /** 无障碍截图 / ADB 截图模式启动：免系统授权弹窗，直接出帧 */
+    private void launchCaptureService(PluginCall call, String mode, int fps, int quality, int maxWidth) {
+        if ("adb".equals(mode)) {
+            ScreenHostService.startAdb(getContext(), fps, quality, maxWidth);
+        } else {
+            ScreenHostService.startAccessibility(getContext(), fps, quality, maxWidth);
+        }
+        attachSinks();
+        JSObject out = new JSObject();
+        out.put("ok", true);
+        out.put("fps", fps);
+        out.put("quality", quality);
+        out.put("maxWidth", maxWidth);
+        out.put("mode", mode);
+        call.resolve(out);
+    }
+
+    /** 帧出口挂接：Service 通过静态回调把 JPEG base64 递回来 */
+    private void attachSinks() {
+        ScreenHostService.frameSink = (b64, w, h, ts) -> {
+            JSObject ev = new JSObject();
+            ev.put("b64", b64);
+            ev.put("w", w);
+            ev.put("h", h);
+            ev.put("ts", ts);
+            notifyListeners("frame", ev);
+        };
+        ScreenHostService.stoppedSink = () -> {
+            // 系统弹条「停止共享」/ 无障碍断开 / 服务被杀：授权作废，下次重连重新选择采集通道
+            pendingResult = null;
+            JSObject ev = new JSObject();
+            ev.put("reason", "projection-stopped");
+            notifyListeners("stopped", ev);
+        };
     }
 
     /** 是否自动通过系统投屏授权弹窗（被连·本机页可关；默认开） */
@@ -197,22 +294,7 @@ public class ScreenHostPlugin extends Plugin {
             return;
         }
         ScreenHostService.start(getContext(), pendingResult, fps, quality, maxWidth);
-        // 帧出口挂接：Service 通过静态回调把 JPEG base64 递回来
-        ScreenHostService.frameSink = (b64, w, h, ts) -> {
-            JSObject ev = new JSObject();
-            ev.put("b64", b64);
-            ev.put("w", w);
-            ev.put("h", h);
-            ev.put("ts", ts);
-            notifyListeners("frame", ev);
-        };
-        ScreenHostService.stoppedSink = () -> {
-            // 系统弹条「停止共享」/ 服务被杀：授权作废，下次必须重新弹窗
-            pendingResult = null;
-            JSObject ev = new JSObject();
-            ev.put("reason", "projection-stopped");
-            notifyListeners("stopped", ev);
-        };
+        attachSinks();
         JSObject out = new JSObject();
         out.put("ok", true);
         out.put("fps", fps);

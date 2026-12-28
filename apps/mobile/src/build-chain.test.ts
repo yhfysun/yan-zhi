@@ -399,4 +399,45 @@ describe('Android 打包链接线', () => {
     expect(adapter).toContain('nativeAsr:');
     expect(adapter).toContain('nativeTranscribeSpeech');
   });
+
+  it('★ 远控被控端双通道免弹窗采集：adb 优先 → 无障碍截图 → MediaProjection 兜底', () => {
+    const apply = read('scripts/apply-native-screen-host.cjs');
+    // 前台类型必须同时声明 mediaProjection 与 specialUse，否则非投屏通道 startForeground 抛异常
+    expect(apply).toContain('mediaProjection|specialUse');
+    expect(apply).toContain('PROPERTY_SPECIAL_USE_FGS_SUBTYPE');
+    // 自闭合 <service ... /> 与规范 XML 不一致都要被替换（幂等）
+    expect(apply).toContain('xml.match(SERVICE_BLOCK_RE)[0] !== SERVICE_XML');
+
+    const plugin = read('native/android-screen-host/ScreenHostPlugin.java');
+    expect(plugin).toContain('launchCaptureService(call, "adb"');
+    expect(plugin).toContain('launchCaptureService(call, "a11y"');
+    expect(plugin).toContain('prepareWakeUnlock(');
+    // 通道顺序：已在采集只调档 → adb → a11y → 投屏兜底
+    expect(plugin.indexOf('if (canUseAdb())')).toBeLessThan(plugin.indexOf('if (canUseA11y())'));
+    expect(plugin.indexOf('if (canUseA11y())')).toBeLessThan(plugin.indexOf('if (pendingResult == null)'));
+
+    const service = read('native/android-screen-host/ScreenHostService.java');
+    expect(service).toContain('startAccessibility(');
+    expect(service).toContain('startAdb(');
+    expect(service).toContain('FOREGROUND_SERVICE_TYPE_SPECIAL_USE');
+    expect(service).toContain('grabA11yFrame(');
+    expect(service).toContain('grabAdbFrame(');
+    // 非投屏通道系统限频约 3fps，间隔下限 380ms
+    expect(service).toContain('Math.max(380L, 1000L / Math.max(1, fps))');
+
+    const a11y = read('native/android-phone-use/YzAccessibilityService.java');
+    expect(a11y).toContain('takeScreenshot(Display.DEFAULT_DISPLAY');
+    // 系统限频 333ms，留 10ms 余量避免 ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT
+    expect(a11y).toContain('SHOT_MIN_INTERVAL_MS = 345L');
+
+    const adbBridge = read('native/android-phone-use/AdbShellBridge.java');
+    expect(adbBridge).toContain('"screencap -p"');
+    expect(adbBridge).toContain('yz_phone_use');
+    expect(adbBridge).toContain('wireless_connect_port');
+    // 固定命令：不接受外部传入 command
+    expect(adbBridge).not.toContain('String command');
+    const client = read('native/android-phone-use/AdbWirelessClient.java');
+    expect(client).toContain('runShellBytes(');
+    expect(client).toContain('output.toByteArray()');
+  });
 });

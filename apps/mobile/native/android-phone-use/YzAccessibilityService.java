@@ -4,11 +4,17 @@ import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.app.KeyguardManager;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Path;
 import android.graphics.Rect;
+import android.hardware.HardwareBuffer;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.util.DisplayMetrics;
+import android.view.Display;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 
@@ -65,6 +71,87 @@ public class YzAccessibilityService extends AccessibilityService {
 
     public static YzAccessibilityService getInstance() {
         return instance;
+    }
+
+    // ---- 无障碍截图（Android 11+ takeScreenshot）：免 MediaProjection 系统授权弹窗 ----
+    public interface ShotCallback {
+        void onShot(Bitmap bmp, String error);
+    }
+
+    /** 系统最低间隔约 333ms，这里留 10ms 余量避免踩 ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT */
+    private static final long SHOT_MIN_INTERVAL_MS = 345L;
+    private final Object shotLock = new Object();
+    private boolean shotInFlight = false;
+    private long lastShotStartAt = 0L;
+
+    public boolean supportsScreenShot() {
+        return Build.VERSION.SDK_INT >= 30;
+    }
+
+    /**
+     * 异步截一帧整屏（无障碍通道，无需用户确认）。回调可能在主线程触发。
+     * 失败（过频/正在截/版本低/系统拒绝）时 bmp 为 null，error 给出原因。
+     */
+    public void captureScreen(final ShotCallback cb) {
+        if (cb == null) return;
+        if (Build.VERSION.SDK_INT < 30) {
+            cb.onShot(null, "unsupported");
+            return;
+        }
+        synchronized (shotLock) {
+            if (shotInFlight) {
+                cb.onShot(null, "busy");
+                return;
+            }
+            long now = System.currentTimeMillis();
+            if (now - lastShotStartAt < SHOT_MIN_INTERVAL_MS) {
+                cb.onShot(null, "interval");
+                return;
+            }
+            shotInFlight = true;
+            lastShotStartAt = now;
+        }
+        Runnable request = new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(),
+                        new TakeScreenshotCallback() {
+                            @Override
+                            public void onSuccess(ScreenshotResult result) {
+                                Bitmap copy = null;
+                                HardwareBuffer hb = result.getHardwareBuffer();
+                                try {
+                                    Bitmap hw = Bitmap.wrapHardwareBuffer(hb, result.getColorSpace());
+                                    if (hw != null) copy = hw.copy(Bitmap.Config.ARGB_8888, false);
+                                } catch (Exception ignored) {
+                                } finally {
+                                    try {
+                                        if (hb != null) hb.close();
+                                    } catch (Exception ignored) {
+                                    }
+                                    synchronized (shotLock) { shotInFlight = false; }
+                                }
+                                cb.onShot(copy, copy == null ? "empty" : null);
+                            }
+
+                            @Override
+                            public void onFailure(int errorCode) {
+                                synchronized (shotLock) { shotInFlight = false; }
+                                cb.onShot(null, "err" + errorCode);
+                            }
+                        });
+                } catch (Exception e) {
+                    synchronized (shotLock) { shotInFlight = false; }
+                    cb.onShot(null, String.valueOf(e.getMessage()));
+                }
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            request.run();
+        } else {
+            new Handler(Looper.getMainLooper()).post(request);
+        }
     }
 
     public static boolean isBlockedPackage(String packageName) {
