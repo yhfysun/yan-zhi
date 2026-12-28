@@ -3388,7 +3388,19 @@ function onPageLeave(): void {
   clearTwoTapFlush();
 }
 
+/**
+ * Android 物理返回键（2026-12-27）：实时远控中拦截系统返回，避免一按返回就路由回退到
+ * 「我的」页并卸载本组件（连接随之断掉、又回不到控制界面）。改为返回键收起/展开
+ * 操作面板——面板里始终有「断开」，退出控制必须显式点「断开」。
+ */
+function onMobileBack(ev: Event): void {
+  if (phase.value !== 'live') return;
+  ev.preventDefault();
+  actionsOpen.value = !actionsOpen.value;
+}
+
 onMounted(() => {
+  document.addEventListener('yz:mobile-back', onMobileBack);
   document.addEventListener('fullscreenchange', onFullscreenChange);
   window.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('keyup', onKeyUp, true);
@@ -3444,6 +3456,7 @@ onBeforeUnmount(() => {
   setNativeImmersive(false);
   stageRO?.disconnect();
   stageRO = null;
+  document.removeEventListener('yz:mobile-back', onMobileBack);
   document.removeEventListener('fullscreenchange', onFullscreenChange);
   window.removeEventListener('keydown', onKeyDown, true);
   window.removeEventListener('keyup', onKeyUp, true);

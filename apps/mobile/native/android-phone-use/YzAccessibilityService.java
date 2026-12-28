@@ -427,7 +427,9 @@ public class YzAccessibilityService extends AccessibilityService {
                 AccessibilityNodeInfo root = getRootInActiveWindow();
                 if (root != null) {
                     String pkg = text(root.getPackageName());
-                    if ("com.android.systemui".equals(pkg) || "android".equals(pkg)) {
+                    // 系统投屏授权弹窗的宿主包在 AOSP 是 com.android.systemui，国产 ROM（MIUI/HyperOS 等）
+                    // 可能是安全中心/权限控制器等其它系统包 —— 只排除言智自己，靠下面的弹窗文案精确判定。
+                    if (!"com.yanzhi.mobile".equals(pkg)) {
                         List<AccessibilityNodeInfo> all = new ArrayList<>();
                         collectTree(root, all, 0);
                         boolean projectionDialog = false;
