@@ -336,11 +336,20 @@
         </template>
       </div>
 
-      <!-- 扫码浮层：摄像头取景解码（jsQR），对准被控端设置页二维码即可直达连接 -->
+      <!-- 扫码浮层：摄像头取景解码（原生优先、jsQR 兜底），对准被控端设置页二维码即可直达连接 -->
       <div v-if="scanning" class="rc-scan" @click.self="stopScan">
         <div class="rc-scan-box">
-          <video ref="scanVideoRef" class="rc-scan-video" autoplay playsinline muted @click="focusScanAt($event)"></video>
-          <div class="rc-scan-tip">对准被控端「设置 → 局域网」的二维码 · 轻点画面可重新对焦</div>
+          <div class="rc-scan-view">
+            <video ref="scanVideoRef" class="rc-scan-video" autoplay playsinline muted @click="focusScanAt($event)"></video>
+            <div class="rc-scan-frame" aria-hidden="true"></div>
+            <span
+              v-if="scanFocusMark.show"
+              class="rc-scan-focus-mark"
+              :style="{ left: `${scanFocusMark.x}%`, top: `${scanFocusMark.y}%` }"
+              aria-hidden="true"
+            ></span>
+          </div>
+          <div class="rc-scan-tip">{{ scanHint }}</div>
           <div v-if="scanError" class="rc-scan-err">{{ scanError }}</div>
           <button class="rc-btn" @click="stopScan">取消</button>
         </div>
@@ -711,8 +720,8 @@ import { useRoute, useRouter } from 'vue-router';
 import type { CSSProperties } from 'vue';
 import { ElMessage } from 'element-plus';
 import QRCode from 'qrcode';
-import jsQR from 'jsqr';
 import { enableContinuousFocus, rearCameraConstraints, tapPointInVideo, triggerSingleFocus } from '../utils/camera-focus';
+import { captureQrFromVideo, createQrFrameDecoder } from '../utils/qr-scan';
 import { parseRcScanPayload, normalizeHostInput } from '../utils/rcScan';
 import { describeConnectError } from '../utils/rcError';
 import { RemoteGestureRecognizer, joystickVector, type RemoteGestureEvent } from '../utils/remote-gesture';
@@ -1548,29 +1557,45 @@ function stopConfirmWatch(): void {
   confirmLeft.value = 0;
 }
 
-// ---- 扫码连接（jsQR 摄像头解码；载荷解析见 utils/rcScan.ts）----
+// ---- 扫码连接（原生 BarcodeDetector 优先、jsQR 兜底；载荷解析见 utils/rcScan.ts）----
 // 被控端二维码 = http://ip:port/remote?code=授权码：系统相机扫 → 打开本页自动连接；
 // 本页「扫码连接」按钮 → 摄像头取景反扫，双向都不用手敲地址和授权码。
 const scanning = ref(false);
 const scanError = ref('');
+const scanHint = ref('正在开启相机…');
+const scanFocusMark = reactive({ show: false, x: 50, y: 50 });
 const scanVideoRef = ref<HTMLVideoElement>();
 let scanStream: MediaStream | null = null;
 let scanTimer = 0;
+let scanRun = 0;
+let scanFocusing = false;
+let scanMarkTimer = 0;
+let scanFocusPoint = { x: 0.5, y: 0.5 };
 
 async function startScan(): Promise<void> {
+  if (scanning.value) return;
   scanError.value = '';
+  scanHint.value = '正在开启相机…';
   scanning.value = true;
+  const run = ++scanRun;
   await nextTick();
+  let acquired: MediaStream;
   try {
-    // 分辨率 + 连续自动对焦（见 utils/camera-focus.ts）：仅写 advanced 在部分 Android WebView 不生效，
-    // 取流后还会按设备 capabilities 用 applyConstraints 再下发一次，并定时/点按重对焦。
-    scanStream = await navigator.mediaDevices.getUserMedia({
+    acquired = await navigator.mediaDevices.getUserMedia({
       video: rearCameraConstraints(),
     });
   } catch (e) {
+    if (run !== scanRun) return;
     scanError.value = `相机不可用：${(e as Error)?.message || e}。也可以用系统相机扫二维码（会直接打开本页并自动连接）。`;
+    scanHint.value = '';
     return;
   }
+  // 用户在授权弹窗期间取消：迟到的流必须立刻停掉，不能留在后台占用相机。
+  if (run !== scanRun || !scanning.value) {
+    for (const track of acquired.getTracks()) track.stop();
+    return;
+  }
+  scanStream = acquired;
   await nextTick();
   const video = scanVideoRef.value;
   if (!video) {
@@ -1578,35 +1603,86 @@ async function startScan(): Promise<void> {
     return;
   }
   video.srcObject = scanStream;
-  try { await video.play(); } catch { /* 个别浏览器需要手势，浮层里有取景画面即可 */ }
-  void enableContinuousFocus(scanStream);
-  // 解码循环：降采样到 480 宽提帧率；持续解不出时每 ~1.2s 触发一次单次对焦（部分机型不会自己重新对焦）
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  video.muted = true;
+  let previewStarted = true;
+  try { await video.play(); } catch { previewStarted = false; }
+  // Initial focus is applied asynchronously so decoding starts immediately.
+  if (run !== scanRun || !scanning.value || !scanStream) return;
+  scanFocusPoint = { x: 0.5, y: 0.5 };
+  scanHint.value = previewStarted ? '对准二维码 · 正在启用自动对焦…' : '相机预览未启动，轻点画面开启';
+  const decoder = createQrFrameDecoder(video);
   let lastFocusAt = Date.now();
-  scanTimer = window.setInterval(() => {
-    if (!scanning.value || !video.videoWidth || !ctx) return;
-    const w = 480;
-    const h = Math.max(1, Math.round((video.videoHeight / video.videoWidth) * w));
-    canvas.width = w;
-    canvas.height = h;
-    ctx.drawImage(video, 0, 0, w, h);
-    const img = ctx.getImageData(0, 0, w, h);
-    const found = jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
-    if (found?.data) {
-      onScanPayload(found.data);
-      return;
+  let decoding = false;
+  let initialFocusPending = true;
+  scanTimer = window.setInterval(async () => {
+    if (decoding || scanFocusing || !scanning.value || run !== scanRun || !scanStream) return;
+    decoding = true;
+    try {
+      const text = await decoder.decode();
+      if (!scanning.value || run !== scanRun) return;
+      if (text) {
+        onScanPayload(text);
+        return;
+      }
+    } catch {
+      // 预览切换或静帧抓取期间 canvas 偶发读不到帧，下一轮自动重试。
+    } finally {
+      decoding = false;
     }
-    if (Date.now() - lastFocusAt > 1200) {
+    if (!initialFocusPending && Date.now() - lastFocusAt > 1800) {
       lastFocusAt = Date.now();
-      void triggerSingleFocus(scanStream);
+      void triggerSingleFocus(scanStream, scanFocusPoint);
     }
-  }, 150);
+  }, 130);
+  void enableContinuousFocus(scanStream, scanFocusPoint).then((focusMode) => {
+    if (!scanning.value || run !== scanRun || scanFocusing) return;
+    scanHint.value = !previewStarted
+      ? '相机预览未启动，轻点画面开启'
+      : (focusMode
+          ? '对准二维码 · 轻点画面可重新对焦并识别'
+          : '对准二维码 · 当前相机未开放对焦控制，请保持手机稳定');
+  }).finally(() => {
+    initialFocusPending = false;
+  });
 }
 
-/** 轻点取景画面：按点击位置触发一次对焦 */
-function focusScanAt(ev: MouseEvent): void {
-  void triggerSingleFocus(scanStream, tapPointInVideo(ev, scanVideoRef.value));
+/** 轻点取景画面：重设对焦区域，并抓一张静帧直接解码。 */
+async function focusScanAt(ev: MouseEvent): Promise<void> {
+  const video = scanVideoRef.value;
+  if (!video || !scanStream || !scanning.value || scanFocusing) return;
+  const rect = video.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+  scanFocusMark.x = Math.min(100, Math.max(0, ((ev.clientX - rect.left) / rect.width) * 100));
+  scanFocusMark.y = Math.min(100, Math.max(0, ((ev.clientY - rect.top) / rect.height) * 100));
+  scanFocusMark.show = true;
+  if (scanMarkTimer) clearTimeout(scanMarkTimer);
+  scanFocusing = true;
+  scanHint.value = '正在对焦并识别…';
+  const run = scanRun;
+  try {
+    if (video.paused) await video.play().catch(() => undefined);
+    if (!scanning.value || run !== scanRun) return;
+    const point = tapPointInVideo(ev, video);
+    if (point) scanFocusPoint = point;
+    const focused = await triggerSingleFocus(scanStream, point);
+    if (!scanning.value || run !== scanRun) return;
+    await new Promise((resolve) => window.setTimeout(resolve, 260));
+    if (!scanning.value || run !== scanRun) return;
+    const shot = await captureQrFromVideo(video);
+    if (!scanning.value || run !== scanRun) return;
+    if (shot.text) {
+      onScanPayload(shot.text);
+      return;
+    }
+    scanHint.value = focused
+      ? '已重新对焦，请让二维码完整落入取景框'
+      : '当前相机不支持手动对焦，请保持手机稳定';
+  } finally {
+    if (run === scanRun) {
+      scanFocusing = false;
+      scanMarkTimer = window.setTimeout(() => { scanFocusMark.show = false; scanMarkTimer = 0; }, 650);
+    }
+  }
 }
 
 function onScanPayload(text: string): void {
@@ -1622,10 +1698,22 @@ function onScanPayload(text: string): void {
 }
 
 function stopScan(): void {
+  scanRun++;
   scanning.value = false;
   if (scanTimer) {
     clearInterval(scanTimer);
     scanTimer = 0;
+  }
+  if (scanMarkTimer) {
+    clearTimeout(scanMarkTimer);
+    scanMarkTimer = 0;
+  }
+  scanFocusing = false;
+  scanFocusMark.show = false;
+  const video = scanVideoRef.value;
+  if (video) {
+    if (video.srcObject === scanStream) video.srcObject = null;
+    try { video.pause(); } catch { /* 节点卸载时可能已不可暂停 */ }
   }
   if (scanStream) {
     for (const track of scanStream.getTracks()) track.stop();
@@ -4037,10 +4125,14 @@ onBeforeUnmount(() => {
 
 .rc-drop-hint { position: absolute; inset: 12px; border: 2px dashed #4c8dff; border-radius: 14px; background: rgba(22, 35, 58, 0.72); display: flex; align-items: center; justify-content: center; font-size: 16px; color: #bcd2ff; z-index: 12; pointer-events: none; }
 
-/* 扫码浮层（setup 阶段）：摄像头取景 + jsQR 解码 */
+/* 扫码浮层（setup 阶段）：摄像头取景 + 原生/jsQR 解码 */
 .rc-scan { position: fixed; inset: 0; background: rgba(8, 11, 15, 0.86); display: flex; align-items: center; justify-content: center; z-index: 200; padding: 16px; }
 .rc-scan-box { width: min(440px, 100%); background: #171c23; border: 1px solid #2a323e; border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px; align-items: center; }
-.rc-scan-video { width: 100%; max-width: 400px; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; background: #000; }
+.rc-scan-view { position: relative; width: 100%; max-width: 400px; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 10px; background: #000; }
+.rc-scan-video { display: block; width: 100%; height: 100%; object-fit: cover; background: #000; }
+.rc-scan-frame { position: absolute; inset: 17%; border: 2px solid rgba(255, 255, 255, 0.9); border-radius: 10px; box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.42); pointer-events: none; }
+.rc-scan-focus-mark { position: absolute; width: 30px; height: 30px; border: 2px solid #8be0b5; border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25); }
+.rc-scan-focus-mark::after { content: ''; position: absolute; width: 4px; height: 4px; left: 50%; top: 50%; border-radius: 50%; background: #8be0b5; transform: translate(-50%, -50%); }
 .rc-scan-tip { font-size: 13px; color: #8a94a3; text-align: center; }
 .rc-scan-err { font-size: 12.5px; color: #f0b6c2; line-height: 1.6; text-align: center; }
 

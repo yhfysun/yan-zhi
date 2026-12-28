@@ -17,37 +17,76 @@ describe('camera-focus 扫码对焦增强', () => {
   });
 
   it('按设备 capabilities 选择连续对焦模式并 applyConstraints', async () => {
-    const { stream, apply } = fakeStream({ focusMode: ['auto', 'continuous'] });
+    const { stream, apply } = fakeStream({ focusMode: ['single-shot', 'continuous'] });
     await expect(enableContinuousFocus(stream)).resolves.toBe('continuous');
-    expect(apply).toHaveBeenCalledWith({ advanced: [{ focusMode: 'continuous' }] });
+    expect(apply).toHaveBeenCalledWith({ focusMode: 'continuous' });
   });
 
-  it('设备不支持连续对焦时回落 auto', async () => {
-    const { stream, apply } = fakeStream({ focusMode: ['auto'] });
-    await expect(enableContinuousFocus(stream)).resolves.toBe('auto');
-    expect(apply).toHaveBeenCalledWith({ advanced: [{ focusMode: 'auto' }] });
+  it('设备只支持 single-shot 时使用有效枚举，不发送不存在的 auto', async () => {
+    const { stream, apply } = fakeStream({ focusMode: ['single-shot'] });
+    await expect(enableContinuousFocus(stream)).resolves.toBe('single-shot');
+    expect(apply).toHaveBeenCalledWith({ focusMode: 'single-shot' });
+    expect(JSON.stringify(apply.mock.calls)).not.toContain('"auto"');
   });
 
-  it('支持 single-shot + pointsOfInterest 时点按对焦带兴趣点并自动回连续对焦', async () => {
+  it('点按保持 continuous 并更新兴趣点，避免 Chromium 把 single-shot 预览切换当空操作', async () => {
+    const { stream, apply } = fakeStream({ focusMode: ['single-shot', 'continuous'], pointsOfInterest: [true] });
+    await expect(triggerSingleFocus(stream, { x: 1.5, y: -0.2 })).resolves.toBe(true);
+    expect(apply).toHaveBeenCalledWith({
+      focusMode: 'continuous',
+      pointsOfInterest: [{ x: 1, y: 0 }],
+    });
+    expect(JSON.stringify(apply.mock.calls)).not.toContain('single-shot');
+  });
+
+  it('标准约束被旧 WebView 拒绝时回退 advanced 写法', async () => {
+    const apply = vi.fn()
+      .mockRejectedValueOnce(new Error('unsupported'))
+      .mockResolvedValueOnce(undefined);
+    const { stream } = fakeStream({ focusMode: ['continuous'] }, apply);
+    await expect(enableContinuousFocus(stream)).resolves.toBe('continuous');
+    expect(apply).toHaveBeenNthCalledWith(1, { focusMode: 'continuous' });
+    expect(apply).toHaveBeenNthCalledWith(2, { advanced: [{ focusMode: 'continuous' }] });
+  });
+
+  it('所有对焦约束都被拒绝时返回空，界面可显示真实降级提示', async () => {
+    const apply = vi.fn().mockRejectedValue(new Error('overconstrained'));
+    const { stream } = fakeStream({ focusMode: ['continuous'] }, apply);
+    await expect(enableContinuousFocus(stream)).resolves.toBe('');
+    expect(await triggerSingleFocus(stream)).toBe(false);
+  });
+
+  it('浏览器表面接受约束但 settings 仍不是 continuous 时，不误报对焦成功', async () => {
+    const track = {
+      getCapabilities: () => ({ focusMode: ['continuous'] }),
+      applyConstraints: vi.fn().mockResolvedValue(undefined),
+      getSettings: () => ({ focusMode: 'manual' }),
+    };
+    const stream = { getVideoTracks: () => [track] } as unknown as MediaStream;
+    await expect(enableContinuousFocus(stream)).resolves.toBe('');
+  });
+
+  it('applyConstraints 本身卡住时也不会拖死取流后的扫码循环', async () => {
     vi.useFakeTimers();
     try {
-      const { stream, apply } = fakeStream({ focusMode: ['single-shot', 'continuous'], pointsOfInterest: [true] });
-      await triggerSingleFocus(stream, { x: 1.5, y: -0.2 });
-      expect(apply).toHaveBeenCalledWith({
-        advanced: [{ focusMode: 'single-shot', pointsOfInterest: [{ x: 1, y: 0 }] }],
-      });
-      vi.advanceTimersByTime(1000);
-      expect(apply).toHaveBeenCalledWith({ advanced: [{ focusMode: 'continuous' }] });
+      const apply = vi.fn(() => new Promise<void>(() => undefined));
+      const { stream } = fakeStream({ focusMode: ['continuous'] }, apply);
+      const pending = enableContinuousFocus(stream);
+      await vi.advanceTimersByTimeAsync(1800);
+      await expect(pending).resolves.toBe('');
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('tapPointInVideo 把点击坐标归一化到视频画面内', () => {
+  it('tapPointInVideo 把点击坐标归一化，并按 object-fit: cover 反算被裁掉的区域', () => {
     const video = {
-      getBoundingClientRect: () => ({ left: 100, top: 50, width: 200, height: 100 }),
+      videoWidth: 1920,
+      videoHeight: 1080,
+      getBoundingClientRect: () => ({ left: 100, top: 50, width: 200, height: 200 }),
     } as unknown as HTMLVideoElement;
-    const pt = tapPointInVideo({ clientX: 200, clientY: 100 } as MouseEvent, video);
-    expect(pt).toEqual({ x: 0.5, y: 0.5 });
+    expect(tapPointInVideo({ clientX: 200, clientY: 150 } as MouseEvent, video)).toEqual({ x: 0.5, y: 0.5 });
+    expect(tapPointInVideo({ clientX: 100, clientY: 150 } as MouseEvent, video)).toEqual({ x: 0.21875, y: 0.5 });
+    expect(tapPointInVideo({ clientX: 300, clientY: 150 } as MouseEvent, video)).toEqual({ x: 0.78125, y: 0.5 });
   });
 });

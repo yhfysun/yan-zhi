@@ -2,7 +2,7 @@
   <div class="cs-root">
     <!-- 相机实时扫码 -->
     <div v-if="mode === 'camera'" class="cs-cam">
-      <video ref="videoRef" class="cs-video" playsinline muted @click="focusAt($event)"></video>
+      <video ref="videoRef" class="cs-video" autoplay playsinline muted @click="focusAt($event)"></video>
       <div class="cs-frame"><span class="cs-corner c1"></span><span class="cs-corner c2"></span><span class="cs-corner c3"></span><span class="cs-corner c4"></span></div>
       <div class="cs-tip">{{ scanTip }}</div>
       <button v-if="hasTorch" class="cs-torch" @click="toggleTorch">{{ torchOn ? '关灯' : '手电' }}</button>
@@ -28,13 +28,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, nextTick, onBeforeUnmount } from 'vue';
+import { ref, nextTick, onBeforeUnmount, onMounted } from 'vue';
 import { ElMessage } from 'element-plus';
 import { PictureFilled } from '@element-plus/icons-vue';
-import jsQR from 'jsqr';
 import { api } from '../../api/client';
 import { extractContactVision } from '../../utils/contact-vision';
 import { enableContinuousFocus, rearCameraConstraints, tapPointInVideo, triggerSingleFocus } from '../../utils/camera-focus';
+import { captureQrFromVideo, createQrFrameDecoder, decodeQrBlob } from '../../utils/qr-scan';
 
 const emit = defineEmits<{ (e: 'result', payload: { text?: string; fields?: any; source: string }): void }>();
 
@@ -45,9 +45,12 @@ const videoRef = ref<HTMLVideoElement>();
 const fileRef = ref<HTMLInputElement>();
 let stream: MediaStream | null = null;
 let timer = 0;
+let cameraSession = 0;
 const hasTorch = ref(false);
 const torchOn = ref(false);
 let busy = false;
+let focusing = false;
+let cameraFocusPoint = { x: 0.5, y: 0.5 };
 
 function done(text: string, source: string) {
   stopCamera();
@@ -63,54 +66,113 @@ async function switchMode(m: 'camera' | 'file') {
 }
 
 async function startCamera() {
+  if (stream || busy) return;
+  const session = ++cameraSession;
   status.value = '正在开启相机…';
+  scanTip.value = '';
+  let acquired: MediaStream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
+    acquired = await navigator.mediaDevices.getUserMedia({
       video: rearCameraConstraints(),
     });
   } catch (e: any) {
+    if (session !== cameraSession) return;
     status.value = '相机不可用';
     scanTip.value = '可用「选图识别」从相册导入';
     ElMessage.warning('无法访问相机，已切到选图模式；也可在系统相机扫码后再选图');
     mode.value = 'file';
     return;
   }
+  if (session !== cameraSession || mode.value !== 'camera') {
+    for (const track of acquired.getTracks()) track.stop();
+    return;
+  }
+  stream = acquired;
   await nextTick();
   const video = videoRef.value;
   if (!video) { stopCamera(); return; }
   video.srcObject = stream;
-  try { await video.play(); } catch { /* 需手势时忽略 */ }
-  void enableContinuousFocus(stream);
+  let previewStarted = true;
+  try { await video.play(); } catch { previewStarted = false; }
   const track = stream.getVideoTracks()[0];
   const caps: any = track?.getCapabilities?.() || {};
   hasTorch.value = !!caps.torch;
-  status.value = '扫描中… 轻点画面可对焦';
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  status.value = '扫描中…';
+  scanTip.value = previewStarted ? '正在启用自动对焦…' : '轻点画面开启相机预览';
+  cameraFocusPoint = { x: 0.5, y: 0.5 };
+  const decoder = createQrFrameDecoder(video);
   let lastFocusAt = Date.now();
-  timer = window.setInterval(() => {
-    if (busy || mode.value !== 'camera' || !video || !video.videoWidth || !ctx) return;
-    const w = 480; const h = Math.max(1, Math.round((video.videoHeight / video.videoWidth) * w));
-    canvas.width = w; canvas.height = h;
-    ctx.drawImage(video, 0, 0, w, h);
-    const img = ctx.getImageData(0, 0, w, h);
-    const found = jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
-    if (found?.data) { busy = true; done(found.data, 'qr'); return; }
-    if (Date.now() - lastFocusAt > 1200) {
-      lastFocusAt = Date.now();
-      void triggerSingleFocus(stream);
+  let decoding = false;
+  let initialFocusPending = true;
+  timer = window.setInterval(async () => {
+    if (decoding || busy || focusing || mode.value !== 'camera' || session !== cameraSession || !stream) return;
+    decoding = true;
+    try {
+      const text = await decoder.decode();
+      if (!text || session !== cameraSession || mode.value !== 'camera') return;
+      busy = true;
+      done(text, 'qr');
+    } catch {
+      // 相机切换或静帧抓取时偶发拿不到完整视频帧，下一轮自动重试。
+    } finally {
+      decoding = false;
     }
-  }, 150);
+    if (!initialFocusPending && Date.now() - lastFocusAt > 1800 && stream && session === cameraSession) {
+      lastFocusAt = Date.now();
+      void triggerSingleFocus(stream, cameraFocusPoint);
+    }
+  }, 140);
+  void enableContinuousFocus(stream, cameraFocusPoint).then((focusMode) => {
+    if (session !== cameraSession || mode.value !== 'camera' || focusing) return;
+    scanTip.value = !previewStarted
+      ? '轻点画面开启相机预览'
+      : (focusMode ? '轻点画面可重新对焦并识别' : '当前相机未开放对焦控制，请保持手机稳定');
+  }).finally(() => {
+    initialFocusPending = false;
+  });
 }
 
-/** 轻点取景画面：按点击位置触发一次对焦 */
-function focusAt(ev: MouseEvent): void {
-  void triggerSingleFocus(stream, tapPointInVideo(ev, videoRef.value));
+/** 轻点取景画面：重设对焦区域，并抓一张静帧直接解码。 */
+async function focusAt(ev: MouseEvent): Promise<void> {
+  const video = videoRef.value;
+  if (busy || focusing || !video || !stream || mode.value !== 'camera') return;
+  const session = cameraSession;
+  focusing = true;
+  scanTip.value = '正在对焦并识别…';
+  try {
+    if (video.paused) await video.play().catch(() => undefined);
+    if (session !== cameraSession || mode.value !== 'camera' || !stream) return;
+    const point = tapPointInVideo(ev, video);
+    if (point) cameraFocusPoint = point;
+    const focused = await triggerSingleFocus(stream, point);
+    if (session !== cameraSession || mode.value !== 'camera' || !stream) return;
+    await new Promise((resolve) => window.setTimeout(resolve, 260));
+    if (session !== cameraSession || mode.value !== 'camera' || !stream) return;
+    const shot = await captureQrFromVideo(video);
+    if (session !== cameraSession || mode.value !== 'camera' || !stream) return;
+    if (shot.text) {
+      busy = true;
+      done(shot.text, 'qr');
+      return;
+    }
+    scanTip.value = focused ? '已重新对焦，请让二维码完整落入取景框' : '当前相机不支持手动对焦，请保持手机稳定';
+  } finally {
+    if (session === cameraSession) focusing = false;
+  }
 }
 
 function stopCamera() {
+  cameraSession++;
   if (timer) { clearInterval(timer); timer = 0; }
+  const video = videoRef.value;
+  if (video) {
+    if (video.srcObject === stream) video.srcObject = null;
+    try { video.pause(); } catch { /* 旧 WebView 在节点卸载时可能已不可暂停 */ }
+  }
   if (stream) { for (const t of stream.getTracks()) t.stop(); stream = null; }
+  hasTorch.value = false;
+  torchOn.value = false;
+  focusing = false;
 }
 
 async function toggleTorch() {
@@ -120,16 +182,16 @@ async function toggleTorch() {
   try { await track.applyConstraints({ advanced: [{ torch: torchOn.value } as any] }); } catch { torchOn.value = false; }
 }
 
-// 选图：先 jsQR 解码二维码；没有则交给后端本地 OCR（名片照片）
+// 选图：先本地解码二维码；没有则交给后端本地 OCR（名片照片）
 async function onFile(ev: Event) {
   const file = (ev.target as HTMLInputElement).files?.[0];
   if (fileRef.value) fileRef.value.value = '';
   if (!file) return;
   busy = true;
   status.value = '解析中…';
-  const dataUrl = await readAsDataUrl(file);
-  const qrText = await decodeQr(dataUrl);
+  const qrText = await decodeQrBlob(file);
   if (qrText) { done(qrText, 'qr'); return; }
+  const dataUrl = await readAsDataUrl(file);
   const b64 = String(dataUrl).split(',')[1] || '';
   const mime = (String(dataUrl).match(/^data:([^;]+)/) || [])[1] || 'image/png';
   // 大模型优先：有 vision 模型就直接抽结构化字段
@@ -157,19 +219,8 @@ function rMsg(e: any): string { return (e && e.error) || String(e?.message || e 
 function readAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result)); r.onerror = reject; r.readAsDataURL(file); });
 }
-async function decodeQr(dataUrl: string): Promise<string | null> {
-  const img = new Image();
-  await new Promise<void>((res, rej) => { img.onload = () => res(); img.onerror = rej; img.src = dataUrl; });
-  const canvas = document.createElement('canvas');
-  canvas.width = img.naturalWidth || img.width; canvas.height = img.naturalHeight || img.height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-  ctx.drawImage(img, 0, 0);
-  const d = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const code = jsQR(d.data, d.width, d.height);
-  return code ? code.data : null;
-}
 
+onMounted(() => { void startCamera(); });
 onBeforeUnmount(stopCamera);
 defineExpose({ startCamera });
 </script>
@@ -178,13 +229,13 @@ defineExpose({ startCamera });
 .cs-root { display: flex; flex-direction: column; gap: 12px; }
 .cs-cam { position: relative; width: 100%; aspect-ratio: 3 / 4; max-height: 60vh; background: #000; border-radius: 14px; overflow: hidden; }
 .cs-video { width: 100%; height: 100%; object-fit: cover; }
-.cs-frame { position: absolute; inset: 18%; border-radius: 12px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .45); }
+.cs-frame { position: absolute; inset: 18%; border-radius: 12px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .45); pointer-events: none; }
 .cs-corner { position: absolute; width: 26px; height: 26px; border: 3px solid var(--el-color-primary); }
 .cs-corner.c1 { top: -2px; left: -2px; border-right: 0; border-bottom: 0; border-radius: 8px 0 0 0; }
 .cs-corner.c2 { top: -2px; right: -2px; border-left: 0; border-bottom: 0; border-radius: 0 8px 0 0; }
 .cs-corner.c3 { bottom: -2px; left: -2px; border-right: 0; border-top: 0; border-radius: 0 0 0 8px; }
 .cs-corner.c4 { bottom: -2px; right: -2px; border-left: 0; border-top: 0; border-radius: 0 0 8px 0; }
-.cs-tip { position: absolute; left: 0; right: 0; bottom: 14px; text-align: center; color: #fff; font-size: 13px; }
+.cs-tip { position: absolute; left: 0; right: 0; bottom: 14px; text-align: center; color: #fff; font-size: 13px; pointer-events: none; }
 .cs-torch { position: absolute; top: 12px; right: 12px; background: rgba(0, 0, 0, .5); color: #fff; border: 0; border-radius: 20px; padding: 6px 14px; font-size: 13px; }
 .cs-file { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 24px 0; }
 .cs-desc { color: var(--el-text-color-secondary); font-size: 13px; text-align: center; margin: 0; }
