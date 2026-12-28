@@ -102,6 +102,59 @@ const KLINE_ANALYSIS = {
     }],
     fetchedAt: Date.now(),
   },
+  policySearch: {
+    query: '浦发银行 行业 政策 发文 site:gov.cn',
+    status: 'ok' as const,
+    results: [{
+      title: '国家金融监督管理总局关于做好科技金融服务的通知',
+      url: 'https://www.nfra.gov.cn/cn/view/pages/test.html',
+      snippet: '要求银行完善科技金融服务机制。',
+      source: 'nfra.gov.cn',
+      publishedAt: '2026-12-15',
+      official: true,
+    }],
+    fetchedAt: Date.now(),
+  },
+  intelligence: {
+    majorDirection: {
+      stance: 'bullish' as const,
+      summary: '政策面偏积极，但息差与资产质量仍需经营数据验证。',
+      drivers: ['科技金融政策支持', '近期舆情偏积极'],
+      watchpoints: ['关注配套细则和信贷投放节奏'],
+    },
+    industry: {
+      stance: 'neutral' as const,
+      summary: '银行业整体稳健，科技金融带来结构性机会，行业分化仍在延续。',
+      opportunities: ['科技企业融资需求增长'],
+      risks: ['净息差承压'],
+      marketSignals: ['银行板块 +1.2%。', '以上仅反映市场轮动，不代表公司所属行业。'],
+    },
+    trend: {
+      shortTerm: '近期舆情偏强，短线仍有消息面支撑。',
+      mediumTerm: '中期方向取决于政策落地与盈利改善能否同步。',
+      signals: ['政策信号明确'],
+      counterSignals: ['若信贷投放低于预期则判断转弱'],
+    },
+    policy: {
+      status: 'found' as const,
+      summary: '监管通知强调完善科技金融服务机制，对具备科技客群基础的银行偏积极。',
+      documents: [{
+        title: '国家金融监督管理总局关于做好科技金融服务的通知',
+        issuer: '国家金融监督管理总局',
+        documentNumber: '',
+        publishedAt: '2026-12-15',
+        sourceUrl: 'https://www.nfra.gov.cn/cn/view/pages/test.html',
+        sourceName: 'nfra.gov.cn',
+        policyLevel: 'regulatory' as const,
+        isOfficial: true,
+        relevance: 'high' as const,
+        keyRequirements: ['完善科技金融服务机制'],
+        impact: '政策要求强化科技金融服务，可能带动相关信贷投放与产品创新。',
+        affectedSegments: ['科技信贷', '综合金融服务'],
+        watchpoints: ['关注配套细则与试点名单'],
+      }],
+    },
+  },
   source: 'llm' as const,
   disclaimer: '以上内容基于历史行情与公开资讯自动生成，可能滞后或误判，仅供参考，不构成任何投资建议。',
   generatedAt: Date.now(),
@@ -365,7 +418,7 @@ describe('舆情分析页（真实挂载）', () => {
     app.unmount();
   });
 
-  it('K 线智能分析：点击按钮才请求模型，展示明日走势参考、依据、风险和免责声明', async () => {
+  it('综合研判：点击按钮才请求模型，展示大方向、行业、趋势、政策发文与免责声明', async () => {
     const company = {
       id: 'co-listed', name: '浦发银行', aliases: [], stock_code: 'sh600000', stock_name: '浦发银行',
       is_listed: true, kline_synced_at: Date.now(),
@@ -387,21 +440,33 @@ describe('舆情分析页（真实挂载）', () => {
     expect(postSpy).not.toHaveBeenCalled();
 
     const analyzeButton = Array.from(host.querySelectorAll('.sentiment-kline-actions .el-button'))
-      .find((node) => node.textContent?.includes('智能分析')) as HTMLButtonElement;
+      .find((node) => node.textContent?.includes('综合研判')) as HTMLButtonElement;
     expect(analyzeButton).toBeTruthy();
     analyzeButton.click();
     await settle(12);
 
-    expect(postSpy).toHaveBeenCalledWith('/sentiment/companies/co-listed/kline/analyze');
+    expect(postSpy).toHaveBeenCalledWith('/sentiment/companies/co-listed/analyze');
     const analysisCard = host.querySelector('.sentiment-analysis-card');
     expect(analysisCard).toBeTruthy();
-    expect(analysisCard?.textContent).toContain('明日走势参考');
+    expect(analysisCard?.textContent).toContain('行业、趋势与政策');
+    expect(analysisCard?.textContent).toContain('大方向判断');
+    expect(analysisCard?.textContent).toContain('行业分析');
+    expect(analysisCard?.textContent).toContain('行业板块快照');
+    expect(analysisCard?.textContent).toContain('不代表公司所属行业');
+    expect(analysisCard?.textContent).toContain('趋势判断');
+    expect(analysisCard?.textContent).toContain('政府发文解读');
+    expect(analysisCard?.textContent).toContain('官方原文');
+    expect(analysisCard?.textContent).toContain('国家金融监督管理总局关于做好科技金融服务的通知');
+    expect(analysisCard?.textContent).toContain('政策要求强化科技金融服务');
     expect(analysisCard?.textContent).toContain('偏强');
     expect(analysisCard?.textContent).toContain('置信度 中');
     expect(analysisCard?.textContent).toContain('若跌破 MA10 则偏强判断失效');
     expect(analysisCard?.textContent).toContain('已检索 1 条');
     expect(analysisCard?.textContent).toContain('浦发银行最新业务公告');
-    expect(analysisCard?.querySelector('a')?.getAttribute('href')).toBe('https://finance.eastmoney.com/a/test.html');
+    expect(analysisCard?.querySelector('.sentiment-analysis-web a')?.getAttribute('href'))
+      .toBe('https://finance.eastmoney.com/a/test.html');
+    expect(analysisCard?.querySelector('.sentiment-policy-document a')?.getAttribute('href'))
+      .toBe('https://www.nfra.gov.cn/cn/view/pages/test.html');
     expect(analysisCard?.textContent).toContain('仅供参考，不构成任何投资建议');
     app.unmount();
   });
@@ -477,11 +542,13 @@ describe('舆情分析页（真实挂载）', () => {
     const detail = document.querySelector('.sentiment-record-detail');
     expect(detail?.textContent).toContain('主要依据');
     expect(detail?.textContent).toContain('浦发银行最新业务公告');
+    expect(detail?.textContent).toContain('政府发文解读');
+    expect(detail?.textContent).toContain('国家金融监督管理总局关于做好科技金融服务的通知');
     expect(detail?.textContent).toContain('仅供参考');
     app.unmount();
   });
 
-  it('一键分析：只列出有股票的企业，可全选批量分析并自动切到分析记录', async () => {
+  it('一键分析：覆盖全部企业，未上市企业也走综合研判并自动切到分析记录', async () => {
     const companyA = {
       id: 'co-a', name: '甲科技', aliases: [], stock_code: 'sh600001', stock_name: '甲科技',
       is_listed: true, kline_synced_at: Date.now(),
@@ -515,8 +582,8 @@ describe('舆情分析页（真实挂载）', () => {
       .find((node) => node.textContent?.includes('一键分析')) as HTMLButtonElement;
     batchButton.click();
     await settle(8);
-    expect(document.querySelectorAll('.batch-company-item')).toHaveLength(2);
-    expect(document.querySelector('.batch-company-list')?.textContent).not.toContain('未上市公司');
+    expect(document.querySelectorAll('.batch-company-item')).toHaveLength(3);
+    expect(document.querySelector('.batch-company-list')?.textContent).toContain('未上市公司');
     const selectAllButton = Array.from(document.querySelectorAll('.batch-analysis-toolbar .el-button'))
       .find((node) => node.textContent?.includes('全选')) as HTMLButtonElement;
     selectAllButton.click();
@@ -526,9 +593,9 @@ describe('舆情分析页（真实挂载）', () => {
     startButton.click();
     await settle(24);
 
-    expect(postSpy).toHaveBeenCalledWith('/sentiment/companies/co-a/kline/analyze');
-    expect(postSpy).toHaveBeenCalledWith('/sentiment/companies/co-b/kline/analyze');
-    expect(postSpy).not.toHaveBeenCalledWith('/sentiment/companies/co-c/kline/analyze');
+    expect(postSpy).toHaveBeenCalledWith('/sentiment/companies/co-a/analyze');
+    expect(postSpy).toHaveBeenCalledWith('/sentiment/companies/co-b/analyze');
+    expect(postSpy).toHaveBeenCalledWith('/sentiment/companies/co-c/analyze');
     expect(host.querySelector('.el-tabs__item.is-active')?.textContent).toContain('分析记录');
     await settle(12);
     expect(host.querySelector('.sentiment-record-item')?.textContent).toContain('甲科技');

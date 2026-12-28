@@ -2,6 +2,7 @@
 import { Router, type Request, type Response } from 'express';
 import { authMiddleware } from '../auth.js';
 import {
+  analyzeCompanyIntelligence,
   analyzeKlineTrend,
   createCompany,
   deleteCompany,
@@ -165,6 +166,14 @@ router.post('/companies/:id/kline/analyze', async (req: Request, res: Response) 
     res.json({ data: await analyzeKlineTrend(req.params.id, ownerOf(req)) });
   } catch (error) {
     res.status(400).json({ error: error instanceof Error ? error.message : '智能分析生成失败' });
+  }
+});
+
+router.post('/companies/:id/analyze', async (req: Request, res: Response) => {
+  try {
+    res.json({ data: await analyzeCompanyIntelligence(req.params.id, ownerOf(req)) });
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : '综合研判生成失败' });
   }
 });
 

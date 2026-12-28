@@ -5,30 +5,35 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const {
-  searchQuotesMock, getNewsQuoteDetailMock, getNewsFeedMock, chatViaRowMock,
-  searchStockWebContextMock,
+  searchQuotesMock, getNewsQuoteDetailMock, getNewsFeedMock, getSectorSnapshotMock, chatViaRowMock,
+  searchStockWebContextMock, searchPolicyWebContextMock,
 } = vi.hoisted(() => ({
   searchQuotesMock: vi.fn(),
   getNewsQuoteDetailMock: vi.fn(),
   getNewsFeedMock: vi.fn(),
+  getSectorSnapshotMock: vi.fn(),
   chatViaRowMock: vi.fn(),
   searchStockWebContextMock: vi.fn(),
+  searchPolicyWebContextMock: vi.fn(),
 }));
 
 vi.mock('../src/services/news-service.js', () => ({
   searchQuotes: searchQuotesMock,
   getNewsQuoteDetail: getNewsQuoteDetailMock,
   getNewsFeed: getNewsFeedMock,
+  getSectorSnapshot: getSectorSnapshotMock,
 }));
 vi.mock('../src/services/llm-call.js', () => ({
   chatViaRow: chatViaRowMock,
 }));
 vi.mock('../src/services/stock-web-search.js', () => ({
   searchStockWebContext: searchStockWebContextMock,
+  searchPolicyWebContext: searchPolicyWebContextMock,
 }));
 
 import { db } from '../src/db';
 import {
+  analyzeCompanyIntelligence,
   analyzeKlineTrend,
   classifyByRule,
   createCompany,
@@ -51,6 +56,26 @@ beforeEach(() => {
   getNewsQuoteDetailMock.mockRejectedValue(new Error('无效代码'));
   getNewsFeedMock.mockReset();
   getNewsFeedMock.mockResolvedValue({ items: [] });
+  getSectorSnapshotMock.mockReset();
+  getSectorSnapshotMock.mockResolvedValue({
+    leaders: [{
+      code: 'bk_test_up',
+      name: '机器人',
+      changePercent: 2.8,
+      leader: '示例股份',
+      leaderChangePercent: 6.2,
+    }],
+    laggards: [{
+      code: 'bk_test_down',
+      name: '传统制造',
+      changePercent: -1.4,
+      leader: '示例制造',
+      leaderChangePercent: 1.1,
+    }],
+    updatedAt: Date.now(),
+    source: '测试行业板块',
+    stale: false,
+  });
   chatViaRowMock.mockReset();
   chatViaRowMock.mockRejectedValue(new Error('无可用 LLM'));
   searchStockWebContextMock.mockReset();
@@ -63,6 +88,20 @@ beforeEach(() => {
       snippet: '宇树科技发布最新业务进展。',
       source: '测试财经',
       publishedAt: '2026-12-17 10:00:00',
+    }],
+    fetchedAt: Date.now(),
+  });
+  searchPolicyWebContextMock.mockReset();
+  searchPolicyWebContextMock.mockResolvedValue({
+    query: '宇树科技 行业 政策 发文 site:gov.cn',
+    status: 'ok',
+    results: [{
+      title: '工业和信息化部关于推动智能制造高质量发展的通知',
+      url: 'https://www.miit.gov.cn/zwgk/zcwj/test.html',
+      snippet: '提出加快智能工厂、工业互联网和关键装备升级。',
+      source: 'miit.gov.cn',
+      publishedAt: '2026-12-10',
+      official: true,
     }],
     fetchedAt: Date.now(),
   });
@@ -404,6 +443,27 @@ describe('舆情 · K 线补绑与空数据保护', () => {
       await expect(analyzeKlineTrend(company.id)).rejects.toThrow('暂无 K 线数据');
     } finally {
       deleteCompany(company.id);
+    }
+  });
+
+  it('企业综合研判：未上市企业无 K 线也能生成大方向、行业与政策解读', async () => {
+    const company = await createCompany({ name: '__未上市综合研判__' });
+    try {
+      const result = await analyzeCompanyIntelligence(company.id);
+      expect(result.technical).toBeNull();
+      expect(result.horizon).toBe('strategic');
+      expect(result.source).toBe('rules');
+      expect(result.intelligence.majorDirection.summary).toContain('未上市综合研判');
+      expect(result.intelligence.industry.summary).toContain('行业');
+      expect(result.intelligence.policy.status).toBe('found');
+      expect(result.intelligence.policy.documents[0].isOfficial).toBe(true);
+      expect(result.intelligence.policy.documents[0].sourceUrl).toContain('miit.gov.cn');
+      expect(result.intelligence.industry.marketSignals.join(' ')).toContain('机器人');
+      expect(result.intelligence.industry.marketSignals.join(' ')).toContain('不代表该公司所属行业');
+      expect(result.summary).not.toContain('下一交易日');
+    } finally {
+      deleteCompany(company.id);
+      db.prepare('DELETE FROM sentiment_analysis WHERE company_id = ?').run(company.id);
     }
   });
 

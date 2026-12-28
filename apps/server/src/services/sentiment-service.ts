@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { db } from '../db.js';
 import { createLogger } from './logger.js';
 import { chatViaRow, type PlatformModelRow } from './llm-call.js';
-import { getNewsFeed, getNewsQuoteDetail, searchQuotes } from './news-service.js';
+import { getNewsFeed, getNewsQuoteDetail, getSectorSnapshot, searchQuotes } from './news-service.js';
 import { modelPriorityOrderSql } from './model-ranking.js';
 import {
   buildKlineAnalysisPrompt,
@@ -15,9 +15,10 @@ import {
   KLINE_ANALYSIS_SYSTEM_PROMPT,
   parseKlineAnalysisContent,
   type AnalysisSentimentSummary,
+  type AnalysisSectorContext,
   type KlineAnalysisResult,
 } from './sentiment-analysis.js';
-import { searchStockWebContext } from './stock-web-search.js';
+import { searchPolicyWebContext, searchStockWebContext } from './stock-web-search.js';
 
 const logger = createLogger('sentiment');
 
@@ -675,17 +676,21 @@ export function listKlineAnalyses(
   return out;
 }
 
-/** 基于已落库 K 线与关联资讯生成下一交易日情景参考；模型失败时自动降级为规则研判。 */
-export async function analyzeKlineTrend(companyId: string, userId = 'guest'): Promise<KlineAnalysisResult> {
+async function runSentimentAnalysis(
+  companyId: string,
+  userId: string,
+  requireKline: boolean,
+): Promise<KlineAnalysisResult> {
   ensureTables();
   const owner = ownerOf(userId);
   const company = getCompany(companyId, owner);
   if (!company) throw new Error('企业不存在');
-  if (!company.is_listed || !company.stock_code) throw new Error('该公司未绑定有效股票代码');
-  const bars = listKline(companyId, owner);
-  if (!bars.length) throw new Error('暂无 K 线数据，无法生成智能分析');
-
-  const technical = buildKlineTechnicalSnapshot(bars);
+  if (requireKline && (!company.is_listed || !company.stock_code)) {
+    throw new Error('该公司未绑定有效股票代码');
+  }
+  const bars = company.is_listed && company.stock_code ? listKline(companyId, owner) : [];
+  if (requireKline && !bars.length) throw new Error('暂无 K 线数据，无法生成智能分析');
+  const technical = bars.length ? buildKlineTechnicalSnapshot(bars) : null;
   const recentTrend = sentimentTrend(companyId, 30, owner);
   const sentiment: AnalysisSentimentSummary = {
     windowDays: 30,
@@ -694,24 +699,63 @@ export async function analyzeKlineTrend(companyId: string, userId = 'guest'): Pr
     negative: recentTrend.reduce((sum, point) => sum + point.negative, 0),
     total: recentTrend.reduce((sum, point) => sum + point.positive + point.neutral + point.negative, 0),
   };
-  const recentNews = listSentimentNews({ companyId, limit: 8 }, owner).map((item) => ({
+  const recentNews = listSentimentNews({ companyId, limit: 12 }, owner).map((item) => ({
     title: item.title,
     sentiment: item.sentiment,
     publishedAt: item.published_at,
+    summary: item.summary,
+    source: item.source,
+    url: item.url,
   }));
-  const webSearch = await searchStockWebContext({
+  const searchInput = {
     name: company.name,
     stockName: company.stock_name,
     stockCode: company.stock_code,
-  });
+  };
+  const sectorContextPromise: Promise<AnalysisSectorContext> = getSectorSnapshot()
+    .then((snapshot) => ({
+      status: 'ok' as const,
+      updatedAt: snapshot.updatedAt,
+      source: snapshot.source,
+      leaders: snapshot.leaders.map((item) => ({
+        name: item.name,
+        changePercent: item.changePercent,
+        leader: item.leader,
+        leaderChangePercent: item.leaderChangePercent,
+      })),
+      laggards: snapshot.laggards.map((item) => ({
+        name: item.name,
+        changePercent: item.changePercent,
+        leader: item.leader,
+        leaderChangePercent: item.leaderChangePercent,
+      })),
+    }))
+    .catch((error) => {
+      logger.warn(`行业板块快照读取失败，降级为资讯与政策研判: ${error instanceof Error ? error.message : String(error)}`);
+      return {
+        status: 'unavailable' as const,
+        updatedAt: 0,
+        source: '',
+        leaders: [],
+        laggards: [],
+      };
+    });
+  const [webSearch, policySearch, sectorContext] = await Promise.all([
+    searchStockWebContext(searchInput),
+    searchPolicyWebContext(searchInput),
+    sectorContextPromise,
+  ]);
   const base = buildRuleBasedKlineAnalysis({
     companyId,
     companyName: company.name,
-    stockCode: company.stock_code,
+    stockCode: company.stock_code || '',
     stockName: company.stock_name || company.name,
     technical,
     sentiment,
     webSearch,
+    policySearch,
+    recentNews,
+    sectorContext,
   });
 
   let finalResult = base;
@@ -721,26 +765,43 @@ export async function analyzeKlineTrend(companyId: string, userId = 'guest'): Pr
       const { content } = await chatViaRow(model, [
         { role: 'system', content: KLINE_ANALYSIS_SYSTEM_PROMPT },
         { role: 'user', content: buildKlineAnalysisPrompt(base, recentNews) },
-      ], { maxTokens: 1200, signal: AbortSignal.timeout(20_000) });
-      const parsed = parseKlineAnalysisContent(content);
+      ], { maxTokens: 2600, signal: AbortSignal.timeout(25_000) });
+      const parsed = parseKlineAnalysisContent(content, policySearch);
       if (!parsed) {
         const preview = String(content || '').replace(/\s+/g, ' ').slice(0, 240);
-        logger.warn(`K线智能分析结果格式无效 ${company.name} model=${model.model_id || 'unknown'} preview=${preview}`);
+        logger.warn(`舆情综合研判结果格式无效 ${company.name} model=${model.model_id || 'unknown'} preview=${preview}`);
         continue;
       }
       finalResult = {
         ...base,
         ...parsed,
+        intelligence: parsed.intelligence || base.intelligence,
         source: 'llm',
         generatedAt: Date.now(),
       };
       break;
     } catch (error) {
-      logger.warn(`K线智能分析调用失败 ${company.name} model=${model.model_id || 'unknown'}: ${error instanceof Error ? error.message : String(error)}`);
+      logger.warn(`舆情综合研判调用失败 ${company.name} model=${model.model_id || 'unknown'}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   saveKlineAnalysis(finalResult, owner);
   return finalResult;
+}
+
+/**
+ * 企业舆情综合研判：有 K 线时叠加技术面，无 K 线时仍输出大方向、行业、趋势与政策解读。
+ * 模型不可用时自动退回规则结果，不让整个入口失效。
+ */
+export async function analyzeCompanyIntelligence(
+  companyId: string,
+  userId = 'guest',
+): Promise<KlineAnalysisResult> {
+  return runSentimentAnalysis(companyId, userId, false);
+}
+
+/** 保留旧入口语义：仅分析已绑定 K 线的上市公司。 */
+export async function analyzeKlineTrend(companyId: string, userId = 'guest'): Promise<KlineAnalysisResult> {
+  return runSentimentAnalysis(companyId, userId, true);
 }
 
 // ---------- 新闻入库 + 关联 ----------

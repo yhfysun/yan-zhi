@@ -3,7 +3,7 @@
     <header class="sentiment-header">
       <div class="sentiment-heading">
         <h2>舆情分析</h2>
-        <span class="sentiment-sub">资讯情感 · 企业档案 · K 线联动</span>
+        <span class="sentiment-sub">资讯情感 · 行业趋势 · 政府发文解读</span>
       </div>
       <div class="sentiment-actions">
         <el-button size="small" :icon="MagicStick" @click="openBatchAnalysis">一键分析</el-button>
@@ -144,7 +144,7 @@
                       :loading="analysisLoading"
                       @click="runKlineAnalysis"
                     >
-                      智能分析
+                      综合研判
                     </el-button>
                     <el-button size="small" link @click="activeCompany && syncKlineFor(activeCompany)">刷新股票与舆情</el-button>
                   </span>
@@ -160,19 +160,33 @@
                 </div>
               </section>
               <section v-else-if="activeCompany" class="sentiment-kline-card">
-                <div class="sentiment-panel-title">{{ activeCompany.name }} K 线快照</div>
-                <div class="sentiment-chart-empty">未匹配到上市公司行情，暂无可采集的 K 线</div>
+                <div class="sentiment-panel-title sentiment-kline-title">
+                  <span>{{ activeCompany.name }} · 企业综合研判</span>
+                  <el-button
+                    size="small"
+                    type="primary"
+                    plain
+                    :icon="MagicStick"
+                    :loading="analysisLoading"
+                    @click="runKlineAnalysis"
+                  >
+                    综合研判
+                  </el-button>
+                </div>
+                <div class="sentiment-unlisted-note">
+                  未匹配到上市公司行情；仍可结合关联资讯、行业环境与政府发文生成研判，不输出价格方向。
+                </div>
               </section>
               <section
-                v-if="activeCompany?.is_listed && (analysisLoading || analysisError || klineAnalysis)"
+                v-if="analysisLoading || analysisError || klineAnalysis"
                 class="sentiment-analysis-card"
               >
                 <div class="sentiment-analysis-head">
-                  <div class="sentiment-panel-title">智能分析 · 明日走势参考</div>
+                  <div class="sentiment-panel-title">综合研判 · 行业、趋势与政策</div>
                   <span class="sentiment-analysis-note">仅供参考</span>
                 </div>
                 <div v-if="analysisLoading" class="sentiment-analysis-state">
-                  正在结合 K 线、均线、量能与近期关联资讯生成研判…
+                  正在交叉分析关联资讯、行业环境与政府发文…
                 </div>
                 <div v-else-if="analysisError" class="sentiment-analysis-state is-error">
                   <span>{{ analysisError }}</span>
@@ -187,11 +201,14 @@
                       <span class="sentiment-analysis-confidence">
                         置信度 {{ analysisConfidenceLabel(klineAnalysis.confidence) }}
                       </span>
-                      <span class="sentiment-analysis-asof">{{ klineAnalysis.asOfDate }} 收盘后</span>
+                      <span class="sentiment-analysis-asof">
+                        {{ klineAnalysis.horizon === 'strategic' ? `${klineAnalysis.asOfDate} 研判` : `${klineAnalysis.asOfDate} 收盘后` }}
+                      </span>
                     </div>
                     <p class="sentiment-analysis-summary">{{ klineAnalysis.summary }}</p>
                   </div>
-                  <div class="sentiment-analysis-metrics">
+                  <SentimentIntelligencePanel :intelligence="klineAnalysis.intelligence" />
+                  <div v-if="klineAnalysis.technical" class="sentiment-analysis-metrics">
                     <span><em>最新价</em><b>{{ formatAnalysisNumber(klineAnalysis.technical.latestClose) }}</b></span>
                     <span><em>当日</em><b>{{ formatAnalysisPct(klineAnalysis.technical.changePct) }}</b></span>
                     <span><em>近5日</em><b>{{ formatAnalysisPct(klineAnalysis.technical.fiveDayReturnPct) }}</b></span>
@@ -232,7 +249,8 @@
                   <div class="sentiment-analysis-foot">
                     <span>
                       {{ klineAnalysis.source === 'llm' ? 'AI 综合研判' : '规则降级研判' }}
-                      · {{ klineAnalysis.webSearch?.status === 'ok' ? `联网资料 ${klineAnalysis.webSearch.results.length} 条` : '未使用联网资料' }}
+                      · {{ klineAnalysis.webSearch?.status === 'ok' ? `公开资料 ${klineAnalysis.webSearch.results.length} 条` : '公开资料未命中' }}
+                      · {{ klineAnalysis.policySearch?.status === 'ok' ? `政策来源 ${klineAnalysis.policySearch.results.length} 条` : '政策来源未命中' }}
                       · 模型可能误判
                     </span>
                     <span>{{ formatAnalysisTime(klineAnalysis.generatedAt) }}</span>
@@ -286,7 +304,7 @@
                 </article>
               </div>
               <div v-else-if="analysisRecordsLoading" class="sentiment-chart-empty">分析记录加载中…</div>
-              <div v-else class="sentiment-chart-empty">暂无分析记录，点击右上角“一键分析”或个股“智能分析”开始。</div>
+              <div v-else class="sentiment-chart-empty">暂无分析记录，点击右上角“一键分析”或企业“综合研判”开始。</div>
             </div>
           </el-tab-pane>
         </el-tabs>
@@ -335,7 +353,7 @@
 
     <el-dialog
       v-model="showBatchAnalysis"
-      title="一键分析有股票的企业"
+      title="一键生成企业综合研判"
       :width="batchDialogWidth"
       :close-on-click-modal="!batchRunning"
       :close-on-press-escape="!batchRunning"
@@ -348,26 +366,26 @@
           :disabled="batchRunning"
           @change="toggleAllBatchCompanies"
         >
-          全部有股票的企业
+          全部企业档案
         </el-checkbox>
-        <span>已选 {{ batchSelectedIds.length }} / {{ listedCompanies.length }} 家</span>
+        <span>已选 {{ batchSelectedIds.length }} / {{ analyzableCompanies.length }} 家</span>
         <el-button link type="primary" size="small" :disabled="batchRunning" @click="selectAllBatchCompanies">全选</el-button>
         <el-button link size="small" :disabled="batchRunning" @click="clearBatchCompanies">清空</el-button>
       </div>
       <div class="batch-company-list">
         <el-checkbox-group v-model="batchSelectedIds" :disabled="batchRunning">
           <el-checkbox
-            v-for="company in listedCompanies"
+            v-for="company in analyzableCompanies"
             :key="company.id"
             :value="company.id"
             class="batch-company-item"
           >
             <span class="batch-company-name">{{ company.name }}</span>
-            <span class="batch-company-stock">{{ company.stock_name || company.stock_code }}</span>
-            <code>{{ company.stock_code }}</code>
+            <span class="batch-company-stock">{{ company.stock_name || company.stock_code || '未上市' }}</span>
+            <code v-if="company.stock_code">{{ company.stock_code }}</code>
           </el-checkbox>
         </el-checkbox-group>
-        <div v-if="!listedCompanies.length" class="sentiment-empty">暂无已绑定股票的企业</div>
+        <div v-if="!analyzableCompanies.length" class="sentiment-empty">暂无企业档案</div>
       </div>
       <div v-if="batchRunning || batchCompleted || batchFailed" class="batch-analysis-progress">
         <el-progress :percentage="batchProgress" :stroke-width="8" />
@@ -397,7 +415,9 @@
           <span class="sentiment-analysis-confidence">
             置信度 {{ analysisConfidenceLabel(analysisRecordDetail.confidence) }}
           </span>
-          <span class="sentiment-analysis-asof">{{ analysisRecordDetail.asOfDate }} 收盘后</span>
+          <span class="sentiment-analysis-asof">
+            {{ analysisRecordDetail.horizon === 'strategic' ? `${analysisRecordDetail.asOfDate} 研判` : `${analysisRecordDetail.asOfDate} 收盘后` }}
+          </span>
         </div>
         <div class="sentiment-record-detail-identity">
           <strong>{{ analysisRecordDetail.stockName || analysisRecordDetail.companyName }}</strong>
@@ -405,7 +425,8 @@
           <code>{{ analysisRecordDetail.stockCode }}</code>
         </div>
         <p class="sentiment-analysis-summary">{{ analysisRecordDetail.summary }}</p>
-        <div class="sentiment-analysis-metrics">
+        <SentimentIntelligencePanel :intelligence="analysisRecordDetail.intelligence" />
+        <div v-if="analysisRecordDetail.technical" class="sentiment-analysis-metrics">
           <span><em>最新价</em><b>{{ formatAnalysisNumber(analysisRecordDetail.technical.latestClose) }}</b></span>
           <span><em>当日</em><b>{{ formatAnalysisPct(analysisRecordDetail.technical.changePct) }}</b></span>
           <span><em>近5日</em><b>{{ formatAnalysisPct(analysisRecordDetail.technical.fiveDayReturnPct) }}</b></span>
@@ -440,7 +461,13 @@
           </ul>
         </div>
         <div class="sentiment-analysis-foot">
-          <span>{{ analysisRecordDetail.source === 'llm' ? 'AI 综合研判' : '规则降级研判' }} · 模型可能误判</span>
+          <span>
+            {{ analysisRecordDetail.source === 'llm' ? 'AI 综合研判' : '规则降级研判' }}
+            <template v-if="analysisRecordDetail.policySearch?.status === 'ok'">
+              · 政策来源 {{ analysisRecordDetail.policySearch.results.length }} 条
+            </template>
+            · 模型可能误判
+          </span>
           <span>{{ formatAnalysisTime(analysisRecordDetail.generatedAt) }}</span>
         </div>
         <p class="sentiment-analysis-disclaimer">{{ analysisRecordDetail.disclaimer }}</p>
@@ -486,6 +513,12 @@ import {
 import { CanvasRenderer } from 'echarts/renderers';
 import { api } from '../api/client';
 import NewsArticleReader from '../components/news/NewsArticleReader.vue';
+import SentimentIntelligencePanel from '../components/news/SentimentIntelligence.vue';
+import type {
+  AnalysisConfidence,
+  SentimentIntelligence,
+  TrendBias,
+} from '../components/news/sentiment-analysis-ui';
 import './news-app.css';
 import type { NewsArticle, NewsItem } from '@yan-zhi/shared';
 import {
@@ -520,8 +553,6 @@ interface NewsRecord extends SentimentLabelT {
   published_at: number; companies: string[];
 }
 interface KlineBar { date: string; open: number; high: number; low: number; close: number; volume: number; }
-type TrendBias = 'bullish' | 'neutral' | 'bearish';
-type AnalysisConfidence = 'low' | 'medium' | 'high';
 interface KlineAnalysisTechnical {
   latestDate: string;
   latestClose: number;
@@ -537,32 +568,36 @@ interface KlineAnalysisTechnical {
   resistance20: number | null;
   barCount: number;
 }
+interface AnalysisWebSearchView {
+  query: string;
+  status: 'ok' | 'empty' | 'unavailable';
+  results: Array<{
+    title: string;
+    url: string;
+    snippet: string;
+    source: string;
+    publishedAt: string;
+    official?: boolean;
+  }>;
+  fetchedAt: number;
+}
 interface KlineAnalysis {
   companyId: string;
   companyName: string;
   stockCode: string;
   stockName: string;
   asOfDate: string;
-  horizon: 'next_trading_day';
+  horizon: 'next_trading_day' | 'strategic';
   bias: TrendBias;
   confidence: AnalysisConfidence;
   summary: string;
   reasons: string[];
   risks: string[];
-  technical: KlineAnalysisTechnical;
+  technical: KlineAnalysisTechnical | null;
   sentiment: { windowDays: number; positive: number; neutral: number; negative: number; total: number };
-  webSearch: {
-    query: string;
-    status: 'ok' | 'empty' | 'unavailable';
-    results: Array<{
-      title: string;
-      url: string;
-      snippet: string;
-      source: string;
-      publishedAt: string;
-    }>;
-    fetchedAt: number;
-  };
+  webSearch: AnalysisWebSearchView;
+  policySearch?: AnalysisWebSearchView;
+  intelligence?: SentimentIntelligence;
   source: 'llm' | 'rules';
   disclaimer: string;
   generatedAt: number;
@@ -608,10 +643,10 @@ const addForm = ref({
 });
 
 const activeCompany = computed(() => companies.value.find((c) => c.id === activeCompanyId.value) || null);
-const listedCompanies = computed(() => companies.value.filter((c) => c.is_listed && !!c.stock_code));
+const analyzableCompanies = computed(() => companies.value);
 const batchAllSelected = computed(() => (
-  listedCompanies.value.length > 0
-  && listedCompanies.value.every((c) => batchSelectedIds.value.includes(c.id))
+  analyzableCompanies.value.length > 0
+  && analyzableCompanies.value.every((c) => batchSelectedIds.value.includes(c.id))
 ));
 const batchSomeSelected = computed(() => (
   batchSelectedIds.value.length > 0 && !batchAllSelected.value
@@ -996,21 +1031,21 @@ async function loadKline() {
 
 async function runKlineAnalysis() {
   const company = activeCompany.value;
-  if (!company?.is_listed) return;
+  if (!company) return;
   const requestId = ++analysisRequestId;
   analysisLoading.value = true;
   analysisError.value = '';
   klineAnalysis.value = null;
   try {
     const result = dataOrThrow(await api.post<KlineAnalysis>(
-      `/sentiment/companies/${encodeURIComponent(company.id)}/kline/analyze`,
+      `/sentiment/companies/${encodeURIComponent(company.id)}/analyze`,
     ));
     if (requestId !== analysisRequestId || activeCompanyId.value !== company.id) return;
     klineAnalysis.value = result;
     void loadAnalysisRecords();
   } catch (error: any) {
     if (requestId !== analysisRequestId || activeCompanyId.value !== company.id) return;
-    analysisError.value = error?.message || '智能分析生成失败';
+    analysisError.value = error?.message || '综合研判生成失败';
   } finally {
     if (requestId === analysisRequestId) analysisLoading.value = false;
   }
@@ -1049,11 +1084,11 @@ function openBatchAnalysis() {
 }
 
 function toggleAllBatchCompanies(checked: string | number | boolean) {
-  batchSelectedIds.value = checked ? listedCompanies.value.map((c) => c.id) : [];
+  batchSelectedIds.value = checked ? analyzableCompanies.value.map((c) => c.id) : [];
 }
 
 function selectAllBatchCompanies() {
-  batchSelectedIds.value = listedCompanies.value.map((c) => c.id);
+  batchSelectedIds.value = analyzableCompanies.value.map((c) => c.id);
 }
 
 function clearBatchCompanies() {
@@ -1062,7 +1097,7 @@ function clearBatchCompanies() {
 
 async function runBatchAnalysis() {
   const selected = new Set(batchSelectedIds.value);
-  const targets = listedCompanies.value.filter((c) => selected.has(c.id));
+  const targets = analyzableCompanies.value.filter((c) => selected.has(c.id));
   if (!targets.length || batchRunning.value) return;
 
   batchRunning.value = true;
@@ -1082,7 +1117,7 @@ async function runBatchAnalysis() {
       batchCurrentName.value = company.stock_name || company.name;
       try {
         const result = dataOrThrow(await api.post<KlineAnalysis>(
-          `/sentiment/companies/${encodeURIComponent(company.id)}/kline/analyze`,
+          `/sentiment/companies/${encodeURIComponent(company.id)}/analyze`,
         ));
         succeeded.push(result);
         batchCompleted.value += 1;
@@ -1389,6 +1424,15 @@ onMounted(async () => {
 .sentiment-chart-pie, .sentiment-chart-rate { height: 270px; }
 .sentiment-chart-empty { height: 100%; display: grid; place-items: center; font-size: 13px; color: var(--text-secondary, #999); }
 .sentiment-kline-card { border: 1px solid var(--border-color, #e5e5e5); border-radius: 10px; padding: 12px; background: var(--el-bg-color, #fff); }
+.sentiment-unlisted-note {
+  margin-top: 8px;
+  padding: 12px;
+  border-radius: 6px;
+  background: var(--el-fill-color-light, #f5f7fa);
+  color: var(--text-secondary, #777);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
 .sentiment-kline-title { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .sentiment-kline-identity { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .sentiment-kline-stock-name { color: var(--text-secondary, #666); font-size: 13px; font-weight: 500; }
