@@ -42,6 +42,9 @@
           <el-tooltip content="压缩包导入">
             <el-button @click="importZip" class="yz-icon-btn"><el-icon :size="16"><Box /></el-icon></el-button>
           </el-tooltip>
+          <el-tooltip content="把全部 Skill 分发到已授权的编辑器目录" placement="top">
+            <el-button @click="distributeAll" class="yz-icon-btn"><el-icon :size="16"><Share /></el-icon></el-button>
+          </el-tooltip>
         </template>
       </SearchToolbar>
     </template>
@@ -81,6 +84,8 @@
               <el-button v-if="canShare" size="small" text type="primary" @click="aclTarget = { id: s.id, name: s.name }; aclVisible = true">授权</el-button>
               <el-switch :model-value="s.enabled" size="small" @change="(v: boolean) => toggle(s.id, v)" />
               <el-tooltip content="导出（.zip，含子目录）" placement="top"><el-button size="small" circle @click="exportSkill(s)"><el-icon :size="14"><Download /></el-icon></el-button></el-tooltip>
+              <!-- 出向分发（2026-12-28）：把一份母版 SKILL.md 推到 Claude Code / Codex / Cursor -->
+              <el-tooltip content="分发到编辑器" placement="top"><el-button size="small" circle @click="openDistribute(s)"><el-icon :size="14"><Share /></el-icon></el-button></el-tooltip>
               <el-tooltip v-if="s.source === 'local' && !s.shared" content="推送到企业商城" placement="top"><el-button size="small" circle @click="openPush(s)"><el-icon :size="14"><Upload /></el-icon></el-button></el-tooltip>
               <el-tooltip content="体检：检查预算、触发词与危险指令" placement="top"><el-button size="small" circle @click="runAudit(s)"><el-icon :size="14"><CircleCheck /></el-icon></el-button></el-tooltip>
               <el-tooltip content="模型端到端评测：显式调用真实模型并受费用上限约束" placement="top"><el-button size="small" circle aria-label="模型端到端评测" title="模型端到端评测" @click="openModelEval(s)"><el-icon :size="14"><DataAnalysis /></el-icon></el-button></el-tooltip>
@@ -446,6 +451,7 @@
     <input ref="zipInput" type="file" accept=".zip" style="display: none" @change="onZipFile" />
   
     <ResourceAclDialog v-model:visible="aclVisible" type="skill" :id="aclTarget?.id || ''" :name="aclTarget?.name || 'Skill'" />
+    <SkillDistributeDialog v-model="distributeVisible" :skill="distributeTarget" />
     <el-dialog v-model="showPush" title="推送到企业商城" width="460px" destroy-on-close>
       <el-form label-position="top">
         <el-form-item label="Skill"><el-input :model-value="pushSkillTarget?.name || ''" disabled /></el-form-item>
@@ -466,10 +472,12 @@
 
 <script setup lang="ts">
 import ResourceAclDialog from '../../components/common/ResourceAclDialog.vue';
+import SkillDistributeDialog from '../../components/skill-market/SkillDistributeDialog.vue';
+import { apiFetch } from '../../api/client';
 import PageFrame from '../../components/common/PageFrame.vue';
 import { useResizable } from '../../composables/useResizable';
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue';
-import { Plus, Files, ArrowLeft, Edit, Delete, FolderOpened, Folder, UploadFilled, Upload, Box, Document, Download, CaretRight, CaretBottom, Close, CircleCheck, Warning, CircleClose, MagicStick, DataAnalysis } from '@element-plus/icons-vue';
+import { Plus, Files, ArrowLeft, Edit, Delete, FolderOpened, Folder, UploadFilled, Upload, Box, Document, Download, CaretRight, CaretBottom, Close, CircleCheck, Warning, CircleClose, MagicStick, DataAnalysis, Share } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useSkillStore, useAuthStore, usePlatformStore } from '../../stores';
 import { getPlatformAdapter } from '@yan-zhi/core';
@@ -506,6 +514,9 @@ const pushChannels = computed(() => marketChannels.value.filter((channel) =>
 /** 共享开关可见性：guest 单机恒可；multi 模式需 share.skill.publish 权限（后端也收口） */
 const aclVisible = ref(false);
 const aclTarget = ref<{ id: string; name: string } | null>(null);
+// 出向分发（2026-12-28）
+const distributeVisible = ref(false);
+const distributeTarget = ref<{ id: string; name: string } | null>(null);
 const canShare = computed(() => {
   if (!authStore.authRequired) return true;
   return authStore.isSuperAdmin;
@@ -898,6 +909,72 @@ async function loadRecommendations() {
 function openRecommendedSkill(skill: Skill) {
   showRecommend.value = false;
   openEdit(skill);
+}
+
+/**
+ * apiFetch 的失败是返回值不是异常（api/client.ts:437 的设计），批量分发必须能感知失败，
+ * 否则「静默失败 + 提示成功」比崩掉更糟。
+ */
+async function distCall<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const r = await apiFetch<T>(path, options);
+  if (r && 'error' in r) {
+    const err = new Error((r as { error: string }).error || '请求失败') as Error & { status?: number };
+    err.status = (r as { status?: number }).status;
+    throw err;
+  }
+  return (r as { data: T }).data;
+}
+
+/** 打开单个技能的分发弹窗 */
+function openDistribute(s: Skill) {
+  distributeTarget.value = { id: s.id, name: s.name };
+  distributeVisible.value = true;
+}
+
+/**
+ * 批量：把当前全部技能分发到「已授权且可用」的目标。
+ * ★ 复用同一个 POST /apply 逐个调用，不在后端加批量端点 —— 每个技能的冲突/失败要独立上报，
+ *   聚合端点反而要把状态矩阵再拆一遍。
+ */
+async function distributeAll() {
+  let writable: string[] = [];
+  try {
+    const d = await distCall<{ enabled: boolean; targets: Array<{ id: string; label: string; writable: boolean; available: boolean }> }>('/skill-distribution/targets');
+    if (!d?.enabled) { ElMessage.warning('请先在任一技能的「分发到编辑器」里打开总开关'); return; }
+    writable = (d?.targets || []).filter((t) => t.writable && t.available).map((t) => t.id);
+  } catch (e: any) {
+    ElMessage.error(e?.message || '读取分发状态失败');
+    return;
+  }
+  if (!writable.length) { ElMessage.warning('还没有已授权的分发目标'); return; }
+  const skills = store.skills.filter((s) => s.id);
+  if (!skills.length) { ElMessage.info('没有可分发的 Skill'); return; }
+  try {
+    await ElMessageBox.confirm(
+      `将 ${skills.length} 个 Skill 分发到 ${writable.length} 个目标目录。已存在的同名文件不会被覆盖。`,
+      '批量分发',
+      { type: 'warning', confirmButtonClass: 'yz-confirm-danger' },
+    );
+  } catch { return; }
+  let ok = 0;
+  let conflict = 0;
+  let failed = 0;
+  for (const s of skills) {
+    try {
+      const items = await distCall<Array<{ status: string }>>('/skill-distribution/apply', {
+        method: 'POST',
+        body: JSON.stringify({ skillId: s.id, targetIds: writable }),
+      });
+      const list = items || [];
+      if (list.some((i) => i.status === 'error')) failed++;
+      else if (list.some((i) => i.status === 'conflict')) conflict++;
+      else ok++;
+    } catch { failed++; }
+  }
+  const parts = [`成功 ${ok}`];
+  if (conflict) parts.push(`冲突 ${conflict}`);
+  if (failed) parts.push(`失败 ${failed}`);
+  ElMessage[failed || conflict ? 'warning' : 'success'](`批量分发完成：${parts.join('，')}`);
 }
 
 async function exportSkill(s: Skill) {

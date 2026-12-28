@@ -34,7 +34,16 @@
 - **CNC Studio 3MF 网格适配器**：导入 `.3mf` 后可检查对象拓扑、退化面/孤立顶点和圆柱孔，清理重复顶点或按 `holeId` 调整孔径并生成派生作业；新增 `threemf_inspect`、`threemf_repair`、`threemf_resize_holes` 本机工具，保留切片器元数据与组件变换，托管网络版禁用。
 - **桌面专业软件适配器插件**：新增 Pro 桌面可选插件，以无 shell 的真实命令行探测并调用本机 Inkscape（SVG 查询与 PNG/PDF/EPS/PS/SVG 导出）和 Blender（`.blend` 检查、静帧渲染、GLB 导出），固定禁用 Blender 自动执行、校验真实非空产物；内置精选目录仅记录来源与操作，不抓取 CLI-Hub，也不自动安装软件。
 
+- **Skill 出向分发到外部编辑器（2026-12-28）**：新增 `services/skill-targets.ts`、`services/skill-distribution.ts`、`routes/skill-distribution.ts` 与 `skill_distribution` 表，把言智里维护的 SKILL.md 母版一键分发到 Claude Code（`~/.claude/skills/<名>/`，含子目录文件）、Codex（`~/.codex/prompts/<名>.md`，子文件内联为附录）、Cursor（`<工作目录>/.cursor/rules/<名>.mdc`）与 `AGENTS.md`（哨兵注释块，只替换自己那段、首次写入前留 `.yan-zhi.bak`）。落盘守则：总开关与每个目标目录都要**显式授权**、授权根变化必须重新授权、逐文件记录 sha256、内容一致幂等跳过（不改 mtime）、磁盘同名文件不是我们写的就标「冲突」绝不覆盖、撤销只删仍是自己写的那份、网络版整条禁用（挂 `requireLocalOrDeviceSurface(['filesystem'])`）。前端在技能卡与工具栏新增「分发到编辑器 / 批量分发」入口与弹窗（目标探测三态、授权、冲突原因、撤销），默认全部关闭。
+- **资讯自定义订阅源与每日日报（2026-12-28）**：`news-service.ts` 的 URL 闸改为 `resolveAllowedNewsUrl(raw, policy?)`（不传 policy 时行为与改造前逐字节一致），新增 `news_user_source` / `news_digest` 表与 RSS2.0+Atom 通用解析；用户源强制 https、拒端口/userinfo/IP 字面量/`localhost`/`.local`/`.internal`/无点主机名，抓取前做 DNS 私网预检（拒私网、环回、链路本地含 `169.254.169.254`、CGNAT、组播），重定向改 `manual` 逐跳复校验，**网络版不允许自定义源**。新增 `services/news-digest.ts` 可解释打分：关键词（同义词组）+3、源权重 ×1.0–2.0、同题跨源聚合 +1.5/额外源、负面信号 +1（复用舆情侧纯规则分类器）、时效指数衰减，兴趣词语义扩展默认关闭且失败静默降级；输出分「与我相关 / 多源热议 / 需要留意」三区并落库（同天覆盖）。生成入口是 `POST /api/news/digest/generate`，**定时由用户自建自动化任务排期**，服务端不新增定时器。前端「资讯」频道栏新增订阅与日报弹窗。
+- **语音「说话即成稿」（2026-12-28）**：新增 `services/voice-polish.ts` 与 `POST /api/voice/polish`、`GET/PUT /api/voice/polish/settings`，把 ASR 原文整理成可直接发送的工作消息/书面段落/邮件正文/任务描述；只整理不新增事实、专有名词与数字原样保留、只输出正文（自动剥代码块围栏、"以下是…"前言行、成对引号），超 4000 字或无模型时不处理并原样返回。前端接入点在唯一的语音入框出口 `ChatInputArea.appendRecognizedText`：先同步插入原文、整理稿就绪后**仅在整段仍等于刚插入内容时**原地替换，用户动过就放弃替换并提示；设置默认 `enabled:false / tone:'as-is'`。
+- **输入框选区原地改写（2026-12-28）**：聊天输入框选中 2–2000 字时出现「AI 改写选区」浮标，复用同一成稿端点；写回前二次校验选区未变，自带 20 步改写撤销栈且只在当前值等于本次改写结果时接管 `Ctrl+Z`，其余情况放行浏览器原生撤销。
+- **跨会议「决策考古」与笔记检索 MCP 工具（2026-12-28）**：新增 `note_meeting_item` 投影表（由 `storeMeetingReview` 与 `updateNote` **同事务**维护，重跑收口不留历史副本）与 `services/meeting-archaeology.ts` 的跨会议检索、话题演化链（词面重叠、时间升序）、状态流转；历史数据按用户幂等懒回填。新增内置插件 `plugins/notes-intel.ts` 注册 `notes_search` / `meeting_review_get` / `meeting_items_search` 三个只读工具——inbound MCP 的 `tools/list` 直接取注册表，因此外部 MCP 客户端与内部 agent 同时可用；`ctx.userId` 缺失时 fail-closed（不回落到 guest）。笔记页桌面侧栏与移动端新增「考古」入口。
+
 ### Fixed
+- **Skill 分发弹窗刷新后看不到逐条结果（2026-12-28）**：弹窗 `load()` 无条件清空 `result`，导致分发后状态刷新把冲突/失败原因一起抹掉（真机 CDP 读到结果行为空）。改为刷新时保留上一次结果 `load({ keepResult: true })`，并用契约测试与真机双侧重验。
+- **用户订阅源污染全局资讯缓存（2026-12-28）**：`feedCache` 原按分类单键索引，引入用户源后 A 的订阅条目会喂给 B。缓存键改为带用户维度（无用户源参与时沿用原全局键，内置源行为不变），并补回归测试。
+- **Skill frontmatter 往返不一致（2026-12-28）**：`parseSkillMd` 不剥离成对引号，而含 `: `、`#` 的值在合法 YAML 中必须引号包裹，导致「分发到 Claude Code → 再导入言智」把引号当成正文读回。解析器改为剥成对引号并还原转义（孤立引号不误删）。
 - **数控工作室撤销/重做不刷新几何（2026-12-28）**：撤销/重做现在会重新提交 Worker 重建并同步 B-Rep 几何，不再只更新特征树和缓存显示。
 - **移动端通讯录与远控扫码稳定性**：修复部分 Android WebView 无法自动启动相机预览、点按对焦区域偏移和二维码识别卡顿的问题；扫码改为原生识别优先、`jsQR` 兜底，支持反色二维码，并在点击取景时抓取静帧直接解码，设备不支持对焦控制时显示真实状态。
 - **移动端语音转文字链路修复（2026-12-28）**：补齐 Android `AsrPlugin` 原生插件、`RecognitionService` / `RECOGNIZE_SPEECH` 的 `<queries>` 与插件缺失诊断；修复长按松手/上滑取消无法结束原生识别，增加系统语音输入面板回退；语音语言增加普通话/粤语/国语/英语/自动选项，并贯通原生 SpeechRecognizer 与后端 whisper 语言参数。

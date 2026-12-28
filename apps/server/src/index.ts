@@ -121,6 +121,7 @@ import localGatewayRouter from './routes/local-gateway.js';
 import { createInboundMcpRouter } from './mcp/inbound-server.js';
 import skillRoutes from './routes/skills.js';
 import skillDraftRoutes from './routes/skill-drafts.js';
+import skillDistributionRoutes from './routes/skill-distribution.js';
 import toolsRoutes from './routes/tools.js';
 import toolMarketplaceRoutes from './routes/tool-marketplace-sources.js';
 import skillMarketplaceRoutes from './routes/skill-marketplace-sources.js';
@@ -669,6 +670,11 @@ app.use('/gateway', gatewayGeminiRouter);
 app.use('/gateway', gatewayMediaRouter);
 app.use('/gateway', localGatewayRouter);
 app.use('/api/skills', skillRoutes);
+// Skill 出向分发（2026-12-28，机制参考 PromptHub）：要往 ~/.claude/skills 等**本机外部目录**写文件，
+// 所以必须过与 /api/workspace（:615）同一道闸门 —— 本机回环放行，Web/轻量壳只在同用户已授权
+// filesystem 的设备壳下放行，网络版绝不回落到服务器宿主机。
+app.use('/api/skill-distribution', authMiddleware, requireLocalOrDeviceSurface(['filesystem']));
+app.use('/api/skill-distribution', skillDistributionRoutes);
 // Skill 蒸馏草稿（2026-10-15）：三屏工作台的蒸馏任务持久化
 app.use('/api/skill-drafts', skillDraftRoutes);
 app.use('/api/tools', toolsRoutes);
@@ -1780,6 +1786,13 @@ try {
     await registerPkgOrSource('remote-control', async () => {
       const { remoteControlManifest, remoteControlModule } = await import('./plugins/remote-control.js');
       await mgr.registerBuiltin(remoteControlManifest, remoteControlModule);
+    });
+    // notes-intel（2026-12-28）：笔记/会议决策的只读检索工具。注册本身不产生任何进程或外发；
+    // 工具只有经 routes/mcp-access-keys.ts 签发的 access key 才能被外部 MCP 客户端调到，
+    // 且 execute 内一律按 ctx.userId 过滤（拿不到身份就失败关闭）。
+    await registerPkgOrSource('notes-intel', async () => {
+      const { notesIntelManifest, notesIntelModule } = await import('./plugins/notes-intel.js');
+      await mgr.registerBuiltin(notesIntelManifest, notesIntelModule, true);
     });
     // android-mirror（安卓远控 / scrcpy）：依赖本机 adb 与 tools/scrcpy，只登记桌面端。
     // 默认开启 —— 不点「连接」时不产生任何进程。

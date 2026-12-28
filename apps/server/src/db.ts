@@ -1787,6 +1787,46 @@ try { db.exec("ALTER TABLE skill ADD COLUMN page_asset_refs_json TEXT NOT NULL D
 try { db.exec("ALTER TABLE skill ADD COLUMN asset_capabilities_json TEXT NOT NULL DEFAULT '[]'"); } catch {}
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Skill 出向分发（2026-12-28，机制参考 PromptHub 的「跨工具分发 + SHA-256 防覆盖」）
+//
+// ★ 为什么需要这张表：skill 的磁盘投影此前只有 <工作目录>/.yan-zhi/skills/
+//   （services/skill-files.ts:59），即「只进不出」—— 用户在言智里维护的 SKILL.md
+//   无法复用到 Claude Code / Codex / Cursor。本表记录「哪个 skill 被写到了哪个外部
+//   路径、当时内容哈希是多少」，用来做幂等重放与「用户手改过就不覆盖」的判定。
+//
+// 语义约定（详见 services/skill-distribution.ts 注释）：
+//   mode 只做 'copy'，不做 symlink —— Windows 创建符号链接需要
+//   SeCreateSymbolicLinkPrivilege，打包后的桌面进程默认没有，宁可少一个模式。
+//   行粒度 = 一行一个落盘文件（abs_path 唯一到文件，content_hash 是**该文件**的 sha256），
+//     不是一个 (skill,target) 一行 —— 多文件目标必须逐文件判断谁被改过。
+//   status='conflict' 表示磁盘上已有同名文件且内容与我们将要写入的不同（用户/别的工具写的），
+//     此时既不覆盖也不删除，只在 UI 报出来。
+//   撤销（revoke）只删「仍是自己写的那份」，被手改过的文件保留。
+//   不建外键：skill 删除后分发记录仍要留着，供 UI 提示「外部文件还在，需要手动清理」。
+// ─────────────────────────────────────────────────────────────────────────────
+try {
+  db.exec(`CREATE TABLE IF NOT EXISTS skill_distribution (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    skill_id TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    abs_path TEXT NOT NULL,
+    -- AGENTS.md 这类共享单文件目标：本行负责的那对哨兵的名字（= skill 目录安全名）。
+    -- 撤销时必须靠它精确摘除自己那段，不能靠 abs_path 反推（所有技能都写同一个 AGENTS.md）。
+    block_key TEXT,
+    mode TEXT NOT NULL DEFAULT 'copy',
+    content_hash TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'synced',
+    last_error TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_skill_dist ON skill_distribution(user_id, skill_id, target_id);`);
+} catch { /* 旧库无该表时首次创建失败不阻断启动（与其它迁移一致口径） */ }
+// 已建过表的本机库补列（block_key 是 2026-12-28 首版之后追加的）
+try { db.exec('ALTER TABLE skill_distribution ADD COLUMN block_key TEXT'); } catch {}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Skill 蒸馏草稿（2026-10-15，对标 WorkMateAI 融合方案 P0-1）
 // 三屏工作台的蒸馏任务此前是前端内存 ref（刷新即丢），现在落库持久化。
 // status: 'overview'（仅概览）→ 'draft'（已提炼出 SKILL.md）→ 'published'（已发布为正式技能）
@@ -7880,6 +7920,26 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_note_template_user ON note_template(user_id, updated_at DESC);
   CREATE INDEX IF NOT EXISTS idx_note_dictionary_user ON note_dictionary(user_id, updated_at DESC);
 
+  -- 会议收口的可索引投影（2026-12-28，机制参考 Anarlog 的「决策考古」）
+  -- 真相源仍是 note.data_json 里的 meetingReviewJson（readMeetingReview 读它）；
+  -- 本表只解决一个 data_json 做不到的事：跨会议按 kind/owner/status/时间检索。
+  -- 写入必须与 updateNote 同事务，否则重跑一次收口会留下两套条目。
+  CREATE TABLE IF NOT EXISTS note_meeting_item (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    note_id TEXT NOT NULL,
+    kind TEXT NOT NULL,                     -- decision|action|question
+    text TEXT NOT NULL,
+    evidence TEXT,
+    owner TEXT,
+    due TEXT,
+    status TEXT NOT NULL DEFAULT 'open',    -- open|done|waived
+    occurred_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_meeting_item ON note_meeting_item(user_id, kind, occurred_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_meeting_item_note ON note_meeting_item(note_id);
+
   CREATE TABLE IF NOT EXISTS note_ledger_entry (
     id TEXT PRIMARY KEY,
     note_id TEXT NOT NULL UNIQUE,
@@ -10248,3 +10308,34 @@ try {
     WHERE role = 'assistant' AND agent_type = '' AND COALESCE(model, '') <> ''
   `);
 } catch { /* 旧库消息没有可回填的角色 */ }
+
+// ===== 资讯：用户订阅源 + 每日日报（2026-12-28，机制参考 Horizon 的多源聚合→成报）=====
+// 内置源仍是代码里的常量（services/news-service.ts NEWS_SOURCES），用户源单独入库，
+// 抓取时走同一套 URL 闸 + 额外的私网预检（见 news-service 的 assertSafeFetchTarget）。
+db.exec(`
+  CREATE TABLE IF NOT EXISTS news_user_source (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    host TEXT NOT NULL,                     -- 授权判定用（小写 hostname，不含端口）
+    category TEXT NOT NULL DEFAULT 'custom',
+    weight REAL NOT NULL DEFAULT 1,         -- 日报打分权重 1.0~2.0
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_ok_at INTEGER,
+    last_error TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_news_src ON news_user_source(user_id, enabled);
+
+  -- 日报按 (user, day) 唯一：同一天重复生成是覆盖，不是追加
+  CREATE TABLE IF NOT EXISTS news_digest (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    day TEXT NOT NULL,                      -- 'YYYY-MM-DD' 本地日
+    payload_json TEXT NOT NULL,
+    item_count INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_news_digest_day ON news_digest(user_id, day);
+`);

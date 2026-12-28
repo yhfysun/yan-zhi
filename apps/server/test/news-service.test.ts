@@ -1,12 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../src/db.js';
 import {
   extractNewsArticle,
   getNewsArticle,
   getNewsMarket,
+  getUserFeedSources,
+  isNonRoutableIp,
+  isSafeUserNewsHost,
   mergeNewsItems,
   parseChinaNewsRss,
   parseEastmoneyKlinePayload,
   parseEastmoneyQuotePayload,
+  parseGenericRss,
   parseTencentKlinePayload,
   parseTencentQuotePayload,
   resolveAllowedNewsUrl,
@@ -332,5 +337,115 @@ describe('news-service', () => {
 
     // 空查询直接返回空，不发起请求
     expect(await searchQuotes('')).toEqual([]);
+  });
+});
+
+// ── 用户订阅源（2026-12-28，机制参考 Horizon 多源聚合）─────────────────────
+describe('news-service：用户订阅源 URL 闸', () => {
+  const BUILTIN = 'https://www.chinanews.com.cn/rss/china.xml';
+
+  it('★ 不传 policy 时与改造前口径一致：内置 host 过、外部 host 一律拒', () => {
+    expect(resolveAllowedNewsUrl(BUILTIN)).toBeTruthy();
+    expect(resolveAllowedNewsUrl('https://example.com/feed')).toBeNull();
+    expect(resolveAllowedNewsUrl('ftp://example.com/feed')).toBeNull();
+    expect(resolveAllowedNewsUrl('https://example.com:8443/feed')).toBeNull();
+    expect(resolveAllowedNewsUrl('https://user:pw@www.chinanews.com.cn/x')).toBeNull();
+  });
+
+  it('内置 http 链接仍升级为 https（不能被严格规则误杀）', () => {
+    expect(resolveAllowedNewsUrl('http://www.chinanews.com.cn/rss/china.xml')).toBe(BUILTIN);
+  });
+
+  it('传了 policy 才允许用户 host；且用户 host 必须 https', () => {
+    const policy = { extraHosts: new Set(['feeds.example.com']) };
+    expect(resolveAllowedNewsUrl('https://feeds.example.com/rss', policy)).toBeTruthy();
+    expect(resolveAllowedNewsUrl('http://feeds.example.com/rss', policy)).toBeNull();
+    expect(resolveAllowedNewsUrl('https://other.example.com/rss', policy)).toBeNull();
+  });
+
+  it('用户 host 是 IP 字面量 / 本机名 / 内网名时即使进了白名单也拒', () => {
+    for (const host of ['127.0.0.1', '[::1]', '192.168.1.7', '169.254.169.254', 'localhost', 'nas.local', 'db.internal', 'intranet']) {
+      expect(isSafeUserNewsHost(host), host).toBe(false);
+    }
+    expect(isSafeUserNewsHost('feeds.example.com')).toBe(true);
+  });
+
+  it('isNonRoutableIp 覆盖私网/环回/链路本地/CGNAT/组播与 v4 映射 v6', () => {
+    for (const ip of ['0.0.0.0', '10.1.2.3', '127.0.0.1', '169.254.169.254', '172.16.0.1', '172.31.9.9', '192.168.0.1', '100.64.0.1', '224.0.0.1', '::1', 'fe80::1', 'fd12::1', 'ff02::2', '::ffff:192.168.1.1', 'not-an-ip']) {
+      expect(isNonRoutableIp(ip), ip).toBe(true);
+    }
+    for (const ip of ['93.184.216.34', '8.8.8.8', '2606:2800:220:1:248:1893:25c8:1946']) {
+      expect(isNonRoutableIp(ip), ip).toBe(false);
+    }
+    // 172.15 与 172.32 不在私网段内，别一刀切
+    expect(isNonRoutableIp('172.15.0.1')).toBe(false);
+    expect(isNonRoutableIp('172.32.0.1')).toBe(false);
+  });
+});
+
+describe('news-service：通用 RSS/Atom 解析', () => {
+  const src = { id: 'custom' as const, name: '例子源', url: 'https://feeds.example.com/rss', sourceName: '例子源', kind: 'user' as const };
+  const policy = { extraHosts: new Set(['feeds.example.com']) };
+
+  it('RSS 2.0 条目解析出标题/链接/摘要/时间', () => {
+    const xml = `<?xml version="1.0"?><rss version="2.0"><channel>
+      <item><title>自定义源的头条</title><link>https://feeds.example.com/a1</link>
+      <pubDate>Mon, 28 Dec 2026 08:00:00 +0800</pubDate>
+      <description><![CDATA[<p>带 <b>HTML</b> 的摘要</p>]]></description></item>
+    </channel></rss>`;
+    const items = parseGenericRss(xml, src, policy);
+    expect(items).toHaveLength(1);
+    expect(items[0].title).toBe('自定义源的头条');
+    expect(items[0].url).toBe('https://feeds.example.com/a1');
+    expect(items[0].summary).toContain('带');
+    expect(items[0].summary).not.toContain('<b>');
+    expect(items[0].category).toBe('custom');
+  });
+
+  it('Atom 的 link href 与 published 也能取到', () => {
+    const xml = `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">
+      <entry><title>Atom 条目</title><link rel="alternate" href="https://feeds.example.com/b1"/>
+      <published>2026-12-28T00:00:00Z</published><summary>摘要</summary></entry>
+    </feed>`;
+    const items = parseGenericRss(xml, src, policy);
+    expect(items).toHaveLength(1);
+    expect(items[0].url).toBe('https://feeds.example.com/b1');
+    expect(items[0].publishedAt).toBe(Date.parse('2026-12-28T00:00:00Z'));
+  });
+
+  it('链接指向白名单外的域名 ⇒ 整条丢弃（防 RSS 里塞内网链接）', () => {
+    const xml = `<rss><channel><item><title>x</title><link>https://169.254.169.254/latest/meta-data</link></item></channel></rss>`;
+    expect(parseGenericRss(xml, src, policy)).toHaveLength(0);
+  });
+
+  it('坏条目只跳过该条，不影响同批其它条目', () => {
+    const xml = `<rss><channel>
+      <item><title>没链接</title></item>
+      <item><title>正常</title><link>https://feeds.example.com/ok</link></item>
+    </channel></rss>`;
+    const items = parseGenericRss(xml, src, policy);
+    expect(items.map((i) => i.title)).toEqual(['正常']);
+  });
+});
+
+describe('news-service：用户源入库口径', () => {
+  const userId = 'u_news_test';
+
+  it('非法 host（IP / 内网名）的行不会被采信；禁用行也不采信', () => {
+    const now = Date.now();
+    const rows = [
+      ['ok1', 'https://feeds.example.com/rss', 'feeds.example.com', 1],
+      ['ip', 'https://192.168.1.9/rss', '192.168.1.9', 1],
+      ['off', 'https://off.example.com/rss', 'off.example.com', 0],
+    ] as const;
+    for (const [id, url, host, enabled] of rows) {
+      db.prepare(
+        'INSERT INTO news_user_source (id, user_id, name, url, host, category, weight, enabled, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)',
+      ).run(id, userId, id, url, host, 'custom', enabled, now);
+    }
+    const list = getUserFeedSources(userId);
+    expect(list.map((s) => s.dbId)).toEqual(['ok1']);
+    expect(list[0].kind).toBe('user');
+    for (const id of ['ok1', 'ip', 'off']) db.prepare('DELETE FROM news_user_source WHERE id = ?').run(id);
   });
 });

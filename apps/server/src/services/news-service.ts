@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
+import dns from 'node:dns/promises';
+import net from 'node:net';
 import * as cheerio from 'cheerio';
 import iconv from 'iconv-lite';
+import { db } from '../db.js';
 import type {
   KlineBar,
   MarketGroupId,
@@ -24,6 +27,12 @@ interface NewsSourceDefinition {
   url: string;
   /** 条目来源媒体标签（RSS 源可能与分类域名不同）。 */
   sourceName: string;
+  /** 'builtin'（默认）= 代码常量源；'user' = 用户订阅源，走严格闸与通用解析器 */
+  kind?: 'builtin' | 'user';
+  /** 用户源在 news_user_source 表里的主键（回写 last_ok_at / last_error 用） */
+  dbId?: string;
+  /** 用户源的日报打分权重 */
+  weight?: number;
 }
 
 interface CacheEntry<T> {
@@ -86,7 +95,7 @@ const ALLOWED_NEWS_HOSTS = new Set([
 const COPYRIGHT_NOTE = '正文由公开 RSS 与来源页面整理，仅供个人阅读；版权归原媒体及作者所有。';
 
 const sourceCache = new Map<string, CacheEntry<NewsItem[]>>();
-const feedCache = new Map<NewsCategory, CacheEntry<NewsFeedResult>>();
+const feedCache = new Map<string, CacheEntry<NewsFeedResult>>();
 const articleCache = new Map<string, CacheEntry<NewsArticle>>();
 const marketCache = new Map<string, CacheEntry<NewsMarketResult>>();
 const quoteCache = new Map<string, CacheEntry<QuoteDetail>>();
@@ -162,18 +171,100 @@ function stableNewsId(url: string, title: string): string {
   return createHash('sha1').update(`${url}\n${title}`).digest('hex').slice(0, 20);
 }
 
-export function resolveAllowedNewsUrl(raw: string): string | null {
+export interface NewsUrlPolicy {
+  /** 用户订阅源的域名白名单（小写 hostname）；仅对**非内置** host 生效并施加严格规则 */
+  extraHosts?: ReadonlySet<string>;
+}
+
+/**
+ * URL 归一 + 白名单闸。
+ * ★ 向后兼容是硬要求：`policy` 省略时行为与 2026-12-28 之前**逐字节一致**
+ *   （内置 11 个源和 apps/server/test/news-service.test.ts 全部不受影响）。
+ *   传了 policy 才允许 extraHosts，并且用户源多两道：拒端口、拒 http。
+ */
+export function resolveAllowedNewsUrl(raw: string, policy?: NewsUrlPolicy): string | null {
   try {
     const url = new URL(raw);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
     if (url.username || url.password || url.port) return null;
-    if (!ALLOWED_NEWS_HOSTS.has(url.hostname.toLowerCase())) return null;
+    const host = url.hostname.toLowerCase();
+    const builtin = ALLOWED_NEWS_HOSTS.has(host);
+    const userHost = !builtin && !!policy?.extraHosts && policy.extraHosts.has(host);
+    if (!builtin && !userHost) return null;
+    // ★ 严格规则只作用于**用户源**：内置源沿用原有的 http→https 升级，
+    //   否则给带 userId 的正文请求会把内置 http 链接判死（回归）。
+    if (userHost) {
+      if (url.protocol !== 'https:') return null;
+      if (!isSafeUserNewsHost(host)) return null;
+    }
     if (url.protocol === 'http:') url.protocol = 'https:';
     url.hash = '';
     return url.toString();
   } catch {
     return null;
   }
+}
+
+/**
+ * 用户订阅源的域名形态黑名单（同步部分）：IP 字面量、本机/内网名、保留 TLD。
+ * ★ 私网地址段还要靠 assertSafeFetchTarget 的 DNS 预检，这里只是第一道。
+ */
+export function isSafeUserNewsHost(host: string): boolean {
+  const h = String(host || '').toLowerCase().replace(/\.$/, '');
+  if (!h) return false;
+  if (net.isIP(h)) return false;
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')
+    || h.endsWith('.home.arpa') || h.endsWith('.in-addr.arpa') || h.endsWith('.ip6.arpa')) return false;
+  // 无点的主机名（内网 NetBIOS 之类）一律拒
+  if (!h.includes('.')) return false;
+  return true;
+}
+
+/** IPv4 / IPv6 的私网、环回、链路本地、组播、未指定地址 ⇒ 拒绝（SSRF 关键一道） */
+export function isNonRoutableIp(ip: string): boolean {
+  const kind = net.isIP(ip);
+  if (!kind) return true;
+  if (kind === 4) {
+    const p = ip.split('.').map(Number);
+    if (p.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return true;
+    const [a, b] = p;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;          // 链路本地（含云元数据 169.254.169.254）
+    if (a === 172 && b >= 16 && b <= 31) return true; // 私网
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a >= 224) return true;                        // 组播 / 保留
+    return false;
+  }
+  const n = ip.toLowerCase().replace(/^\[|\]$/g, '');
+  if (n === '::' || n === '::1') return true;
+  if (n.startsWith('fe80') || n.startsWith('fc') || n.startsWith('fd')) return true; // 链路本地 / ULA
+  if (n.startsWith('ff')) return true;
+  // ::ffff:0:0/96 映射的 IPv4
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(n);
+  if (mapped) return isNonRoutableIp(mapped[1]);
+  return false;
+}
+
+/**
+ * 抓取前的 DNS 预检：解析出的任一地址落在非 routable 段就拒。
+ * ★ 诚实说明残余风险：本仓库没有 undici 依赖，无法把连接 pin 到这次解析出的 IP，
+ *   因此「先解析校验、再由 fetch 重新解析」之间存在 DNS rebinding 的 TOCTOU 窗口。
+ *   缓解：用户源只在**完整桌面本机**开放（网络版整条禁用，见 routes/news.ts），
+ *   打到的最多是用户自己的局域网；且 redirect 走 manual 逐跳重校验（见 fetchUserFeedText）。
+ *   真要彻底关掉这个窗口，需要引入自定义 Connector 把 IP pin 住 —— 单独立项，不在这里半做。
+ */
+export async function assertSafeFetchTarget(url: string): Promise<void> {
+  const host = new URL(url).hostname.toLowerCase().replace(/\.$/, '');
+  if (!isSafeUserNewsHost(host)) throw new Error('该地址不允许作为订阅源（本机/内网/IP 字面量）');
+  let records: Array<{ address: string }> = [];
+  try {
+    records = await dns.lookup(host, { all: true, verbatim: true });
+  } catch {
+    throw new Error('订阅源域名无法解析');
+  }
+  if (!records.length) throw new Error('订阅源域名无法解析');
+  if (records.some((r) => isNonRoutableIp(r.address))) throw new Error('订阅源解析到内网/保留地址，已拒绝');
 }
 
 export function parseChinaNewsRss(xml: string, source: NewsSourceDefinition): NewsItem[] {
@@ -197,6 +288,56 @@ export function parseChinaNewsRss(xml: string, source: NewsSourceDefinition): Ne
       publishedAt,
       url,
     });
+  });
+
+  return mergeNewsItems(items);
+}
+
+/**
+ * 通用 RSS 2.0 / Atom 解析（用户订阅源用）。
+ * ★ 与 parseChinaNewsRss 分开而不是合并：内置源的字段口径已固化在既有测试里，
+ *   用户源需要容错（Atom 的 link href、多种时间字段、HTML description），
+ *   混在一起会让任一方的回归都影响另一方。
+ * 单条解析失败只跳过该条，不整源失败（用户源的 RSS 质量不可控）。
+ */
+export function parseGenericRss(xml: string, source: NewsSourceDefinition, policy?: NewsUrlPolicy): NewsItem[] {
+  const $ = cheerio.load(xml, { xmlMode: true });
+  const items: NewsItem[] = [];
+  const nodes = $('item').length ? $('item') : $('entry');
+
+  nodes.each((_, element) => {
+    try {
+      const node = $(element);
+      const title = normalizeText(node.find('title').first().text());
+      if (!title) return;
+      // RSS: <link>text</link>；Atom: <link rel="alternate" href="...">，退化取首个 link 的 href
+      let link = node.find('link').first().text().trim();
+      if (!link) link = node.find('link[rel="alternate"]').first().attr('href') || '';
+      if (!link) link = node.find('link').first().attr('href') || '';
+      const url = resolveAllowedNewsUrl(link, policy);
+      if (!url) return;
+      const rawSummary = node.find('description').first().text()
+        || node.find('summary').first().text()
+        || node.find('content').first().text()
+        || node.find('content\\, encoded').first().text()
+        || '';
+      const summary = decodeXmlText(rawSummary.replace(/<[^>]+>/g, ' ')).slice(0, 360);
+      const timeText = node.find('pubDate').first().text().trim()
+        || node.find('published').first().text().trim()
+        || node.find('updated').first().text().trim()
+        || node.find('date').first().text().trim();
+      const publishedAt = Date.parse(timeText) || Date.now();
+      items.push({
+        id: stableNewsId(url, title),
+        title,
+        summary,
+        source: source.sourceName,
+        category: source.id,
+        categoryLabel: source.name,
+        publishedAt,
+        url,
+      });
+    } catch { /* 坏条目跳过 */ }
   });
 
   return mergeNewsItems(items);
@@ -372,17 +513,116 @@ function decodeBytes(bytes: Uint8Array, encoding: string): string {
   }
 }
 
+/** 用户源参与时的 URL 闸：白名单 = 内置 ∪ 该用户声明的 host，且强制 https */
+export function userUrlPolicy(userId: string): NewsUrlPolicy {
+  const extraHosts = new Set(
+    getUserFeedSources(userId)
+      .map((s) => { try { return new URL(s.url).hostname.toLowerCase(); } catch { return ''; } })
+      .filter((h) => isSafeUserNewsHost(h)),
+  );
+  return { extraHosts };
+}
+
+function markUserSourceOk(source: NewsSourceDefinition): void {
+  if (source.kind !== 'user' || !source.dbId) return;
+  try {
+    db.prepare('UPDATE news_user_source SET last_ok_at = ?, last_error = NULL WHERE id = ?').run(Date.now(), source.dbId);
+  } catch { /* 状态回写失败不影响本次抓取 */ }
+}
+
+function markUserSourceError(source: NewsSourceDefinition, message: string): void {
+  if (source.kind !== 'user' || !source.dbId) return;
+  try {
+    db.prepare('UPDATE news_user_source SET last_error = ? WHERE id = ?').run(String(message || '').slice(0, 300), source.dbId);
+  } catch { /* 同上 */ }
+}
+
+/** 该用户的启用源（转成内部抓取口径） */
+export function getUserFeedSources(userId: string): NewsSourceDefinition[] {
+  if (!userId) return [];
+  try {
+    const rows = db.prepare(
+      'SELECT id, name, url, host, category, weight FROM news_user_source WHERE user_id = ? AND enabled = 1 ORDER BY created_at DESC',
+    ).all(userId) as Array<{ id: string; name: string; url: string; host: string; category: string; weight: number }>;
+    return rows
+      .filter((r) => isSafeUserNewsHost(String(r.host || '').toLowerCase()))
+      .map((r) => ({
+        id: (r.category || 'custom') as Exclude<NewsCategory, 'top'>,
+        name: r.name,
+        url: r.url,
+        sourceName: r.name,
+        kind: 'user' as const,
+        dbId: r.id,
+        weight: Number(r.weight) || 1,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 用户源抓取：先做 DNS 私网预检，再 manual redirect 逐跳重校验（最多 3 跳）。
+ * ★ 不复用 fetchText 的 redirect:'follow'：跟随重定向会让「校验过的公网域名」
+ *   在一次跳转后落到 169.254.169.254，前面的预检就白做了。
+ */
+async function fetchUserFeedText(url: string): Promise<string> {
+  let current = url;
+  for (let hop = 0; hop <= 3; hop++) {
+    await assertSafeFetchTarget(current);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8_000);
+    try {
+      const response = await fetch(current, {
+        headers: {
+          accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.8',
+          'user-agent': 'Mozilla/5.0 (Linux; Android 16; Mobile) YanZhiNews/1.0',
+        },
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        const loc = response.headers.get('location');
+        if (!loc) throw new Error('订阅源重定向缺少 Location');
+        const next = new URL(loc, current).toString();
+        if (hop === 3) throw new Error('订阅源重定向次数过多');
+        current = next;
+        continue;
+      }
+      if (!response.ok) throw new Error(`资讯源返回 HTTP ${response.status}`);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      return decodeBytes(bytes, 'utf-8');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw new Error('订阅源重定向次数过多');
+}
+
 async function loadSource(source: NewsSourceDefinition, force: boolean): Promise<NewsSourceStatus & { items: NewsItem[] }> {
-  const cached = sourceCache.get(source.url);
+  // ★ 缓存键必须带用户维度：sourceCache 原本只按 url 索引，内置源 URL 全局唯一没问题，
+  //   但用户 A 的源若与 B 的同 URL 会同根；更关键的是 feedCache 的分类键（见 getNewsFeed）。
+  const cacheKey = source.kind === 'user' ? `${source.url}\n${source.id}` : source.url;
+  const cached = sourceCache.get(cacheKey);
   if (!force && cached && cached.expiresAt > Date.now()) {
     return { id: source.id, name: source.name, status: 'ok', itemCount: cached.value.length, items: cached.value };
   }
+  const isUser = source.kind === 'user';
   try {
+    if (isUser) {
+      const policy: NewsUrlPolicy = { extraHosts: new Set([new URL(source.url).hostname.toLowerCase()]) };
+      const xml = await fetchUserFeedText(source.url);
+      const items = parseGenericRss(xml, source, policy);
+      if (!items.length) throw new Error('未解析到条目（可能不是 RSS/Atom 地址）');
+      setBoundedCache(sourceCache, cacheKey, { value: items, expiresAt: Date.now() + FEED_TTL_MS }, 200);
+      markUserSourceOk(source);
+      return { id: source.id, name: source.name, status: 'ok', itemCount: items.length, items };
+    }
     const xml = await fetchText(source.url);
     const items = parseChinaNewsRss(xml, source);
     sourceCache.set(source.url, { value: items, expiresAt: Date.now() + FEED_TTL_MS });
     return { id: source.id, name: source.name, status: 'ok', itemCount: items.length, items };
-  } catch {
+  } catch (e: any) {
+    if (isUser) markUserSourceError(source, e?.message || String(e));
     return {
       id: source.id,
       name: source.name,
@@ -393,19 +633,31 @@ async function loadSource(source: NewsSourceDefinition, force: boolean): Promise
   }
 }
 
-export async function getNewsFeed(category: NewsCategory, force = false): Promise<NewsFeedResult> {
-  const cached = feedCache.get(category);
+/**
+ * @param userId 传入时合并该用户的订阅源。**缓存键含用户维度**（有用户源参与时），
+ *   否则 A 的订阅条目会喂给 B —— 这是本函数最容易写错的一处。
+ */
+export async function getNewsFeed(category: NewsCategory, force = false, userId = ''): Promise<NewsFeedResult> {
+  const allUser = userId ? getUserFeedSources(userId) : [];
+  const userSources = category === 'top' ? allUser : allUser.filter((s) => s.id === category);
+  const cacheKey = `${category}:${userSources.length ? userId : 'builtin'}`;
+  const cached = feedCache.get(cacheKey);
   if (!force && cached && cached.expiresAt > Date.now()) return cached.value;
-  const sources = category === 'top' ? NEWS_SOURCES : [SOURCE_BY_CATEGORY.get(category as Exclude<NewsCategory, 'top'>)].filter(Boolean) as NewsSourceDefinition[];
+  const builtinSources = category === 'custom'
+    ? []
+    : category === 'top'
+      ? NEWS_SOURCES
+      : [SOURCE_BY_CATEGORY.get(category as Exclude<NewsCategory, 'top'>)].filter(Boolean) as NewsSourceDefinition[];
+  const sources = [...builtinSources, ...userSources];
   const loaded = await Promise.all(sources.map((source) => loadSource(source, force)));
   const items = mergeNewsItems(loaded.flatMap((source) => source.items)).slice(0, category === 'top' ? 80 : 40);
   const result: NewsFeedResult = {
     items,
     sources: loaded.map(({ items: _items, ...status }) => status),
     updatedAt: Date.now(),
-    stale: loaded.every((source) => source.status === 'error'),
+    stale: loaded.length > 0 && loaded.every((source) => source.status === 'error'),
   };
-  if (items.length) feedCache.set(category, { value: result, expiresAt: Date.now() + FEED_TTL_MS });
+  if (items.length) setBoundedCache(feedCache, cacheKey, { value: result, expiresAt: Date.now() + FEED_TTL_MS }, 60);
   return result;
 }
 
@@ -421,9 +673,11 @@ function findCachedNewsItem(url: string): NewsItem | undefined {
   return undefined;
 }
 
-export async function getNewsArticle(rawUrl: string, force = false): Promise<NewsArticle> {
-  const url = resolveAllowedNewsUrl(rawUrl);
+export async function getNewsArticle(rawUrl: string, force = false, userId = ''): Promise<NewsArticle> {
+  const policy = userId ? userUrlPolicy(userId) : undefined;
+  const url = resolveAllowedNewsUrl(rawUrl, policy);
   if (!url) throw new Error('仅支持读取已授权的公开资讯来源');
+  if (policy?.extraHosts?.has(new URL(url).hostname.toLowerCase())) await assertSafeFetchTarget(url);
   const cached = articleCache.get(url);
   if (!force && cached && cached.expiresAt > Date.now()) return cached.value;
 

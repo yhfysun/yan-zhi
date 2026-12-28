@@ -9,6 +9,7 @@ import {
   Mic,
   NotebookPen,
   PackageCheck,
+  History,
   PackagePlus,
   Pencil,
   Search,
@@ -85,6 +86,7 @@ const emit = defineEmits<{
   manage: [];
   'manage-directories': [];
   analytics: [];
+  archaeology: [];
   toggleTask: [note: NoteViewItem];
   record: [];
 }>();
@@ -218,6 +220,9 @@ function chipsOf(note: NoteViewItem): string[] {
       <span>{{ selectedDirectoryLabel }}</span>
       <button type="button" @click="emit('analytics')">
         <BarChart3 :size="14" />统计
+      </button>
+      <button type="button" aria-label="决策考古" @click="emit('archaeology')">
+        <History :size="14" />考古
       </button>
     </div>
 

@@ -1,8 +1,47 @@
 export const NEWS_CATEGORIES = [
-  'top', 'domestic', 'world', 'finance', 'society', 'tech', 'game', 'sports', 'culture', 'edu', 'health', 'chinese',
+  'top', 'domestic', 'world', 'finance', 'society', 'tech', 'game', 'sports', 'culture', 'edu', 'health', 'chinese', 'custom',
 ] as const;
 
 export type NewsCategory = (typeof NEWS_CATEGORIES)[number];
+
+/** 用户自建订阅源（2026-12-28）：内置源仍是代码常量，用户源单独入库 */
+export interface NewsUserSource {
+  id: string;
+  name: string;
+  url: string;
+  host: string;
+  category: Exclude<NewsCategory, 'top'>;
+  weight: number;
+  enabled: boolean;
+  lastOkAt: number | null;
+  lastError: string | null;
+}
+
+export interface NewsDigestItem {
+  itemId: string;
+  title: string;
+  url: string;
+  source: string;
+  category: string;
+  publishedAt: number;
+  score: number;
+  /** 可解释的进榜原因（打分特征逐条落这里，UI 直接显示） */
+  reasons: string[];
+  /** 同题合并了几个来源（多源交叉验证的热度信号） */
+  mergedFrom: number;
+}
+
+export interface NewsDigestSection {
+  label: string;
+  items: NewsDigestItem[];
+}
+
+export interface NewsDigestPayload {
+  day: string;
+  generatedAt: number;
+  stats: { scanned: number; clusters: number; picked: number };
+  sections: NewsDigestSection[];
+}
 
 export interface NewsSourceStatus {
   id: string;

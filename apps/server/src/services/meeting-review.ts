@@ -155,15 +155,44 @@ export function readMeetingReview(note: Pick<NoteItem, 'data'>): MeetingReview |
   }
 }
 
+/**
+ * 把收口结果投影到 note_meeting_item（跨会议检索用）。
+ * ★ 先删同 noteId 的旧条目再插：一次收口 = 一套条目。
+ *   与 updateNote 必须在同一事务里 —— 中途失败留下「笔记已更新但索引是旧的」
+ *   比整体失败更难排查（重跑一次收口会变成两套条目）。
+ */
+function syncMeetingItemRows(userId: string, noteId: string, review: MeetingReview, occurredAt: number): void {
+  db.prepare('DELETE FROM note_meeting_item WHERE note_id = ?').run(noteId);
+  const insert = db.prepare(
+    'INSERT INTO note_meeting_item (id, user_id, note_id, kind, text, evidence, owner, due, status, occurred_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  );
+  const now = Date.now();
+  for (const d of review.decisions) {
+    insert.run(uuid(), userId, noteId, 'decision', d.text, d.evidence || '', '', '', 'open', occurredAt, now);
+  }
+  for (const a of review.actions) {
+    insert.run(uuid(), userId, noteId, 'action', a.text, a.evidence || '', a.owner || '', a.due || '', 'open', occurredAt, now);
+  }
+  for (const q of review.openQuestions) {
+    insert.run(uuid(), userId, noteId, 'question', q.text, q.evidence || '', '', '', 'open', occurredAt, now);
+  }
+}
+
 export function storeMeetingReview(userId: string, noteId: string, review: MeetingReview): NoteItem {
   const note = getNote(userId, noteId);
   if (!note) throw new Error('笔记不存在');
-  return updateNote(userId, noteId, {
-    data: {
-      ...note.data,
-      meetingReviewJson: JSON.stringify(review),
-    },
+  const occurredAt = Number(note.occurredAt) || Number(note.createdAt) || review.generatedAt || Date.now();
+  const run = db.transaction(() => {
+    const updated = updateNote(userId, noteId, {
+      data: {
+        ...note.data,
+        meetingReviewJson: JSON.stringify(review),
+      },
+    });
+    syncMeetingItemRows(userId, noteId, review, occurredAt);
+    return updated;
   });
+  return run();
 }
 
 function actionTitle(action: MeetingReviewAction): string {

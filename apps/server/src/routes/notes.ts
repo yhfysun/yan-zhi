@@ -36,6 +36,12 @@ import {
 } from '../notes/service.js';
 import { exportNote } from '../notes/export.js';
 import { runOcr } from '../services/ocr.js';
+import {
+  backfillMeetingItems,
+  searchMeetingItems,
+  setMeetingItemStatus,
+  traceTopic,
+} from '../services/meeting-archaeology.js';
 
 const router = Router();
 
@@ -589,6 +595,51 @@ router.post('/meeting-review/:noteId/actions', (req: Request, res: Response) => 
 // 录音转写存进笔记后，用转写文本在一条独立新会话里后台跑「出纪要 + 待办」任务，
 // 不劫持用户当前聊天会话（与 IM 机器人、发布队列的建会话+createTask 同构）。
 // 入参：{ transcript, title?, audioUrl? }。无默认模型时 409，前端据此提示去「设置→模型」配置。
+// ── 跨会议决策考古（2026-12-28）───────────────────────────────────────────
+// GET /api/notes/meeting-items?text=&kind=&owner=&status=&since=&until=&limit=
+// ★ 首次访问时懒跑一次历史回填（内部用 app_config 标记保证只跑一次），
+//   比在服务端再起一个启动定时器省事，也不会让没用到该功能的实例付出代价。
+router.get('/meeting-items', (req: Request, res: Response) => {
+  const userId = userIdOf(req);
+  try {
+    backfillMeetingItems(userId);
+    const rows = searchMeetingItems(userId, {
+      text: String(req.query.text || '').slice(0, 200) || undefined,
+      kind: (['decision', 'action', 'question'] as const).includes(req.query.kind as any) ? req.query.kind as any : undefined,
+      owner: String(req.query.owner || '').slice(0, 80) || undefined,
+      status: String(req.query.status || '').slice(0, 20) || undefined,
+      since: Number(req.query.since) || undefined,
+      until: Number(req.query.until) || undefined,
+      limit: Number(req.query.limit) || undefined,
+    });
+    res.json({ data: rows });
+  } catch (e) {
+    res.status(500).json({ error: errOf(e) });
+  }
+});
+
+// GET /api/notes/meeting-items/trace?phrase= —— 同一件事跨会议的时间线（时间升序）
+router.get('/meeting-items/trace', (req: Request, res: Response) => {
+  const phrase = String(req.query.phrase || '').slice(0, 200);
+  if (!phrase.trim()) { res.status(400).json({ error: '请先输入要追溯的话题' }); return; }
+  try {
+    res.json({ data: traceTopic(userIdOf(req), phrase) });
+  } catch (e) {
+    res.status(500).json({ error: errOf(e) });
+  }
+});
+
+// PATCH /api/notes/meeting-items/:id { status } —— open | done | waived
+router.patch('/meeting-items/:id', (req: Request, res: Response) => {
+  try {
+    const ok = setMeetingItemStatus(userIdOf(req), String(req.params.id), String(req.body?.status || ''));
+    if (!ok) { res.status(400).json({ error: '状态不合法或条目不存在' }); return; }
+    res.json({ data: { updated: true } });
+  } catch (e) {
+    res.status(500).json({ error: errOf(e) });
+  }
+});
+
 router.post('/meeting-followup', (req, res) => {
   const userId = userIdOf(req);
   const { transcript, title, audioUrl } = (req.body ?? {}) as {

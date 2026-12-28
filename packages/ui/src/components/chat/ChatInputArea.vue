@@ -336,6 +336,8 @@
         @pointercancel="onInputHoldCancel"
         @touchmove="onInputTouchMove"
         @contextmenu="onInputContextMenu"
+        @mouseup="trackSelection"
+        @keyup="trackSelection"
       >
         <el-input
           ref="inputRef"
@@ -355,10 +357,22 @@
           @keydown.down="onKeyDown"
           @keydown.tab="onTab"
           @keydown.esc="onEsc"
+          @keydown.z.ctrl="onUndoRewrite"
+          @keydown.z.meta="onUndoRewrite"
           @paste="onPaste"
           @focus="onInputFocus"
           @blur="onInputBlur"
         />
+        <!-- 选区原地改写（2026-12-28）：选中 2~2000 字时出现 -->
+        <button
+          v-if="selRewrite.active"
+          type="button"
+          class="yz-sel-rewrite"
+          :disabled="selRewrite.busy"
+          title="把选中的内容整理一遍（Ctrl+Z 可撤销这次改写）"
+          @mousedown.prevent
+          @click="rewriteSelection"
+        >{{ selRewrite.busy ? '整理中…' : 'AI 改写选区' }}</button>
         <!-- 下一步建议（2026-10-31）：会话空闲且输入为空时，用灰色 ghost 文本预测下一句；
              Tab 整句填入（再 Enter 发送）。仅桌面端（移动端没有 Tab 键）；鼠标事件穿透，
              点输入框仍是正常聚焦。 -->
@@ -607,6 +621,23 @@
                     <select v-model="voiceLang" class="voice-lang-select" aria-label="语音语言" @change="saveVoiceLang">
                       <option v-for="opt in VOICE_LANGUAGE_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
                     </select>
+                  </div>
+                </div>
+                <!-- 说话即成稿（2026-12-28）：默认关闭，开启后语音填入会再整理一遍 -->
+                <div class="plus-menu-item voice-lang-item" @mouseenter="closeSubNow" @click.stop>
+                  <span class="plus-menu-ic"><el-icon><MagicStick /></el-icon></span>
+                  <div class="plus-menu-info">
+                    <div class="plus-menu-label">
+                      说话即成稿
+                      <el-switch v-model="voicePolish.enabled" size="small" @change="saveVoicePolish" />
+                    </div>
+                    <select v-model="voicePolish.scene" class="voice-lang-select" aria-label="成稿场景" @change="saveVoicePolish">
+                      <option value="chat">工作消息</option>
+                      <option value="doc">书面段落</option>
+                      <option value="mail">邮件正文</option>
+                      <option value="task">任务描述</option>
+                    </select>
+                    <div class="plus-menu-desc">先把原文填进输入框，整理稿就绪后原地替换；你动过就不再覆盖。</div>
                   </div>
                 </div>
                 <div v-if="isMobileShell" class="plus-menu-item" @mouseenter="closeSubNow" @click="closePlus(() => { void ilmPaste(); })">
@@ -1213,7 +1244,7 @@ import {
 import {
   FolderOpened, ArrowDown, ArrowRight, Connection, Files, UploadFilled, User, EditPen, Cpu, Setting, Plus, Camera,
   Promotion, Close, Lock, Check, Picture, Document, Tickets, Box, VideoCamera, VideoPause, Headset, Memo, ChatDotRound,
-  Operation, Search, Link, Delete, Clock, Coin, DocumentAdd, Aim, FolderAdd, CopyDocument, DocumentCopy, Loading, CaretRight, Odometer, Star, View, Download, Microphone,
+  Operation, Search, Link, Delete, Clock, Coin, DocumentAdd, Aim, FolderAdd, CopyDocument, DocumentCopy, Loading, CaretRight, Odometer, Star, View, Download, Microphone, MagicStick,
 } from '@element-plus/icons-vue';
 import { activeMode, isFixedAgentMode } from '../../stores/mode';
 import { useChat } from '../../composables/chat/useChat';
@@ -1379,9 +1410,123 @@ function saveVoiceLang(): void {
   voiceLang.value = setVoiceLanguage(voiceLang.value);
 }
 
+/**
+ * 说话即成稿（2026-12-28）：默认关闭，设置从后端惰性读取（首次语音时）。
+ * ★ 不做「等润色完再插入」：语音后用户常停顿继续说，延迟插入会让文字跳到错误位置。
+ *   先插原文，整理稿就绪后**只在整段仍与刚插入内容一致时**原地替换 —— 用户动过就放弃。
+ */
+const voicePolish = reactive<{ enabled: boolean; scene: 'chat' | 'doc' | 'mail' | 'task'; tone: 'concise' | 'formal' | 'as-is' }>({
+  enabled: false,
+  scene: 'chat',
+  tone: 'concise',
+});
+let voicePolishLoaded = false;
+
+async function ensureVoicePolishSettings(): Promise<void> {
+  if (voicePolishLoaded) return;
+  voicePolishLoaded = true;
+  const r = await api.get<{ enabled: boolean; scene: string; tone: string }>('/voice/polish/settings');
+  if (r && !('error' in r) && r.data) {
+    voicePolish.enabled = r.data.enabled === true;
+    voicePolish.scene = (r.data.scene as any) || 'chat';
+    voicePolish.tone = (r.data.tone as any) || 'concise';
+  }
+}
+
+function saveVoicePolish(): void {
+  void api.put('/voice/polish/settings', { ...voicePolish });
+}
+
 function appendRecognizedText(text: string): void {
-  input.value = (input.value ? String(input.value).trimEnd() + ' ' : '') + text;
+  const prefix = input.value ? String(input.value).trimEnd() + ' ' : '';
+  input.value = prefix + text;
   ElMessage.success('已填入输入框，确认后再发送');
+  void polishRecognizedText(prefix, text);
+}
+
+/**
+ * 选区原地改写（2026-12-28，机制参考 Chatterfly 的「就地改写」）。
+ * ★ 不劫持原生撤销：只有自己产生的那一次替换（当前值恰等于替换后的值）才接管 Ctrl+Z，
+ *   其余情况一律放行给浏览器，避免把用户自己的撤销链弄坏。
+ */
+const selRewrite = reactive({ active: false, start: 0, end: 0, busy: false });
+const rewriteUndoStack: Array<{ before: string; after: string }> = [];
+const REWRITE_MIN = 2;
+const REWRITE_MAX = 2000;
+const REWRITE_UNDO_CAP = 20;
+
+function trackSelection(): void {
+  const el = inputRef.value?.textarea as HTMLTextAreaElement | undefined;
+  if (!el) { selRewrite.active = false; return; }
+  const s = Number(el.selectionStart ?? 0);
+  const e = Number(el.selectionEnd ?? 0);
+  selRewrite.start = s;
+  selRewrite.end = e;
+  const len = e - s;
+  selRewrite.active = len >= REWRITE_MIN && len <= REWRITE_MAX;
+}
+
+function selectedSlice(): string {
+  return String(input.value || '').slice(selRewrite.start, selRewrite.end);
+}
+
+async function rewriteSelection(): Promise<void> {
+  const target = selectedSlice();
+  if (target.length < REWRITE_MIN) { selRewrite.active = false; return; }
+  selRewrite.busy = true;
+  try {
+    const r = await api.post<{ ok: boolean; text: string; reason?: string }>('/voice/polish', {
+      raw: target,
+      scene: 'doc',
+      // 选区改写的默认意图就是「整理一下」，所以 as-is 在这里提升为 concise
+      tone: voicePolish.tone === 'as-is' ? 'concise' : voicePolish.tone,
+    });
+    if (r && 'error' in r) { ElMessage.error((r as { error: string }).error || '改写失败'); return; }
+    const out = (r as { data: { ok: boolean; text: string } }).data;
+    if (!out?.ok || !out.text || out.text === target) { ElMessage.info('没有可用的改写结果'); return; }
+    // ★ 二次校验：请求期间用户可能又动了选区
+    if (String(input.value || '').slice(selRewrite.start, selRewrite.end) !== target) {
+      ElMessage.info('选区内容已变化，未改写');
+      return;
+    }
+    const before = String(input.value || '');
+    const after = before.slice(0, selRewrite.start) + out.text + before.slice(selRewrite.end);
+    rewriteUndoStack.push({ before, after });
+    if (rewriteUndoStack.length > REWRITE_UNDO_CAP) rewriteUndoStack.shift();
+    input.value = after;
+    selRewrite.active = false;
+    ElMessage.success('已改写选区');
+  } finally {
+    selRewrite.busy = false;
+  }
+}
+
+/** Ctrl/Cmd+Z：只在「当前值就是我们改写后的值」时接管，否则放行给原生撤销 */
+function onUndoRewrite(): void {
+  const top = rewriteUndoStack[rewriteUndoStack.length - 1];
+  if (!top || String(input.value || '') !== top.after) return;
+  rewriteUndoStack.pop();
+  input.value = top.before;
+  ElMessage.info('已撤销上一次改写');
+}
+
+async function polishRecognizedText(prefix: string, raw: string): Promise<void> {
+  if (!voicePolish.enabled || voicePolish.tone === 'as-is') return;
+  const r = await api.post<{ ok: boolean; text: string; reason?: string }>('/voice/polish', {
+    raw,
+    scene: voicePolish.scene,
+    tone: voicePolish.tone,
+  });
+  if (r && 'error' in r) return; // 失败保留原文，绝不吞字
+  const out = (r as { data: { ok: boolean; text: string } }).data;
+  if (!out?.ok || !out.text || out.text === raw) return;
+  // ★ 区间校验：整段值仍等于「前缀 + 原始识别文本」才替换（用户已经动过就放弃）
+  if (String(input.value || '') !== prefix + raw) {
+    ElMessage.info('输入框内容已被修改，未自动替换整理稿');
+    return;
+  }
+  input.value = prefix + out.text;
+  ElMessage.success('已整理成稿');
 }
 
 /**
@@ -1391,6 +1536,7 @@ function appendRecognizedText(text: string): void {
  * - 方言由系统语音服务或后端模型能力决定，前端只传正确的语言标签。
  */
 async function runNativeVoice(hold: boolean): Promise<'ok' | 'fallback' | 'cancelled' | 'error'> {
+  void ensureVoicePolishSettings();
   const lang = activeMode.value === 'learning' ? 'en-US' : nativeVoiceLanguage(voiceLang.value);
   nativeListening = true;
   voiceRecording.value = true;
@@ -3649,6 +3795,22 @@ onBeforeUnmount(() => {
    `.input-textarea .el-textarea__inner` 的 10px 12px / 14px / 1.6 逐项一致，
    否则灰字会比真实输入文字错开半个字。移动端不渲染（没有 Tab 键）。 */
 .input-textarea-wrap { position: relative; }
+/* 选区改写浮标：贴在输入框右上角，不遮挡正文 */
+.yz-sel-rewrite {
+  position: absolute;
+  top: 2px;
+  right: 6px;
+  z-index: 3;
+  font-size: 12px;
+  line-height: 1;
+  padding: 4px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--el-color-primary-light-5, #a4c8b8);
+  background: var(--el-color-primary-light-9, #eef6f2);
+  color: var(--el-color-primary, #2f7a5c);
+  cursor: pointer;
+}
+.yz-sel-rewrite:disabled { opacity: 0.6; cursor: default; }
 .input-textarea-wrap.is-voice-hold-ready {
   touch-action: none;
   user-select: none;

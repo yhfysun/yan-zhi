@@ -23,6 +23,15 @@
         <button
           type="button"
           class="news-channel-sentiment"
+          title="订阅源与每日日报：自定义 RSS + 可解释的进榜打分"
+          @click="digestOpen = true"
+        >
+          <Rss :size="17" />
+          <span>订阅</span>
+        </button>
+        <button
+          type="button"
+          class="news-channel-sentiment"
           title="企业舆情：情感分类、K线快照与舆情记录"
           @click="$router.push('/sentiment')"
         >
@@ -140,12 +149,14 @@
         />
       </section>
     </Teleport>
+
+    <NewsDigestDialog v-model="digestOpen" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { RefreshCw, TrendingUp } from 'lucide-vue-next';
+import { RefreshCw, Rss, TrendingUp } from 'lucide-vue-next';
 import type {
   NewsArticle,
   NewsCategory,
@@ -160,6 +171,7 @@ import NewsFeedList from '../components/news/NewsFeedList.vue';
 import NewsArticleReader from '../components/news/NewsArticleReader.vue';
 import MarketPulse from '../components/news/MarketPulse.vue';
 import NewsQuoteDetail from '../components/news/NewsQuoteDetail.vue';
+import NewsDigestDialog from '../components/news/NewsDigestDialog.vue';
 import NewsSectorPanel from '../components/news/NewsSectorPanel.vue';
 import { listenMobileTabRoot } from '../composables/mobileTabRoot';
 import './news-app.css';
@@ -182,6 +194,8 @@ const categories: Array<{ key: NewsCategory; label: string }> = [
 ];
 
 const activeCategory = ref<NewsCategory>('top');
+// 订阅源 + 日报（2026-12-28）
+const digestOpen = ref(false);
 const feed = ref<NewsFeedResult | null>(null);
 const feedLoading = ref(false);
 const feedError = ref('');

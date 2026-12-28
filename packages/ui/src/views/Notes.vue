@@ -26,6 +26,7 @@ import {
   Pin,
   Plus,
   RotateCcw,
+  History,
   Save,
   Search,
   Square,
@@ -49,6 +50,7 @@ import NoteTemplateStudio from '../components/notes/NoteTemplateStudio.vue';
 import NoteTemplateForm from '../components/notes/NoteTemplateForm.vue';
 import NoteDirectorySheet from '../components/notes/NoteDirectorySheet.vue';
 import NoteAnalyticsSheet from '../components/notes/NoteAnalyticsSheet.vue';
+import MeetingArchaeologyDialog from '../components/notes/MeetingArchaeologyDialog.vue';
 import NotesMobileHome, {
   type MobileNoteFilter,
   type MobileNoteTotals,
@@ -145,6 +147,8 @@ const sort = ref<'updated' | 'created' | 'plan'>('updated');
 // 回收站（软删笔记，30 天内可恢复）
 const trashMode = ref(false);
 const trashNotes = ref<NoteItem[]>([]);
+// 决策考古（2026-12-28）：跨会议检索决议 / 行动项 / 未决问题
+const archaeologyOpen = ref(false);
 
 // 主区编辑副本（保存时才落库）
 const draft = ref<NoteItem | null>(null);
@@ -1545,6 +1549,7 @@ const isGuest = computed(() => !auth.isLoggedIn);
     @manage="templateStudioOpen = true"
     @manage-directories="directorySheetOpen = true"
     @analytics="analyticsOpen = true"
+    @archaeology="archaeologyOpen = true"
     @toggle-task="toggleTaskFromList"
     @record="startNoteRecording"
   />
@@ -1609,6 +1614,9 @@ const isGuest = computed(() => !auth.isLoggedIn);
         <input ref="scanInputRef" type="file" accept="image/png,image/jpeg,image/webp" capture="environment" class="np-img-input" data-notes-scan-input @change="onPickScan" />
         <button class="np-side-tool" type="button" title="回收站" :class="{ active: trashMode }" @click="openTrash">
           <Trash2 :size="14" /><span>回收站</span>
+        </button>
+        <button class="np-side-tool" type="button" title="决策考古：跨会议检索决议 / 行动项 / 未决问题" @click="archaeologyOpen = true">
+          <History :size="14" /><span>考古</span>
         </button>
         <select v-model="sort" class="np-sort" aria-label="笔记排序" @change="loadNotes">
           <option value="updated">最近更新</option>
@@ -2184,6 +2192,7 @@ const isGuest = computed(() => !auth.isLoggedIn);
     :dictionaries="dictionaries"
     @close="analyticsOpen = false"
   />
+  <MeetingArchaeologyDialog v-model="archaeologyOpen" />
 </template>
 
 <style scoped>
