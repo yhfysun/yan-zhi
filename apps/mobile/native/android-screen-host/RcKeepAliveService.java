@@ -9,6 +9,10 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.net.ConnectivityManager;
+import android.net.NetworkRequest;
+import android.net.NetworkCapabilities;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -34,6 +38,9 @@ public class RcKeepAliveService extends Service {
     private static final long ACC_HEAL_INTERVAL_MS = 15_000L;
     private static volatile boolean running = false;
     private PowerManager.WakeLock wakeLock;
+    private WifiManager.WifiLock wifiLock;
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback cellularCallback;
     private Handler healHandler;
     private Runnable healRunnable;
     /** 无 WRITE_SECURE_SETTINGS（如无 SIM 的 MIUI）时只读检测，不每 15 秒反复写失败 */
@@ -142,6 +149,34 @@ public class RcKeepAliveService extends Service {
                 wl.setReferenceCounted(false);
                 wl.acquire();
                 wakeLock = wl;
+                // ★ 只持 PARTIAL_WAKE_LOCK 保 CPU 不够：息屏后 ROM 会休眠 Wi-Fi，
+                //   host WS（跑在 WebView JS 线程）随之断连 ⇒ 同账号设备列表显示离线。
+                //   WIFI_MODE_FULL_LOW_LATENCY 让 Wi-Fi 在息屏待命期间保持连接；
+                //   移动数据无公开 WifiLock 等价物，靠 specialUse 前台服务 + PARTIAL_WAKE_LOCK
+                //   + 电池优化白名单/后台数据放行（见「允许后台运行 / 后台数据」）共同保活。
+                int wifiLevel = Build.VERSION.SDK_INT >= 29
+                    ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    : WifiManager.WIFI_MODE_FULL;
+                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    WifiManager.WifiLock wwl = wm.createWifiLock(wifiLevel, "yz:rc-keepalive-wifi");
+                    wwl.setReferenceCounted(false);
+                    wwl.acquire();
+                    wifiLock = wwl;
+                }
+            }
+        } catch (Exception ignored) { }
+        // ★ 移动数据没有 WifiLock 等价物：申请一条常驻蜂窝 INTERNET 网络请求，
+        //   避免 ROM 息屏后回收蜂窝数据连接（配合前台服务 + 电池优化/后台数据白名单）。
+        try {
+            connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (connectivityManager != null) {
+                NetworkRequest cellularReq = new NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+                    .build();
+                cellularCallback = new ConnectivityManager.NetworkCallback() { };
+                connectivityManager.requestNetwork(cellularReq, cellularCallback);
             }
         } catch (Exception ignored) { }
         return START_STICKY;
@@ -192,6 +227,17 @@ public class RcKeepAliveService extends Service {
     public void onDestroy() {
         running = false;
         stopAccessibilityHeal();
+        try {
+            if (connectivityManager != null && cellularCallback != null) {
+                connectivityManager.unregisterNetworkCallback(cellularCallback);
+            }
+        } catch (Exception ignored) { }
+        connectivityManager = null;
+        cellularCallback = null;
+        try {
+            if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
+        } catch (Exception ignored) { }
+        wifiLock = null;
         try {
             if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         } catch (Exception ignored) { }

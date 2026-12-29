@@ -1,5 +1,5 @@
 // 移动端入口（Capacitor）
-import { createApp, h } from 'vue';
+import { createApp } from 'vue';
 import { createPinia } from 'pinia';
 import ElementPlus from 'element-plus';
 import 'element-plus/dist/index.css';
@@ -88,7 +88,6 @@ async function openIncomingShare(payload: SharedInboxPayload): Promise<void> {
 function registerBackButton(): void {
   // web / 预览环境没有原生壳，不注册（@capacitor/app 的 web 实现也不会有硬件返回键）
   if (!Capacitor.isNativePlatform()) return;
-  let exitPromptOpen = false;
   const historyBackGuard = createHistoryBackGuard();
   window.addEventListener('popstate', historyBackGuard.noteHistoryPop);
   CapApp.addListener('backButton', () => {
@@ -122,54 +121,10 @@ function registerBackButton(): void {
       router.back();
       return;
     }
-    // 5) 已在首页：三选一（继续使用 / 后台运行 / 退出应用），避免连续返回的隐式退出规则误关应用
-    if (exitPromptOpen) return;
-    exitPromptOpen = true;
-    void promptExitChoice()
-      .then((choice) => {
-        if (choice === 'background') void CapApp.minimizeApp();
-        else if (choice === 'exit') void CapApp.exitApp();
-      })
-      .finally(() => {
-        exitPromptOpen = false;
-      });
-  });
-}
-
-type ExitChoice = 'background' | 'exit' | 'continue';
-
-/**
- * 首页按返回键的退出确认：继续使用 / 后台运行 / 退出应用。
- * 后台运行 = App.minimizeApp()（Android moveTaskToBack）：App 退到后台但不杀进程，
- * 被控端投屏服务、云端中继、剪贴板/通知同步等都保持在线；选「退出应用」才真正结束进程。
- */
-function promptExitChoice(): Promise<ExitChoice> {
-  return new Promise((resolve) => {
-    let settled = false;
-    const choose = (choice: ExitChoice) => {
-      if (settled) return;
-      settled = true;
-      ElMessageBox.close();
-      resolve(choice);
-    };
-    void ElMessageBox.confirm(
-      h('div', { class: 'yz-exit-dialog' }, [
-        h('p', { style: 'margin:0 0 14px;line-height:1.6' }, '确定退出言智吗？选「后台运行」可让言智留在后台，远程被控与同步不断开。'),
-        h('div', { style: 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap' }, [
-          h('button', { type: 'button', class: 'el-button', onClick: () => choose('continue') }, '继续使用'),
-          h('button', { type: 'button', class: 'el-button el-button--primary', onClick: () => choose('background') }, '后台运行'),
-          h('button', { type: 'button', class: 'el-button el-button--danger is-plain', onClick: () => choose('exit') }, '退出应用'),
-        ]),
-      ]),
-      '退出应用',
-      {
-        showConfirmButton: false,
-        showCancelButton: false,
-        showClose: true,
-        closeOnClickModal: false,
-        type: 'warning',
-      },
-    ).catch(() => { choose('continue'); });
+    // 5) 已在首页：直接后台运行，不弹窗、不提供主动退出（避免误杀被控端保活与通讯连接）
+    //   App.minimizeApp() = Android moveTaskToBack：进程留在后台，前台保活服务/Wi-Fi 与蜂窝锁、
+    //   云端中继、剪贴板/通知同步都保持在线。
+    void CapApp.minimizeApp();
   });
 }
 
