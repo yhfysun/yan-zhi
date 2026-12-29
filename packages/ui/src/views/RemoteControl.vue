@@ -193,13 +193,14 @@
                       </div>
                       <button v-if="!mobileHostReady.accessibility" class="rc-mini-btn" @click="openAccessibilityForHost">去开启</button>
                     </div>
-                    <div class="rc-m-step" :class="{ ok: mobileHostReady.keepAlive }">
+                    <div class="rc-m-step" :class="{ ok: mobileHostReady.keepAlive && mobileHostReady.batteryExempt }">
                       <span class="rc-m-step-dot">3</span>
                       <div class="rc-m-step-main">
                         <b>后台待命</b>
-                        <small>{{ mobileHostReady.keepAlive ? '已开启，息屏后可接收连接' : '保持在线接收同账号连接' }}</small>
+                        <small>{{ !mobileHostReady.keepAlive ? '息屏保持 Wi-Fi 与移动数据在线，接收同账号连接' : (mobileHostReady.batteryExempt ? '已开启并忽略电池优化，息屏可收消息与被控' : '待命已开，但未忽略电池优化/后台数据，息屏可能掉线') }}</small>
                       </div>
                       <button v-if="!mobileHostReady.keepAlive" class="rc-mini-btn" @click="startHostKeepAlive">开启</button>
+                      <button v-else-if="!mobileHostReady.batteryExempt" class="rc-mini-btn" @click="openKeepAlive">允许后台运行</button>
                     </div>
                   </div>
                   <div v-if="hostCode" class="rc-m-code-line">
@@ -211,7 +212,7 @@
                     <button class="rc-btn rc-btn-primary" :disabled="mobileHostReady.busy || mobileHostReady.checking" @click="enableHostOneClick">
                       {{ mobileHostReady.busy ? '正在开启…' : (mobileHostReady.accessibility && mobileHostReady.keepAlive ? '刷新被控状态' : '一键开启被控') }}
                     </button>
-                    <button class="rc-btn" @click="openKeepAlive">允许后台运行</button>
+                    <button class="rc-btn" @click="openKeepAlive">允许后台运行 / 后台数据</button>
                   </div>
                   <div class="rc-hint">同账号设备在「控制设备」里点一下即可连接；不同账号可复制上方协助码，首次需在本机确认。</div>
                 </div>
@@ -381,6 +382,7 @@
         <div class="rc-spinner"></div>
         <div class="rc-wait-title">正在建立画面…</div>
         <div class="rc-wait-sub">{{ waitSub || (mode === 'webrtc' ? 'WebRTC 协商中，12 秒未出画面会自动切兼容模式' : '兼容模式正在启动采集，首帧通常需要几秒') }}</div>
+        <div v-if="hostKind === 'android'" class="rc-wait-sub">若仍无画面：请让被控手机在「本机被控」点「一键开启」（无障碍 + 后台待命 + 允许后台运行），或在被控手机上点「立即开始」完成投屏授权</div>
       </div>
 
       <!-- 流到了但 video 被自动播放策略暂停：WebView 会给暂停的视频画一个系统播放图标
@@ -1775,8 +1777,10 @@ const mobileHostReady = reactive({
 const mobileHostBadge = computed(() => {
   if (!mobileHostSupported) return { text: '仅 Android App', tone: 'off' };
   if (!mobileHostReady.loggedIn) return { text: '待登录', tone: 'wait' };
-  if (mobileHostReady.accessibility && mobileHostReady.keepAlive) return { text: '已就绪', tone: 'ok' };
-  return { text: mobileHostReady.keepAlive ? '待开无障碍' : '待一键开启', tone: 'wait' };
+  if (!mobileHostReady.accessibility) return { text: '待开无障碍', tone: 'wait' };
+  if (!mobileHostReady.keepAlive) return { text: '待一键开启', tone: 'wait' };
+  if (!mobileHostReady.batteryExempt) return { text: '待允许后台运行', tone: 'wait' };
+  return { text: '已就绪', tone: 'ok' };
 });
 
 async function refreshMobileHostReadiness(): Promise<void> {
@@ -1856,7 +1860,9 @@ async function enableHostOneClick(): Promise<void> {
     hostLoaded.value = false;
     await loadHostInfo();
     await refreshMobileHostReadiness();
-    if (hostCode.value) ElMessage.success(`本机被控已就绪，协助码 ${hostCode.value}`);
+    if (!mobileHostReady.batteryExempt) {
+      ElMessage.warning('后台待命已开，但电池优化/后台数据未放行：息屏时 Wi-Fi 与移动数据都可能断连，请点「允许后台运行 / 后台数据」');
+    } else if (hostCode.value) ElMessage.success(`本机被控已就绪，协助码 ${hostCode.value}`);
     else ElMessage.success('本机被控已开启，正在连接账号中继…');
   } finally {
     mobileHostReady.busy = false;
@@ -2277,10 +2283,13 @@ function openWs(qs: string): void {
     stopConfirmWatch();
     phase.value = 'setup';
     cleanup();
+    const hostTip = hostKind.value === 'android'
+      ? '；若为手机被控端，请让对方在「本机被控」点「一键开启」并允许后台运行、开启无障碍'
+      : '';
     ElMessage.error({
-      message: wasOpen
+      message: (wasOpen
         ? '连接已断开：与被控端的实时通道中断（网络波动，或被控端关闭了远控）'
-        : `连接不上被控端（${base}）：配对已受理，但实时通道没建起来（端口/防火墙，或被控端刚关掉远控）`,
+        : `连接不上被控端（${base}）：配对已受理，但实时通道没建起来（端口/防火墙，或被控端刚关掉远控）`) + hostTip,
       duration: 8000,
     });
   };
