@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { createVoiceCompanion, clampHeight } = require('../voice-companion.cjs');
-const { startVoicePttListener } = require('../voice-ptt-listener.cjs');
+const { startVoicePttListener, startVoiceDriveWatch } = require('../voice-ptt-listener.cjs');
 
 class FakeWebContents extends EventEmitter {
   constructor() {
@@ -171,6 +171,25 @@ test('Windows push-to-talk listener emits held and released transitions', () => 
   assert.equal(handle.isRunning(), false);
 });
 
+test('Drive takeover watcher notifies once on real user input and can be stopped', () => {
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  child.exitCode = null;
+  child.kill = () => { child.exitCode = 0; };
+  const events = [];
+  const handle = startVoiceDriveWatch({
+    allowNonWindows: true,
+    spawnFn: () => child,
+    onTakeover: (source) => events.push(source),
+    logger: { warn() {} },
+  });
+  assert.ok(handle);
+  child.stdout.emit('data', Buffer.from('ignored\r\nuser-input-mouse\r\nuser-input-keyboard\r\n'));
+  assert.deepEqual(events, ['user-input-mouse']);
+  handle.stop();
+  assert.equal(handle.isRunning(), false);
+});
+
 test('voice companion assets enter every desktop package that loads main.cjs', () => {
   const desktopDir = path.resolve(__dirname, '..');
   const required = [
@@ -193,4 +212,15 @@ test('voice companion assets enter every desktop package that loads main.cjs', (
       assert.match(source, new RegExp(`- ${file.replace(/[.]/g, '\\.')}`), `${name} missing ${file}`);
     }
   }
+});
+
+test('voice companion exposes automation draft saving in its result panel', () => {
+  const desktopDir = path.resolve(__dirname, '..');
+  const html = fs.readFileSync(path.join(desktopDir, 'voice-companion.html'), 'utf8');
+  const preload = fs.readFileSync(path.join(desktopDir, 'voice-companion-preload.cjs'), 'utf8');
+  const renderer = fs.readFileSync(path.join(desktopDir, 'voice-companion.js'), 'utf8');
+  assert.match(html, /id="saveDraftBtn"/);
+  assert.match(preload, /saveDraft:/);
+  assert.match(renderer, /saveCurrentDraft/);
+  assert.match(renderer, /bootstrap\.allowDrive/);
 });

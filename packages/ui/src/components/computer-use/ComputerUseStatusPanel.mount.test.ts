@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, type App } from 'vue';
 import ElementPlus from 'element-plus';
 
 const getComputerBackendStatus = vi.fn();
+const getVoiceControlStatus = vi.fn();
+const stopVoiceControlTask = vi.fn();
 vi.mock('./computer-use-api', () => ({
   getComputerBackendStatus: (...args: unknown[]) => getComputerBackendStatus(...args),
+  getVoiceControlStatus: (...args: unknown[]) => getVoiceControlStatus(...args),
+  stopVoiceControlTask: (...args: unknown[]) => stopVoiceControlTask(...args),
 }));
 
 import ComputerUseStatusPanel from './ComputerUseStatusPanel.vue';
@@ -32,6 +36,11 @@ afterEach(() => {
   while (apps.length) apps.pop()?.unmount();
   document.body.innerHTML = '';
   vi.clearAllMocks();
+});
+
+beforeEach(() => {
+  getVoiceControlStatus.mockResolvedValue({ enabled: true, active: null });
+  stopVoiceControlTask.mockResolvedValue(true);
 });
 
 describe('ComputerUseStatusPanel', () => {
@@ -82,5 +91,42 @@ describe('ComputerUseStatusPanel', () => {
     expect(host.textContent).toContain('无法读取后端状态');
     expect(host.textContent).toContain('插件未启用');
     expect([...host.querySelectorAll('button')].some(button => button.textContent?.includes('重新诊断'))).toBe(true);
+  });
+
+  it('展示活动语音任务并允许直接停止', async () => {
+    getComputerBackendStatus.mockResolvedValue({
+      ok: true,
+      choice: 'auto',
+      selected: 'cua-driver',
+      activeBackend: 'cua-driver',
+      backends: [],
+    });
+    getVoiceControlStatus.mockResolvedValue({
+      enabled: true,
+      active: {
+        id: 'voice-active-1',
+        mode: 'background',
+        status: 'awaiting-confirm',
+        transcript: '把邮件发出去',
+        target: { title: '邮件 - 草稿' },
+        currentStep: '点击发送',
+        confirmation: { id: 'confirm-1', title: '点击发送', detail: 'external_send' },
+      },
+    });
+    const { host } = mount();
+    await flush();
+
+    expect(host.textContent).toContain('语音电脑操控');
+    expect(host.textContent).toContain('后台 · 自动执行');
+    expect(host.textContent).toContain('等待确认');
+    expect(host.textContent).toContain('邮件 - 草稿');
+    expect(host.textContent).toContain('把邮件发出去');
+    const stopButton = [...host.querySelectorAll('button')]
+      .find(button => button.textContent?.includes('停止当前语音任务'));
+    expect(stopButton).toBeTruthy();
+    stopButton?.click();
+    await flush();
+    expect(stopVoiceControlTask).toHaveBeenCalledWith('voice-active-1');
+    expect(host.textContent).toContain('当前没有活动语音任务');
   });
 });

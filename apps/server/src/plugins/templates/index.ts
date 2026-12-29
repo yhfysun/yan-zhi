@@ -284,7 +284,13 @@ import {
 } from './computer-control-session.js';
 import { ComputerControlAppPolicy } from './computer-control-policy.js';
 import { VoiceControlController } from './computer-use-voice/controller.js';
-import { buildVoiceActionResultPrompt, buildVoicePlanPrompt, type VoiceUiNode } from './computer-use-voice/policy.js';
+import {
+  buildVoiceActionResultPrompt,
+  buildVoicePlanPrompt,
+  normalizeVoiceMode,
+  VoiceControlError,
+  type VoiceUiNode,
+} from './computer-use-voice/policy.js';
 import { windowPointToPhysical } from './computer-input-adapter.js';
 import {
   BackendError,
@@ -373,6 +379,17 @@ export const computerUseManifest: PluginManifest = {
         type: 'boolean',
         description: '控制时显示“AI 正在控制 / Esc 取消”状态提示；关闭只保留黄色窗口边框',
         default: true,
+      },
+      voiceAllowDrive: {
+        type: 'boolean',
+        description: '允许语音电脑操控切换到 Drive 前台真键鼠模式；默认关闭，必须显式开启',
+        default: false,
+      },
+      voiceDefaultMode: {
+        type: 'string',
+        enum: ['guide', 'dry-run', 'background', 'drive'],
+        description: '语音胶囊默认模式；指导/预演最安全，drive 仍需 voiceAllowDrive=true',
+        default: 'guide',
       },
     },
   },
@@ -835,6 +852,14 @@ export const computerUseModule: PluginModule = {
     allowSelfWindowClick = !!cfg.allowSelfWindowClick;
     const sessionV2 = cfg.sessionV2 !== false;
     const overlayPreview = cfg.overlayPreview !== false;
+    const voiceAllowDrive = cfg.voiceAllowDrive === true;
+    const configuredVoiceMode = String(cfg.voiceDefaultMode || 'guide').trim().toLowerCase();
+    const voiceDefaultMode = configuredVoiceMode === 'guide'
+      || configuredVoiceMode === 'dry-run'
+      || configuredVoiceMode === 'background'
+      || (configuredVoiceMode === 'drive' && voiceAllowDrive)
+      ? configuredVoiceMode
+      : 'guide';
     screenshotsDirOverride = String(cfg.screenshotDir || '');
     const hostedDeployment = isHostedNetworkProfile();
     const configuredLocalExecution = !hostedDeployment && cfg.localExecution === true;
@@ -1058,15 +1083,18 @@ export const computerUseModule: PluginModule = {
       r.get('/control-status', (_req, res) => {
         res.json({ data: { sessions: activeControlSessions?.activeSessions() || [] } });
       });
-      r.get('/voice/status', (_req, res) => {
+      r.get('/voice/status', (req, res) => {
         if (getPluginManager().get('computer-use')?.state !== 'enabled') {
           res.json({ error: '请先在插件管理中启用「电脑使用」' });
           return;
         }
+        const user = (req as { user?: { userId?: string } }).user;
         res.json({
           data: {
             enabled: sessionV2 && !panicActive,
-            active: voiceController?.status() || null,
+            active: voiceController?.status(user?.userId || 'guest') || null,
+            allowDrive: voiceAllowDrive,
+            defaultMode: voiceDefaultMode,
           },
         });
       });
@@ -1080,11 +1108,16 @@ export const computerUseModule: PluginModule = {
           if (!voiceController) throw new Error('语音电脑操控尚未就绪');
           const body = (req as { body?: Record<string, unknown>; user?: { userId?: string } }).body || {};
           const user = (req as { user?: { userId?: string } }).user;
+          const rawMode = body.mode == null ? voiceDefaultMode : String(body.mode);
+          const requestedMode = normalizeVoiceMode(rawMode);
+          if (requestedMode === 'drive' && !voiceAllowDrive) {
+            throw new Error('Drive 模式未启用；请先在「电脑使用」插件配置中设置 voiceAllowDrive=true');
+          }
           const task = await voiceController.start({
             taskId: body.taskId == null ? undefined : String(body.taskId),
             userId: user?.userId || 'guest',
             transcript: String(body.transcript || ''),
-            mode: body.mode == null ? undefined : String(body.mode),
+            mode: requestedMode || rawMode,
             deviceId: body.deviceId == null ? 'local' : String(body.deviceId),
             target: body.target && typeof body.target === 'object'
               ? body.target as { pid?: number; title?: string }
@@ -1119,6 +1152,22 @@ export const computerUseModule: PluginModule = {
             String(body.confirmationId || ''),
             body.approve === true,
             user?.userId || 'guest',
+          );
+          res.json({ data: result });
+        } catch (e) {
+          res.json({ error: (e as Error).message });
+        }
+      });
+      r.post('/voice/save-draft', async (req, res) => {
+        try {
+          if (!voiceController) throw new Error('语音电脑操控尚未就绪');
+          const body = (req as { body?: Record<string, unknown> }).body || {};
+          const user = (req as { user?: { userId?: string } }).user;
+          const result = await voiceController.saveDraft(
+            String(body.taskId || ''),
+            user?.userId || 'guest',
+            body.name == null ? undefined : String(body.name),
+            body.description == null ? undefined : String(body.description),
           );
           res.json({ data: result });
         } catch (e) {
@@ -1773,6 +1822,15 @@ export const computerUseModule: PluginModule = {
       newId: () => crypto.randomUUID(),
       listWindows: () => listControlWindows({ userId: 'guest' }),
       openSession: async ({ taskId, deviceId, window, readOnly }) => {
+        const policy = await getControlPolicy();
+        const displayName = path.basename(window.app) || window.app || window.title;
+        if (!policy.isAllowed(deviceId, window.app)) {
+          throw new VoiceControlError(
+            'APP_APPROVAL_REQUIRED',
+            \`语音操控需要先由你授权应用「\${displayName}」\`,
+            { appId: window.app, displayName, title: window.title },
+          );
+        }
         const sessionId = \`voice-\${taskId}\`.slice(0, 120);
         controlSessions.start({
           sessionId,
@@ -1976,6 +2034,22 @@ export const computerUseModule: PluginModule = {
         cleanupControlScreenshots(sessionId);
         backendObservations.delete(sessionId);
         backendHandles.delete(sessionId);
+      },
+      saveDraft: async ({ task, sessionId, name, description }) => {
+        const result = await executeRawTool(
+          'computer_control_save_draft',
+          {
+            sessionId,
+            name,
+            ...(description ? { description } : {}),
+          },
+          { userId: task.userId },
+        );
+        const data = parseToolResult(result);
+        if (data?.ok === false) {
+          throw new Error(String(data.message || data.error || '自动化草稿生成失败'));
+        }
+        return data;
       },
       audit: async (task, event) => {
         await pushPluginAudit(ctx.storage, {

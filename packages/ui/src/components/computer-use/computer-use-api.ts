@@ -57,6 +57,26 @@ export interface ComputerSaveDraftResult {
   error?: string;
 }
 
+export interface VoiceControlTaskSnapshot {
+  id: string;
+  epoch?: number;
+  mode?: string;
+  status?: string;
+  transcript?: string;
+  target?: { app?: string; title?: string; pid?: number };
+  summary?: string;
+  currentStep?: string;
+  error?: string;
+  confirmation?: { id?: string; title?: string; detail?: string; effect?: string };
+  verification?: string;
+  history?: Array<{ title?: string; status?: string }>;
+}
+
+export interface VoiceControlStatusSnapshot {
+  enabled: boolean;
+  active: VoiceControlTaskSnapshot | null;
+}
+
 function textFromToolData(data: unknown): string {
   if (typeof data === 'string') return data;
   const object = data && typeof data === 'object' && !Array.isArray(data)
@@ -155,4 +175,22 @@ export async function saveComputerControlDraft(
 
 export async function getComputerBackendStatus(): Promise<ComputerBackendStatusSnapshot> {
   return executeComputerUseTool<ComputerBackendStatusSnapshot>('computer_control_backend_status');
+}
+
+export async function getVoiceControlStatus(): Promise<VoiceControlStatusSnapshot> {
+  const response = await api.get<Partial<VoiceControlStatusSnapshot>>('/plugin/computer-use/voice/status');
+  if ('error' in response) throw new Error(response.error);
+  return {
+    enabled: response.data?.enabled !== false,
+    active: response.data?.active || null,
+  };
+}
+
+export async function stopVoiceControlTask(taskId?: string): Promise<boolean> {
+  const response = await api.post<{ stopped?: boolean }>(
+    '/plugin/computer-use/voice/stop',
+    taskId ? { taskId } : {},
+  );
+  if ('error' in response) throw new Error(response.error);
+  return response.data?.stopped === true;
 }

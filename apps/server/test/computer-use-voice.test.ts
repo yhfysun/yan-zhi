@@ -4,8 +4,10 @@ import {
   buildVoiceUiContext,
   inferVoiceActionEffect,
   isVoiceStopPhrase,
+  parseInstantVoiceCommand,
   parseVoiceAction,
   parseVoicePlan,
+  VoiceControlError,
   type VoiceTargetWindow,
 } from '../src/plugins/computer-use-voice/policy.js';
 
@@ -100,6 +102,22 @@ describe('voice control policy', () => {
     }, nodes);
     expect(action).toMatchObject({ kind: 'click_element', ref: 'uia:2', effect: 'external_send' });
     expect(parseVoiceAction({ kind: 'click_element', ref: 'uia:fake' }, nodes)).toBeNull();
+  });
+
+  it('parses only high-confidence reversible instant commands', () => {
+    expect(parseInstantVoiceCommand('请向下滚动')).toEqual({
+      kind: 'scroll',
+      description: '向下滚动',
+      effect: 'read',
+      deltaY: -600,
+    });
+    expect(parseInstantVoiceCommand('下一页')).toMatchObject({
+      kind: 'press_key',
+      keys: ['pagedown'],
+      effect: 'read',
+    });
+    expect(parseInstantVoiceCommand('帮我点击发送')).toBeNull();
+    expect(parseInstantVoiceCommand('删除这个文件')).toBeNull();
   });
 });
 
@@ -212,10 +230,14 @@ describe('voice control controller', () => {
     expect(annotated).toBe(0);
   });
 
-  it('rejects input-capable modes in the first release', async () => {
+  it('rejects unknown mode names before opening any control session', async () => {
+    let opened = false;
     const controller = new VoiceControlController({
       listWindows: async () => [targetWindow],
-      openSession: async () => 'never',
+      openSession: async () => {
+        opened = true;
+        return 'never';
+      },
       observe: async () => ({ nodes }),
       plan: async () => ({}),
       annotate: async () => {},
@@ -226,7 +248,43 @@ describe('voice control controller', () => {
       transcript: '帮我点击发送',
       mode: 'live',
       target: { pid: 101, title: '导出 - 示例应用' },
-    })).rejects.toThrow(/guide|dry-run/i);
+    })).rejects.toThrow(/不支持的语音模式/);
+    expect(opened).toBe(false);
+  });
+
+  it('surfaces required app approval and isolates task status by user', async () => {
+    const controller = new VoiceControlController({
+      newId: () => 'approval-fixture',
+      listWindows: async () => [targetWindow],
+      openSession: async () => {
+        throw new VoiceControlError('APP_APPROVAL_REQUIRED', '需要先授权应用', {
+          appId: 'sample.exe',
+          displayName: 'sample.exe',
+          title: targetWindow.title,
+        });
+      },
+      observe: async () => ({ nodes }),
+      plan: async () => ({}),
+      annotate: async () => {},
+      stopOverlay: async () => {},
+      closeSession: async () => {},
+    });
+    const task = await controller.start({
+      taskId: 'voice-approval-fixture',
+      userId: 'alice',
+      transcript: '帮我看一下导出菜单',
+      mode: 'guide',
+      target: { pid: 101, title: '导出 - 示例应用' },
+    });
+    expect(task.status).toBe('failed');
+    expect(task.errorCode).toBe('APP_APPROVAL_REQUIRED');
+    expect(task.approvalRequired).toEqual({
+      appId: 'sample.exe',
+      displayName: 'sample.exe',
+      title: '导出 - 示例应用',
+    });
+    expect(controller.status('bob')).toBeNull();
+    expect(controller.status('alice')?.id).toBe('voice-approval-fixture');
   });
 
   it('runs a background action loop and only marks verified work as completed', async () => {
@@ -284,6 +342,92 @@ describe('voice control controller', () => {
     expect(plannerScreenshots[1]).toBeUndefined();
   });
 
+  it('executes a safe navigation instant command without calling the planner', async () => {
+    let plannerCalls = 0;
+    const acts: any[] = [];
+    const controller = new VoiceControlController({
+      newId: () => 'instant-fixture',
+      listWindows: async () => [targetWindow],
+      openSession: async () => 'voice-instant',
+      observe: async () => ({ nodes }),
+      plan: async () => ({}),
+      planAction: async () => {
+        plannerCalls += 1;
+        return {};
+      },
+      act: async (input) => {
+        acts.push(input);
+        return { status: 'ok', delivery: input.delivery };
+      },
+      annotate: async () => {},
+      stopOverlay: async () => {},
+      closeSession: async () => {},
+    });
+    await controller.start({
+      taskId: 'voice-instant-task',
+      transcript: '向下滚动',
+      mode: 'background',
+      target: { pid: 101, title: '导出 - 示例应用' },
+    });
+    await waitFor(() => controller.status()?.status === 'completed');
+    expect(plannerCalls).toBe(0);
+    expect(acts).toHaveLength(1);
+    expect(acts[0].action).toMatchObject({
+      kind: 'scroll',
+      description: '向下滚动',
+      effect: 'read',
+      deltaY: -600,
+    });
+    expect(controller.status()?.history?.[0]).toMatchObject({ title: '向下滚动', status: 'ok' });
+  });
+
+  it('re-observes after planning and drops an action when the target screen changed', async () => {
+    let observeCount = 0;
+    let decisions = 0;
+    let acted = 0;
+    const controller = new VoiceControlController({
+      newId: () => 'freshness-fixture',
+      listWindows: async () => [targetWindow],
+      openSession: async () => 'voice-freshness',
+      observe: async () => {
+        observeCount += 1;
+        return {
+          nodes,
+          frameHash: observeCount === 1 ? 'frame-before-change' : 'frame-after-change',
+        };
+      },
+      plan: async () => ({}),
+      planAction: async () => {
+        decisions += 1;
+        if (decisions === 1) {
+          return {
+            state: 'continue',
+            action: { kind: 'click_element', ref: 'uia:1', description: '点击旧按钮', effect: 'read' },
+          };
+        }
+        return { state: 'done', summary: '界面上已不存在该动作' };
+      },
+      act: async () => {
+        acted += 1;
+        return { status: 'ok', delivery: 'background' };
+      },
+      annotate: async () => {},
+      stopOverlay: async () => {},
+      closeSession: async () => {},
+    });
+    await controller.start({
+      taskId: 'voice-freshness-task',
+      transcript: '点击那个按钮',
+      mode: 'background',
+      target: { pid: 101, title: '导出 - 示例应用' },
+    });
+    await waitFor(() => controller.status()?.status === 'completed-unknown');
+    expect(acted).toBe(0);
+    expect(decisions).toBe(2);
+    expect(observeCount).toBe(3);
+    expect(controller.status()?.summary).toContain('已不存在');
+  });
+
   it('pauses risky actions for explicit UI confirmation and never executes before approval', async () => {
     const acts: any[] = [];
     let decisions = 0;
@@ -330,5 +474,54 @@ describe('voice control controller', () => {
     expect(acts).toHaveLength(1);
     expect(acts[0]).toMatchObject({ preapproved: true, delivery: 'foreground' });
     expect(controller.status()?.verification).toBe('unknown');
+  });
+
+  it('saves completed voice actions as an automation draft through the shared draft service', async () => {
+    let decisions = 0;
+    const draftCalls: Array<Record<string, unknown>> = [];
+    const controller = new VoiceControlController({
+      newId: () => 'draft-fixture',
+      listWindows: async () => [targetWindow],
+      openSession: async () => 'voice-draft',
+      observe: async () => ({ nodes }),
+      plan: async () => ({}),
+      planAction: async () => {
+        decisions += 1;
+        if (decisions === 1) {
+          return {
+            state: 'continue',
+            action: { kind: 'click_element', ref: 'uia:1', description: '打开更多', effect: 'local_write' },
+          };
+        }
+        return { state: 'done', summary: '已打开更多菜单', verify: [{ kind: 'window', exists: true }] };
+      },
+      act: async () => ({ status: 'ok', delivery: 'background' }),
+      verify: async () => 'satisfied',
+      annotate: async () => {},
+      stopOverlay: async () => {},
+      closeSession: async () => {},
+      saveDraft: async (input) => {
+        draftCalls.push(input as unknown as Record<string, unknown>);
+        return { ok: true, draftId: 'draft-voice-1', steps: 1 };
+      },
+    });
+    const task = await controller.start({
+      taskId: 'voice-draft-task',
+      userId: 'alice',
+      transcript: '打开更多菜单',
+      mode: 'background',
+      target: { pid: 101, title: '导出 - 示例应用' },
+    });
+    await waitFor(() => controller.status()?.status === 'completed');
+    const saved = await controller.saveDraft(task.id, 'alice', '更多菜单草稿');
+    expect(saved).toMatchObject({
+      ok: true,
+      taskId: 'voice-draft-task',
+      sessionId: 'voice-draft',
+      name: '更多菜单草稿',
+    });
+    expect(draftCalls).toHaveLength(1);
+    expect(draftCalls[0]).toMatchObject({ sessionId: 'voice-draft', name: '更多菜单草稿' });
+    await expect(controller.saveDraft(task.id, 'bob')).rejects.toThrow(/不存在|无权/);
   });
 });

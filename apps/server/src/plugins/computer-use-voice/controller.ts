@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { pickUniqueControlWindow, type ControlWindow } from '../computer-control-session.js';
 import {
   normalizeVoiceMode,
+  parseInstantVoiceCommand,
   parseVoiceActionDecision,
   parseVoicePlan,
   requiresUiConfirmation,
   validateVoiceTaskId,
+  VoiceControlError,
   type VoiceControlMode,
   type VoiceGuideHighlight,
   type VoicePlanAction,
@@ -63,6 +65,12 @@ export interface VoiceControlDeps {
   }) => Promise<void>;
   stopOverlay: (sessionId: string) => Promise<void>;
   closeSession: (sessionId: string) => Promise<void>;
+  saveDraft?: (input: {
+    task: VoiceTask;
+    sessionId: string;
+    name: string;
+    description?: string;
+  }) => Promise<unknown>;
   audit?: (task: VoiceTask, event: 'started' | 'completed' | 'stopped' | 'failed') => Promise<void>;
 }
 
@@ -89,6 +97,8 @@ export interface PublicVoiceTask {
   history?: Array<{ title: string; status: 'ok' | 'failed' | 'unknown' }>;
   confirmation?: { id: string; title: string; detail: string; effect: VoicePlanAction['effect'] };
   verification?: 'satisfied' | 'unsatisfied' | 'unknown';
+  errorCode?: string;
+  approvalRequired?: VoiceTask['approvalRequired'];
   error?: string;
   createdAt: number;
   updatedAt: number;
@@ -107,6 +117,19 @@ function errorText(err: unknown): string {
 
 function activeStatus(status: VoiceTask['status']): boolean {
   return status === 'observing' || status === 'planning' || status === 'acting' || status === 'awaiting-confirm';
+}
+
+function observationFingerprint(observation: VoiceObservation): string {
+  if (observation.frameHash) return `frame:${observation.frameHash}`;
+  return `nodes:${JSON.stringify((observation.nodes || []).map((node) => [
+    node.ref,
+    node.name || '',
+    node.controlType || '',
+    node.x,
+    node.y,
+    node.width,
+    node.height,
+  ]))}`;
 }
 
 /**
@@ -130,15 +153,18 @@ export class VoiceControlController {
     this.newId = deps.newId || randomUUID;
   }
 
-  status(): PublicVoiceTask | null {
-    return this.current ? this.publicTask(this.current) : null;
+  status(userId?: string): PublicVoiceTask | null {
+    const task = this.current;
+    if (!task) return null;
+    if (userId && task.userId !== String(userId)) return null;
+    return this.publicTask(task);
   }
 
   async start(input: VoiceStartInput): Promise<PublicVoiceTask> {
     const transcript = String(input.transcript || '').replace(/\s+/g, ' ').trim().slice(0, 1000);
     if (!transcript) throw new Error('语音指令为空');
     const mode = normalizeVoiceMode(input.mode || 'guide');
-    if (!mode) throw new Error('当前仅支持 guide（指南）与 dry-run（预演）模式');
+    if (!mode) throw new Error('不支持的语音模式');
 
     if (this.current && activeStatus(this.current.status)) {
       await this.stop(this.current.id, true);
@@ -240,8 +266,7 @@ export class VoiceControlController {
       if (err instanceof VoiceTaskCancelled || task.status === 'stopped' || abort.signal.aborted) {
         task.status = 'stopped';
       } else {
-        task.status = 'failed';
-        task.error = errorText(err);
+        this.markTaskFailed(task, err);
       }
       task.updatedAt = this.now();
       await this.deps.audit?.(task, task.status === 'failed' ? 'failed' : 'stopped').catch(() => undefined);
@@ -269,6 +294,29 @@ export class VoiceControlController {
         task.updatedAt = this.now();
         const observation = await this.deps.observe(controlSessionId);
         this.assertCurrent(task, abort);
+        const instant = step === 0 ? parseInstantVoiceCommand(task.transcript) : null;
+        if (instant) {
+          task.currentStep = instant.description;
+          task.status = 'acting';
+          task.updatedAt = this.now();
+          const result = await this.deps.act!({
+            sessionId: controlSessionId,
+            action: instant,
+            preapproved: true,
+            delivery: task.mode === 'drive' ? 'foreground' : 'background',
+          });
+          this.assertCurrent(task, abort);
+          task.history.push({
+            title: instant.description,
+            status: result.status === 'ok' ? 'ok' : result.status,
+          });
+          if (result.status === 'failed') throw new Error(result.error || '即时命令执行失败');
+          task.summary = instant.description;
+          task.status = 'completed';
+          task.updatedAt = this.now();
+          await this.deps.audit?.(task, 'completed').catch(() => undefined);
+          return;
+        }
         task.status = 'planning';
         task.currentStep = '正在判断下一步';
         task.updatedAt = this.now();
@@ -313,6 +361,19 @@ export class VoiceControlController {
           if (!approved) throw new VoiceTaskCancelled();
         }
 
+        // The planner/confirmation may have taken seconds. Never dispatch an
+        // action against a screen that changed while we were waiting.
+        const refreshed = await this.deps.observe(controlSessionId);
+        this.assertCurrent(task, abort);
+        if (observationFingerprint(refreshed) !== observationFingerprint(observation)) {
+          task.currentStep = '界面已变化，正在重新观察';
+          task.pendingConfirmation = undefined;
+          task.pendingAction = undefined;
+          task.status = 'observing';
+          task.updatedAt = this.now();
+          continue;
+        }
+
         task.status = 'acting';
         task.pendingConfirmation = undefined;
         task.updatedAt = this.now();
@@ -335,8 +396,7 @@ export class VoiceControlController {
       if (err instanceof VoiceTaskCancelled || task.status === 'stopped' || abort.signal.aborted) {
         task.status = 'stopped';
       } else {
-        task.status = 'failed';
-        task.error = errorText(err);
+        this.markTaskFailed(task, err);
       }
       task.pendingConfirmation = undefined;
       task.pendingAction = undefined;
@@ -395,6 +455,41 @@ export class VoiceControlController {
     }
     pending.resolve(approved === true);
     return { ok: true, handled: true, task: this.publicTask(task) };
+  }
+
+  async saveDraft(
+    taskId: string,
+    userId: string | undefined,
+    name?: string,
+    description?: string,
+  ): Promise<Record<string, unknown>> {
+    const task = this.current;
+    if (!task || task.id !== String(taskId || '') || (userId && task.userId !== String(userId))) {
+      throw new Error('语音任务不存在或无权保存草稿');
+    }
+    if (task.status !== 'completed' && task.status !== 'completed-unknown') {
+      throw new Error('只有已结束的语音任务可以保存为自动化草稿');
+    }
+    if (!task.controlSessionId) throw new Error('当前任务没有可保存的控制会话');
+    if (!task.history.length) throw new Error('当前任务没有已执行动作，无法保存为自动化草稿');
+    if (!this.deps.saveDraft) throw new Error('自动化草稿服务尚未就绪');
+    const draftName = String(name || task.summary || task.transcript || '语音操作')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 120) || '语音操作';
+    const result = await this.deps.saveDraft({
+      task,
+      sessionId: task.controlSessionId,
+      name: draftName,
+      ...(description ? { description: String(description).replace(/\s+/g, ' ').trim().slice(0, 500) } : {}),
+    });
+    return {
+      ok: true,
+      taskId: task.id,
+      sessionId: task.controlSessionId,
+      name: draftName,
+      result,
+    };
   }
 
   async stop(
@@ -456,9 +551,26 @@ export class VoiceControlController {
       ...(task.history.length ? { history: task.history.map((item) => ({ ...item })) } : {}),
       ...(task.pendingConfirmation ? { confirmation: { ...task.pendingConfirmation } } : {}),
       ...(task.verification ? { verification: task.verification } : {}),
+      ...(task.errorCode ? { errorCode: task.errorCode } : {}),
+      ...(task.approvalRequired ? { approvalRequired: { ...task.approvalRequired } } : {}),
       ...(task.error ? { error: task.error } : {}),
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
+    };
+  }
+
+  private markTaskFailed(task: VoiceTask, err: unknown): void {
+    task.status = 'failed';
+    task.error = errorText(err);
+    if (!(err instanceof VoiceControlError)) return;
+    task.errorCode = err.code;
+    if (err.code !== 'APP_APPROVAL_REQUIRED') return;
+    const appId = String(err.details.appId || '').trim();
+    if (!appId) return;
+    task.approvalRequired = {
+      appId,
+      displayName: String(err.details.displayName || appId).slice(0, 200),
+      ...(err.details.title ? { title: String(err.details.title).slice(0, 300) } : {}),
     };
   }
 }

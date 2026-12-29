@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('voiceCompanion', {
   stopTask: (payload) => ipcRenderer.invoke('voice-control:stop', payload || {}),
   status: () => ipcRenderer.invoke('voice-control:status'),
   confirm: (payload) => ipcRenderer.invoke('voice-control:confirm', payload || {}),
+  saveDraft: (payload) => ipcRenderer.invoke('voice-control:save-draft', payload || {}),
   setHeight: (height) => ipcRenderer.invoke('voice-control:set-height', height),
   hide: () => ipcRenderer.invoke('voice-control:hide'),
   ready: () => ipcRenderer.send('voice-control:ready'),

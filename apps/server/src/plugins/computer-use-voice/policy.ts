@@ -95,9 +95,28 @@ export interface VoiceTask {
     effect: VoicePlanAction['effect'];
   };
   pendingAction?: VoicePlanAction;
+  errorCode?: string;
+  approvalRequired?: VoiceApprovalRequired;
   error?: string;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface VoiceApprovalRequired {
+  appId: string;
+  displayName: string;
+  title?: string;
+}
+
+export class VoiceControlError extends Error {
+  constructor(
+    public readonly code: string,
+    message: string,
+    public readonly details: Record<string, unknown> = {},
+  ) {
+    super(message);
+    this.name = 'VoiceControlError';
+  }
 }
 
 const STOP_PHRASES = new Set([
@@ -114,6 +133,32 @@ function normalizeStopText(text: string): string {
 /** Conservative exact-match stop words; ambiguous compound sentences keep planning. */
 export function isVoiceStopPhrase(text: string): boolean {
   return STOP_PHRASES.has(normalizeStopText(text));
+}
+
+/** High-confidence, reversible navigation commands that do not need a model round trip. */
+export function parseInstantVoiceCommand(text: string): VoicePlanAction | null {
+  const normalized = normalizeStopText(text)
+    .replace(/^(请|帮我|麻烦|please)/, '');
+  if (!normalized) return null;
+  if (['向下滚动', '往下滚', '往下滚动', '下滑', 'scrolldown'].includes(normalized)) {
+    return { kind: 'scroll', description: '向下滚动', effect: 'read', deltaY: -600 };
+  }
+  if (['向上滚动', '往上滚', '往上滚动', '上滑', 'scrollup'].includes(normalized)) {
+    return { kind: 'scroll', description: '向上滚动', effect: 'read', deltaY: 600 };
+  }
+  if (['下一页', '下一屏', 'pagedown'].includes(normalized)) {
+    return { kind: 'press_key', description: '下一页', effect: 'read', keys: ['pagedown'] };
+  }
+  if (['上一页', '上一屏', 'pageup'].includes(normalized)) {
+    return { kind: 'press_key', description: '上一页', effect: 'read', keys: ['pageup'] };
+  }
+  if (['回到顶部', '顶部', '到顶部', 'gototop', 'top'].includes(normalized)) {
+    return { kind: 'press_key', description: '回到顶部', effect: 'read', keys: ['home'] };
+  }
+  if (['到底部', '底部', '回到底部', 'gotobottom', 'bottom'].includes(normalized)) {
+    return { kind: 'press_key', description: '到底部', effect: 'read', keys: ['end'] };
+  }
+  return null;
 }
 
 export function normalizeVoiceMode(value: unknown): VoiceControlMode | null {

@@ -168,6 +168,19 @@
     .step-title { color: #213d38; font-size: 12px; font-weight: 700; line-height: 20px; overflow-wrap: anywhere; }
     .step-detail { margin-top: 1px; color: #607672; font-size: 11px; line-height: 17px; overflow-wrap: anywhere; }
     .highlight-hint { margin-top: 8px; color: #147865; font-size: 11px; line-height: 17px; overflow-wrap: anywhere; }
+    .draft-btn {
+      margin-top: 9px;
+      height: 28px;
+      padding: 0 10px;
+      border: 1px solid #b9d5ce;
+      border-radius: 6px;
+      background: #eff8f5;
+      color: #176b5b;
+      font: 700 11px/26px "Microsoft YaHei UI", sans-serif;
+      cursor: pointer;
+    }
+    .draft-btn:hover { border-color: #1c9b84; color: #0e5b4c; }
+    .draft-btn:disabled { cursor: default; opacity: 0.65; }
     .error-copy { color: #8d322e; overflow-wrap: anywhere; }
     .confirm-copy {
       border-color: #e4bd74;
@@ -234,6 +247,7 @@
         <div id="targetMeta" class="target-meta"></div>
         <ol id="steps" class="steps"></ol>
         <div id="highlightHint" class="highlight-hint"></div>
+        <button id="saveDraftBtn" class="draft-btn" type="button" hidden>保存为自动化草稿</button>
       </div>
 
       <div id="errorPanel" class="panel error-copy" hidden></div>

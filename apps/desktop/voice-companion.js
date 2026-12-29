@@ -13,7 +13,8 @@
     ]);
     let state = 'idle';
     let mode = 'guide';
-    let bootstrap = { enabled: true, consent: false, defaultMode: 'guide', hotkey: 'Ctrl+Alt+G' };
+    let modeInitialized = false;
+    let bootstrap = { enabled: true, consent: false, defaultMode: 'guide', allowDrive: false, hotkey: 'Ctrl+Alt+G' };
     let recorder = null;
     let mediaStream = null;
     let chunks = [];
@@ -26,6 +27,8 @@
     let pollTimer = null;
     let pttHeld = false;
     let releaseAfterStart = false;
+    let savedDraftTaskId = '';
+    let stoppedReason = '';
 
     function setText(id, text) {
       $(id).textContent = String(text || '');
@@ -107,6 +110,19 @@
                 ? '动作已结束，但未能独立验收，不能冒充确定完成。'
                 : (list.length ? '未定位到可安全圈选的控件，请按步骤查看目标应用。' : ''),
       );
+      const saveBtn = $('saveDraftBtn');
+      const canSave = !!(lastTask
+        && Array.isArray(lastTask.history)
+        && lastTask.history.length
+        && (lastTask.status === 'completed' || lastTask.status === 'completed-unknown'));
+      if (saveBtn) {
+        saveBtn.hidden = !canSave;
+        if (canSave) {
+          const saved = savedDraftTaskId === lastTask.id;
+          saveBtn.disabled = saved;
+          saveBtn.textContent = saved ? '草稿已保存' : '保存为自动化草稿';
+        }
+      }
     }
 
     function resizeToRenderedContent() {
@@ -198,7 +214,7 @@
         $('errorPanel').textContent = lastError || '未知错误';
       } else if (state === 'stopped') {
         title = '已停止';
-        subtitle = '当前任务和未执行的步骤已取消';
+        subtitle = stoppedReason || '当前任务和未执行的步骤已取消';
         primaryLabel = '重新开始';
         secondaryLabel = '关闭';
       }
@@ -217,7 +233,13 @@
       const result = await api.bootstrap();
       if (result && result.ok) {
         bootstrap = result.data || bootstrap;
-        mode = bootstrap.defaultMode === 'dry-run' ? 'dry-run' : mode;
+        const allowedModes = bootstrap.allowDrive ? modeOrder : modeOrder.filter((item) => item !== 'drive');
+        if (!modeInitialized) {
+          mode = allowedModes.includes(bootstrap.defaultMode) ? bootstrap.defaultMode : 'guide';
+          modeInitialized = true;
+        } else if (!allowedModes.includes(mode)) {
+          mode = 'guide';
+        }
       }
       return result || { ok: false, error: '无法读取语音操控状态' };
     }
@@ -262,6 +284,8 @@
       activeTaskId = '';
       lastTask = null;
       lastError = '';
+      savedDraftTaskId = '';
+      stoppedReason = '';
       releaseAfterStart = false;
       setText('transcript', '');
       chunks = [];
@@ -460,6 +484,7 @@
       activeTaskId = '';
       pttHeld = false;
       releaseAfterStart = false;
+      stoppedReason = '';
       releaseMicrophone();
       setState('stopped');
       if (api && typeof api.stopTask === 'function') {
@@ -474,6 +499,7 @@
       activeTaskId = '';
       pttHeld = false;
       releaseAfterStart = false;
+      stoppedReason = '';
       releaseMicrophone();
       setText('transcript', '');
       setState('idle');
@@ -481,6 +507,17 @@
         if (taskId) await api.stopTask({ taskId }).catch(() => undefined);
         await api.hide().catch(() => undefined);
       }
+    }
+
+    function handleExternalStop(reason) {
+      operationSeq += 1;
+      clearPolling();
+      activeTaskId = '';
+      pttHeld = false;
+      releaseAfterStart = false;
+      releaseMicrophone();
+      stoppedReason = String(reason || '语音任务已停止');
+      setState('stopped');
     }
 
     async function handleHotkey() {
@@ -542,6 +579,31 @@
       if (!result || !result.ok) showError((result && result.error) || '确认发送失败');
     }
 
+    async function saveCurrentDraft() {
+      if (!api || !lastTask || !activeTaskId || savedDraftTaskId === lastTask.id) return;
+      const button = $('saveDraftBtn');
+      if (!button) return;
+      button.disabled = true;
+      button.textContent = '保存中…';
+      const result = await api.saveDraft({
+        taskId: activeTaskId,
+        name: lastTask.summary || lastTask.transcript || '语音操作自动化草稿',
+      }).catch(() => null);
+      if (!result || !result.ok) {
+        button.disabled = false;
+        button.textContent = '保存为自动化草稿';
+        setText('highlightHint', (result && result.error) || '自动化草稿保存失败');
+        return;
+      }
+      savedDraftTaskId = lastTask.id;
+      button.disabled = true;
+      button.textContent = '草稿已保存';
+      const data = result.data || {};
+      const draft = data.result && typeof data.result === 'object' ? data.result : data;
+      const steps = Number(draft.steps || 0);
+      setText('highlightHint', `已保存自动化草稿${steps ? `（${steps} 步）` : ''}，可在自动化工作台试跑。`);
+    }
+
     $('primaryBtn').addEventListener('click', () => {
       if (state === 'consent') void acceptConsent();
       else if (state === 'listening') finishListening();
@@ -554,10 +616,13 @@
       else void cancelAll();
     });
     $('closeBtn').addEventListener('click', () => { void cancelAll(); });
+    const saveDraftBtn = $('saveDraftBtn');
+    if (saveDraftBtn) saveDraftBtn.addEventListener('click', () => { void saveCurrentDraft(); });
     $('modeBtn').addEventListener('click', () => {
       if (['listening', 'transcribing', 'planning', 'confirm'].includes(state)) return;
-      const index = modeOrder.indexOf(mode);
-      mode = modeOrder[(index + 1) % modeOrder.length] || 'guide';
+      const allowedModes = bootstrap.allowDrive ? modeOrder : modeOrder.filter((item) => item !== 'drive');
+      const index = allowedModes.indexOf(mode);
+      mode = allowedModes[(index + 1) % allowedModes.length] || 'guide';
       render();
     });
     window.addEventListener('beforeunload', () => {
@@ -571,11 +636,15 @@
         if (event.type === 'voice:hotkey') void handleHotkey();
         else if (event.type === 'voice:ptt-down') void handlePttDown();
         else if (event.type === 'voice:ptt-up') handlePttUp();
+        else if (event.type === 'voice:drive-takeover' || event.type === 'voice:force-stop') {
+          handleExternalStop(event.reason);
+        }
         else if (event.type === 'voice:hide') {
           operationSeq += 1;
           clearPolling();
           pttHeld = false;
           releaseAfterStart = false;
+          stoppedReason = '';
           activeTaskId = '';
           releaseMicrophone();
           setState('idle');

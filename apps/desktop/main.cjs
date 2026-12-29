@@ -57,7 +57,7 @@ const { listWhitelist, isAllowedStoreExtension } = require('./extension-whitelis
 const { createComputerControlOverlay } = require('./computer-control-overlay.cjs');
 const { createComputerControlBridge } = require('./computer-control-bridge.cjs');
 const { createVoiceCompanion } = require('./voice-companion.cjs');
-const { startVoicePttListener } = require('./voice-ptt-listener.cjs');
+const { startVoicePttListener, startVoiceDriveWatch } = require('./voice-ptt-listener.cjs');
 // 收藏夹：只读解析本机 Chrome/Edge 书签文件（纯函数模块，有单测）
 const { discoverChromeBookmarks } = require('./bookmarks-import.cjs');
 // 插件前端包装载协议（mode-pluginization P0）：yz://shared/**（共享依赖 shim）与
@@ -440,6 +440,8 @@ const voiceControlHotkeyHolder = { current: null };
 let voiceControlCompanion = null;
 let voiceControlTarget = null;
 let voicePttHandle = null;
+let voiceDriveWatch = null;
+let voiceDriveTaskId = '';
 
 function voiceConsentFile() {
   return path.join(app.getPath('userData'), 'voice-control-consent.json');
@@ -514,6 +516,36 @@ async function voiceControlApi(method, pathname, body, timeoutMs = 20_000) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function requestVoiceAppApproval(approval, mode) {
+  const appId = String(approval && approval.appId || '').trim();
+  const displayName = String(approval && approval.displayName || appId).trim().slice(0, 200);
+  if (!appId) return { ok: false, error: '缺少待授权应用标识' };
+  const action = mode === 'drive'
+    ? '使用前台键鼠接管'
+    : mode === 'background'
+      ? '在后台自动操作'
+      : '读取窗口内容并提供指南/预演';
+  const choice = await dialog.showMessageBox({
+    type: 'warning',
+    title: '语音操控 · 应用授权',
+    message: `是否允许言智${action}应用「${displayName}」？`,
+    detail: '授权后可反复访问该应用；你可以在「插件管理 → 电脑使用 → 已授权应用」中随时撤销。',
+    buttons: ['允许此应用', '取消'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+  });
+  if (choice.response !== 0) return { ok: false, error: '未授权该应用，本次语音任务已取消' };
+  const response = await voiceControlApi('POST', '/api/plugin/computer-use/control-apps', {
+    action: 'allow',
+    deviceId: 'local',
+    appId,
+    displayName,
+  }, 5_000);
+  if (!response || response.error) return { ok: false, error: response?.error || '应用授权保存失败' };
+  return { ok: true };
 }
 
 function getVoiceControlCompanion() {
@@ -599,6 +631,56 @@ function startVoiceControlShortcutRuntime() {
   if (result.ok) console.log('[voice-control] 已回退切换式全局快捷键');
 }
 
+function disarmVoiceDriveWatch() {
+  const current = voiceDriveWatch;
+  voiceDriveWatch = null;
+  voiceDriveTaskId = '';
+  try { current?.stop?.(); } catch { /* helper may already be gone */ }
+}
+
+function isActiveVoiceTask(task) {
+  return !!task && ['observing', 'planning', 'acting', 'awaiting-confirm'].includes(String(task.status || ''));
+}
+
+function armVoiceDriveWatch(task) {
+  if (process.platform !== 'win32' || !task || task.mode !== 'drive' || !isActiveVoiceTask(task) || !task.id) {
+    disarmVoiceDriveWatch();
+    return;
+  }
+  const taskId = String(task.id);
+  if (voiceDriveWatch && voiceDriveTaskId === taskId) return;
+  disarmVoiceDriveWatch();
+  voiceDriveTaskId = taskId;
+  voiceDriveWatch = startVoiceDriveWatch({
+    onTakeover: () => { void handleVoiceDriveTakeover(taskId); },
+    onExit: (reason) => {
+      if (voiceDriveTaskId === taskId) {
+        console.warn('[voice-drive-watch] 接管监听退出:', reason);
+        voiceDriveWatch = null;
+        voiceDriveTaskId = '';
+      }
+    },
+    logger: console,
+  });
+  if (!voiceDriveWatch) {
+    voiceDriveTaskId = '';
+    console.warn('[voice-drive-watch] 无法启动接管监听，Drive 任务仍可通过 Stop 或急停结束');
+  }
+}
+
+async function handleVoiceDriveTakeover(taskId) {
+  const wanted = String(taskId || voiceDriveTaskId || '');
+  disarmVoiceDriveWatch();
+  await voiceControlApi('POST', '/api/plugin/computer-use/voice/stop', wanted ? { taskId: wanted } : {}, 5_000)
+    .catch(() => null);
+  try {
+    voiceControlCompanion?.send?.('voice:drive-takeover', {
+      taskId: wanted,
+      reason: '检测到你的真实键鼠输入，已立即停止 AI 接管',
+    });
+  } catch { /* companion may be closed */ }
+}
+
 function voiceCompanionSenderAllowed(event) {
   return !!voiceControlCompanion?.ownsWebContents?.(event.sender);
 }
@@ -620,7 +702,12 @@ ipcMain.handle('voice-control:bootstrap', async (event) => {
     data: {
       enabled: status.data?.enabled !== false,
       consent: readVoiceControlConsent(),
-      defaultMode: VOICE_CONTROL_DEFAULT_MODE,
+      defaultMode: VOICE_CONTROL_FLAG === 'shadow'
+        ? 'dry-run'
+        : (['guide', 'dry-run', 'background', 'drive'].includes(String(status.data?.defaultMode || ''))
+          ? String(status.data.defaultMode)
+          : VOICE_CONTROL_DEFAULT_MODE),
+      allowDrive: status.data?.allowDrive === true,
       hotkey: 'Ctrl+Alt+G',
       active: status.data?.active || null,
     },
@@ -654,15 +741,28 @@ ipcMain.handle('voice-control:start', async (event, payload) => {
   const taskId = String(body.taskId || '').trim();
   if (!/^[a-zA-Z0-9_-]{8,96}$/.test(taskId)) return { ok: false, error: '任务标识无效' };
   if (!voiceControlTarget) return { ok: false, error: '没有捕获到目标窗口，请在要查看的应用中按 Ctrl+Alt+G' };
-  const response = await voiceControlApi('POST', '/api/plugin/computer-use/voice/start', {
-    taskId,
-    transcript: String(body.transcript || '').slice(0, 1000),
-    mode: String(body.mode || VOICE_CONTROL_DEFAULT_MODE),
+  const mode = String(body.mode || VOICE_CONTROL_DEFAULT_MODE);
+  const transcript = String(body.transcript || '').slice(0, 1000);
+  const request = (nextTaskId) => ({
+    taskId: nextTaskId,
+    transcript,
+    mode,
     deviceId: 'local',
     target: voiceControlTarget,
-  }, 55_000);
+  });
+  let response = await voiceControlApi('POST', '/api/plugin/computer-use/voice/start', request(taskId), 55_000);
   if (!response || response.error) return { ok: false, error: response?.error || '语音任务启动失败' };
-  return { ok: true, data: response.data || {} };
+  let data = response.data || {};
+  if (data.status === 'failed' && data.approvalRequired) {
+    const approved = await requestVoiceAppApproval(data.approvalRequired, mode);
+    if (!approved.ok) return approved;
+    const retryTaskId = `voice-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    response = await voiceControlApi('POST', '/api/plugin/computer-use/voice/start', request(retryTaskId), 55_000);
+    if (!response || response.error) return { ok: false, error: response?.error || '应用授权后语音任务启动失败' };
+    data = response.data || {};
+  }
+  armVoiceDriveWatch(data);
+  return { ok: true, data };
 });
 
 ipcMain.handle('voice-control:stop', async (event, payload) => {
@@ -672,6 +772,7 @@ ipcMain.handle('voice-control:stop', async (event, payload) => {
   const response = await voiceControlApi('POST', '/api/plugin/computer-use/voice/stop', {
     ...(taskId ? { taskId } : {}),
   }, 5_000);
+  disarmVoiceDriveWatch();
   if (!response || response.error) return { ok: false, error: response?.error || '停止失败' };
   return { ok: true, data: response.data || {} };
 });
@@ -680,7 +781,9 @@ ipcMain.handle('voice-control:status', async (event) => {
   if (!voiceCompanionSenderAllowed(event)) return { ok: false, error: 'forbidden' };
   const response = await voiceControlApi('GET', '/api/plugin/computer-use/voice/status', null, 5_000);
   if (!response || response.error) return { ok: false, error: response?.error || '状态读取失败' };
-  return { ok: true, data: response.data || {} };
+  const data = response.data || {};
+  armVoiceDriveWatch(data.active || null);
+  return { ok: true, data };
 });
 
 ipcMain.handle('voice-control:confirm', async (event, payload) => {
@@ -695,6 +798,18 @@ ipcMain.handle('voice-control:confirm', async (event, payload) => {
   return { ok: true, data: response.data || {} };
 });
 
+ipcMain.handle('voice-control:save-draft', async (event, payload) => {
+  if (!voiceCompanionSenderAllowed(event)) return { ok: false, error: 'forbidden' };
+  const body = payload && typeof payload === 'object' ? payload : {};
+  const response = await voiceControlApi('POST', '/api/plugin/computer-use/voice/save-draft', {
+    taskId: String(body.taskId || ''),
+    name: String(body.name || '').slice(0, 120),
+    description: String(body.description || '').slice(0, 500),
+  }, 15_000);
+  if (!response || response.error) return { ok: false, error: response?.error || '草稿保存失败' };
+  return { ok: true, data: response.data || {} };
+});
+
 ipcMain.handle('voice-control:set-height', (event, height) => {
   if (!voiceCompanionSenderAllowed(event)) return { ok: false, error: 'forbidden' };
   return voiceControlCompanion.setHeight(height);
@@ -702,6 +817,7 @@ ipcMain.handle('voice-control:set-height', (event, height) => {
 
 ipcMain.handle('voice-control:hide', (event) => {
   if (!voiceCompanionSenderAllowed(event)) return { ok: false, error: 'forbidden' };
+  disarmVoiceDriveWatch();
   return voiceControlCompanion.hide();
 });
 
@@ -16193,6 +16309,10 @@ function setScreenshotHotkey(accel) {
  *  一次急停把三条输入注入通道全部冻结 —— 远控若还在流式推帧，只冻 computer-use 是不够的。 */
 function triggerPanicHotkey() {
   try { computerControlOverlay?.stop(); } catch { /* overlay may already be gone */ }
+  disarmVoiceDriveWatch();
+  try {
+    voiceControlCompanion?.send?.('voice:force-stop', { reason: '全局急停已触发，语音任务已停止' });
+  } catch { /* companion may already be gone */ }
   for (const p of [
     '/api/plugin/computer-use/panic',
     '/api/plugin/remote-control/panic',
@@ -20013,6 +20133,7 @@ app.on('before-quit', () => {
   try { computerControlOverlay?.dispose(); } catch { /* overlay may already be gone */ }
   try { void computerControlBridge?.close(); } catch { /* loopback port is released with process */ }
   try { voicePttHandle?.stop(); } catch { /* helper may already be gone */ }
+  disarmVoiceDriveWatch();
   try { voiceControlCompanion?.dispose(); } catch { /* companion may already be gone */ }
   try { void desktopCapabilityRelay?.stop(); } catch { /* ignore */ }
   try { void localCapabilityRuntime?.close(); } catch { /* 进程退出时端口会随进程释放 */ }
