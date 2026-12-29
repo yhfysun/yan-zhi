@@ -119,6 +119,9 @@
           <button type="button" :disabled="!canEditSelected" @click="convertSelected">
             <Sparkles :size="14" /><span>转为多边形</span>
           </button>
+          <button type="button" :class="{ active: toolMode === 'paint' }" :disabled="!selectedObject" :title="toolMode === 'paint' ? '退出绘制 (B)' : '纹理绘制 (B)'" @click="togglePaintMode">
+            <Brush :size="14" /><span>{{ toolMode === 'paint' ? '退出绘制' : '绘制' }}</span>
+          </button>
           <button v-if="componentMode === 'face'" type="button" :disabled="!selection.indices.length" @click="extrudeSelected">
             <ArrowUpToLine :size="14" /><span>挤出 12</span>
           </button>
@@ -163,8 +166,13 @@
           :component-mode="componentMode"
           :transform-mode="transformMode"
           :selected-indices="selection.indices"
+          :paint-brush="viewportBrush"
+          :seam-edges="seamEdges"
+          :seam-mode="seamMode && componentMode === 'edge'"
           @select-object="selectObject"
           @select-component="onSelectComponent"
+          @toggle-seam="onToggleSeam"
+          @paint-commit="onPaintCommit"
           @commit-object="onCommitObject"
           @commit-components="onCommitComponents"
         />
@@ -176,6 +184,8 @@
           <span v-if="componentMode !== 'object'" class="fmw-stage-chip is-accent">
             {{ selection.indices.length }} 个{{ componentLabel(componentMode) }}已选择
           </span>
+          <span v-if="toolMode === 'paint'" class="fmw-stage-chip is-warn">绘制模式 · {{ brushErase ? '擦除笔迹' : '喷涂中' }}</span>
+          <span v-else-if="seamMode && componentMode === 'edge'" class="fmw-stage-chip is-warn">Seam 标记中 · 点击边切换</span>
         </div>
         <div class="fmw-stage-stats">
           <span><b>{{ stats.vertices.toLocaleString() }}</b> 点</span>
@@ -228,6 +238,194 @@
               @click="setObjectColor(color)"
             />
           </div>
+        </section>
+
+        <section class="fmw-section">
+          <div class="fmw-section-title">
+            <span>材质与纹理</span>
+            <small>{{ selectedObject.material ? 'C4D 投射' : '未启用' }}</small>
+          </div>
+          <div v-if="!selectedObject.material" class="fmw-modifier-empty">
+            启用后可使用立方体/圆柱/球/平面投射、程序纹理与 3D 笔刷绘制。
+          </div>
+          <button v-if="!selectedObject.material" type="button" class="fmw-action-secondary fmw-material-enable" @click="enableMaterial">
+            <PaintBucket :size="13" />启用材质
+          </button>
+          <template v-else>
+            <div class="fmw-transform-label">投射</div>
+            <div class="fmw-seg" role="group" aria-label="纹理投射">
+              <button
+                v-for="opt in PROJECTION_OPTIONS"
+                :key="opt.value"
+                type="button"
+                class="fmw-seg-btn"
+                :class="{ active: selectedObject.material.projection === opt.value }"
+                :disabled="opt.value === 'uvw' && !selectedObject.mesh?.uvs?.length"
+                :title="opt.value === 'uvw' && !selectedObject.mesh?.uvs?.length ? '先在下方展 UV 生成坐标' : opt.hint"
+                :data-projection="opt.value"
+                @click="setProjectionValue(opt.value)"
+              >{{ opt.label }}</button>
+            </div>
+            <div class="fmw-transform-label">平铺 / 偏移 / 旋转</div>
+            <div class="fmw-vector-grid fmw-tile-grid">
+              <label>
+                <span>U 平铺</span>
+                <input type="number" min="0.05" max="32" step="0.1" :value="roundInput(selectedObject.material.tile[0], 2)" @change="setMaterialPair('tile', 0, $event)" />
+              </label>
+              <label>
+                <span>V 平铺</span>
+                <input type="number" min="0.05" max="32" step="0.1" :value="roundInput(selectedObject.material.tile[1], 2)" @change="setMaterialPair('tile', 1, $event)" />
+              </label>
+              <label>
+                <span>U 偏移</span>
+                <input type="number" min="-8" max="8" step="0.05" :value="roundInput(selectedObject.material.offset[0], 2)" @change="setMaterialPair('offset', 0, $event)" />
+              </label>
+              <label>
+                <span>V 偏移</span>
+                <input type="number" min="-8" max="8" step="0.05" :value="roundInput(selectedObject.material.offset[1], 2)" @change="setMaterialPair('offset', 1, $event)" />
+              </label>
+              <label>
+                <span>旋转°</span>
+                <input type="number" min="-360" max="360" step="5" :value="roundInput(selectedObject.material.rotationDeg, 1)" @change="setMaterialNumber('rotationDeg', $event, -360, 360)" />
+              </label>
+            </div>
+            <div class="fmw-transform-label">表面属性</div>
+            <div class="fmw-slider-list">
+              <label><span>粗糙 <b>{{ roundInput(selectedObject.material.roughness, 2) }}</b></span><input type="range" min="0.02" max="1" step="0.02" :value="selectedObject.material.roughness" @input="setMaterialNumber('roughness', $event, 0.02, 1)" /></label>
+              <label><span>金属 <b>{{ roundInput(selectedObject.material.metalness, 2) }}</b></span><input type="range" min="0" max="1" step="0.02" :value="selectedObject.material.metalness" @input="setMaterialNumber('metalness', $event, 0, 1)" /></label>
+              <label><span>漫反射 <b>{{ roundInput(selectedObject.material.diffuse, 2) }}</b></span><input type="range" min="0" max="1.5" step="0.05" :value="selectedObject.material.diffuse" @input="setMaterialNumber('diffuse', $event, 0, 1.5)" /></label>
+              <label><span>自发光 <b>{{ roundInput(selectedObject.material.emissiveIntensity, 1) }}</b></span><input type="range" min="0" max="4" step="0.1" :value="selectedObject.material.emissiveIntensity" @input="setMaterialNumber('emissiveIntensity', $event, 0, 4)" /></label>
+              <label><span>不透明 <b>{{ roundInput(selectedObject.material.opacity, 2) }}</b></span><input type="range" min="0.04" max="1" step="0.02" :value="selectedObject.material.opacity" @input="setMaterialNumber('opacity', $event, 0.04, 1)" /></label>
+            </div>
+            <div class="fmw-transform-label fmw-tex-label">
+              <span>基础色纹理</span>
+              <span
+                v-if="texturePreview"
+                class="fmw-tex-thumb"
+                :style="{ backgroundImage: `url(${texturePreview})` }"
+                title="当前合成贴图（纹理 × 笔迹）"
+              />
+            </div>
+            <div class="fmw-tex-chips" role="group" aria-label="基础色纹理">
+              <button
+                v-for="opt in textureSwatches"
+                :key="opt.kind"
+                type="button"
+                class="fmw-tex-chip"
+                :class="{ active: (selectedObject.material.texture?.kind || 'none') === opt.kind }"
+                :title="opt.hint"
+                :data-texture="opt.kind"
+                @click="pickTextureKind(opt.kind)"
+              >
+                <span
+                  v-if="opt.preview"
+                  class="fmw-tex-chip-img"
+                  :style="{ backgroundImage: `url(${opt.preview})` }"
+                />
+                <span v-else class="fmw-tex-chip-img is-icon">
+                  <ImagePlus v-if="opt.kind === 'image'" :size="15" />
+                  <Square v-else :size="15" />
+                </span>
+                <small>{{ opt.label }}</small>
+              </button>
+            </div>
+            <template v-if="selectedObject.material.texture">
+              <div class="fmw-vector-grid fmw-texture-grid">
+                <label>
+                  <span>密度</span>
+                  <input type="number" min="1" max="16" step="1" :value="selectedObject.material.texture.scale" @change="setTextureNumber('scale', $event)" />
+                </label>
+                <label>
+                  <span>柔和</span>
+                  <input type="number" min="0" max="1" step="0.05" :value="selectedObject.material.texture.softness" @change="setTextureNumber('softness', $event)" />
+                </label>
+                <label v-if="selectedObject.material.texture.kind === 'noise'">
+                  <span>种子</span>
+                  <input type="number" min="0" max="999999" step="1" :value="selectedObject.material.texture.seed" @change="setTextureNumber('seed', $event)" />
+                </label>
+              </div>
+              <div v-if="selectedObject.material.texture.kind === 'gradient'" class="fmw-seg is-mini" role="group" aria-label="渐变方向">
+                <button
+                  v-for="dir in DIRECTION_OPTIONS"
+                  :key="dir.value"
+                  type="button"
+                  class="fmw-seg-btn"
+                  :class="{ active: selectedObject.material.texture.direction === dir.value }"
+                  :data-direction="dir.value"
+                  @click="setTextureDirectionValue(dir.value)"
+                >{{ dir.label }}</button>
+              </div>
+            </template>
+            <div v-if="selectedObject.material.texture && selectedObject.material.texture.kind !== 'image'" class="fmw-color-row fmw-texture-colors">
+              <label class="fmw-color-pick"><span>A</span><input type="color" :value="selectedObject.material.texture.colorA" @input="setTextureColor('colorA', $event)" /></label>
+              <label class="fmw-color-pick"><span>B</span><input type="color" :value="selectedObject.material.texture.colorB" @input="setTextureColor('colorB', $event)" /></label>
+            </div>
+            <div v-else-if="selectedObject.material.texture?.kind === 'image'" class="fmw-color-row fmw-texture-colors">
+              <button type="button" class="fmw-action-secondary" title="重新选择图像纹理（≤3MB）" @click="textureFileInput?.click()">
+                <Upload :size="12" />换图
+              </button>
+              <span v-if="selectedObject.material.texture.image" class="fmw-texture-ok">已加载</span>
+            </div>
+            <input ref="textureFileInput" type="file" accept="image/png,image/jpeg,image/webp" class="fmw-hidden-input" @change="onTextureImagePicked" />
+            <div class="fmw-texture-actions">
+              <button type="button" class="fmw-action-secondary" :disabled="toolMode !== 'paint'" @click="brushErase = !brushErase">
+                <Eraser :size="12" />{{ brushErase ? '擦除中' : '切换擦除' }}
+              </button>
+              <button type="button" class="fmw-action-secondary" @click="downloadTexturePng">
+                <Download :size="12" />存贴图
+              </button>
+              <button type="button" class="fmw-action-secondary is-danger" :disabled="!selectedObject.material.paint" @click="clearPaintLayer">
+                <Trash2 :size="12" />清笔迹
+              </button>
+            </div>
+            <div v-if="toolMode === 'paint'" class="fmw-brush-row">
+              <span class="fmw-brush-label">笔刷</span>
+              <div class="fmw-color-row">
+                <button
+                  v-for="color in palette"
+                  :key="`brush-${color}`"
+                  type="button"
+                  class="fmw-swatch is-small"
+                  :class="{ active: brushColor === color }"
+                  :style="{ '--swatch': color }"
+                  :aria-label="`笔刷颜色 ${color}`"
+                  @click="brushColor = color"
+                />
+              </div>
+              <label class="fmw-field">
+                <span>大小</span>
+                <input v-model.number="brushSize" type="range" min="1" max="5" step="1" />
+              </label>
+              <label class="fmw-field">
+                <span>浓度</span>
+                <input v-model.number="brushStrength" type="range" min="0.1" max="1" step="0.1" />
+              </label>
+            </div>
+          </template>
+        </section>
+
+        <section v-if="selectedObject.material" class="fmw-section">
+          <div class="fmw-section-title">
+            <span>UV 展开</span>
+            <small>{{ selectedObject.mesh?.uvs?.length ? `${(selectedObject.material.seams?.length || 0)} 条 Seam` : '未展开' }}</small>
+          </div>
+          <div v-if="!objectCanEditComponents(selectedObject)" class="fmw-modifier-empty">
+            先「转为多边形」并停用修改器，才能展 UV。
+          </div>
+          <template v-else>
+            <div class="fmw-texture-actions">
+              <button type="button" class="fmw-action-secondary" :class="{ active: seamMode }" :disabled="componentMode !== 'edge'" :title="componentMode === 'edge' ? '点击边切换 Seam' : '先切到边模式 (3)'" @click="seamMode = !seamMode">
+                <Unlink :size="12" />{{ seamMode ? '标记中…' : '标记 Seam' }}
+              </button>
+              <button type="button" class="fmw-action-secondary" :disabled="!selectedObject.material.seams?.length" title="沿 Seam 切开并自动排布" @click="unwrapSelected">
+                <LayoutGrid :size="12" />展 UV
+              </button>
+              <button v-if="selectedObject.mesh?.uvs?.length" type="button" class="fmw-action-secondary" @click="uvEditorVisible = !uvEditorVisible">
+                <Maximize2 :size="12" />{{ uvEditorVisible ? '收起 UV 编辑' : 'UV 编辑' }}
+              </button>
+            </div>
+            <FreeModelUvEditor v-if="uvEditorVisible && selectedObject.mesh?.uvs?.length" :object="selectedObject" @update-uvs="onUvsEdited" />
+          </template>
         </section>
 
         <section v-if="selectedObject.generator" class="fmw-section">
@@ -427,6 +625,9 @@
           <button type="button" class="fmw-action-primary" :disabled="!stats.triangles" @click="downloadStl">
             <Download :size="14" />导出 STL
           </button>
+          <button type="button" class="fmw-action-secondary" :disabled="!stats.triangles" title="GLB 含材质与贴图" @click="downloadGlb">
+            <Download :size="14" />导出 GLB（含贴图）
+          </button>
           <button v-if="context === 'studio'" type="button" class="fmw-action-secondary" @click="sendToCnc">
             <Send :size="14" />发送到数控
           </button>
@@ -452,20 +653,25 @@ import {
   AlertTriangle,
   ArrowUpToLine,
   Box,
+  Brush,
   Circle,
   CircleDot,
   Combine,
   Copy,
   Cylinder,
   Download,
+  Eraser,
   Eye,
   EyeOff,
   FlipHorizontal2,
   Focus,
+  ImagePlus,
   Layers3,
+  LayoutGrid,
   Maximize2,
   Move,
   MousePointer2,
+  PaintBucket,
   PersonStanding,
   Plus,
   PanelsTopLeft,
@@ -480,12 +686,16 @@ import {
   Square,
   Trash2,
   Undo2,
+  Unlink,
+  Upload,
   Waves,
   X,
 } from 'lucide-vue-next';
 import FreeModelViewport from './FreeModelViewport.vue';
+import FreeModelUvEditor from './FreeModelUvEditor.vue';
 import {
   convertObjectToEditable,
+  createDefaultFreeMaterial,
   createFreeModelDocument,
   createFreeModelObject,
   createModifier,
@@ -504,13 +714,18 @@ import {
   weldMeshVertices,
   type FreeComponentMode,
   type FreeModelDocument,
+  type FreeModelMaterial,
   type FreeModelObject,
   type FreePrimitiveKind,
   type FreeSelectionState,
+  type FreeTextureLayer,
   type FreeTransformMode,
+  type FreeUvProjection,
   type FreeVec3,
 } from './freeModelDocument';
-import { serializeFreeModelAsciiStl } from './freeModelExport';
+import { serializeFreeModelAsciiStl, serializeFreeModelGlb } from './freeModelExport';
+import { bakeTextureLayer, clearObjectPaint, serializeObjectTexturePng } from './freeModelTexture';
+import { unwrapMesh } from './freeModelUv';
 
 const props = withDefaults(defineProps<{
   document?: FreeModelDocument;
@@ -546,6 +761,27 @@ const redoStack = ref<FreeModelDocument[]>([]);
 const notice = ref('');
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 let propApplying = false;
+
+const toolMode = ref<'model' | 'paint'>('model');
+const seamMode = ref(false);
+const uvEditorVisible = ref(false);
+const brushColor = ref('#e4965d');
+const brushSize = ref(3);
+const brushStrength = ref(0.8);
+const brushErase = ref(false);
+const textureFileInput = ref<HTMLInputElement | null>(null);
+const texturePreview = ref('');
+let previewTimer: ReturnType<typeof setTimeout> | null = null;
+const BRUSH_RADII = [0.006, 0.012, 0.02, 0.035, 0.06];
+
+const DEFAULT_TEXTURE_BASE: Omit<FreeTextureLayer, 'kind'> = {
+  colorA: '#d8cdb8',
+  colorB: '#7c6f58',
+  scale: 4,
+  softness: 0.15,
+  seed: 7,
+  direction: 'u',
+};
 
 const axes = ['X', 'Y', 'Z'] as const;
 const palette = ['#58a99b', '#e4965d', '#6e9bd1', '#d4bd65', '#b67cc8', '#d87e7e', '#e7e6df', '#4b5358'];
@@ -691,6 +927,7 @@ function setComponentMode(mode: FreeComponentMode): void {
     indices: [],
   };
   if (mode !== 'object') transformMode.value = 'translate';
+  if (mode !== 'edge') seamMode.value = false;
 }
 
 function onSelectComponent(payload: { indices: number[]; additive: boolean }): void {
@@ -743,6 +980,255 @@ function renameSelected(event: Event): void {
 function setObjectColor(color: string): void {
   if (!selectedObject.value) return;
   patchObject(selectedObject.value.id, (object) => ({ ...object, color }));
+}
+
+const viewportBrush = computed(() => (
+  toolMode.value === 'paint' && selectedObject.value?.material
+    ? {
+        color: brushColor.value,
+        radius: BRUSH_RADII[Math.min(4, Math.max(0, brushSize.value - 1))],
+        strength: brushStrength.value,
+        erase: brushErase.value,
+      }
+    : null
+));
+const seamEdges = computed<[number, number][]>(() => selectedObject.value?.material?.seams || []);
+
+function enableMaterial(): void {
+  if (!selectedObject.value) return;
+  patchObject(selectedObject.value.id, (object) => (
+    object.material ? object : { ...object, material: createDefaultFreeMaterial() }
+  ));
+}
+
+function patchMaterial(patch: Partial<FreeModelMaterial>, history = true): void {
+  if (!selectedObject.value) return;
+  patchObject(selectedObject.value.id, (object) => {
+    const base = object.material || createDefaultFreeMaterial();
+    return { ...object, material: { ...base, ...patch } };
+  }, history);
+}
+
+function setMaterialNumber(key: 'roughness' | 'metalness' | 'diffuse' | 'emissiveIntensity' | 'opacity' | 'rotationDeg', event: Event, min: number, max: number): void {
+  const raw = Number((event.target as HTMLInputElement | null)?.value);
+  if (!Number.isFinite(raw)) return;
+  patchMaterial({ [key]: Math.min(max, Math.max(min, raw)) } as Partial<FreeModelMaterial>, false);
+}
+
+function setMaterialPair(key: 'tile' | 'offset', index: number, event: Event): void {
+  const raw = Number((event.target as HTMLInputElement | null)?.value);
+  if (!Number.isFinite(raw)) return;
+  const current = selectedObject.value?.material?.[key] || ([1, 1] as [number, number]);
+  const next: [number, number] = [current[0], current[1]];
+  next[index] = key === 'tile'
+    ? Math.min(32, Math.max(0.05, raw))
+    : Math.min(8, Math.max(-8, raw));
+  patchMaterial({ [key]: next } as Partial<FreeModelMaterial>);
+}
+
+const PROJECTION_OPTIONS: Array<{ value: FreeUvProjection; label: string; hint: string }> = [
+  { value: 'box', label: '立方体', hint: '按面法线主轴分面投射，硬表面最稳' },
+  { value: 'cylindrical', label: '圆柱', hint: '绕 Y 轴展开，适合瓶罐躯干' },
+  { value: 'spherical', label: '球状', hint: '经纬投射，适合球体头部' },
+  { value: 'planar', label: '平面', hint: '正面投影，适合贴片/贴花' },
+  { value: 'uvw', label: 'UV', hint: '使用展 UV 坐标，需先展 UV' },
+];
+const DIRECTION_OPTIONS: Array<{ value: 'u' | 'v' | 'radial'; label: string }> = [
+  { value: 'u', label: '横向' },
+  { value: 'v', label: '纵向' },
+  { value: 'radial', label: '径向' },
+];
+
+function setProjectionValue(value: FreeUvProjection): void {
+  if (value === 'uvw' && !selectedObject.value?.mesh?.uvs?.length) return;
+  patchMaterial({ projection: value });
+}
+
+function pickTextureKind(kind: string): void {
+  if (kind === 'none') {
+    patchMaterial({ texture: undefined });
+    return;
+  }
+  if (!['noise', 'gradient', 'checker', 'brick', 'image'].includes(kind)) return;
+  if (kind === 'image') {
+    textureFileInput.value?.click();
+    return;
+  }
+  const current = selectedObject.value?.material?.texture;
+  patchMaterial({ texture: { ...(current || { ...DEFAULT_TEXTURE_BASE }), kind: kind as FreeTextureLayer['kind'] } });
+}
+
+const textureSwatches = computed<Array<{ kind: string; label: string; hint: string; preview: string | null }>>(() => {
+  const texture = selectedObject.value?.material?.texture;
+  const base: FreeTextureLayer = { ...(texture || { ...DEFAULT_TEXTURE_BASE }) } as FreeTextureLayer;
+  const swatch = (kind: FreeTextureLayer['kind']): string | null => {
+    if (kind === 'image') return texture?.kind === 'image' ? texture.image || null : null;
+    try {
+      return bakeTextureLayer({ ...base, kind }, 40).toDataURL('image/png');
+    } catch {
+      return null;
+    }
+  };
+  return [
+    { kind: 'none', label: '纯色', hint: '不使用纹理，只保留对象主色', preview: null },
+    { kind: 'noise', label: '噪波', hint: '多倍频 value noise，皮革/岩石底纹', preview: swatch('noise') },
+    { kind: 'gradient', label: '渐变', hint: '线性/径向双色渐变', preview: swatch('gradient') },
+    { kind: 'checker', label: '棋盘', hint: '方格图案，展 UV 时检测拉伸', preview: swatch('checker') },
+    { kind: 'brick', label: '砖块', hint: '错缝砖墙带灰缝', preview: swatch('brick') },
+    {
+      kind: 'image',
+      label: texture?.kind === 'image' ? '已选图' : '自定义',
+      hint: '上传 PNG/JPEG/WebP（≤3MB）作为自定义贴图',
+      preview: swatch('image'),
+    },
+  ];
+});
+
+function patchTexture(patch: Partial<FreeTextureLayer>): void {
+  const current = selectedObject.value?.material?.texture;
+  if (!current) return;
+  patchMaterial({ texture: { ...current, ...patch } });
+}
+
+function setTextureNumber(key: 'scale' | 'softness' | 'seed', event: Event): void {
+  const raw = Number((event.target as HTMLInputElement | null)?.value);
+  if (!Number.isFinite(raw)) return;
+  const value = key === 'scale'
+    ? Math.round(Math.min(16, Math.max(1, raw)))
+    : key === 'softness'
+      ? Math.min(1, Math.max(0, raw))
+      : Math.round(Math.min(999999, Math.max(0, raw)));
+  patchTexture({ [key]: value } as Partial<FreeTextureLayer>);
+}
+
+function setTextureDirectionValue(value: string): void {
+  if (value === 'u' || value === 'v' || value === 'radial') patchTexture({ direction: value });
+}
+
+function setTextureColor(key: 'colorA' | 'colorB', event: Event): void {
+  const value = String((event.target as HTMLInputElement | null)?.value || '');
+  if (/^#[0-9a-f]{6}$/i.test(value)) patchTexture({ [key]: value } as Partial<FreeTextureLayer>);
+}
+
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('图片读取失败'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function onTextureImagePicked(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file || !selectedObject.value) return;
+  if (file.size > 3 * 1024 * 1024) {
+    showNotice('图像纹理暂限 3 MB，请先压缩分辨率');
+    return;
+  }
+  try {
+    const dataUrl = await fileToDataUrl(file);
+    const current = selectedObject.value.material?.texture;
+    patchMaterial({
+      texture: { ...(current || { ...DEFAULT_TEXTURE_BASE }), kind: 'image', image: dataUrl },
+    });
+    showNotice('已加载自定义图像纹理');
+  } catch (error) {
+    showNotice(`图像纹理加载失败：${(error as Error).message}`);
+  }
+}
+
+function togglePaintMode(): void {
+  if (toolMode.value === 'paint') {
+    toolMode.value = 'model';
+    brushErase.value = false;
+    return;
+  }
+  if (!selectedObject.value) return;
+  if (!selectedObject.value.material) enableMaterial();
+  seamMode.value = false;
+  toolMode.value = 'paint';
+  showNotice('绘制模式：按住左键在模型表面喷涂，松手自动保存笔迹层');
+}
+
+function onPaintCommit(payload: { id: string; image: string | null }): void {
+  if (!payload.image) return;
+  patchObject(payload.id, (object) => {
+    const base = object.material || createDefaultFreeMaterial();
+    return {
+      ...object,
+      material: { ...base, paint: { resolution: base.paint?.resolution || 512, image: payload.image! } },
+    };
+  });
+}
+
+function clearPaintLayer(): void {
+  if (!selectedObject.value) return;
+  clearObjectPaint(selectedObject.value);
+  patchMaterial({ paint: undefined });
+  showNotice('已清除笔迹层');
+}
+
+function downloadTexturePng(): void {
+  const object = selectedObject.value;
+  if (!object) return;
+  const data = serializeObjectTexturePng(object);
+  if (!data) {
+    showNotice('先启用材质再导出贴图');
+    return;
+  }
+  const anchor = document.createElement('a');
+  anchor.href = data;
+  anchor.download = `${object.name.replace(/[\\/:*?"<>|]+/g, '-')}-texture.png`;
+  anchor.click();
+  showNotice('已导出合成贴图 PNG');
+}
+
+function onToggleSeam(edgeIndex: number): void {
+  const object = selectedObject.value;
+  if (!object?.mesh || !objectCanEditComponents(object)) return;
+  const edge = meshEdges(object.mesh)[edgeIndex];
+  if (!edge) return;
+  const pair: [number, number] = edge[0] < edge[1] ? [edge[0], edge[1]] : [edge[1], edge[0]];
+  const key = `${pair[0]}:${pair[1]}`;
+  const edgeKeyOf = ([a, b]: [number, number]) => `${Math.min(a, b)}:${Math.max(a, b)}`;
+  const current = object.material?.seams || [];
+  const exists = current.some((seam) => edgeKeyOf(seam) === key);
+  patchMaterial({
+    seams: exists ? current.filter((seam) => edgeKeyOf(seam) !== key) : [...current, pair],
+  });
+}
+
+function unwrapSelected(): void {
+  const object = selectedObject.value;
+  if (!object?.mesh || !objectCanEditComponents(object)) {
+    showNotice('先「转为多边形」并停用修改器，才能展 UV');
+    return;
+  }
+  const seams = object.material?.seams || [];
+  if (!seams.length) {
+    showNotice('请先在边模式标记至少一条 Seam');
+    return;
+  }
+  const before = object.mesh.vertices.length;
+  const next = unwrapMesh(object.mesh, seams);
+  patchObject(object.id, (current) => ({
+    ...current,
+    mesh: next,
+    material: { ...(current.material || createDefaultFreeMaterial()), projection: 'uvw', seams: undefined },
+  }));
+  selection.value = { ...selection.value, indices: [] };
+  uvEditorVisible.value = true;
+  showNotice(`已沿 ${seams.length} 条 Seam 展 UV：${before} → ${next.vertices.length} 顶点，投射切到 UVW`);
+}
+
+function onUvsEdited(uvs: [number, number][]): void {
+  if (!selectedObject.value?.mesh) return;
+  patchObject(selectedObject.value.id, (current) => (
+    current.mesh ? { ...current, mesh: { ...current.mesh, uvs } } : current
+  ));
 }
 
 function setGeneratorValue(key: string, event: Event): void {
@@ -1015,6 +1501,26 @@ function exportStl(binary = false): Promise<Uint8Array> {
   return Promise.resolve(new TextEncoder().encode(text));
 }
 
+async function downloadGlb(): Promise<void> {
+  try {
+    const buffer = await serializeFreeModelGlb(model.value);
+    const blob = new Blob([buffer], { type: 'model/gltf-binary' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `${(model.value.name || 'free-model').replace(/[\\/:*?"<>|]+/g, '-')}.glb`;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 500);
+    showNotice('已导出 GLB（含材质与贴图）');
+  } catch (error) {
+    showNotice(`GLB 导出失败：${(error as Error).message}`);
+  }
+}
+
+function exportGlb(): Promise<ArrayBuffer> {
+  return serializeFreeModelGlb(model.value);
+}
+
 function sendToCnc(): void {
   emit('send-to-cnc', cloneDocument(model.value));
   showNotice('已发送到数控工作室，打印前检查会直接使用这份自由建模网格');
@@ -1054,6 +1560,10 @@ function onKeydown(event: KeyboardEvent): void {
     return;
   }
   if (isTypingTarget(event.target)) return;
+  if (key === 'b') {
+    togglePaintMode();
+    return;
+  }
   if (key === '1') setComponentMode('object');
   else if (key === '2') setComponentMode('vertex');
   else if (key === '3') setComponentMode('edge');
@@ -1095,14 +1605,27 @@ watch(
   { immediate: true, deep: true },
 );
 
+watch(
+  () => [selectedObject.value?.id, JSON.stringify(selectedObject.value?.material ?? null)],
+  () => {
+    if (previewTimer) clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => {
+      const object = selectedObject.value;
+      texturePreview.value = object?.material ? serializeObjectTexturePng(object) || '' : '';
+    }, 320);
+  },
+);
+
 onMounted(() => window.addEventListener('keydown', onKeydown));
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown);
   if (noticeTimer) clearTimeout(noticeTimer);
+  if (previewTimer) clearTimeout(previewTimer);
 });
 
 defineExpose({
   exportStl,
+  exportGlb,
   resetDocument,
   replaceDocument,
   fit,
@@ -1648,5 +2171,258 @@ defineExpose({
   .fmw-side { display: none; }
   .fmw-toolbar-actions { display: none; }
   .fmw-stage-stats { display: none; }
+}
+
+.fmw-material-enable {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.fmw-projection-grid select,
+.fmw-texture-grid select {
+  width: 100%;
+}
+
+.fmw-tile-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.fmw-slider-list {
+  display: grid;
+  gap: 4px;
+  margin: 4px 0 8px;
+}
+
+.fmw-slider-list label {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  color: #9fb4b5;
+  font-size: 10px;
+}
+
+.fmw-slider-list input[type='range'] {
+  width: 100%;
+  accent-color: #58a99b;
+}
+
+.fmw-slider-list b {
+  color: #cfe4e0;
+  font: 600 9.5px/1 var(--font-mono);
+}
+
+.fmw-tex-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fmw-tex-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid rgba(184, 209, 210, 0.32);
+  background-size: cover;
+  background-position: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.fmw-stage-chip.is-warn {
+  border-color: rgba(228, 150, 93, 0.55);
+  color: #f0b57f;
+}
+
+.fmw-seg {
+  display: flex;
+  border: 1px solid rgba(184, 209, 210, 0.22);
+  border-radius: 7px;
+  overflow: hidden;
+  background: rgba(20, 28, 31, 0.55);
+}
+
+.fmw-seg.is-mini {
+  width: max-content;
+  margin-top: 6px;
+}
+
+.fmw-seg-btn {
+  flex: 1;
+  padding: 6px 2px;
+  border: none;
+  border-right: 1px solid rgba(184, 209, 210, 0.12);
+  background: transparent;
+  color: #9fb4b5;
+  font-size: 10px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+  white-space: nowrap;
+}
+
+.fmw-seg-btn:last-child {
+  border-right: none;
+}
+
+.fmw-seg-btn:hover:not(.active):not(:disabled) {
+  background: rgba(88, 169, 155, 0.14);
+  color: #cfe4e0;
+}
+
+.fmw-seg-btn.active {
+  background: rgba(88, 169, 155, 0.28);
+  color: #eafff9;
+  font-weight: 600;
+}
+
+.fmw-seg-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.fmw-tex-chips {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 5px;
+  margin: 2px 0 8px;
+}
+
+.fmw-tex-chip {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  padding: 4px 2px 5px;
+  border: 1px solid rgba(184, 209, 210, 0.16);
+  border-radius: 7px;
+  background: rgba(20, 28, 31, 0.45);
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.1s ease;
+}
+
+.fmw-tex-chip small {
+  color: #9fb4b5;
+  font-size: 8.5px;
+}
+
+.fmw-tex-chip:hover {
+  border-color: rgba(88, 169, 155, 0.55);
+  transform: translateY(-1px);
+}
+
+.fmw-tex-chip.active {
+  border-color: #e4965d;
+  box-shadow: 0 0 0 1px rgba(228, 150, 93, 0.55);
+}
+
+.fmw-tex-chip.active small {
+  color: #f0b57f;
+  font-weight: 600;
+}
+
+.fmw-tex-chip-img {
+  width: 100%;
+  aspect-ratio: 1.35;
+  border-radius: 4px;
+  background-color: #2a363b;
+  background-size: cover;
+  background-position: center;
+  border: 1px solid rgba(184, 209, 210, 0.12);
+  display: grid;
+  place-items: center;
+  color: #8fa8a9;
+}
+
+.fmw-texture-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.fmw-texture-colors {
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.fmw-color-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #9fb4b5;
+  font-size: 10px;
+}
+
+.fmw-color-pick input[type='color'] {
+  width: 26px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid rgba(184, 209, 210, 0.24);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.fmw-texture-ok {
+  color: #80d7c8;
+  font-size: 10px;
+}
+
+.fmw-hidden-input {
+  display: none;
+}
+
+.fmw-texture-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.fmw-texture-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+}
+
+.fmw-texture-actions button.active {
+  border-color: #e4965d;
+  color: #f0b57f;
+}
+
+.fmw-brush-row {
+  margin-top: 10px;
+  padding: 8px;
+  border: 1px solid rgba(184, 209, 210, 0.16);
+  border-radius: 6px;
+  background: rgba(20, 28, 31, 0.4);
+}
+
+.fmw-brush-label {
+  display: block;
+  margin-bottom: 4px;
+  color: #c8d8d8;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.fmw-swatch.is-small {
+  width: 18px;
+  height: 18px;
+}
+
+.fmw-action-secondary.is-danger {
+  color: #f17c68;
+  border-color: rgba(241, 124, 104, 0.4);
+}
+
+.fmw-toolbar-actions button.active {
+  border-color: #e4965d;
+  color: #f0b57f;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fmw-slider-list input[type='range'] {
+    accent-color: #8fa8a9;
+  }
 }
 </style>

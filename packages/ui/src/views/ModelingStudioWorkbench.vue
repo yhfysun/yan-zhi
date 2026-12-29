@@ -558,8 +558,9 @@ async function importFile(event: Event): Promise<void> {
       showNotice(`已导入工程 STEP：${file.name}`);
       return;
     }
-    const mesh = await importFreeModelFile(file);
-    const object = createImportedFreeObject(file.name, mesh, '#6e9bd1');
+    const imported = await importFreeModelFile(file);
+    const mesh = imported.mesh;
+    const object = createImportedFreeObject(file.name, mesh, imported.color || '#6e9bd1', imported.material);
     const next: FreeModelDocument = {
       ...model.value,
       name: model.value.name === 'Q 版人物体块' || model.value.name === '未命名模型'

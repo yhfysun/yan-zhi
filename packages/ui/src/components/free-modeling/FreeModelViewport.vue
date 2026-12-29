@@ -1,5 +1,5 @@
 <template>
-  <div ref="host" class="fmv" :class="`is-${status}`">
+  <div ref="host" class="fmv" :class="[`is-${status}`, { 'is-painting': Boolean(paintBrush) }]">
     <canvas
       ref="canvas"
       class="fmv-canvas"
@@ -7,8 +7,20 @@
       @pointerdown="onPointerDown"
       @pointerup="onPointerUp"
       @pointermove="onPointerMove"
-      @pointerleave="hoverPoint = null"
+      @pointerleave="onPointerLeave"
       @dblclick="fit"
+    />
+    <div
+      v-if="paintBrush && brushCursor"
+      class="fmv-brush-cursor"
+      :class="{ 'is-erase': paintBrush.erase }"
+      :style="{
+        left: `${brushCursor.x}px`,
+        top: `${brushCursor.y}px`,
+        width: `${brushCursor.diameter}px`,
+        height: `${brushCursor.diameter}px`,
+      }"
+      aria-hidden="true"
     />
     <div v-if="status === 'fallback'" class="fmv-fallback" role="status">
       <strong>三维视口暂不可用</strong>
@@ -50,6 +62,14 @@ import {
   type FreeTransformMode,
   type FreeVec3,
 } from './freeModelDocument';
+import {
+  buildRenderGeometry,
+  createObjectThreeMaterial,
+  pruneObjectTextures,
+  serializeObjectPaint,
+  stampObjectPaint,
+  type FreePaintBrush,
+} from './freeModelTexture';
 
 const props = withDefaults(defineProps<{
   document: FreeModelDocument;
@@ -57,16 +77,24 @@ const props = withDefaults(defineProps<{
   componentMode?: FreeComponentMode;
   transformMode?: FreeTransformMode;
   selectedIndices?: number[];
+  paintBrush?: FreePaintBrush | null;
+  seamEdges?: [number, number][];
+  seamMode?: boolean;
 }>(), {
   selectedObjectId: '',
   componentMode: 'object',
   transformMode: 'translate',
   selectedIndices: () => [],
+  paintBrush: null,
+  seamEdges: () => [],
+  seamMode: false,
 });
 
 const emit = defineEmits<{
   'select-object': [id: string];
   'select-component': [payload: { indices: number[]; additive: boolean }];
+  'toggle-seam': [edgeIndex: number];
+  'paint-commit': [payload: { id: string; image: string | null }];
   'commit-object': [payload: {
     id: string;
     positionMm: FreeVec3;
@@ -81,6 +109,7 @@ const host = ref<HTMLElement | null>(null);
 const canvas = ref<HTMLCanvasElement | null>(null);
 const status = ref<'loading' | 'ready' | 'fallback'>('loading');
 const hoverPoint = ref<[number, number] | null>(null);
+const brushCursor = ref<{ x: number; y: number; diameter: number } | null>(null);
 let renderer: THREE.WebGLRenderer | null = null;
 let scene: THREE.Scene | null = null;
 let camera: THREE.PerspectiveCamera | null = null;
@@ -94,19 +123,26 @@ let pointerDown: [number, number] | null = null;
 let draggingTransform = false;
 let dragBasePivotWorld: THREE.Vector3 | null = null;
 let latestEvaluated: FreeEvaluatedObject[] = [];
+let paintStroke: { objectId: string; lastUv: [number, number] } | null = null;
 const objectRoots = new Map<string, THREE.Group>();
 const objectMeshes = new Map<string, THREE.Mesh>();
 
 const selectedObject = computed(() => (
   props.document.objects.find((item) => item.id === props.selectedObjectId) || null
 ));
-const modeLabel = computed(() => ({
-  object: '对象模式',
-  vertex: '点模式',
-  edge: '边模式',
-  face: '面模式',
-} as const)[props.componentMode]);
+const modeLabel = computed(() => {
+  if (props.paintBrush) return '绘制模式';
+  if (props.seamMode) return 'Seam 标记';
+  return ({
+    object: '对象模式',
+    vertex: '点模式',
+    edge: '边模式',
+    face: '面模式',
+  } as const)[props.componentMode];
+});
 const hintLabel = computed(() => {
+  if (props.paintBrush) return props.paintBrush.erase ? '拖动擦除笔迹，松手保存笔迹层' : '按住拖动在模型表面绘制，松手保存笔迹层';
+  if (props.seamMode) return '点击边切换 Seam 标记，展 UV 前切开需要的边';
   if (props.componentMode === 'object') return '拖动操纵器调整对象，左键旋转视图';
   if (!selectedObject.value || !objectCanEditComponents(selectedObject.value)) return '先转为可编辑多边形';
   if (props.componentMode === 'face') return '点击面选择，Shift 多选';
@@ -142,29 +178,18 @@ function scaledVertex(vertex: FreeVec3): [number, number, number] {
   return [vertex[0] * SCENE_SCALE, vertex[1] * SCENE_SCALE, vertex[2] * SCENE_SCALE];
 }
 
-function geometryAndFaceMap(mesh: FreePolyMesh): {
-  geometry: THREE.BufferGeometry;
-  faceMap: number[];
-} {
+function seamEdgeGeometry(mesh: FreePolyMesh, seams: [number, number][]): THREE.BufferGeometry {
+  const wanted = new Set(seams.map(([a, b]) => (a < b ? `${a}:${b}` : `${b}:${a}`)));
   const positions: number[] = [];
-  const faceMap: number[] = [];
-  for (let faceIndex = 0; faceIndex < mesh.faces.length; faceIndex += 1) {
-    const face = mesh.faces[faceIndex];
-    for (let i = 1; i + 1 < face.length; i += 1) {
-      for (const vertexIndex of [face[0], face[i], face[i + 1]]) {
-        const vertex = mesh.vertices[vertexIndex];
-        if (!vertex) continue;
-        positions.push(...scaledVertex(vertex));
-      }
-      faceMap.push(faceIndex);
-    }
+  for (const [a, b] of meshEdges(mesh)) {
+    if (!wanted.has(a < b ? `${a}:${b}` : `${b}:${a}`)) continue;
+    const va = mesh.vertices[a];
+    const vb = mesh.vertices[b];
+    if (va && vb) positions.push(...scaledVertex(va), ...scaledVertex(vb));
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.computeVertexNormals();
-  geometry.computeBoundingBox();
-  geometry.computeBoundingSphere();
-  return { geometry, faceMap };
+  return geometry;
 }
 
 function edgesGeometry(mesh: FreePolyMesh): THREE.BufferGeometry {
@@ -276,13 +301,8 @@ function rebuildScene(): void {
     );
     root.scale.set(object.scale[0], object.scale[1], object.scale[2]);
 
-    const { geometry, faceMap } = geometryAndFaceMap(mesh);
-    const material = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(object.color),
-      roughness: 0.56,
-      metalness: 0.06,
-      side: THREE.DoubleSide,
-    });
+    const { geometry, faceMap } = buildRenderGeometry(object, mesh, SCENE_SCALE);
+    const material = createObjectThreeMaterial(object);
     const meshNode = new THREE.Mesh(geometry, material);
     meshNode.name = `${object.id}:mesh`;
     meshNode.castShadow = true;
@@ -329,6 +349,11 @@ function rebuildScene(): void {
           const fullEdges = makeOverlayLines(edgesGeometry(mesh), 0x8aa8ad, 0.64);
           fullEdges.renderOrder = 10;
           root.add(fullEdges);
+          if (props.seamEdges.length) {
+            const seamLines = makeOverlayLines(seamEdgeGeometry(mesh, props.seamEdges), 0xff5a4e, 1);
+            seamLines.renderOrder = 18;
+            root.add(seamLines);
+          }
           if (props.selectedIndices.length) {
             const selectedEdges = makeOverlayLines(selectedEdgeGeometry(mesh, props.selectedIndices), 0xffc35a, 1);
             selectedEdges.renderOrder = 16;
@@ -353,9 +378,10 @@ function rebuildScene(): void {
     }
     modelRoot?.add(root);
   }
+  pruneObjectTextures(new Set(latestEvaluated.map((item) => item.object.id)));
 
   const active = objectRoots.get(props.selectedObjectId);
-  if (active) {
+  if (active && !props.paintBrush && !props.seamMode) {
     if (props.componentMode === 'object') {
       transformPivot = active;
       attachTransform();
@@ -471,6 +497,64 @@ function normalizedPointer(event: PointerEvent): [number, number] | null {
   ];
 }
 
+let brushScreenSpan = { x: 1, y: 1 };
+
+function refreshBrushSpan(): void {
+  if (!camera) return;
+  const target = objectRoots.get(props.selectedObjectId) || modelRoot;
+  if (!target) return;
+  const box = new THREE.Box3().setFromObject(target);
+  if (box.isEmpty()) return;
+  const corners = [
+    new THREE.Vector3(box.min.x, box.min.y, box.min.z),
+    new THREE.Vector3(box.max.x, box.min.y, box.min.z),
+    new THREE.Vector3(box.min.x, box.max.y, box.min.z),
+    new THREE.Vector3(box.max.x, box.max.y, box.min.z),
+    new THREE.Vector3(box.min.x, box.min.y, box.max.z),
+    new THREE.Vector3(box.max.x, box.min.y, box.max.z),
+    new THREE.Vector3(box.min.x, box.max.y, box.max.z),
+    new THREE.Vector3(box.max.x, box.max.y, box.max.z),
+  ];
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const corner of corners) {
+    const projected = corner.clone().project(camera);
+    minX = Math.min(minX, projected.x);
+    maxX = Math.max(maxX, projected.x);
+    minY = Math.min(minY, projected.y);
+    maxY = Math.max(maxY, projected.y);
+  }
+  brushScreenSpan = {
+    x: Math.max(0.02, maxX - minX),
+    y: Math.max(0.02, maxY - minY),
+  };
+}
+
+function updateBrushCursor(event: PointerEvent): void {
+  const element = canvas.value;
+  const brush = props.paintBrush;
+  if (!element || !brush) {
+    brushCursor.value = null;
+    return;
+  }
+  const rect = element.getBoundingClientRect();
+  if (!rect.width || !rect.height) {
+    brushCursor.value = null;
+    return;
+  }
+  if (paintStroke) refreshBrushSpan();
+  const raw = brush.radius * Math.max(brushScreenSpan.x, brushScreenSpan.y) * Math.max(rect.width, rect.height);
+  const cap = Math.min(rect.width, rect.height) * 0.9;
+  const diameter = Math.max(7, Math.min(cap, raw));
+  brushCursor.value = {
+    x: event.clientX - rect.left,
+    y: event.clientY - rect.top,
+    diameter,
+  };
+}
+
 function nearestVertex(component: string, point: [number, number]): number | null {
   if (!canvas.value || !camera || !selectedObject.value?.mesh) return null;
   const root = objectRoots.get(selectedObject.value.id);
@@ -527,11 +611,57 @@ function nearestEdge(point: [number, number]): number | null {
   return best <= 9 ? bestEdge : null;
 }
 
+function raycastSurface(point: [number, number]): { object: FreeModelObject; uv: [number, number] } | null {
+  if (!camera || !props.paintBrush) return null;
+  const raycaster = new THREE.Raycaster();
+  raycaster.setFromCamera(new THREE.Vector2(point[0], point[1]), camera);
+  const hit = raycaster.intersectObjects([...objectMeshes.values()], false)[0];
+  if (!hit || !hit.uv) return null;
+  const objectId = String(hit.object.userData.objectId || '');
+  const object = props.document.objects.find((item) => item.id === objectId);
+  if (!object) return null;
+  return { object, uv: [hit.uv.x, hit.uv.y] };
+}
+
+function stampSegment(object: FreeModelObject, from: [number, number], to: [number, number]): void {
+  const brush = props.paintBrush;
+  if (!brush) return;
+  const distance = Math.hypot(to[0] - from[0], to[1] - from[1]);
+  const step = Math.max(brush.radius * 0.3, 1e-4);
+  const steps = Math.min(48, Math.max(1, Math.ceil(distance / step)));
+  for (let i = 1; i <= steps; i += 1) {
+    const t = i / steps;
+    stampObjectPaint(object, [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t], brush);
+  }
+}
+
 function onPointerDown(event: PointerEvent): void {
   pointerDown = [event.clientX, event.clientY];
+  updateBrushCursor(event);
+  if (draggingTransform || !props.paintBrush) return;
+  const point = normalizedPointer(event);
+  if (!point) return;
+  const target = raycastSurface(point);
+  if (!target) return;
+  paintStroke = { objectId: target.object.id, lastUv: target.uv };
+  stampObjectPaint(target.object, target.uv, props.paintBrush);
+  if (orbit) orbit.enabled = false;
+  if (transform) transform.enabled = false;
 }
 
 function onPointerMove(event: PointerEvent): void {
+  updateBrushCursor(event);
+  if (paintStroke && props.paintBrush) {
+    const point = normalizedPointer(event);
+    if (!point) return;
+    const target = raycastSurface(point);
+    if (target && target.object.id === paintStroke.objectId) {
+      stampSegment(target.object, paintStroke.lastUv, target.uv);
+      paintStroke.lastUv = target.uv;
+    }
+    hoverPoint.value = null;
+    return;
+  }
   if (draggingTransform || !canvas.value || !camera || !selectedObject.value?.mesh) {
     hoverPoint.value = null;
     return;
@@ -558,11 +688,27 @@ function onPointerMove(event: PointerEvent): void {
 }
 
 function onPointerUp(event: PointerEvent): void {
+  if (paintStroke) {
+    const strokeObjectId = paintStroke.objectId;
+    const object = props.document.objects.find((item) => item.id === strokeObjectId);
+    const image = object ? serializeObjectPaint(object) : null;
+    if (object) emit('paint-commit', { id: object.id, image });
+    paintStroke = null;
+    if (orbit) orbit.enabled = true;
+    if (transform) transform.enabled = true;
+    return;
+  }
   if (draggingTransform || !transform) return;
   if (pointerDown && Math.hypot(event.clientX - pointerDown[0], event.clientY - pointerDown[1]) > 4) return;
   const point = normalizedPointer(event);
   if (!point || !camera) return;
   const additive = event.shiftKey;
+  if (props.seamMode) {
+    if (!selectedObject.value?.mesh || !objectCanEditComponents(selectedObject.value)) return;
+    const hitIndex = nearestEdge(point);
+    if (hitIndex !== null) emit('toggle-seam', hitIndex);
+    return;
+  }
   if (props.componentMode === 'object' || props.componentMode === 'face') {
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(new THREE.Vector2(point[0], point[1]), camera);
@@ -604,6 +750,19 @@ function onPointerUp(event: PointerEvent): void {
     ? current.filter((index) => index !== hitIndex)
     : [...current, hitIndex];
   emit('select-component', { indices: next, additive });
+}
+
+function onPointerLeave(): void {
+  hoverPoint.value = null;
+  brushCursor.value = null;
+  if (!paintStroke) return;
+  const strokeObjectId = paintStroke.objectId;
+  const object = props.document.objects.find((item) => item.id === strokeObjectId);
+  const image = object ? serializeObjectPaint(object) : null;
+  if (object) emit('paint-commit', { id: object.id, image });
+  paintStroke = null;
+  if (orbit) orbit.enabled = true;
+  if (transform) transform.enabled = true;
 }
 
 function onTransformStart(): void {
@@ -722,9 +881,12 @@ watch(
     props.selectedObjectId,
     props.componentMode,
     props.selectedIndices,
+    props.paintBrush,
+    props.seamEdges,
+    props.seamMode,
   ],
   () => {
-    if (!draggingTransform) rebuildScene();
+    if (!draggingTransform && !paintStroke) rebuildScene();
   },
   { deep: true },
 );
@@ -776,6 +938,27 @@ defineExpose({ fit });
 
 .fmv-canvas:active {
   cursor: grabbing;
+}
+
+.fmv.is-painting .fmv-canvas {
+  cursor: none;
+}
+
+.fmv-brush-cursor {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border: 1.5px solid rgba(255, 205, 140, 0.92);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 205, 140, 0.18) 0%, rgba(255, 205, 140, 0) 70%);
+  pointer-events: none;
+  z-index: 3;
+  box-shadow: 0 0 0 1px rgba(20, 28, 31, 0.4);
+}
+
+.fmv-brush-cursor.is-erase {
+  border-color: rgba(240, 120, 110, 0.92);
+  border-style: dashed;
+  background: radial-gradient(circle, rgba(240, 120, 110, 0.14) 0%, rgba(240, 120, 110, 0) 70%);
 }
 
 .fmv-axis {

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { evaluateFreeModel, meshToTriangles } from './freeModelDocument';
 import type { FreeModelDocument } from './freeModelDocument';
+import { buildRenderGeometry, createObjectThreeMaterial } from './freeModelTexture';
 
 /**
  * 自由建模统一在毫米坐标中导出。对象旋转、缩放和镜像修改器都在这里求值，
@@ -86,5 +87,48 @@ export function serializeFreeModelAsciiStl(document: FreeModelDocument, name = '
     return lines.join('\n');
   } finally {
     geometry.dispose();
+  }
+}
+
+/**
+ * 带贴图导出 GLB。复用视口同一套几何/材质工厂，展 UV 或投射纹理会写进
+ * glTF 的 baseColorTexture，保证“所见即所导”。
+ */
+export async function serializeFreeModelGlb(document: FreeModelDocument): Promise<ArrayBuffer> {
+  const evaluated = evaluateFreeModel(document);
+  if (!evaluated.length) throw new Error('场景里没有可导出的可见对象');
+  const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
+  const scene = new THREE.Scene();
+  const geometries: THREE.BufferGeometry[] = [];
+  const materials: THREE.Material[] = [];
+  for (const { object, mesh } of evaluated) {
+    const { geometry } = buildRenderGeometry(object, mesh, 1);
+    const material = createObjectThreeMaterial(object);
+    const node = new THREE.Mesh(geometry, material);
+    node.name = object.name;
+    node.position.set(...object.positionMm);
+    node.rotation.set(
+      THREE.MathUtils.degToRad(object.rotationDeg[0]),
+      THREE.MathUtils.degToRad(object.rotationDeg[1]),
+      THREE.MathUtils.degToRad(object.rotationDeg[2]),
+    );
+    node.scale.set(...object.scale);
+    scene.add(node);
+    geometries.push(geometry);
+    materials.push(material);
+  }
+  const exporter = new GLTFExporter();
+  try {
+    const result = await exporter.parseAsync(scene, { binary: true, onlyVisible: true });
+    return result instanceof ArrayBuffer
+      ? result
+      : (new TextEncoder().encode(JSON.stringify(result)) as Uint8Array).buffer as ArrayBuffer;
+  } finally {
+    for (const geometry of geometries) geometry.dispose();
+    for (const material of materials) {
+      const standard = material as THREE.MeshStandardMaterial;
+      standard.map?.dispose();
+      material.dispose();
+    }
   }
 }

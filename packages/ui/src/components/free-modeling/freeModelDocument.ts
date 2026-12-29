@@ -4,10 +4,56 @@ export type FreeTransformMode = 'translate' | 'rotate' | 'scale';
 export type FreePrimitiveKind = 'box' | 'cylinder' | 'sphere' | 'torus';
 export type FreeAxis = 'X' | 'Y' | 'Z';
 
+/** C4D 风格纹理标签投射；`uvw` 使用 mesh.uvs 的展 UV 坐标。 */
+export type FreeUvProjection = 'box' | 'cylindrical' | 'spherical' | 'planar' | 'uvw';
+
 export interface FreePolyMesh {
   vertices: FreeVec3[];
   /** 建模阶段保留四边形与多边形，展示和导出时再三角化。 */
   faces: number[][];
+  /** 展 UV 后的逐顶点纹理坐标，与 vertices 一一对应；由 unwrapMesh 生成。 */
+  uvs?: [number, number][];
+}
+
+export type FreeTextureKind = 'noise' | 'gradient' | 'checker' | 'brick' | 'image';
+
+export interface FreeTextureLayer {
+  kind: FreeTextureKind;
+  /** kind=image 时的 PNG/JPEG dataURL。 */
+  image?: string;
+  colorA: string;
+  colorB: string;
+  /** 图案密度：每单位包围盒重复次数，1–16。 */
+  scale: number;
+  /** 边缘柔和度 0–1（噪波对比 / 棋盘砖缝模糊）。 */
+  softness: number;
+  seed: number;
+  /** 渐变方向。 */
+  direction: 'u' | 'v' | 'radial';
+}
+
+export interface FreePaintLayer {
+  resolution: number;
+  /** BodyPaint 笔迹层 PNG dataURL，叠加在纹理之上。 */
+  image: string;
+}
+
+export interface FreeModelMaterial {
+  projection: FreeUvProjection;
+  tile: [number, number];
+  offset: [number, number];
+  rotationDeg: number;
+  /** 漫反射强度（乘在纹理上），保留 object.color 作为对象主色。 */
+  diffuse: number;
+  roughness: number;
+  metalness: number;
+  emissive: string;
+  emissiveIntensity: number;
+  opacity: number;
+  texture?: FreeTextureLayer;
+  paint?: FreePaintLayer;
+  /** 展 UV 前标记的 seam（顶点索引对）。 */
+  seams?: [number, number][];
 }
 
 export interface FreePrimitiveGenerator {
@@ -55,6 +101,7 @@ export interface FreeModelObject {
   rotationDeg: FreeVec3;
   scale: FreeVec3;
   color: string;
+  material?: FreeModelMaterial;
   visible: boolean;
   locked?: boolean;
 }
@@ -120,10 +167,12 @@ function vec3(value: unknown, fallback: FreeVec3, min = -5000, max = 5000): Free
 }
 
 function cloneMesh(mesh: FreePolyMesh): FreePolyMesh {
-  return {
+  const next: FreePolyMesh = {
     vertices: mesh.vertices.map((vertex) => [vertex[0], vertex[1], vertex[2]]),
     faces: mesh.faces.map((face) => face.slice()),
   };
+  if (mesh.uvs) next.uvs = mesh.uvs.map((uv) => [uv[0], uv[1]]);
+  return next;
 }
 
 function add(a: FreeVec3, b: FreeVec3, scale = 1): FreeVec3 {
@@ -909,7 +958,7 @@ export function createFreeModelDocument(template: FreeModelDocument['template'] 
 
 function normalizeMesh(raw: unknown): FreePolyMesh | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
-  const source = raw as { vertices?: unknown; faces?: unknown };
+  const source = raw as { vertices?: unknown; faces?: unknown; uvs?: unknown };
   if (!Array.isArray(source.vertices) || !Array.isArray(source.faces)) return undefined;
   const vertices = source.vertices.slice(0, 8000).map((point, index) => vec3(point, [index, 0, 0]));
   const faces: number[][] = [];
@@ -921,7 +970,20 @@ function normalizeMesh(raw: unknown): FreePolyMesh | undefined {
       .filter((index) => Number.isInteger(index) && index >= 0 && index < vertices.length);
     if (face.length >= 3) faces.push([...new Set(face)]);
   }
-  return vertices.length && faces.length ? { vertices, faces } : undefined;
+  if (!vertices.length || !faces.length) return undefined;
+  const rawUvs = Array.isArray(source.uvs) ? source.uvs : undefined;
+  const uvs = rawUvs && rawUvs.length === vertices.length
+    ? rawUvs.map((uv) => {
+      const pair = uv as [number, number];
+      return [
+        finite(Array.isArray(uv) ? pair?.[0] : Number.NaN, 0, -4, 5),
+        finite(Array.isArray(uv) ? pair?.[1] : Number.NaN, 0, -4, 5),
+      ] as [number, number];
+    })
+    : undefined;
+  const mesh: FreePolyMesh = { vertices, faces };
+  if (uvs) mesh.uvs = uvs;
+  return mesh;
 }
 
 function normalizeModifier(raw: unknown, index: number): FreeModifier | null {
@@ -985,6 +1047,7 @@ function normalizeObject(raw: unknown, index: number): FreeModelObject | null {
     rotationDeg: vec3(source.rotationDeg, [0, 0, 0], -3600, 3600),
     scale: vec3(source.scale, [1, 1, 1], 0.01, 100),
     color: typeof source.color === 'string' && /^#[0-9a-f]{6}$/i.test(source.color) ? source.color : '#58a99b',
+    ...(normalizeFreeMaterial(source.material) ? { material: normalizeFreeMaterial(source.material) } : {}),
     visible: source.visible !== false,
     ...(source.locked === true ? { locked: true } : {}),
   };
@@ -1015,6 +1078,92 @@ export function normalizeFreeModelDocument(raw: unknown): FreeModelDocument | nu
     objects,
     selectedObjectId: selected,
     updatedAt: typeof source.updatedAt === 'string' ? source.updatedAt : new Date().toISOString(),
+  };
+}
+
+export function createDefaultFreeMaterial(): FreeModelMaterial {
+  return {
+    projection: 'box',
+    tile: [1, 1],
+    offset: [0, 0],
+    rotationDeg: 0,
+    diffuse: 1,
+    roughness: 0.56,
+    metalness: 0.06,
+    emissive: '#000000',
+    emissiveIntensity: 0,
+    opacity: 1,
+  };
+}
+
+function hexColor(value: unknown, fallback: string): string {
+  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
+}
+
+function normalizeTextureLayer(raw: unknown): FreeTextureLayer | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const source = raw as Record<string, unknown>;
+  const kind = String(source.kind || '');
+  if (!['noise', 'gradient', 'checker', 'brick', 'image'].includes(kind)) return undefined;
+  const direction = source.direction === 'v' || source.direction === 'radial' ? source.direction : 'u';
+  const image = typeof source.image === 'string' && /^data:image\/(png|jpe?g|webp);base64,[a-z0-9+/=]+$/i.test(source.image)
+    ? source.image
+    : undefined;
+  if (kind === 'image' && !image) return undefined;
+  return {
+    kind: kind as FreeTextureKind,
+    ...(image ? { image } : {}),
+    colorA: hexColor(source.colorA, '#d8cdb8'),
+    colorB: hexColor(source.colorB, '#7c6f58'),
+    scale: Math.round(finite(source.scale, 4, 1, 16) * 10) / 10,
+    softness: finite(source.softness, 0.12, 0, 1),
+    seed: Math.round(finite(source.seed, 7, 0, 999999)),
+    direction,
+  };
+}
+
+function normalizePaintLayer(raw: unknown): FreePaintLayer | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const source = raw as Record<string, unknown>;
+  if (typeof source.image !== 'string' || !/^data:image\/png;base64,/.test(source.image)) return undefined;
+  const resolution = Math.round(finite(source.resolution, 512, 128, 1024));
+  return {
+    resolution: [128, 256, 512, 1024].includes(resolution) ? resolution : 512,
+    image: source.image,
+  };
+}
+
+export function normalizeFreeMaterial(raw: unknown): FreeModelMaterial | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const source = raw as Record<string, unknown>;
+  const projection = String(source.projection || '');
+  const texture = normalizeTextureLayer(source.texture);
+  const paint = normalizePaintLayer(source.paint);
+  const seams = Array.isArray(source.seams)
+    ? source.seams
+      .map((edge) => (Array.isArray(edge)
+        ? [Math.round(Number(edge[0])), Math.round(Number(edge[1]))] as [number, number]
+        : null))
+      .filter((edge): edge is [number, number] => !!edge
+        && Number.isInteger(edge[0]) && Number.isInteger(edge[1]) && edge[0] >= 0 && edge[1] > edge[0])
+      .slice(0, 4000)
+    : [];
+  return {
+    projection: (['box', 'cylindrical', 'spherical', 'planar', 'uvw'].includes(projection)
+      ? projection
+      : 'box') as FreeUvProjection,
+    tile: [finite(source.tile && (source.tile as [number, number])[0], 1, 0.01, 32), finite(source.tile && (source.tile as [number, number])[1], 1, 0.01, 32)],
+    offset: [finite(source.offset && (source.offset as [number, number])[0], 0, -16, 16), finite(source.offset && (source.offset as [number, number])[1], 0, -16, 16)],
+    rotationDeg: finite(source.rotationDeg, 0, -360, 360),
+    diffuse: finite(source.diffuse, 1, 0, 1.5),
+    roughness: finite(source.roughness, 0.56, 0.02, 1),
+    metalness: finite(source.metalness, 0.06, 0, 1),
+    emissive: hexColor(source.emissive, '#000000'),
+    emissiveIntensity: finite(source.emissiveIntensity, 0, 0, 4),
+    opacity: finite(source.opacity, 1, 0.04, 1),
+    ...(texture ? { texture } : {}),
+    ...(paint ? { paint } : {}),
+    ...(seams.length ? { seams } : {}),
   };
 }
 
