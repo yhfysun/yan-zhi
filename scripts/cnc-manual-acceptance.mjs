@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// 桌面端 CSP 必须用 `--cdp=<port>` 连接真实 Electron 页面复验；普通 Chromium 不会经过主进程响应头注入。
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -30,6 +31,15 @@ function readLocalEnv() {
 }
 
 const localEnv = readLocalEnv();
+const args = Object.fromEntries(
+  process.argv.slice(2)
+    .filter((item) => item.startsWith('--'))
+    .map((item) => {
+      const [key, value = 'true'] = item.slice(2).split('=');
+      return [key, value];
+    }),
+);
+const cdp = String(args.cdp || process.env.YANZHI_ACCEPTANCE_CDP || '').trim();
 const base = String(process.env.YANZHI_ACCEPTANCE_BASE || 'http://127.0.0.1:1420').replace(/\/$/, '');
 const outDir = path.join(repo, 'artifacts', 'cnc-manual-acceptance');
 const username = localEnv.YANZHI_DEV_USERNAME || 'yanZhiPower';
@@ -84,21 +94,103 @@ function factsVolume(text) {
   return match ? Number(match[1]) : 0;
 }
 
+async function installBlobExportCapture(page) {
+  await page.evaluate(() => {
+    const entries = [];
+    Object.defineProperty(window, '__yzAcceptanceBlobExports', {
+      value: entries,
+      configurable: true,
+    });
+    const originalCreateObjectURL = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = (blob) => {
+      const url = originalCreateObjectURL(blob);
+      const entry = {
+        url,
+        fileName: '',
+        type: blob.type,
+        size: blob.size,
+        text: null,
+      };
+      entries.push(entry);
+      void blob.text()
+        .then((text) => { entry.text = text; })
+        .catch((error) => { entry.error = String(error); });
+      return url;
+    };
+    const originalClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function click() {
+      const entry = [...entries].reverse().find((item) => item.url === this.href);
+      if (entry) entry.fileName = this.download || '';
+      return originalClick.call(this);
+    };
+  });
+}
+
+async function captureExport(page, trigger, label) {
+  if (!cdp) {
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      trigger(),
+    ]);
+    const file = path.join(outDir, download.suggestedFilename());
+    await download.saveAs(file);
+    return { file, text: await fsp.readFile(file, 'utf8') };
+  }
+
+  const start = await page.evaluate(() => window.__yzAcceptanceBlobExports.length);
+  await trigger();
+  const handle = await page.waitForFunction(
+    (offset) => {
+      const entries = window.__yzAcceptanceBlobExports.slice(offset);
+      return entries.find((item) => (
+        item.fileName
+        && typeof item.text === 'string'
+        && item.size > 0
+      )) || false;
+    },
+    start,
+    { timeout: 60_000 },
+  );
+  const entry = await handle.jsonValue();
+  const file = path.join(outDir, entry.fileName || `${label}.bin`);
+  await fsp.writeFile(file, entry.text, 'utf8');
+  return { file, text: entry.text };
+}
+
 await fsp.mkdir(outDir, { recursive: true });
 const token = await login();
-const browser = await launchBrowser();
-const context = await browser.newContext({
-  viewport: { width: 1440, height: 1000 },
-  locale: 'zh-CN',
-});
-await context.addInitScript(({ authToken }) => {
-  try {
-    localStorage.setItem('auth_token', authToken);
-  } catch {
-    // ignore
-  }
-}, { authToken: token });
-const page = await context.newPage();
+const browser = cdp ? await chromium.connectOverCDP(cdp) : await launchBrowser();
+let context;
+let page;
+if (cdp) {
+  context = browser.contexts()[0];
+  if (!context) throw new Error(`CDP ${cdp} 没有可用的 Electron 浏览器上下文`);
+  page = context.pages().find((item) => item.url().startsWith(base))
+    || context.pages()[0]
+    || await context.newPage();
+  await page.goto(base, { waitUntil: 'domcontentloaded', timeout: 120_000 });
+  await page.evaluate((authToken) => {
+    try {
+      localStorage.setItem('auth_token', authToken);
+      localStorage.removeItem('yz.cnc-studio.workspace.v1');
+    } catch {
+      // ignore
+    }
+  }, token);
+} else {
+  context = await browser.newContext({
+    viewport: { width: 1440, height: 1000 },
+    locale: 'zh-CN',
+  });
+  await context.addInitScript(({ authToken }) => {
+    try {
+      localStorage.setItem('auth_token', authToken);
+    } catch {
+      // ignore
+    }
+  }, { authToken: token });
+  page = await context.newPage();
+}
 const consoleErrors = [];
 page.on('console', (message) => {
   if (message.type() === 'error') consoleErrors.push(message.text());
@@ -112,9 +204,10 @@ try {
     waitUntil: 'domcontentloaded',
     timeout: 120_000,
   });
+  if (cdp) await installBlobExportCapture(page);
   await page.getByText('数控工作室', { exact: false }).first().waitFor({ timeout: 120_000 });
-  await page.getByRole('button', { name: '手动建模', exact: true }).click();
-  await page.getByText('特征树', { exact: true }).waitFor({ timeout: 30_000 });
+  await page.getByRole('button', { name: '手动建模', exact: true }).click({ timeout: 120_000 });
+  await page.getByText('特征树', { exact: true }).waitFor({ timeout: 60_000 });
   await page.getByText('OCCT B-Rep', { exact: true }).waitFor({ timeout: 45_000 });
   await page.waitForTimeout(400);
 
@@ -212,35 +305,35 @@ try {
     { timeout: 30_000 },
   );
 
-  const [stepDownload] = await Promise.all([
-    page.waitForEvent('download'),
-    page.getByRole('button', { name: '导出可编辑 STEP', exact: true }).click(),
-  ]);
-  const stepFile = path.join(outDir, stepDownload.suggestedFilename());
-  await stepDownload.saveAs(stepFile);
-  const stepText = await fsp.readFile(stepFile, 'utf8');
+  const stepExport = await captureExport(
+    page,
+    () => page.getByRole('button', { name: '导出可编辑 STEP', exact: true }).click(),
+    'step',
+  );
+  const stepFile = stepExport.file;
+  const stepText = stepExport.text;
   if (!stepText.startsWith('ISO-10303-21')) {
     throw new Error('STEP 下载内容缺少 ISO-10303-21 文件头');
   }
 
-  const [stlDownload] = await Promise.all([
-    page.waitForEvent('download'),
-    page.keyboard.press('Control+e'),
-  ]);
-  const stlFile = path.join(outDir, stlDownload.suggestedFilename());
-  await stlDownload.saveAs(stlFile);
-  const stlText = await fsp.readFile(stlFile, 'utf8');
+  const stlExport = await captureExport(
+    page,
+    () => page.keyboard.press('Control+e'),
+    'stl',
+  );
+  const stlFile = stlExport.file;
+  const stlText = stlExport.text;
   if (!stlText.startsWith('solid ') || !stlText.includes('endsolid')) {
     throw new Error('STL 下载内容不是完整 ASCII STL');
   }
 
-  const [jsonDownload] = await Promise.all([
-    page.waitForEvent('download'),
-    page.getByRole('button', { name: 'JSON', exact: true }).click(),
-  ]);
-  const jsonFile = path.join(outDir, jsonDownload.suggestedFilename());
-  await jsonDownload.saveAs(jsonFile);
-  const project = JSON.parse(await fsp.readFile(jsonFile, 'utf8'));
+  const jsonExport = await captureExport(
+    page,
+    () => page.getByRole('button', { name: 'JSON', exact: true }).click(),
+    'project-json',
+  );
+  const jsonFile = jsonExport.file;
+  const project = JSON.parse(jsonExport.text);
   if (project.version !== 2 || project.modelMode !== 'manual' || project.cad?.features?.length !== 2) {
     throw new Error('手动建模项目 JSON 没有携带 v2 CAD 特征文档');
   }
@@ -344,20 +437,38 @@ try {
     };
   });
 
-  const stlPage = await context.newPage();
-  stlPage.on('dialog', (dialog) => dialog.accept());
-  await stlPage.goto(`${base}/#/cnc-studio`, {
-    waitUntil: 'domcontentloaded',
-    timeout: 120_000,
-  });
+  let stlPage;
+  if (cdp) {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.evaluate(() => localStorage.removeItem('yz.cnc-studio.workspace.v1'));
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 120_000 });
+    stlPage = page;
+  } else {
+    stlPage = await context.newPage();
+    stlPage.on('dialog', (dialog) => dialog.accept());
+    await stlPage.goto(`${base}/#/cnc-studio`, {
+      waitUntil: 'domcontentloaded',
+      timeout: 120_000,
+    });
+  }
   await stlPage.getByText('数控工作室', { exact: false }).first().waitFor({ timeout: 120_000 });
   await stlPage.getByRole('button', { name: '手动建模', exact: true }).click();
   await stlPage.getByText('OCCT B-Rep', { exact: true }).waitFor({ timeout: 45_000 });
-  const [stlChooser] = await Promise.all([
-    stlPage.waitForEvent('filechooser'),
-    stlPage.getByRole('button', { name: '导入 STL', exact: true }).click(),
-  ]);
-  await stlChooser.setFiles(stlFile);
+  if (cdp) {
+    const chooser = stlPage.waitForEvent('filechooser');
+    await stlPage.getByRole('button', { name: '导入 STL', exact: true }).click();
+    await chooser;
+    stlPage.once('dialog', (dialog) => dialog.accept());
+    await stlPage
+      .locator('input[type="file"][accept=".step,.stp,.stl"]')
+      .setInputFiles(stlFile);
+  } else {
+    const [stlChooser] = await Promise.all([
+      stlPage.waitForEvent('filechooser'),
+      stlPage.getByRole('button', { name: '导入 STL', exact: true }).click(),
+    ]);
+    await stlChooser.setFiles(stlFile);
+  }
   await stlPage.waitForTimeout(120);
   await stlPage.waitForFunction(
     () => {
@@ -377,7 +488,7 @@ try {
   const stlShot = path.join(outDir, 'stl-mesh-import-1440.png');
   await stlPage.screenshot({ path: stlShot, fullPage: false });
   await assertImageNotBlank(stlShot);
-  await stlPage.close();
+  if (!cdp) await stlPage.close();
 
   const bodyText = await page.locator('body').innerText();
   if (/重建失败|求解失败/.test(bodyText)) {
@@ -390,6 +501,7 @@ try {
 
   result = {
     ok: true,
+    connection: cdp ? `CDP ${cdp}` : 'headless Chromium',
     url: page.url(),
     beforeFacts,
     afterHole,
@@ -406,6 +518,7 @@ try {
   await page.screenshot({ path: failureShot, fullPage: false }).catch(() => {});
   result = {
     ok: false,
+    connection: cdp ? `CDP ${cdp}` : 'headless Chromium',
     url: page.url(),
     error: error instanceof Error ? error.message : String(error),
     consoleErrors,

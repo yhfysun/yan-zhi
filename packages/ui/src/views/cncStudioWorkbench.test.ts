@@ -57,6 +57,9 @@ describe('数控工作室独立 Pro 模式接线', () => {
     expect(manual).toContain('CadSketchEditor');
     expect(manual).toContain('B-Rep');
     expect(manual).toContain('导出可编辑 STEP');
+    expect(manual).toContain('钣金基体');
+    expect(manual).toContain('曲面放样');
+    expect(manual).toContain('路径扫描');
     expect(evaluator).toContain('measureVolume');
     expect(evaluator).toContain('exportCadStepBytes');
     expect(worker).toContain('initCadRuntime');

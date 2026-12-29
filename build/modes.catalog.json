@@ -138,14 +138,15 @@
     "modeling-studio": {
       "label": "建模工作室",
       "icon": "Box",
-      "desc": "自由建模 · 工程零件 · 人物体块 · STEP / STL",
+      "desc": "自由建模 · 草图约束 · 装配 · 工程图 · 钣金 · 曲面",
       "packagePort": 3122,
       "route": "/modeling-studio",
       "entry": "views/ModelingStudioWorkbench.vue",
       "pluginId": "modeling-studio",
       "views": [
         "views/ModelingStudioWorkbench.vue",
-        "components/free-modeling/**"
+        "components/free-modeling/**",
+        "components/cnc-studio/cad/**"
       ],
       "markers": ["ModelingStudioWorkbench", "FreeModelWorkbench"]
     },

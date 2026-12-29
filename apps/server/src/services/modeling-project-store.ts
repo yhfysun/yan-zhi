@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { db } from '../db.js';
+import { summarizeModelingProjectDocument } from './modeling-project-diff.js';
 
 export type ModelingProjectProposalStatus = 'pending' | 'accepted' | 'rejected';
 
@@ -269,9 +270,7 @@ export function acceptModelingProjectProposal(
   const name = typeof document.name === 'string' && document.name.trim()
     ? document.name.trim().slice(0, 120)
     : '未命名工程';
-  const summaryJson = JSON.stringify({
-    partCount: Array.isArray(document.parts) ? document.parts.length : 0,
-  });
+  const summaryJson = JSON.stringify(summarizeModelingProjectDocument(document));
   const tx = db.transaction(() => {
     db.prepare(
       `UPDATE modeling_project_proposal

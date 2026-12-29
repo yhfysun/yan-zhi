@@ -33,6 +33,33 @@ vi.mock('../components/cnc-studio/cad/CadManualWorkbench.vue', () => ({
   },
 }));
 
+vi.mock('../components/cnc-studio/cad/CadSketchWorkbench.vue', () => ({
+  default: {
+    name: 'CadSketchWorkbench',
+    props: ['entry'],
+    emits: ['update:entry'],
+    template: '<div data-test="sketch-workbench">草图 · {{ entry.name }}</div>',
+  },
+}));
+
+vi.mock('../components/cnc-studio/cad/CadAssemblyWorkbench.vue', () => ({
+  default: {
+    name: 'CadAssemblyWorkbench',
+    props: ['assembly', 'parts', 'documents'],
+    emits: ['update:assembly'],
+    template: '<div data-test="assembly-workbench">装配 · {{ assembly.components.length }} 实例</div>',
+  },
+}));
+
+vi.mock('../components/cnc-studio/cad/CadDrawingWorkbench.vue', () => ({
+  default: {
+    name: 'CadDrawingWorkbench',
+    props: ['entry', 'parts', 'documents'],
+    emits: ['update:drawing'],
+    template: '<div data-test="drawing-workbench">工程图 · {{ entry.sheet.views.length }} 视图</div>',
+  },
+}));
+
 let app: App | null = null;
 let host: HTMLElement | null = null;
 
@@ -93,5 +120,32 @@ describe('ModelingStudioWorkbench', () => {
     expect(el.querySelector('[data-test="cad-workbench"]')?.textContent).toContain('desktop-256');
     expect(el.textContent).toContain('STEP');
     expect(el.textContent).toContain('STL');
+  });
+
+  it('可切换草图约束、装配和工程图工作面，并维护项目配置', async () => {
+    const el = await mount();
+    const clickLabel = async (label: string) => {
+      const button = [...el.querySelectorAll('button')]
+        .find((item) => item.textContent?.trim() === label) as HTMLButtonElement;
+      expect(button, `找不到按钮 ${label}`).toBeTruthy();
+      button.click();
+      await nextTick();
+    };
+
+    await clickLabel('草图约束');
+    expect(el.querySelector('[data-test="sketch-workbench"]')?.textContent).toContain('矩形草图');
+    await clickLabel('装配');
+    expect(el.querySelector('[data-test="assembly-workbench"]')?.textContent).toContain('1 实例');
+    await clickLabel('工程图');
+    expect(el.querySelector('[data-test="drawing-workbench"]')?.textContent).toContain('4 视图');
+
+    const configSelect = el.querySelector('.msw-config-select') as HTMLSelectElement;
+    expect(configSelect).toBeTruthy();
+    expect(configSelect.options).toHaveLength(1);
+    const configButton = [...el.querySelectorAll('button')]
+      .find((item) => item.textContent?.trim() === '配置') as HTMLButtonElement;
+    configButton.click();
+    await nextTick();
+    expect((el.querySelector('.msw-config-select') as HTMLSelectElement).options).toHaveLength(2);
   });
 });

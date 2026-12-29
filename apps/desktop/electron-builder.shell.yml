@@ -70,6 +70,7 @@ files:
   - main-log.cjs
   - edition.json
   - plugin-protocol.cjs
+  - cad-worker-csp.cjs
   - desktop-shell.cjs
   - plugin-hotkeys.cjs
   - dev-taskbar.cjs

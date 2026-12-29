@@ -266,18 +266,19 @@
       "kind": "mode",
       "modeKey": "modeling-studio",
       "label": "建模工作室",
-      "desc": "自由建模 · 工程零件 · 人物体块 · STEP / STL",
+      "desc": "自由建模 · 草图约束 · 装配 · 工程图 · 钣金 · 曲面",
       "icon": "Box",
       "route": "/modeling-studio",
       "backendEntry": "apps/server/src/plugins/modeling-studio.ts",
       "manifestExport": "modelingStudioManifest",
       "frontendViews": [
         "views/ModelingStudioWorkbench.vue",
-        "components/free-modeling/**"
+        "components/free-modeling/**",
+        "components/cnc-studio/cad/**"
       ],
       "defaultEnabled": true,
       "frontendBundle": true,
-      "notes": "独立 3D 建模工作室：自由多边形、人物体块、修改器、OCCT 工程零件、STEP/STL 导出；与数控工作室共用自由建模和精确零件内核。"
+      "notes": "独立 3D 建模工作室：自由多边形、人物体块、草图约束、配置、OCCT 工程零件、钣金、放样/扫描、装配配合、派生工程图、STEP/STL 与服务端版本提案。"
     },
     "cnc-studio": {
       "kind": "mode",

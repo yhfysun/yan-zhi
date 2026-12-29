@@ -16,7 +16,7 @@ export const BUILD_MODE_DEFS = [
   { key: "clip", label: "剪辑模式", icon: "VideoCamera", desc: "剪辑 · 字幕动画 · 成片", route: "/clip", pluginId: "clip-mode" },
   { key: "director", label: "多媒体工作室", icon: "Film", desc: "短剧 · 漫剧 · 口播 · 图片 · 音频 · 视频 · 3D 预演", route: "/director", pluginId: "director-mode", desktopOnly: true },
   { key: "design-studio", label: "智造设计", icon: "Grid", desc: "住宅平面布置 · 3D 看房 · 工程线稿 · 提示词 JSON 与出图", route: "/design-studio", pluginId: "design-studio" },
-  { key: "modeling-studio", label: "建模工作室", icon: "Box", desc: "自由建模 · 工程零件 · 人物体块 · STEP / STL", route: "/modeling-studio", pluginId: "modeling-studio" },
+  { key: "modeling-studio", label: "建模工作室", icon: "Box", desc: "自由建模 · 草图约束 · 装配 · 工程图 · 钣金 · 曲面", route: "/modeling-studio", pluginId: "modeling-studio" },
   { key: "cnc-studio", label: "数控工作室", icon: "Box", desc: "模板 · 自由建模 · 精确零件 · 打印前检查 · STL", route: "/cnc-studio", pluginId: "cnc-studio" },
   { key: "electronics-studio", label: "电子工坊", icon: "Cpu", desc: "自由原理图 · ERC / AI 复核 · PCB · 机器人与固件", route: "/electronics-studio", pluginId: "electronics-studio", desktopOnly: true },
   { key: "novel", label: "小说工作室", icon: "EditPen", desc: "长篇小说 · 章节写作 · 故事记忆 · 图书来源与发布", route: "/novel", pluginId: "novel-studio" },

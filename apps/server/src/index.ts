@@ -542,6 +542,7 @@ app.use('/api/feedback', authMiddleware, express.json({ limit: '28mb' }));
 // 会话附件由 Web 端以 base64 JSON 上传；请求体放宽到 160MB（原始文件约 120MB），
 // 不能落进全局 10MB 上限。路由层仍校验分类、会话归属、文件名与真实字节数。
 app.use(/^\/api\/conversations\/[^/]+\/files\/upload$/, authMiddleware, express.json({ limit: '160mb' }));
+app.use('/api/modeling/projects', express.json({ limit: '20mb' }));
 app.use(express.json({ limit: '10mb' }));
 app.use(attachRequestProvenance);
 // 跨设备剪贴板同步的图片推送收 base64（原图上限 8MB，编码后约 11MB），全局 10MB 会拦掉大图。

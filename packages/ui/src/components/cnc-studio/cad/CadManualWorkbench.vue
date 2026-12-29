@@ -546,6 +546,159 @@
             </label>
           </template>
 
+          <template v-else-if="selected.kind === 'sheet-metal'">
+            <div class="cad-field-row">
+              <label class="cad-field">
+                <span>折弯形式</span>
+                <select :value="selected.mode" @change="setSheetMetalMode">
+                  <option value="L">L · 单边翻边</option>
+                  <option value="U">U · 双边同向</option>
+                  <option value="Z">Z · 双边反向</option>
+                </select>
+              </label>
+              <label class="cad-field">
+                <span>布尔方式</span>
+                <select :value="selected.operation" @change="setSelectedOperation">
+                  <option value="new">新实体</option>
+                  <option value="add">合并</option>
+                  <option value="cut">切除</option>
+                </select>
+              </label>
+            </div>
+            <div class="cad-field-row">
+              <label class="cad-field">
+                <span>展开长度</span>
+                <div class="cad-input-unit">
+                  <input :value="selected.baseLengthMm" type="number" min="0.1" step="1" @change="setSheetMetalNumber('baseLengthMm', $event)" />
+                  <i>mm</i>
+                </div>
+              </label>
+              <label class="cad-field">
+                <span>翻边高度</span>
+                <div class="cad-input-unit">
+                  <input :value="selected.flangeHeightMm" type="number" min="0.1" step="1" @change="setSheetMetalNumber('flangeHeightMm', $event)" />
+                  <i>mm</i>
+                </div>
+              </label>
+            </div>
+            <div class="cad-field-row">
+              <label class="cad-field">
+                <span>板厚</span>
+                <div class="cad-input-unit">
+                  <input :value="selected.thicknessMm" type="number" min="0.1" step="0.5" @change="setSheetMetalNumber('thicknessMm', $event)" />
+                  <i>mm</i>
+                </div>
+              </label>
+              <label class="cad-field">
+                <span>内折弯半径</span>
+                <div class="cad-input-unit">
+                  <input :value="selected.bendRadiusMm" type="number" min="0.1" step="0.5" @change="setSheetMetalNumber('bendRadiusMm', $event)" />
+                  <i>mm</i>
+                </div>
+              </label>
+            </div>
+            <label class="cad-field">
+              <span>钣金宽度</span>
+              <div class="cad-input-unit">
+                <input :value="selected.widthMm" type="number" min="0.1" step="1" @change="setSheetMetalNumber('widthMm', $event)" />
+                <i>mm</i>
+              </div>
+            </label>
+            <div v-if="sheetMetalPattern" class="cad-profile-note">
+              <span>展开预览 · K={{ sheetMetalPattern.kFactor.toFixed(2) }}</span>
+              <strong>{{ sheetMetalFlatPatternLabel(sheetMetalPattern) }}</strong>
+              <small>
+                BA {{ sheetMetalPattern.bendAllowanceMm.toFixed(2) }} mm
+                · 扣除 {{ sheetMetalPattern.bendDeductionMm.toFixed(2) }} mm
+              </small>
+            </div>
+          </template>
+
+          <template v-else-if="selected.kind === 'loft'">
+            <div class="cad-field-row">
+              <label class="cad-field">
+                <span>截面方向</span>
+                <select :value="selected.plane" @change="setLoftPlane">
+                  <option value="XY">XY · 沿 Z</option>
+                  <option value="XZ">XZ · 沿 Y</option>
+                  <option value="YZ">YZ · 沿 X</option>
+                </select>
+              </label>
+              <label class="cad-field">
+                <span>布尔方式</span>
+                <select :value="selected.operation" @change="setSelectedOperation">
+                  <option value="new">新实体</option>
+                  <option value="add">合并</option>
+                  <option value="cut">切除</option>
+                </select>
+              </label>
+            </div>
+            <div class="cad-field-row">
+              <label class="cad-field cad-check-field">
+                <span>直纹放样</span>
+                <input :checked="selected.ruled" type="checkbox" @change="setLoftToggle('ruled', $event)" />
+              </label>
+              <label class="cad-field cad-check-field">
+                <span>只生成曲面</span>
+                <input :checked="selected.surfaceOnly" type="checkbox" @change="setLoftToggle('surfaceOnly', $event)" />
+              </label>
+            </div>
+            <div class="cad-profile-points">
+              <span>截面栈 · 偏移 / {{ '半径或宽' }}</span>
+              <div v-for="(section, index) in selected.sections" :key="index">
+                <b>{{ index + 1 }}</b>
+                <input :value="section.offsetMm" type="number" step="1" aria-label="截面偏移" @change="setLoftSectionOffset(index, $event)" />
+                <input
+                  :value="section.profile.kind === 'circle' ? section.profile.radiusMm : section.profile.kind === 'rectangle' ? section.profile.widthMm : section.profile.points.length"
+                  type="number"
+                  min="0.1"
+                  step="1"
+                  aria-label="截面尺寸"
+                  @change="setLoftSectionSize(index, $event)"
+                />
+              </div>
+            </div>
+          </template>
+
+          <template v-else-if="selected.kind === 'sweep'">
+            <div class="cad-field-row">
+              <label class="cad-field">
+                <span>扫描圆半径</span>
+                <div class="cad-input-unit">
+                  <input
+                    :value="selected.profile.kind === 'circle' ? selected.profile.radiusMm : 5"
+                    type="number"
+                    min="0.1"
+                    step="0.5"
+                    @change="setSweepRadius"
+                  />
+                  <i>mm</i>
+                </div>
+              </label>
+              <label class="cad-field">
+                <span>布尔方式</span>
+                <select :value="selected.operation" @change="setSelectedOperation">
+                  <option value="new">新实体</option>
+                  <option value="add">合并</option>
+                  <option value="cut">切除</option>
+                </select>
+              </label>
+            </div>
+            <label class="cad-field cad-check-field">
+              <span>Frenet 标架跟随曲率</span>
+              <input :checked="selected.frenet" type="checkbox" @change="setSweepFrenet" />
+            </label>
+            <div class="cad-profile-points is-sweep-path">
+              <span>路径点 · X / Y / Z</span>
+              <div v-for="(point, index) in selected.pathPointsMm" :key="index">
+                <b>{{ index + 1 }}</b>
+                <input :value="point[0]" type="number" step="1" @change="setSweepPathPoint(index, 0, $event)" />
+                <input :value="point[1]" type="number" step="1" @change="setSweepPathPoint(index, 1, $event)" />
+                <input :value="point[2]" type="number" step="1" @change="setSweepPathPoint(index, 2, $event)" />
+              </div>
+            </div>
+          </template>
+
           <template v-else>
             <div class="cad-profile-note">
               <span>{{ selected.kind === 'import-step' ? 'STEP 实体' : 'STL 网格' }}</span>
@@ -790,11 +943,14 @@ import {
   createChamfer,
   createImportFeature,
   createLinearPattern,
+  createLoft,
   createMirror,
   createPolygonExtrude,
   createRectangleExtrude,
   createRevolve,
+  createSheetMetal,
   createShell,
+  createSweep,
   createTransform,
   describeCadFeature,
   moveCadFeature,
@@ -811,6 +967,10 @@ import {
   type CadMirrorPlane,
   type CadPlane,
 } from './cadDocument';
+import {
+  computeCadSheetMetalFlatPattern,
+  sheetMetalFlatPatternLabel,
+} from './cadSheetMetal';
 import type { CadMeshPayload } from './cadEvaluator';
 import { CadWorkerClient } from './cadWorkerClient';
 import {
@@ -852,6 +1012,9 @@ type CreateActionKey =
   | 'linear-pattern'
   | 'circular-pattern'
   | 'mirror'
+  | 'sheet-metal'
+  | 'loft'
+  | 'sweep'
   | 'import-step'
   | 'import-stl';
 
@@ -875,6 +1038,9 @@ const createActions: Array<{
   { key: 'linear-pattern', label: '线性阵列', hint: '沿 X/Y/Z 等距复制当前实体', icon: Boxes, requiresSolid: true },
   { key: 'circular-pattern', label: '圆周阵列', hint: '绕 X/Y/Z 轴复制当前实体', icon: RefreshCw, requiresSolid: true },
   { key: 'mirror', label: '镜像', hint: '按 XY/XZ/YZ 基准面镜像当前实体', icon: Layers3, requiresSolid: true },
+  { key: 'sheet-metal', label: '钣金基体', hint: '创建带厚度、折弯半径和翻边的钣金 B-Rep', icon: Layers3, requiresSolid: false },
+  { key: 'loft', label: '曲面放样', hint: '按多个平行截面放样实体或开放曲面', icon: Boxes, requiresSolid: false },
+  { key: 'sweep', label: '路径扫描', hint: '沿三维折线路径扫描闭合截面', icon: RefreshCw, requiresSolid: false },
   { key: 'import-step', label: '导入 STEP', hint: '导入真实 B-Rep 文件并保留为可重建新实体', icon: Upload, requiresSolid: false },
   { key: 'import-stl', label: '导入 STL', hint: '进入独立网格项目进行打印准备和仿真', icon: Upload, requiresSolid: false },
 ];
@@ -954,6 +1120,12 @@ const volumeLabel = computed(() => {
 const surfaceAreaLabel = computed(() => {
   const value = payload.value?.surfaceAreaMm2 || 0;
   return `${(value / 100).toFixed(2)} cm²`;
+});
+const sheetMetalPattern = computed(() => {
+  const feature = selected.value;
+  return feature?.kind === 'sheet-metal'
+    ? computeCadSheetMetalFlatPattern(feature)
+    : null;
 });
 
 function featureName(id: string): string {
@@ -1064,6 +1236,12 @@ function addFeature(key: CreateActionKey): void {
     feature = createLinearPattern({ axis: 'X', count: 2, spacingMm: 20 });
   } else if (key === 'circular-pattern') {
     feature = createCircularPattern({ axis: 'Z', count: 4, angleDeg: 360 });
+  } else if (key === 'sheet-metal') {
+    feature = createSheetMetal();
+  } else if (key === 'loft') {
+    feature = createLoft();
+  } else if (key === 'sweep') {
+    feature = createSweep();
   } else {
     feature = createMirror({ plane: 'YZ' });
   }
@@ -1123,6 +1301,97 @@ function deleteFeature(id: string): void {
 function patchSelected(patch: Partial<CadFeature>): void {
   if (!selected.value) return;
   applyDocument(updateCadFeature(props.document, selected.value.id, patch));
+}
+
+function setSelectedOperation(event: Event): void {
+  const feature = selected.value;
+  if (
+    !feature
+    || !(
+      feature.kind === 'sheet-metal'
+      || feature.kind === 'loft'
+      || feature.kind === 'sweep'
+    )
+  ) return;
+  patchSelected({
+    operation: (event.target as HTMLSelectElement).value as CadExtrudeOperation,
+  } as Partial<CadFeature>);
+}
+
+function setSheetMetalNumber(
+  key: 'widthMm' | 'baseLengthMm' | 'flangeHeightMm' | 'thicknessMm' | 'bendRadiusMm',
+  event: Event,
+): void {
+  if (selected.value?.kind !== 'sheet-metal') return;
+  const minimum = key === 'thicknessMm' || key === 'bendRadiusMm' ? 0.1 : 1;
+  patchSelected({ [key]: Math.max(minimum, inputNumber(event, minimum)) } as Partial<CadFeature>);
+}
+
+function setSheetMetalMode(event: Event): void {
+  if (selected.value?.kind !== 'sheet-metal') return;
+  const mode = (event.target as HTMLSelectElement).value;
+  patchSelected({
+    mode: mode === 'U' || mode === 'Z' ? mode : 'L',
+  } as Partial<CadFeature>);
+}
+
+function setLoftPlane(event: Event): void {
+  if (selected.value?.kind !== 'loft') return;
+  patchSelected({ plane: (event.target as HTMLSelectElement).value as CadPlane } as Partial<CadFeature>);
+}
+
+function setLoftToggle(key: 'ruled' | 'surfaceOnly', event: Event): void {
+  if (selected.value?.kind !== 'loft') return;
+  patchSelected({ [key]: (event.target as HTMLInputElement).checked } as Partial<CadFeature>);
+}
+
+function setLoftSectionOffset(index: number, event: Event): void {
+  const feature = selected.value;
+  if (!feature || feature.kind !== 'loft') return;
+  const sections = feature.sections.map((section) => ({ ...section }));
+  sections[index].offsetMm = inputNumber(event);
+  patchSelected({ sections } as Partial<CadFeature>);
+}
+
+function setLoftSectionSize(index: number, event: Event): void {
+  const feature = selected.value;
+  if (!feature || feature.kind !== 'loft') return;
+  const sections = feature.sections.map((section) => ({
+    offsetMm: section.offsetMm,
+    profile: JSON.parse(JSON.stringify(section.profile)) as CadExtrudeProfile,
+  }));
+  const profile = sections[index].profile;
+  const value = Math.max(0.1, inputNumber(event, 1));
+  if (profile.kind === 'circle') {
+    profile.radiusMm = value;
+  } else if (profile.kind === 'rectangle') {
+    profile.widthMm = value;
+  } else if (profile.points.length) {
+    const factor = value / Math.max(1, Math.abs(profile.points[0][0] || 1));
+    profile.points = profile.points.map(([x, y]) => [x * factor, y]);
+  }
+  patchSelected({ sections } as Partial<CadFeature>);
+}
+
+function setSweepRadius(event: Event): void {
+  const feature = selected.value;
+  if (!feature || feature.kind !== 'sweep' || feature.profile.kind !== 'circle') return;
+  patchSelected({
+    profile: { ...feature.profile, radiusMm: Math.max(0.1, inputNumber(event, 1)) },
+  } as Partial<CadFeature>);
+}
+
+function setSweepFrenet(event: Event): void {
+  if (selected.value?.kind !== 'sweep') return;
+  patchSelected({ frenet: (event.target as HTMLInputElement).checked } as Partial<CadFeature>);
+}
+
+function setSweepPathPoint(index: number, axis: 0 | 1 | 2, event: Event): void {
+  const feature = selected.value;
+  if (!feature || feature.kind !== 'sweep') return;
+  const pathPointsMm = feature.pathPointsMm.map((point) => [...point] as [number, number, number]);
+  pathPointsMm[index][axis] = inputNumber(event);
+  patchSelected({ pathPointsMm } as Partial<CadFeature>);
 }
 
 function updateSketchProfile(profile: CadExtrudeProfile): void {
@@ -1999,7 +2268,11 @@ defineExpose({
 
 .cad-profile-points { display: grid; gap: 6px; }
 .cad-profile-points > div { display: grid; grid-template-columns: 20px 1fr 1fr; gap: 5px; align-items: center; }
+.cad-profile-points.is-sweep-path > div { grid-template-columns: 20px repeat(3, minmax(0, 1fr)); }
 .cad-profile-points b { color: var(--color-text-tertiary); font-size: 9px; text-align: center; }
+.cad-check-field { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 14px; }
+.cad-check-field > span { flex: 1; }
+.cad-field.cad-check-field input { width: 17px; height: 17px; padding: 0; }
 
 .cad-profile-note {
   display: flex;

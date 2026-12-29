@@ -63,6 +63,8 @@ const { discoverChromeBookmarks } = require('./bookmarks-import.cjs');
 // 插件前端包装载协议（mode-pluginization P0）：yz://shared/**（共享依赖 shim）与
 // yz://plugin/<id>/**（插件前端 bundle）。纯函数解析器有单测（test/plugin-protocol.test.cjs）。
 const { YZ_SCHEME_PRIVILEGES, pluginDirCandidates, resolveYzTarget } = require('./plugin-protocol.cjs');
+// CAD Worker 专用 CSP：OpenCascade/Embind 需要动态函数构造，但只限该 Worker 脚本响应。
+const { buildCadWorkerCsp, isCadWorkerScriptUrl } = require('./cad-worker-csp.cjs');
 // P0-0（desktop-manager）：插件桌面窗口 + 桌面外壳的纯逻辑与 Win32 助手源码
 const {
   resolvePluginWindowRequest,
@@ -19811,7 +19813,19 @@ app.whenReady().then(async () => {
       "font-src 'self' data:; " +
       `connect-src 'self' blob: ws: wss: ${wsOrigins} ${API_ORIGIN} http://localhost:${API_PORT} https: http:;` +
       `frame-src 'self' ${API_ORIGIN} http://localhost:${API_PORT} http://127.0.0.1:* http://localhost:*;`;
+  const cadWorkerCsp = buildCadWorkerCsp({ apiOrigin: API_ORIGIN, apiPort: API_PORT });
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    // OpenCascade 的 Embind 运行时会执行 new Function。浏览器直连验收没有 Electron CSP，
+    // 因此这里只给精确命中的 CAD Worker 响应下发独立策略，避免主窗口全局开放 unsafe-eval。
+    if (isCadWorkerScriptUrl(details.url)) {
+      callback({
+        responseHeaders: {
+          ...details.responseHeaders,
+          'Content-Security-Policy': [cadWorkerCsp],
+        },
+      });
+      return;
+    }
     // ★ capture.html 豁免 CSP：其内联自愈脚本（模块加载失败 4s 重载）被 script-src 'self'
     //   拦截（2026-10-28 日志实锤 capture.html:22 CSP ERROR）。采集窗口是纯内部页，
     //   不加载第三方内容，豁免不引入安全面。

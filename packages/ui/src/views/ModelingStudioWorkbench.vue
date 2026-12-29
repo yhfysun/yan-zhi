@@ -17,10 +17,33 @@
         <button type="button" :class="{ active: activeDomain === 'cad' }" @click="setDomain('cad')">
           <DraftingCompass :size="14" />工程零件
         </button>
+        <button type="button" :class="{ active: activeDomain === 'sketch' }" @click="setDomain('sketch')">
+          <Ruler :size="14" />草图约束
+        </button>
+        <button type="button" :class="{ active: activeDomain === 'assembly' }" @click="setDomain('assembly')">
+          <Boxes :size="14" />装配
+        </button>
+        <button type="button" :class="{ active: activeDomain === 'drawing' }" @click="setDomain('drawing')">
+          <Sheet :size="14" />工程图
+        </button>
       </nav>
 
       <div class="msw-actions">
         <span class="msw-saved"><i />{{ savedState }}</span>
+        <select
+          v-if="activeDomain !== 'free'"
+          class="msw-config-select"
+          :value="project.activeConfigurationId"
+          aria-label="当前配置"
+          @change="setActiveConfiguration"
+        >
+          <option v-for="configuration in project.configurations" :key="configuration.id" :value="configuration.id">
+            {{ configuration.name }}
+          </option>
+        </select>
+        <button v-if="activeDomain !== 'free'" type="button" class="msw-secondary" title="新建配置" aria-label="新建配置" @click="newConfiguration">
+          <Plus :size="14" />配置
+        </button>
         <button type="button" title="导入工程 STEP、GLB / STL / OBJ 或建模项目 JSON" aria-label="导入模型或项目" @click="fileInput?.click()">
           <Upload :size="15" />
         </button>
@@ -30,13 +53,21 @@
         <button type="button" class="msw-secondary" @click="exportJson">
           <FileJson :size="14" />项目
         </button>
+        <button type="button" class="msw-secondary" title="保存服务端版本" aria-label="保存服务端版本" :disabled="serverSaving" @click="saveServerRevision">
+          <CloudUpload :size="14" />版本
+        </button>
         <button v-if="activeDomain === 'cad'" type="button" class="msw-secondary" :disabled="!cadReady" @click="exportStep">
           <FileOutput :size="14" />STEP
         </button>
         <button v-if="activeDomain === 'cad'" type="button" class="msw-secondary" :disabled="!cadReady" @click="exportStl">
           <Download :size="14" />STL
         </button>
-        <button type="button" class="msw-primary" :disabled="!activeReady" @click="sendToCnc">
+        <button
+          type="button"
+          class="msw-primary"
+          :disabled="!activeReady || (activeDomain !== 'free' && activeDomain !== 'cad')"
+          @click="sendToCnc"
+        >
           <Send :size="14" />送入数控
         </button>
       </div>
@@ -63,13 +94,32 @@
       <CadManualWorkbench
         v-if="activeDomain === 'cad'"
         ref="cadRef"
-        :document="cadDocument"
+        :document="effectiveCadDocument"
         :printer="cadPrinter"
         @update:document="updateCadDocument"
         @metrics="handleCadMetrics"
         @notice="showNotice"
         @save="persist"
         @export-stl="exportStl"
+      />
+      <CadSketchWorkbench
+        v-if="activeDomain === 'sketch' && selectedSketchEntry"
+        :entry="selectedSketchEntry"
+        @update:entry="updateSketchEntry"
+      />
+      <CadAssemblyWorkbench
+        v-if="activeDomain === 'assembly'"
+        :assembly="selectedAssemblyEntry.assembly"
+        :parts="project.parts"
+        :documents="effectiveDocuments"
+        @update:assembly="updateSelectedAssembly"
+      />
+      <CadDrawingWorkbench
+        v-if="activeDomain === 'drawing'"
+        :entry="selectedDrawingEntry"
+        :parts="project.parts"
+        :documents="effectiveDocuments"
+        @update:drawing="updateSelectedDrawing"
       />
     </main>
 
@@ -80,38 +130,60 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   Boxes,
+  CloudUpload,
   Download,
   DraftingCompass,
   FileJson,
   FileOutput,
   PencilRuler,
+  Plus,
   RotateCcw,
+  Ruler,
   Send,
+  Sheet,
   Upload,
 } from 'lucide-vue-next';
+import { saveModelingProjectRevision } from '../api/modeling-projects';
+import CadAssemblyWorkbench from '../components/cnc-studio/cad/CadAssemblyWorkbench.vue';
+import CadDrawingWorkbench from '../components/cnc-studio/cad/CadDrawingWorkbench.vue';
 import CadManualWorkbench from '../components/cnc-studio/cad/CadManualWorkbench.vue';
+import CadSketchWorkbench from '../components/cnc-studio/cad/CadSketchWorkbench.vue';
 import {
-  createDefaultCadDocument,
+  createCadAssembly,
+  type CadAssemblyDocument,
+} from '../components/cnc-studio/cad/cadAssembly';
+import { createDefaultCadDrawingSheet } from '../components/cnc-studio/cad/cadDrawing';
+import {
   createEmptyCadDocument,
   createImportFeature,
-  parseCadDocument,
   type CadDocument,
 } from '../components/cnc-studio/cad/cadDocument';
 import type { CadMeshPayload } from '../components/cnc-studio/cad/cadEvaluator';
+import {
+  activeConfiguration as currentConfiguration,
+  addProjectConfiguration,
+  applyConfigurationToCadDocument,
+  createDefaultModelingProject,
+  diffCadFeatureNumericOverrides,
+  effectiveProjectPartDocument,
+  normalizeModelingProject,
+  selectedProjectPart,
+  type CadProjectAssembly,
+  type CadProjectDrawing,
+  type CadProjectSketch,
+  type ModelingProject,
+} from '../components/cnc-studio/cad/cadProject';
+import { createRectangleCadSketch } from '../components/cnc-studio/cad/cadSketch';
 import {
   CNC_DEFAULT_PRINTER_KEY,
   printerPreset,
 } from '../components/cnc-studio/cncStudioModel';
 import FreeModelWorkbench from '../components/free-modeling/FreeModelWorkbench.vue';
-import {
-  createFreeModelDocument,
-  normalizeFreeModelDocument,
-  type FreeModelDocument,
-} from '../components/free-modeling/freeModelDocument';
+import type { FreeModelDocument } from '../components/free-modeling/freeModelDocument';
 import {
   createImportedFreeObject,
   importFreeModelFile,
@@ -121,16 +193,15 @@ const STORAGE_KEY = 'yz.modeling-studio.workspace.v1';
 const HANDOFF_KEY = 'yz.cnc-studio.free-handoff.v1';
 const router = useRouter();
 const cadPrinter = printerPreset(CNC_DEFAULT_PRINTER_KEY);
-type ModelingDomain = 'free' | 'cad';
-interface ModelingProjectSnapshot {
-  format: 'yanzhi.modeling-studio.project';
-  version: 1;
-  title: string;
-  revision: number;
+type ModelingDomain = 'free' | 'cad' | 'sketch' | 'assembly' | 'drawing';
+const DOMAINS: ModelingDomain[] = ['free', 'cad', 'sketch', 'assembly', 'drawing'];
+interface StoredModelingWorkspace {
+  format: 'yanzhi.modeling-studio.workspace';
+  version: 2;
+  project: ModelingProject;
   activeDomain: ModelingDomain;
-  freeModel: FreeModelDocument;
-  cad: CadDocument;
-  updatedAt: string;
+  revision: number;
+  serverRevision: number;
 }
 interface CadWorkbenchHandle {
   exportStl: (binary?: boolean) => Promise<Uint8Array>;
@@ -139,25 +210,66 @@ interface CadWorkbenchHandle {
   replaceDocument: (document: CadDocument) => void;
   rebuild: () => Promise<void>;
 }
+const project = ref<ModelingProject>(createDefaultModelingProject('Q 版人物体块'));
 const projectName = ref('Q 版人物体块');
 const activeDomain = ref<ModelingDomain>('free');
-const model = ref<FreeModelDocument>(createFreeModelDocument('character'));
-const cadDocument = ref<CadDocument>(createDefaultCadDocument());
+const model = computed<FreeModelDocument>({
+  get: () => project.value.freeModel,
+  set: (next) => {
+    project.value = {
+      ...project.value,
+      freeModel: next,
+      updatedAt: new Date().toISOString(),
+    };
+  },
+});
 const cadMetrics = ref<CadMeshPayload | null>(null);
 const workbenchRef = ref<InstanceType<typeof FreeModelWorkbench> | null>(null);
 const cadRef = ref<CadWorkbenchHandle | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const revision = ref(1);
+const serverRevision = ref(0);
+const serverSaving = ref(false);
 const savedState = ref('本地已保存');
 const notice = ref('');
 const metrics = ref({ vertices: 0, faces: 0, triangles: 0, sizeMm: [0, 0, 0] as [number, number, number] });
 const hydrating = ref(true);
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
-const cadReady = computed(() => Boolean(cadMetrics.value?.vertices.length));
-const activeReady = computed(() => (
-  activeDomain.value === 'cad' ? cadReady.value : metrics.value.triangles > 0
+const effectiveConfiguration = computed(() => currentConfiguration(project.value));
+const effectiveCadDocument = computed(() => (
+  effectiveProjectPartDocument(project.value, project.value.selectedPartId)
 ));
+const effectiveDocuments = shallowRef<Record<string, CadDocument>>({});
+function refreshEffectiveDocuments(): void {
+  effectiveDocuments.value = Object.fromEntries(
+    project.value.parts.map((part) => [
+      part.id,
+      applyConfigurationToCadDocument(part.cad, effectiveConfiguration.value),
+    ]),
+  );
+}
+const selectedSketchEntry = computed<CadProjectSketch | null>(() => (
+  project.value.sketches.find((item) => item.id === project.value.selectedSketchId)
+  || project.value.sketches[0]
+  || null
+));
+const selectedAssemblyEntry = computed<CadProjectAssembly>(() => (
+  project.value.assemblies.find((item) => item.id === project.value.selectedAssemblyId)
+  || project.value.assemblies[0]!
+));
+const selectedDrawingEntry = computed<CadProjectDrawing>(() => (
+  project.value.drawings.find((item) => item.id === project.value.selectedDrawingId)
+  || project.value.drawings[0]!
+));
+const cadReady = computed(() => Boolean(cadMetrics.value?.vertices.length));
+const activeReady = computed(() => {
+  if (activeDomain.value === 'free') return metrics.value.triangles > 0;
+  if (activeDomain.value === 'cad') return cadReady.value;
+  if (activeDomain.value === 'sketch') return Boolean(selectedSketchEntry.value);
+  if (activeDomain.value === 'assembly') return selectedAssemblyEntry.value.assembly.components.length > 0;
+  return selectedDrawingEntry.value.sheet.views.length > 0;
+});
 
 function showNotice(message: string): void {
   notice.value = message;
@@ -167,69 +279,23 @@ function showNotice(message: string): void {
 
 function persist(): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(projectSnapshot()));
+    const workspace: StoredModelingWorkspace = {
+      format: 'yanzhi.modeling-studio.workspace',
+      version: 2,
+      project: projectSnapshot(),
+      activeDomain: activeDomain.value,
+      revision: revision.value,
+      serverRevision: serverRevision.value,
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
     savedState.value = '本地已保存';
   } catch {
     savedState.value = '保存失败';
   }
 }
 
-function projectSnapshot(): ModelingProjectSnapshot {
-  return {
-    format: 'yanzhi.modeling-studio.project',
-    version: 1,
-    title: projectName.value.trim() || '未命名模型',
-    revision: revision.value,
-    activeDomain: activeDomain.value,
-    freeModel: JSON.parse(JSON.stringify(model.value)) as FreeModelDocument,
-    cad: JSON.parse(JSON.stringify(cadDocument.value)) as CadDocument,
-    updatedAt: new Date().toISOString(),
-  };
-}
-
-function normalizeWorkspace(raw: unknown): {
-  title: string;
-  revision: number;
-  activeDomain: ModelingDomain;
-  freeModel: FreeModelDocument;
-  cad: CadDocument;
-} | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const source = raw as Record<string, unknown>;
-  if (source.format === 'yanzhi.modeling-studio.project' && Number(source.version) === 1) {
-    const freeModel = normalizeFreeModelDocument(source.freeModel) || createFreeModelDocument('character');
-    const cad = parseCadDocument(source.cad) || createDefaultCadDocument();
-    return {
-      title: typeof source.title === 'string' && source.title.trim()
-        ? source.title.trim().slice(0, 60)
-        : freeModel.name || '未命名模型',
-      revision: Math.max(1, Math.round(Number(source.revision) || 1)),
-      activeDomain: source.activeDomain === 'cad' ? 'cad' : 'free',
-      freeModel,
-      cad,
-    };
-  }
-  const freeModel = normalizeFreeModelDocument(raw);
-  if (freeModel) {
-    return {
-      title: freeModel.name,
-      revision: 1,
-      activeDomain: 'free',
-      freeModel,
-      cad: createDefaultCadDocument(),
-    };
-  }
-  const cad = parseCadDocument(raw);
-  if (cad) {
-    return {
-      title: '工程零件',
-      revision: 1,
-      activeDomain: 'cad',
-      freeModel: createFreeModelDocument('character'),
-      cad,
-    };
-  }
-  return null;
+function projectSnapshot(): ModelingProject {
+  return JSON.parse(JSON.stringify(project.value)) as ModelingProject;
 }
 
 function schedulePersist(): void {
@@ -244,9 +310,50 @@ function updateModel(next: FreeModelDocument): void {
   model.value = next;
 }
 
-function updateCadDocument(next: CadDocument): void {
-  cadDocument.value = next;
+function updatePartDocument(partId: string, next: CadDocument): void {
+  project.value = {
+    ...project.value,
+    parts: project.value.parts.map((part) => (
+      part.id === partId ? { ...part, cad: next } : part
+    )),
+    updatedAt: new Date().toISOString(),
+  };
   cadMetrics.value = null;
+}
+
+function updateCadDocument(next: CadDocument): void {
+  const part = selectedProjectPart(project.value);
+  const configuration = effectiveConfiguration.value;
+  const before = effectiveCadDocument.value;
+  const sameStructure = before.features.length === next.features.length
+    && before.features.every((feature, index) => (
+      feature.id === next.features[index]?.id
+      && feature.kind === next.features[index]?.kind
+    ));
+  if (configuration.id !== 'default' && sameStructure) {
+    const changes = diffCadFeatureNumericOverrides(before, next);
+    if (changes.length) {
+      const overrideMap = new Map(configuration.overrides.map((item) => [
+        `${item.featureId}:${item.path}`,
+        item,
+      ]));
+      for (const change of changes) {
+        overrideMap.set(`${change.featureId}:${change.path}`, change);
+      }
+      project.value = {
+        ...project.value,
+        configurations: project.value.configurations.map((item) => (
+          item.id === configuration.id
+            ? { ...item, overrides: [...overrideMap.values()] }
+            : item
+        )),
+        updatedAt: new Date().toISOString(),
+      };
+      cadMetrics.value = null;
+      return;
+    }
+  }
+  updatePartDocument(part.id, next);
 }
 
 function handleCadMetrics(payload: CadMeshPayload | null): void {
@@ -255,26 +362,129 @@ function handleCadMetrics(payload: CadMeshPayload | null): void {
 
 function onRename(): void {
   projectName.value = projectName.value.trim().slice(0, 60) || '未命名模型';
-  model.value = { ...model.value, name: projectName.value };
-  model.value = { ...model.value, updatedAt: new Date().toISOString() };
+  project.value = {
+    ...project.value,
+    name: projectName.value,
+    freeModel: {
+      ...project.value.freeModel,
+      name: projectName.value,
+      updatedAt: new Date().toISOString(),
+    },
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 function reset(): void {
   if (activeDomain.value === 'cad') {
     cadRef.value?.resetDocument();
     showNotice('已恢复工程零件默认特征');
-  } else {
+  } else if (activeDomain.value === 'free') {
     workbenchRef.value?.resetDocument();
     showNotice('已恢复当前模板');
+  } else if (activeDomain.value === 'sketch' && selectedSketchEntry.value) {
+    updateSketchEntry({
+      ...selectedSketchEntry.value,
+      sketch: createRectangleCadSketch(),
+    });
+    showNotice('已恢复矩形草图');
+  } else if (activeDomain.value === 'assembly') {
+    const part = selectedProjectPart(project.value);
+    updateSelectedAssembly(createCadAssembly({
+      name: selectedAssemblyEntry.value.name,
+      components: [{
+        id: `component_${Date.now().toString(36)}`,
+        name: part.name,
+        partId: part.id,
+        fixed: true,
+        transform: { translateMm: [0, 0, 0], rotateDeg: [0, 0, 0] },
+      }],
+    }));
+    showNotice('已恢复单零件装配');
+  } else if (activeDomain.value === 'drawing') {
+    updateSelectedDrawing({
+      ...selectedDrawingEntry.value,
+      sheet: createDefaultCadDrawingSheet(
+        selectedProjectPart(project.value).id,
+        selectedDrawingEntry.value.name,
+      ),
+    });
+    showNotice('已恢复 A4 四视图');
   }
 }
 
 function setDomain(domain: ModelingDomain): void {
   if (activeDomain.value === domain) return;
   activeDomain.value = domain;
-  showNotice(domain === 'cad'
-    ? '已切换到工程零件：OCCT B-Rep 特征建模与 STEP'
-    : '已切换到自由建模：点线面、细分与修改器');
+  const labels: Record<ModelingDomain, string> = {
+    free: '自由建模：点线面、细分与修改器',
+    cad: '工程零件：OCCT B-Rep 特征建模与 STEP',
+    sketch: '草图约束：自由度、冲突与尺寸驱动',
+    assembly: '装配：零件实例、配合与 BOM',
+    drawing: '工程图：模型派生视图、尺寸与 SVG',
+  };
+  showNotice(`已切换到${labels[domain]}`);
+}
+
+function setActiveConfiguration(event: Event): void {
+  const id = (event.target as HTMLSelectElement).value;
+  project.value = {
+    ...project.value,
+    activeConfigurationId: id,
+    updatedAt: new Date().toISOString(),
+  };
+  cadMetrics.value = null;
+  showNotice(`已切换到配置：${project.value.configurations.find((item) => item.id === id)?.name || id}`);
+}
+
+function newConfiguration(): void {
+  const created = addProjectConfiguration(
+    project.value,
+    `配置 ${project.value.configurations.length + 1}`,
+  );
+  project.value = created.project;
+  showNotice(`已新建 ${created.configuration.name}`);
+}
+
+function updateSketchEntry(entry: CadProjectSketch): void {
+  project.value = {
+    ...project.value,
+    sketches: project.value.sketches.map((item) => (item.id === entry.id ? entry : item)),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function updateSelectedAssembly(assembly: CadAssemblyDocument): void {
+  const id = selectedAssemblyEntry.value.id;
+  project.value = {
+    ...project.value,
+    assemblies: project.value.assemblies.map((item) => (
+      item.id === id ? { ...item, assembly } : item
+    )),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function updateSelectedDrawing(drawing: CadProjectDrawing): void {
+  project.value = {
+    ...project.value,
+    drawings: project.value.drawings.map((item) => (
+      item.id === drawing.id ? drawing : item
+    )),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+async function saveServerRevision(): Promise<void> {
+  serverSaving.value = true;
+  const result = await saveModelingProjectRevision(project.value, serverRevision.value);
+  serverSaving.value = false;
+  if ('error' in result) {
+    showNotice(`版本保存失败：${result.error}`);
+    return;
+  }
+  serverRevision.value = result.revision;
+  savedState.value = `服务端 rev ${result.revision}`;
+  showNotice(`已保存服务端 revision ${result.revision}`);
 }
 
 function exportJson(): void {
@@ -320,24 +530,28 @@ async function importFile(event: Event): Promise<void> {
   try {
     const lower = file.name.toLowerCase();
     if (lower.endsWith('.json')) {
-      const workspace = normalizeWorkspace(JSON.parse(await file.text()));
-      if (!workspace) throw new Error('不是有效的建模工作室项目');
-      projectName.value = workspace.title;
-      revision.value = workspace.revision;
-      activeDomain.value = workspace.activeDomain;
-      model.value = workspace.freeModel;
-      cadDocument.value = workspace.cad;
+      const raw = JSON.parse(await file.text()) as Record<string, unknown>;
+      const embedded = raw.project && typeof raw.project === 'object' ? raw.project : raw;
+      const imported = normalizeModelingProject(embedded);
+      if (!imported) throw new Error('不是有效的建模项目');
+      project.value = imported;
+      projectName.value = imported.name;
+      revision.value = Math.max(1, Math.round(Number(raw.revision) || 1));
+      serverRevision.value = Math.max(0, Math.round(Number(raw.serverRevision) || 0));
+      activeDomain.value = DOMAINS.includes(raw.activeDomain as ModelingDomain)
+        ? raw.activeDomain as ModelingDomain
+        : 'cad';
       await nextTick();
-      workbenchRef.value?.replaceDocument(workspace.freeModel);
-      cadRef.value?.replaceDocument(workspace.cad);
-      showNotice(`已导入项目 ${workspace.title}`);
+      workbenchRef.value?.replaceDocument(imported.freeModel);
+      cadRef.value?.replaceDocument(effectiveCadDocument.value);
+      showNotice(`已导入项目 ${imported.name}`);
       return;
     }
     if (lower.endsWith('.step') || lower.endsWith('.stp')) {
       if (file.size > 3 * 1024 * 1024) throw new Error('工程 STEP 文件暂限 3 MB');
       const feature = createImportFeature('import-step', fileToBase64(await file.arrayBuffer()), file.name);
       const next = { ...createEmptyCadDocument(), features: [feature] };
-      cadDocument.value = next;
+      updatePartDocument(selectedProjectPart(project.value).id, next);
       activeDomain.value = 'cad';
       await nextTick();
       cadRef.value?.replaceDocument(next);
@@ -375,6 +589,8 @@ function handoffToCnc(document: FreeModelDocument): void {
     localStorage.setItem(HANDOFF_KEY, JSON.stringify({
       domain: 'free',
       title: projectName.value || document.name,
+      projectId: project.value.id,
+      revision: revision.value,
       exportedAt: new Date().toISOString(),
       document: freeDocument,
     }));
@@ -390,8 +606,11 @@ function sendToCnc(): void {
       localStorage.setItem(HANDOFF_KEY, JSON.stringify({
         domain: 'cad',
         title: projectName.value || '工程零件',
+        projectId: project.value.id,
+        revision: revision.value,
+        partId: project.value.selectedPartId,
         exportedAt: new Date().toISOString(),
-        cad: JSON.parse(JSON.stringify(cadDocument.value)) as CadDocument,
+        cad: JSON.parse(JSON.stringify(effectiveCadDocument.value)) as CadDocument,
       }));
       void router.push({ path: '/cnc-studio', query: { from: 'modeling-studio' } });
     } catch (error) {
@@ -441,13 +660,17 @@ function restore(): void {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return;
-    const workspace = normalizeWorkspace(JSON.parse(raw));
-    if (!workspace) return;
-    projectName.value = workspace.title;
-    revision.value = workspace.revision;
-    activeDomain.value = workspace.activeDomain;
-    model.value = workspace.freeModel;
-    cadDocument.value = workspace.cad;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const embedded = parsed.project && typeof parsed.project === 'object' ? parsed.project : parsed;
+    const normalized = normalizeModelingProject(embedded);
+    if (!normalized) return;
+    project.value = normalized;
+    projectName.value = normalized.name;
+    revision.value = Math.max(1, Math.round(Number(parsed.revision) || 1));
+    serverRevision.value = Math.max(0, Math.round(Number(parsed.serverRevision) || 0));
+    activeDomain.value = DOMAINS.includes(parsed.activeDomain as ModelingDomain)
+      ? parsed.activeDomain as ModelingDomain
+      : 'free';
   } catch {
     showNotice('本地项目损坏，已恢复人物体块模板');
   }
@@ -455,8 +678,17 @@ function restore(): void {
 
 watch(
   () => [
-    model.value,
-    cadDocument.value,
+    project.value.activeConfigurationId,
+    project.value.configurations,
+    project.value.parts,
+  ],
+  refreshEffectiveDocuments,
+  { deep: true, immediate: true },
+);
+
+watch(
+  () => [
+    project.value,
     activeDomain.value,
     projectName.value,
   ],
@@ -472,7 +704,7 @@ onMounted(async () => {
   hydrating.value = false;
   await nextTick();
   workbenchRef.value?.replaceDocument(model.value);
-  cadRef.value?.replaceDocument(cadDocument.value);
+  cadRef.value?.replaceDocument(effectiveCadDocument.value);
   persist();
 });
 </script>
@@ -604,6 +836,18 @@ onMounted(async () => {
 }
 
 .msw-saved i { width: 6px; height: 6px; border-radius: 50%; background: #64bca8; }
+
+.msw-config-select {
+  min-height: 31px;
+  max-width: 104px;
+  padding: 0 6px;
+  border: 1px solid rgba(159, 186, 186, 0.17);
+  border-radius: 4px;
+  color: #c8d8d6;
+  background: #202a2e;
+  font-size: 9px;
+  outline: none;
+}
 
 .msw-actions button {
   min-height: 31px;

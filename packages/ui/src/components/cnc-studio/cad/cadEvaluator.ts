@@ -2,20 +2,24 @@ import {
   EdgeFinder,
   FaceFinder,
   Plane,
+  assembleWire,
   compoundShapes,
   draw,
   drawCircle,
   drawRectangle,
   drawRoundedRectangle,
   exportSTEP,
+  genericSweep,
   importSTEP,
   importSTLAsMesh,
   isShape3D,
+  makeLine,
   measureArea,
   measureVolume,
   type Drawing,
   type MeshShape,
   type Shape3D,
+  type Sketch,
 } from 'replicad';
 import type {
   CadDocument,
@@ -26,8 +30,11 @@ import type {
   CadImportFeature,
   CadLinearPatternFeature,
   CadCircularPatternFeature,
+  CadLoftFeature,
   CadPlane,
   CadRevolveFeature,
+  CadSheetMetalFeature,
+  CadSweepFeature,
 } from './cadDocument';
 
 const PLANE_CONFIG: Record<CadPlane, {
@@ -107,12 +114,19 @@ function disposeShape(shape: Shape3D | null | undefined): void {
 function polygonDrawing(points: ReadonlyArray<readonly [number, number]>): Drawing {
   const normalized = points.map((point) => [Number(point[0]), Number(point[1])] as [number, number]);
   if (normalized.length < 3) throw new Error('闭合轮廓至少需要 3 个点');
-  const first = normalized[0];
-  const last = normalized.at(-1)!;
-  if (first[0] === last[0] && first[1] === last[1]) normalized.pop();
-  if (normalized.length < 3) throw new Error('闭合轮廓至少需要 3 个不同点');
-  let pen = draw(normalized[0]);
-  for (const point of normalized.slice(1)) pen = pen.lineTo(point);
+  const deduped: [number, number][] = [];
+  for (const point of normalized) {
+    const previous = deduped.at(-1);
+    if (previous && Math.hypot(point[0] - previous[0], point[1] - previous[1]) < 1e-9) continue;
+    deduped.push(point);
+  }
+  if (deduped.length < 3) throw new Error('闭合轮廓至少需要 3 个不同点');
+  const first = deduped[0];
+  const last = deduped.at(-1)!;
+  if (first[0] === last[0] && first[1] === last[1]) deduped.pop();
+  if (deduped.length < 3) throw new Error('闭合轮廓至少需要 3 个不同点');
+  let pen = draw(deduped[0]);
+  for (const point of deduped.slice(1)) pen = pen.lineTo(point);
   return pen.close();
 }
 
@@ -156,6 +170,150 @@ function revolveTool(feature: CadRevolveFeature): Shape3D {
   const upright = revolved.rotate(90, [0, 0, 0], [1, 0, 0]) as Shape3D;
   disposeShape(revolved);
   return upright;
+}
+
+function appendArc(
+  points: CadPoint2Like[],
+  centerX: number,
+  centerY: number,
+  radius: number,
+  startDeg: number,
+  endDeg: number,
+  segments = 8,
+): void {
+  for (let index = 0; index <= segments; index += 1) {
+    const t = index / segments;
+    const angle = (startDeg + (endDeg - startDeg) * t) * Math.PI / 180;
+    points.push([
+      centerX + Math.cos(angle) * radius,
+      centerY + Math.sin(angle) * radius,
+    ]);
+  }
+}
+
+type CadPoint2Like = [number, number];
+
+function sheetMetalProfile(feature: CadSheetMetalFeature): CadPoint2Like[] {
+  const thickness = Math.min(
+    Math.max(0.1, feature.thicknessMm),
+    Math.max(0.2, Math.min(feature.baseLengthMm, feature.flangeHeightMm) / 2),
+  );
+  const base = Math.max(thickness * 2, feature.baseLengthMm);
+  const height = Math.max(thickness * 2, feature.flangeHeightMm);
+  const radius = Math.min(
+    Math.max(0.1, feature.bendRadiusMm),
+    Math.max(0.1, Math.min(base, height) / 2 - thickness),
+  );
+  const points: CadPoint2Like[] = [];
+  if (feature.mode === 'U') {
+    points.push([0, 0], [base, 0], [base, height], [base - thickness, height]);
+    points.push([base - thickness, thickness + radius]);
+    appendArc(
+      points,
+      base - thickness - radius,
+      thickness + radius,
+      radius,
+      0,
+      -90,
+    );
+    points.push([thickness + radius, thickness]);
+    appendArc(
+      points,
+      thickness + radius,
+      thickness + radius,
+      radius,
+      -90,
+      -180,
+    );
+    points.push([thickness, height], [0, height]);
+    return points;
+  }
+  if (feature.mode === 'Z') {
+    points.push(
+      [0, 0],
+      [base, 0],
+      [base, -height],
+      [base - thickness, -height],
+      [base - thickness, thickness],
+      [thickness + radius, thickness],
+    );
+    appendArc(
+      points,
+      thickness + radius,
+      thickness + radius,
+      radius,
+      -90,
+      -180,
+    );
+    points.push([thickness, height], [0, height]);
+    return points;
+  }
+  points.push([0, 0], [base, 0], [base, thickness], [thickness + radius, thickness]);
+  appendArc(
+    points,
+    thickness + radius,
+    thickness + radius,
+    radius,
+    -90,
+    -180,
+  );
+  points.push([thickness, height], [0, height]);
+  return points;
+}
+
+function sheetMetalTool(feature: CadSheetMetalFeature): Shape3D {
+  if (!(feature.widthMm > 0)) throw new Error('钣金宽度必须大于 0');
+  if (!(feature.baseLengthMm > 0) || !(feature.flangeHeightMm > 0)) {
+    throw new Error('钣金基体长度和翻边高度必须大于 0');
+  }
+  if (!(feature.thicknessMm > 0)) throw new Error('钣金厚度必须大于 0');
+  const sketch = polygonDrawing(sheetMetalProfile(feature)).sketchOnPlane('XY');
+  return sketch.extrude(feature.widthMm) as Shape3D;
+}
+
+function loftTool(feature: CadLoftFeature): Shape3D {
+  if (feature.sections.length < 2) throw new Error('放样至少需要两个截面');
+  const config = PLANE_CONFIG[feature.plane];
+  const sketches = feature.sections.map((section): Sketch => {
+    const plane = new Plane(config.origin(section.offsetMm), config.xDir, config.normal);
+    try {
+      return drawingForProfile(section.profile).sketchOnPlane(plane) as Sketch;
+    } finally {
+      plane.delete();
+    }
+  });
+  const [first, ...rest] = sketches;
+  if (!rest.length) throw new Error('放样截面不足');
+  return first.loftWith(rest, { ruled: feature.ruled }, feature.surfaceOnly) as Shape3D;
+}
+
+function sweepTool(feature: CadSweepFeature): Shape3D {
+  if (feature.pathPointsMm.length < 2) throw new Error('扫描路径至少需要两个点');
+  const profileSketch = drawingForProfile(feature.profile).sketchOnPlane('XY') as Sketch;
+  const edges = [];
+  for (let index = 1; index < feature.pathPointsMm.length; index += 1) {
+    const start = feature.pathPointsMm[index - 1];
+    const end = feature.pathPointsMm[index];
+    if (Math.hypot(end[0] - start[0], end[1] - start[1], end[2] - start[2]) < 1e-6) {
+      throw new Error(`扫描路径第 ${index} 段长度为 0`);
+    }
+    edges.push(makeLine(start, end));
+  }
+  const spine = assembleWire(edges);
+  try {
+    return genericSweep(
+      profileSketch.wire,
+      spine,
+      {
+        frenet: feature.frenet,
+        transitionMode: 'round',
+        forceProfileSpineOthogonality: true,
+      },
+    ) as Shape3D;
+  } finally {
+    profileSketch.delete();
+    spine.delete();
+  }
 }
 
 function combineShape(
@@ -368,10 +526,22 @@ async function evaluateFeature(feature: CadFeature, bodies: Shape3D[]): Promise<
     await applyImport(feature, bodies);
     return;
   }
-  if (feature.kind === 'extrude' || feature.kind === 'revolve') {
+  if (
+    feature.kind === 'extrude'
+    || feature.kind === 'revolve'
+    || feature.kind === 'sheet-metal'
+    || feature.kind === 'loft'
+    || feature.kind === 'sweep'
+  ) {
     const tool = feature.kind === 'extrude'
       ? extrudeTool(feature)
-      : revolveTool(feature as CadRevolveFeature);
+      : feature.kind === 'revolve'
+        ? revolveTool(feature as CadRevolveFeature)
+        : feature.kind === 'sheet-metal'
+          ? sheetMetalTool(feature)
+          : feature.kind === 'loft'
+            ? loftTool(feature)
+            : sweepTool(feature as CadSweepFeature);
     if (feature.operation === 'new') {
       bodies.push(tool);
       return;
@@ -614,7 +784,14 @@ export async function buildCadMesh(
       edgeLines,
       edgeIds: Uint32Array.from(edgeIds),
       edges,
-      volumeMm3: Math.max(0, measureVolume(shape)),
+      volumeMm3: (() => {
+        try {
+          return Math.max(0, measureVolume(shape));
+        } catch {
+          // 未加厚的曲面壳没有封闭体积，仍可显示面积与网格。
+          return 0;
+        }
+      })(),
       surfaceAreaMm2: Math.max(0, measureArea(shape)),
       sizeMm,
       boundsMm: {

@@ -15,12 +15,12 @@ export const modelingStudioManifest: PluginManifest = {
   name: '建模工作室',
   version: '0.1.0',
   category: '创作',
-  description: '独立 3D 建模工作台：自由多边形、人物体块、修改器、OCCT 工程零件、STEP/STL 与项目导出，并可与数控工作室衔接。',
+  description: '独立 3D 建模工作台：自由造型、草图约束、配置、OCCT 工程零件、钣金、放样/扫描、装配配合、派生工程图、STEP/STL 与版本提案。',
   contributes: {
     mode: {
       key: 'modeling-studio',
       label: '建模工作室',
-      desc: '自由建模 · 工程零件 · 人物体块 · STEP / STL',
+      desc: '自由建模 · 草图约束 · 装配 · 工程图 · 钣金 · 曲面',
       icon: 'Box',
       route: '/modeling-studio',
       fallbackAgent: 'a_builtin_design_agent',

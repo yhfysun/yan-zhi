@@ -7,11 +7,14 @@ import {
   createFillet,
   createImportFeature,
   createLinearPattern,
+  createLoft,
   createMirror,
   createPolygonExtrude,
   createRectangleExtrude,
   createRevolve,
+  createSheetMetal,
   createShell,
+  createSweep,
   createTransform,
   type CadDocument,
 } from './cadDocument';
@@ -249,5 +252,49 @@ describe('Replicad/OCCT 手动 CAD 求值器', () => {
       expect((error as CadEvaluationError).featureIndex).toBe(1);
       expect((error as CadEvaluationError).featureName).toBe('圆角');
     }
+  });
+
+  it('钣金 L/U/Z 基体生成真实 B-Rep，并保留厚度与翻边尺寸', async () => {
+    for (const mode of ['L', 'U', 'Z'] as const) {
+      const result = await buildCadMesh(cadDocument([
+        createSheetMetal({
+          mode,
+          widthMm: 60,
+          baseLengthMm: 90,
+          flangeHeightMm: 30,
+          thicknessMm: 2,
+          bendRadiusMm: 3,
+        }),
+      ]));
+      expect(result.volumeMm3).toBeGreaterThan(0);
+      expect(result.sizeMm[2]).toBeCloseTo(60, 3);
+      expect(result.triangleCount).toBeGreaterThan(20);
+    }
+  });
+
+  it('放样实体与未加厚曲面都能从截面栈重建', async () => {
+    const solid = await buildCadMesh(cadDocument([
+      createLoft({ surfaceOnly: false }),
+    ]));
+    expect(solid.volumeMm3).toBeGreaterThan(0);
+    expect(solid.surfaceAreaMm2).toBeGreaterThan(0);
+
+    const surface = await buildCadMesh(cadDocument([
+      createLoft({ surfaceOnly: true }),
+    ]));
+    expect(surface.geometryMode).toBe('brep');
+    expect(surface.triangleCount).toBeGreaterThan(0);
+    expect(surface.surfaceAreaMm2).toBeGreaterThan(0);
+  });
+
+  it('闭合截面沿三维折线路径扫描生成实体', async () => {
+    const sweep = await buildCadMesh(cadDocument([
+      createSweep({
+        profile: { kind: 'circle', center: [0, 0], radiusMm: 4 },
+        pathPointsMm: [[0, 0, 0], [0, 0, 24], [18, 0, 36]],
+      }),
+    ]));
+    expect(sweep.volumeMm3).toBeGreaterThan(0);
+    expect(sweep.triangleCount).toBeGreaterThan(20);
   });
 });

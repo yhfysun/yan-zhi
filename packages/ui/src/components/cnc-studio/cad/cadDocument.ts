@@ -114,6 +114,47 @@ export interface CadMirrorFeature {
   plane: CadMirrorPlane;
 }
 
+export type CadSheetMetalMode = 'L' | 'U' | 'Z';
+
+export interface CadSheetMetalFeature {
+  id: string;
+  kind: 'sheet-metal';
+  name: string;
+  mode: CadSheetMetalMode;
+  widthMm: number;
+  baseLengthMm: number;
+  flangeHeightMm: number;
+  thicknessMm: number;
+  bendRadiusMm: number;
+  operation: CadExtrudeOperation;
+}
+
+export interface CadLoftSection {
+  offsetMm: number;
+  profile: CadExtrudeProfile;
+}
+
+export interface CadLoftFeature {
+  id: string;
+  kind: 'loft';
+  name: string;
+  plane: CadPlane;
+  sections: CadLoftSection[];
+  ruled: boolean;
+  surfaceOnly: boolean;
+  operation: CadExtrudeOperation;
+}
+
+export interface CadSweepFeature {
+  id: string;
+  kind: 'sweep';
+  name: string;
+  profile: CadExtrudeProfile;
+  pathPointsMm: [number, number, number][];
+  frenet: boolean;
+  operation: CadExtrudeOperation;
+}
+
 export interface CadImportFeature {
   id: string;
   kind: 'import-step' | 'import-stl';
@@ -133,6 +174,9 @@ export type CadFeature =
   | CadLinearPatternFeature
   | CadCircularPatternFeature
   | CadMirrorFeature
+  | CadSheetMetalFeature
+  | CadLoftFeature
+  | CadSweepFeature
   | CadImportFeature;
 
 export interface CadDocument {
@@ -369,6 +413,94 @@ function normalizeFeature(raw: unknown, index: number): CadFeature | null {
       kind,
       name,
       plane: source.plane === 'XZ' || source.plane === 'YZ' ? source.plane : 'XY',
+    };
+  }
+
+  if (kind === 'sheet-metal') {
+    const mode: CadSheetMetalMode = source.mode === 'U' || source.mode === 'Z'
+      ? source.mode
+      : 'L';
+    const thicknessMm = positiveNumber(source.thicknessMm, 2, 100);
+    return {
+      id,
+      kind,
+      name,
+      mode,
+      widthMm: positiveNumber(source.widthMm, 60, 5000),
+      baseLengthMm: positiveNumber(source.baseLengthMm, 80, 5000),
+      flangeHeightMm: positiveNumber(source.flangeHeightMm, 30, 5000),
+      thicknessMm,
+      bendRadiusMm: Math.min(
+        positiveNumber(source.bendRadiusMm, Math.max(1, thicknessMm), 1000),
+        Math.max(0.1, positiveNumber(source.baseLengthMm, 80, 5000) / 2),
+      ),
+      operation: source.operation === 'add' || source.operation === 'cut'
+        ? source.operation
+        : 'new',
+    };
+  }
+
+  if (kind === 'loft') {
+    const rawSections = Array.isArray(source.sections) ? source.sections.slice(0, 12) : [];
+    const sections: CadLoftSection[] = rawSections.map((section, sectionIndex) => {
+      const value = section && typeof section === 'object'
+        ? section as Record<string, unknown>
+        : {};
+      return {
+        offsetMm: Math.min(5000, Math.max(-5000, finiteNumber(value.offsetMm, sectionIndex * 20))),
+        profile: normalizeProfile(value.profile),
+      };
+    });
+    if (sections.length < 2) {
+      sections.splice(0, sections.length,
+        {
+          offsetMm: 0,
+          profile: { kind: 'circle', center: [0, 0], radiusMm: 18 },
+        },
+        {
+          offsetMm: 30,
+          profile: { kind: 'circle', center: [0, 0], radiusMm: 10 },
+        },
+      );
+    }
+    return {
+      id,
+      kind,
+      name,
+      plane: source.plane === 'XZ' || source.plane === 'YZ' ? source.plane : 'XY',
+      sections,
+      ruled: source.ruled !== false,
+      surfaceOnly: source.surfaceOnly === true,
+      operation: source.operation === 'add' || source.operation === 'cut'
+        ? source.operation
+        : 'new',
+    };
+  }
+
+  if (kind === 'sweep') {
+    const rawPath = Array.isArray(source.pathPointsMm) ? source.pathPointsMm.slice(0, 64) : [];
+    const pathPointsMm = rawPath.map((point, pointIndex) => {
+      if (!Array.isArray(point)) {
+        return [0, 0, pointIndex * 20] as [number, number, number];
+      }
+      return [
+        Math.min(5000, Math.max(-5000, finiteNumber(point[0], 0))),
+        Math.min(5000, Math.max(-5000, finiteNumber(point[1], 0))),
+        Math.min(5000, Math.max(-5000, finiteNumber(point[2], pointIndex * 20))),
+      ] as [number, number, number];
+    });
+    return {
+      id,
+      kind,
+      name,
+      profile: normalizeProfile(source.profile),
+      pathPointsMm: pathPointsMm.length >= 2
+        ? pathPointsMm
+        : [[0, 0, 0], [0, 0, 36], [18, 0, 48]],
+      frenet: source.frenet !== false,
+      operation: source.operation === 'add' || source.operation === 'cut'
+        ? source.operation
+        : 'new',
     };
   }
 
@@ -663,6 +795,86 @@ export function createMirror(options: {
   };
 }
 
+export function createSheetMetal(options: {
+  name?: string;
+  mode?: CadSheetMetalMode;
+  widthMm?: number;
+  baseLengthMm?: number;
+  flangeHeightMm?: number;
+  thicknessMm?: number;
+  bendRadiusMm?: number;
+  operation?: CadExtrudeOperation;
+} = {}): CadSheetMetalFeature {
+  return {
+    id: featureId('sheet'),
+    kind: 'sheet-metal',
+    name: options.name || '钣金基体',
+    mode: options.mode || 'L',
+    widthMm: options.widthMm ?? 70,
+    baseLengthMm: options.baseLengthMm ?? 90,
+    flangeHeightMm: options.flangeHeightMm ?? 35,
+    thicknessMm: options.thicknessMm ?? 2,
+    bendRadiusMm: options.bendRadiusMm ?? 3,
+    operation: options.operation || 'new',
+  };
+}
+
+export function createLoft(options: {
+  name?: string;
+  plane?: CadPlane;
+  sections?: CadLoftSection[];
+  ruled?: boolean;
+  surfaceOnly?: boolean;
+  operation?: CadExtrudeOperation;
+} = {}): CadLoftFeature {
+  return {
+    id: featureId('loft'),
+    kind: 'loft',
+    name: options.name || '曲面放样',
+    plane: options.plane || 'XY',
+    sections: options.sections?.length
+      ? options.sections.map((section) => ({
+          offsetMm: section.offsetMm,
+          profile: JSON.parse(JSON.stringify(section.profile)) as CadExtrudeProfile,
+        }))
+      : [
+          {
+            offsetMm: 0,
+            profile: { kind: 'circle', center: [0, 0], radiusMm: 18 },
+          },
+          {
+            offsetMm: 30,
+            profile: { kind: 'circle', center: [0, 0], radiusMm: 10 },
+          },
+        ],
+    ruled: options.ruled !== false,
+    surfaceOnly: options.surfaceOnly === true,
+    operation: options.operation || 'new',
+  };
+}
+
+export function createSweep(options: {
+  name?: string;
+  profile?: CadExtrudeProfile;
+  pathPointsMm?: [number, number, number][];
+  frenet?: boolean;
+  operation?: CadExtrudeOperation;
+} = {}): CadSweepFeature {
+  return {
+    id: featureId('sweep'),
+    kind: 'sweep',
+    name: options.name || '路径扫描',
+    profile: options.profile
+      ? JSON.parse(JSON.stringify(options.profile)) as CadExtrudeProfile
+      : { kind: 'circle', center: [0, 0], radiusMm: 5 },
+    pathPointsMm: options.pathPointsMm?.length
+      ? options.pathPointsMm.map((point) => [...point] as [number, number, number])
+      : [[0, 0, 0], [0, 0, 30], [20, 0, 44]],
+    frenet: options.frenet !== false,
+    operation: options.operation || 'new',
+  };
+}
+
 export function createImportFeature(
   kind: 'import-step' | 'import-stl',
   sourceBase64: string,
@@ -752,6 +964,22 @@ export function cadFeatureKindLabel(feature: CadFeature): string {
   if (feature.kind === 'linear-pattern') return '线性阵列';
   if (feature.kind === 'circular-pattern') return '圆周阵列';
   if (feature.kind === 'mirror') return '镜像';
+  if (feature.kind === 'sheet-metal') {
+    if (feature.operation === 'cut') return '钣金切除';
+    if (feature.operation === 'add') return '钣金合并';
+    return '钣金基体';
+  }
+  if (feature.kind === 'loft') {
+    if (feature.surfaceOnly) return '曲面放样';
+    if (feature.operation === 'cut') return '放样切除';
+    if (feature.operation === 'add') return '放样合并';
+    return '放样实体';
+  }
+  if (feature.kind === 'sweep') {
+    if (feature.operation === 'cut') return '扫描切除';
+    if (feature.operation === 'add') return '扫描合并';
+    return '路径扫描';
+  }
   if (feature.kind === 'import-step') return feature.merge ? '导入 STEP 合并' : '导入 STEP 新实体';
   return feature.merge ? '导入 STL 合并' : '导入 STL 新实体';
 }
@@ -790,5 +1018,14 @@ export function describeCadFeature(feature: CadFeature): string {
     return `${feature.count} 个 · ${feature.axis} ${round(feature.angleDeg, 0)}°`;
   }
   if (feature.kind === 'mirror') return `平面 ${feature.plane}`;
+  if (feature.kind === 'sheet-metal') {
+    return `${feature.mode} · ${round(feature.baseLengthMm, 1)} × ${round(feature.flangeHeightMm, 1)} · t${round(feature.thicknessMm, 1)} mm`;
+  }
+  if (feature.kind === 'loft') {
+    return `${feature.sections.length} 截面 · ${feature.surfaceOnly ? '曲面' : '实体'}`;
+  }
+  if (feature.kind === 'sweep') {
+    return `${feature.pathPointsMm.length} 路径点 · ${feature.frenet ? 'Frenet' : '固定方向'}`;
+  }
   return `${feature.fileName} · ${Math.round(feature.sourceBase64.length * 0.75 / 1024)} KB`;
 }
