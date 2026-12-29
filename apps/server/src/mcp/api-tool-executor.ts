@@ -175,12 +175,13 @@ import {
 } from '../services/clip-jianying.js';
 import {
   COLOR_EFFECTS,
-  TIANCAI_WEB_SESSION_MODELS,
   TRANSITIONS,
   AUDIO_EFFECTS,
   effectCatalogText,
   effectFilter,
   buildDesignRenderPrompt,
+  webSessionModelsForPreset,
+  webSessionPresetFromProviderPresetKey,
   type Message,
 } from '@yan-zhi/shared';
 import {
@@ -1720,18 +1721,22 @@ function listWebConnectors(userId?: string | null): MpcToolExecutionResult {
   const connectors = rows.map((row) => {
     const config = parseStoredWebSessionConfig(row.headers_json);
     const quotaUsage = config ? getWebSessionQuotaUsage(row.id, config) : null;
-    const models = row.preset_key === 'tiancai-web'
-      ? TIANCAI_WEB_SESSION_MODELS.map((model) => ({
+    const preset = config?.preset
+      || webSessionPresetFromProviderPresetKey(row.preset_key)
+      || 'generic';
+    const storedModels = (db.prepare(
+      `SELECT model_id AS id, alias AS name, type, capabilities_json AS capabilities FROM model WHERE platform_id = ? ORDER BY ${modelPriorityOrderSql()}, is_default DESC, created_at ASC`,
+    ).all(row.id) as any[]).map((model) => ({
+      ...model,
+      capabilities: (() => { try { return JSON.parse(model.capabilities || '[]'); } catch { return []; } })(),
+    }));
+    const models = storedModels.length
+      ? storedModels
+      : webSessionModelsForPreset(preset).map((model) => ({
           id: model.id,
           name: model.label,
           type: model.type,
           capabilities: model.capabilities,
-        }))
-      : (db.prepare(
-          `SELECT model_id AS id, alias AS name, type, capabilities_json AS capabilities FROM model WHERE platform_id = ? ORDER BY ${modelPriorityOrderSql()}, is_default DESC, created_at ASC`,
-        ).all(row.id) as any[]).map((model) => ({
-          ...model,
-          capabilities: (() => { try { return JSON.parse(model.capabilities || '[]'); } catch { return []; } })(),
         }));
     return {
       connectorId: row.id,
@@ -1751,25 +1756,33 @@ async function webConnectorChat(args: Record<string, unknown>, userId?: string |
   const model = str(args, 'model').trim();
   const row = connectorId
     ? db.prepare(`
-        SELECT id, name, preset_key
+        SELECT id, name, preset_key, headers_json
         FROM platform
         WHERE id = ? AND protocol = 'web-session' AND llm_enabled = 1
           AND (user_id = ? OR is_public = 1 OR (preset_key = 'tiancai-web' AND is_builtin = 1))
       `).get(connectorId, userId || 'guest') as any
     : db.prepare(`
-        SELECT id, name, preset_key
+        SELECT id, name, preset_key, headers_json
         FROM platform
         WHERE protocol = 'web-session' AND llm_enabled = 1
           AND (user_id = ? OR is_public = 1 OR (preset_key = 'tiancai-web' AND is_builtin = 1))
         ORDER BY is_builtin DESC, created_at ASC LIMIT 1
       `).get(userId || 'guest') as any;
   if (!row) return fail('没有可用的网页连接器，请先在模型平台添加并配置账号');
+  const config = parseStoredWebSessionConfig(row.headers_json);
+  const preset = config?.preset
+    || webSessionPresetFromProviderPresetKey(row.preset_key)
+    || 'generic';
   const configuredModel = model || (db.prepare(
     `SELECT model_id FROM model
       WHERE platform_id = ? AND enabled = 1 AND visible = 1 AND type = 'llm'
       ORDER BY ${modelPriorityOrderSql()}, is_default DESC, created_at ASC LIMIT 1`,
   ).get(row.id) as { model_id?: string } | undefined)?.model_id || '';
-  const selectedModel = configuredModel || 'gpt-6-thinking';
+  const fallbackModel = webSessionModelsForPreset(preset)
+    .find((item) => item.default && item.type === 'llm')?.id
+    || webSessionModelsForPreset(preset).find((item) => item.type === 'llm')?.id
+    || 'web-session';
+  const selectedModel = configuredModel || fallbackModel;
   try {
     let content = '';
     const messages: Message[] = [{

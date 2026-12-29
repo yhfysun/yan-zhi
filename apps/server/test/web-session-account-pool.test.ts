@@ -23,7 +23,7 @@ let server: Server;
 let baseUrl = '';
 const platformIds = new Set<string>();
 
-function webPayload(accounts: unknown[]) {
+function webPayload(accounts: unknown[], overrides: Record<string, unknown> = {}) {
   return {
     name: '天材账号池',
     preset: 'tiancai',
@@ -33,6 +33,7 @@ function webPayload(accounts: unknown[]) {
     accounts,
     responseTimeoutMs: 180000,
     quota: { dailyLimit: 30, hourlyLimit: 6 },
+    ...overrides,
   };
 }
 
@@ -46,6 +47,7 @@ function cleanupUser(): void {
     }
   }
   db.prepare('DELETE FROM model WHERE user_id = ?').run(USER);
+  db.prepare('DELETE FROM platform_api_key WHERE user_id = ?').run(USER);
   db.prepare('DELETE FROM saved_password WHERE user_id = ?').run(USER);
   db.prepare('DELETE FROM platform WHERE user_id = ?').run(USER);
   platformIds.clear();
@@ -82,6 +84,54 @@ afterAll(async () => {
 });
 
 describe('网页会话账号池', () => {
+  it('API 厂商预设会保存用户选择的协议和自定义中转地址', async () => {
+    const created = await fetch(`${baseUrl}/api/platforms/from-preset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        presetKey: 'openai',
+        protocol: 'openai',
+        apiUrl: 'https://relay.example.com/v1',
+        apiKey: 'sk-test',
+      }),
+    });
+    const body = await created.json();
+    expect(created.status).toBe(200);
+    const platformId = String(body.data.id);
+    platformIds.add(platformId);
+    const platform = db.prepare('SELECT protocol, api_url, preset_key FROM platform WHERE id = ?').get(platformId) as any;
+    expect(platform).toEqual({
+      protocol: 'openai',
+      api_url: 'https://relay.example.com/v1',
+      preset_key: 'openai',
+    });
+  });
+
+  it('命名网页模板保存 preset_key 并自动生成本模板的默认模型', async () => {
+    const created = await fetch(`${baseUrl}/api/platforms/web-session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(webPayload([
+        { username: 'deepseek@example.com', password: 'secret' },
+      ], {
+        name: 'DeepSeek 网页版黑话',
+        preset: 'deepseek',
+        siteUrl: 'https://chat.deepseek.com',
+        loginUrl: 'https://chat.deepseek.com/sign_in',
+        chatUrl: 'https://chat.deepseek.com/',
+      })),
+    });
+    const body = await created.json();
+    expect(created.status).toBe(200);
+    const platformId = String(body.data.id);
+    platformIds.add(platformId);
+
+    const platform = db.prepare('SELECT preset_key, is_builtin FROM platform WHERE id = ?').get(platformId) as any;
+    expect(platform).toMatchObject({ preset_key: 'deepseek-web', is_builtin: 1 });
+    const model = db.prepare('SELECT model_id, type, is_default FROM model WHERE platform_id = ?').get(platformId) as any;
+    expect(model).toEqual({ model_id: 'deepseek-web-default', type: 'llm', is_default: 1 });
+  });
+
   it('创建时保存多个加密账号，编辑时可增删但至少保留一个，删除平台清空全部凭证', async () => {
     const created = await fetch(`${baseUrl}/api/platforms/web-session`, {
       method: 'POST',

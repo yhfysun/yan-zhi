@@ -140,6 +140,8 @@ async function save() {
     const { api } = await import('../api/client');
     const r = await api.post<any>('/platforms/from-preset', {
       presetKey: props.preset.key,
+      protocol: form.protocol,
+      apiUrl: form.apiUrl.trim(),
       apiKey: form.apiKey.trim(),
     });
     const data = ('data' in r ? r.data : r) as any;

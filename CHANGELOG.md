@@ -5,9 +5,12 @@
 ## [Unreleased]
 
 ### Added
+- **多厂商模型接入**：模型平台目录新增 OpenAI、Anthropic、xAI、Mistral、Groq、阿里云百炼国际站、百度千帆与 ModelScope 预设；添加厂商时支持选择兼容协议与自定义中转地址。
+- **网页会话模型扩展**：新增 AFS、豆包、千问、DeepSeek、ChatGPT、Claude、Gemini 网页模板与统一模型目录；命名模板自动生成默认模型并接入账号池与 MCP 调用链。
 - **语音电脑操控**：语音胶囊支持指南、预演、后台执行和需显式授权的 Drive 模式，复用本地 Whisper、`computer-use` 控制面与现有安全护栏；新增应用授权确认、真实键鼠接管自动停止、本地即时导航命令、活动任务诊断与停止、语音任务保存为 RPA 自动化草稿。
 
 ### Changed
+- 网页会话模型切换改为适配器注册；MCP 连接器、模型测试与冷却提示按实际模板工作，不再写死天材 AI。
 - 语音任务动作前会重新观察目标窗口，界面变化时丢弃旧计划；Drive 默认关闭，需在插件配置中显式设置 `voiceAllowDrive=true`。
 
 ### Fixed

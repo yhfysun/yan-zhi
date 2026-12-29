@@ -281,7 +281,7 @@
     >
       <PlatformPresetGrid ref="presetGridRef" :show-head="false" @pick="onPickPreset" @open="onPresetOpen" @custom="onCustomPick" />
       <div class="vendor-manual">
-        <el-button type="primary" plain @click="openGenericWebSession">网页 AI 连接器（豆包 / 千问 / WorkBuddy / 天材）</el-button>
+        <el-button type="primary" plain @click="openGenericWebSession">网页 AI 连接器（AFS / 豆包 / 千问 / DeepSeek / 海外模型）</el-button>
         <el-button type="primary" plain @click="openSubscriptionPlatform">ChatGPT 订阅（Codex OAuth）</el-button>
         <el-button text type="primary" @click="openManualForm">没找到厂商？手动填写完整表单 →</el-button>
       </div>

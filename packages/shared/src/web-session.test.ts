@@ -1,13 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CHATGPT_WEB_SESSION_DEFAULTS,
+  CLAUDE_WEB_SESSION_DEFAULTS,
+  DEEPSEEK_WEB_SESSION_DEFAULTS,
   DEFAULT_WEB_SESSION_SELECTORS,
+  DOUBAO_WEB_SESSION_DEFAULTS,
+  GEMINI_WEB_SESSION_DEFAULTS,
+  QWEN_WEB_SESSION_DEFAULTS,
   TIANCAI_WEB_SESSION_SELECTORS,
   TIANCAI_WEB_SESSION_MODELS,
   TIANCAI_GPT_IMAGE_MODEL_IDS,
+  WEB_SESSION_PROVIDER_TEMPLATES,
   assertHttpsWebSessionUrl,
+  findWebSessionModel,
+  findWebSessionTemplate,
   findTiancaiWebSessionModel,
   isTiancaiGptImageModel,
   normalizeWebSessionSelectors,
+  providerPresetKeyForWebSession,
+  webSessionModelsForPreset,
+  webSessionPresetFromProviderPresetKey,
 } from './web-session.js';
 
 describe('网页会话配置', () => {
@@ -43,5 +55,34 @@ describe('网页会话配置', () => {
     expect(isTiancaiGptImageModel('gpt-6.2-sol-wm')).toBe(true);
     expect(isTiancaiGptImageModel('nano-banana')).toBe(false);
     expect(TIANCAI_WEB_SESSION_SELECTORS.newChat).toContain('create-new-chat-button');
+  });
+
+  it('AFS、国内与海外网页模板都有可配置入口', () => {
+    expect(findWebSessionTemplate('afs')).toMatchObject({
+      name: 'AFS 网页版',
+      verified: false,
+    });
+    expect(findWebSessionTemplate('afs')?.note).toContain('实际站点');
+    expect(findWebSessionTemplate('doubao')?.siteUrl).toBe(DOUBAO_WEB_SESSION_DEFAULTS.siteUrl);
+    expect(findWebSessionTemplate('qwen')?.siteUrl).toBe(QWEN_WEB_SESSION_DEFAULTS.siteUrl);
+    expect(findWebSessionTemplate('deepseek')?.loginUrl).toBe(DEEPSEEK_WEB_SESSION_DEFAULTS.loginUrl);
+    expect(findWebSessionTemplate('chatgpt')?.chatUrl).toBe(CHATGPT_WEB_SESSION_DEFAULTS.chatUrl);
+    expect(findWebSessionTemplate('claude')?.chatUrl).toBe(CLAUDE_WEB_SESSION_DEFAULTS.chatUrl);
+    expect(findWebSessionTemplate('gemini')?.siteUrl).toBe(GEMINI_WEB_SESSION_DEFAULTS.siteUrl);
+    expect(WEB_SESSION_PROVIDER_TEMPLATES.filter((item) => item.verified).map((item) => item.preset))
+      .toEqual(['tiancai']);
+  });
+
+  it('每个网页模板都有唯一默认文本模型，并能反查厂商预设键', () => {
+    for (const template of WEB_SESSION_PROVIDER_TEMPLATES) {
+      const models = webSessionModelsForPreset(template.preset);
+      expect(models.length, template.name).toBeGreaterThan(0);
+      expect(new Set(models.map((model) => model.id)).size, template.name).toBe(models.length);
+      expect(models.some((model) => model.type === 'llm' && model.default), template.name).toBe(true);
+    }
+    expect(findWebSessionModel('deepseek', 'deepseek-web-default')?.type).toBe('llm');
+    expect(providerPresetKeyForWebSession('doubao')).toBe('doubao-web');
+    expect(webSessionPresetFromProviderPresetKey('deepseek-web')).toBe('deepseek');
+    expect(webSessionPresetFromProviderPresetKey('unknown-web')).toBeNull();
   });
 });

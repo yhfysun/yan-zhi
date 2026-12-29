@@ -6,7 +6,17 @@
  * DOM 提交问题并读回回答；账号密码不进入本配置，单独加密保存。
  */
 
-export type WebSessionPreset = 'generic' | 'tiancai' | 'doubao' | 'workbuddy' | 'qwen';
+export type WebSessionPreset =
+  | 'generic'
+  | 'tiancai'
+  | 'afs'
+  | 'doubao'
+  | 'qwen'
+  | 'deepseek'
+  | 'workbuddy'
+  | 'chatgpt'
+  | 'claude'
+  | 'gemini';
 
 export interface WebSessionSelectors {
   username: string;
@@ -88,6 +98,69 @@ export const TIANCAI_WEB_SESSION_SELECTORS: WebSessionSelectors = {
   modelTrigger: 'button.__composer-pill',
 };
 
+export const AFS_WEB_SESSION_SELECTORS: WebSessionSelectors = {
+  ...DEFAULT_WEB_SESSION_SELECTORS,
+};
+
+export const DOUBAO_WEB_SESSION_SELECTORS: WebSessionSelectors = {
+  ...DEFAULT_WEB_SESSION_SELECTORS,
+  input: 'textarea, [contenteditable="true"]',
+  send: 'button[aria-label*="发送"], button[aria-label*="Send"], button[type="submit"]',
+  assistant: '[data-testid="message_text_content"], [data-testid="MessageContent"], [data-message-author-role="assistant"], .markdown-body',
+  stop: 'button[aria-label*="停止"], button[aria-label*="Stop"], button[data-testid="stop_button"]',
+};
+
+export const QWEN_WEB_SESSION_SELECTORS: WebSessionSelectors = {
+  ...DEFAULT_WEB_SESSION_SELECTORS,
+  input: 'textarea, [contenteditable="true"]',
+  send: 'button[aria-label*="发送"], button[aria-label*="Send"], button[type="submit"]',
+  assistant: '[data-message-author-role="assistant"], .markdown-body, [class*="answer-content"]',
+  stop: 'button[aria-label*="停止"], button[aria-label*="Stop"]',
+};
+
+export const DEEPSEEK_WEB_SESSION_SELECTORS: WebSessionSelectors = {
+  ...DEFAULT_WEB_SESSION_SELECTORS,
+  input: 'textarea, [contenteditable="true"]',
+  send: 'button[aria-label*="发送"], button[aria-label*="Send"], button[type="submit"]',
+  assistant: '.ds-markdown, [data-message-author-role="assistant"], [class*="markdown"]',
+  stop: 'button[aria-label*="停止"], button[aria-label*="Stop"]',
+};
+
+export const CHATGPT_WEB_SESSION_SELECTORS: WebSessionSelectors = {
+  ...DEFAULT_WEB_SESSION_SELECTORS,
+  send: 'button[data-testid="send-button"], button[aria-label*="发送"], button[aria-label*="Send"]',
+  stop: 'button[data-testid="stop-button"], button[aria-label*="停止"], button[aria-label*="Stop"]',
+  newChat: 'a[data-testid="create-new-chat-button"], a[href="/"]',
+};
+
+export const CLAUDE_WEB_SESSION_SELECTORS: WebSessionSelectors = {
+  username: 'input[name="email"], input[type="email"], input[name="username"]',
+  password: 'input[type="password"]',
+  submit: 'button[type="submit"]',
+  input: 'div[contenteditable="true"].ProseMirror, [contenteditable="true"], textarea',
+  send: 'button[aria-label*="Send"], button[aria-label*="发送"]',
+  assistant: '[data-testid="assistant-message"], .font-claude-message',
+  stop: 'button[aria-label*="Stop"], button[aria-label*="停止"]',
+  consent: '',
+  newChat: 'a[href="/new"], button[aria-label*="New chat"]',
+  enterApp: '',
+  modelTrigger: 'button[data-testid="model-selector-dropdown"], button[aria-haspopup="menu"]',
+};
+
+export const GEMINI_WEB_SESSION_SELECTORS: WebSessionSelectors = {
+  username: 'input[type="email"]',
+  password: 'input[type="password"]',
+  submit: 'button[type="submit"]',
+  input: 'rich-textarea [contenteditable="true"], [contenteditable="true"], textarea',
+  send: 'button[aria-label*="Send"], button[aria-label*="发送"]',
+  assistant: 'message-content, model-response, [data-message-author-role="assistant"]',
+  stop: 'button[aria-label*="Stop"], button[aria-label*="停止"]',
+  consent: 'button:has-text("我同意"), button:has-text("I agree")',
+  newChat: 'button[aria-label*="New chat"], a[href*="/app"]',
+  enterApp: '',
+  modelTrigger: 'button[aria-label*="model"], button[data-test-id="model-selector"]',
+};
+
 export const TIANCAI_WEB_SESSION_MODELS: WebSessionModelPreset[] = [
   { id: 'gpt-6.2-sol-wm', label: 'GPT-6.2 Sol', type: 'llm', capabilities: ['reasoning'], description: 'GPT-6.2 Sol 旗舰模型' },
   { id: 'gpt-6.2-instant-wm', label: 'GPT-6.2 Instant', type: 'llm', capabilities: ['reasoning'], description: 'GPT-6.2 Instant 快速回复' },
@@ -154,6 +227,34 @@ export function isTiancaiGptImageModel(id: string): boolean {
   return (TIANCAI_GPT_IMAGE_MODEL_IDS as readonly string[]).includes(String(id || '').trim());
 }
 
+function singleDefaultModel(
+  id: string,
+  label: string,
+  description: string,
+): WebSessionModelPreset[] {
+  return [{
+    id,
+    label,
+    type: 'llm',
+    capabilities: ['reasoning'],
+    description,
+    default: true,
+  }];
+}
+
+const WEB_SESSION_MODEL_CATALOG: Record<WebSessionPreset, WebSessionModelPreset[]> = {
+  generic: singleDefaultModel('web-session', '网页默认模型', '通用网页会话默认模型'),
+  tiancai: TIANCAI_WEB_SESSION_MODELS,
+  afs: singleDefaultModel('afs-web-default', 'AFS 默认模型', '使用 AFS 页面当前选择的默认模型'),
+  doubao: singleDefaultModel('doubao-web-default', '豆包默认模型', '使用豆包网页当前选择的默认模型'),
+  qwen: singleDefaultModel('qwen-web-default', '千问默认模型', '使用千问网页当前选择的默认模型'),
+  deepseek: singleDefaultModel('deepseek-web-default', 'DeepSeek 默认模型', '使用 DeepSeek 网页当前选择的默认模型'),
+  workbuddy: singleDefaultModel('workbuddy-web-default', 'WorkBuddy 默认模型', '使用 WorkBuddy 网页当前选择的默认模型'),
+  chatgpt: singleDefaultModel('chatgpt-web-default', 'ChatGPT 默认模型', '使用 ChatGPT 网页当前选择的默认模型'),
+  claude: singleDefaultModel('claude-web-default', 'Claude 默认模型', '使用 Claude 网页当前选择的默认模型'),
+  gemini: singleDefaultModel('gemini-web-default', 'Gemini 默认模型', '使用 Gemini 网页当前选择的默认模型'),
+};
+
 export const TIANCAI_WEB_SESSION_DEFAULTS = {
   siteUrl: 'https://vip.tiancaiai.cn',
   loginUrl: 'https://vip.tiancaiai.cn/login',
@@ -164,6 +265,69 @@ export const TIANCAI_WEB_SESSION_DEFAULTS = {
     dailyLimit: 30,
     hourlyLimit: 6,
   },
+} as const;
+
+export const AFS_WEB_SESSION_DEFAULTS = {
+  siteUrl: '',
+  loginUrl: '',
+  chatUrl: '',
+  selectors: AFS_WEB_SESSION_SELECTORS,
+  responseTimeoutMs: 180_000,
+  quota: { dailyLimit: 20, hourlyLimit: 5 },
+} as const;
+
+export const DOUBAO_WEB_SESSION_DEFAULTS = {
+  siteUrl: 'https://www.doubao.com',
+  loginUrl: 'https://www.doubao.com/chat/',
+  chatUrl: 'https://www.doubao.com/chat/',
+  selectors: DOUBAO_WEB_SESSION_SELECTORS,
+  responseTimeoutMs: 180_000,
+  quota: { dailyLimit: 20, hourlyLimit: 5 },
+} as const;
+
+export const QWEN_WEB_SESSION_DEFAULTS = {
+  siteUrl: 'https://www.qianwen.com',
+  loginUrl: 'https://www.qianwen.com/',
+  chatUrl: 'https://www.qianwen.com/',
+  selectors: QWEN_WEB_SESSION_SELECTORS,
+  responseTimeoutMs: 180_000,
+  quota: { dailyLimit: 20, hourlyLimit: 5 },
+} as const;
+
+export const DEEPSEEK_WEB_SESSION_DEFAULTS = {
+  siteUrl: 'https://chat.deepseek.com',
+  loginUrl: 'https://chat.deepseek.com/sign_in',
+  chatUrl: 'https://chat.deepseek.com/',
+  selectors: DEEPSEEK_WEB_SESSION_SELECTORS,
+  responseTimeoutMs: 180_000,
+  quota: { dailyLimit: 20, hourlyLimit: 5 },
+} as const;
+
+export const CHATGPT_WEB_SESSION_DEFAULTS = {
+  siteUrl: 'https://chatgpt.com',
+  loginUrl: 'https://chatgpt.com/auth/login',
+  chatUrl: 'https://chatgpt.com/',
+  selectors: CHATGPT_WEB_SESSION_SELECTORS,
+  responseTimeoutMs: 240_000,
+  quota: { dailyLimit: 20, hourlyLimit: 5 },
+} as const;
+
+export const CLAUDE_WEB_SESSION_DEFAULTS = {
+  siteUrl: 'https://claude.ai',
+  loginUrl: 'https://claude.ai/login',
+  chatUrl: 'https://claude.ai/new',
+  selectors: CLAUDE_WEB_SESSION_SELECTORS,
+  responseTimeoutMs: 240_000,
+  quota: { dailyLimit: 20, hourlyLimit: 5 },
+} as const;
+
+export const GEMINI_WEB_SESSION_DEFAULTS = {
+  siteUrl: 'https://gemini.google.com',
+  loginUrl: 'https://gemini.google.com/app',
+  chatUrl: 'https://gemini.google.com/app',
+  selectors: GEMINI_WEB_SESSION_SELECTORS,
+  responseTimeoutMs: 240_000,
+  quota: { dailyLimit: 20, hourlyLimit: 5 },
 } as const;
 
 export interface WebSessionProviderTemplate {
@@ -189,28 +353,36 @@ export const WEB_SESSION_PROVIDER_TEMPLATES: WebSessionProviderTemplate[] = [
     note: '已验证：账号登录、模型切换、nano-banana 生图',
   },
   {
+    preset: 'afs',
+    name: 'AFS 网页版',
+    ...AFS_WEB_SESSION_DEFAULTS,
+    selectors: { ...AFS_WEB_SESSION_SELECTORS },
+    verified: false,
+    note: '请填写 AFS 的实际站点、登录和聊天地址；首次接入需按页面校准选择器',
+  },
+  {
     preset: 'doubao',
     name: '豆包网页版',
-    siteUrl: 'https://www.doubao.com',
-    loginUrl: 'https://www.doubao.com/chat/',
-    chatUrl: 'https://www.doubao.com/chat/',
-    selectors: { ...DEFAULT_WEB_SESSION_SELECTORS },
-    responseTimeoutMs: 180_000,
-    quota: { dailyLimit: 20, hourlyLimit: 5 },
+    ...DOUBAO_WEB_SESSION_DEFAULTS,
+    selectors: { ...DOUBAO_WEB_SESSION_SELECTORS },
     verified: false,
-    note: '模板：登录方式可能为手机号/扫码；创建后需按实际页面校准选择器',
+    note: '模板：登录方式可能为手机号/扫码；需按当前页面校准选择器后才能量产使用',
   },
   {
     preset: 'qwen',
     name: '千问网页版',
-    siteUrl: 'https://www.qianwen.com',
-    loginUrl: 'https://www.qianwen.com/',
-    chatUrl: 'https://www.qianwen.com/',
-    selectors: { ...DEFAULT_WEB_SESSION_SELECTORS },
-    responseTimeoutMs: 180_000,
-    quota: { dailyLimit: 20, hourlyLimit: 5 },
+    ...QWEN_WEB_SESSION_DEFAULTS,
+    selectors: { ...QWEN_WEB_SESSION_SELECTORS },
     verified: false,
-    note: '模板：登录方式可能为手机号/扫码；创建后需按实际页面校准选择器',
+    note: '模板：登录方式可能为手机号/扫码；需按当前页面校准选择器后才能量产使用',
+  },
+  {
+    preset: 'deepseek',
+    name: 'DeepSeek 网页版',
+    ...DEEPSEEK_WEB_SESSION_DEFAULTS,
+    selectors: { ...DEEPSEEK_WEB_SESSION_SELECTORS },
+    verified: false,
+    note: '模板：支持账号密码登录时可直接尝试；登录风控与选择器需按实际页面校准',
   },
   {
     preset: 'workbuddy',
@@ -224,14 +396,73 @@ export const WEB_SESSION_PROVIDER_TEMPLATES: WebSessionProviderTemplate[] = [
     verified: false,
     note: '模板：支持账号或第三方登录时可直接使用；需按实际页面校准选择器',
   },
+  {
+    preset: 'chatgpt',
+    name: 'ChatGPT 网页版',
+    ...CHATGPT_WEB_SESSION_DEFAULTS,
+    selectors: { ...CHATGPT_WEB_SESSION_SELECTORS },
+    verified: false,
+    note: '模板：主要使用邮箱/第三方登录，纯账号密码自动登录通常不可用；可先用持久浏览器会话',
+  },
+  {
+    preset: 'claude',
+    name: 'Claude 网页版',
+    ...CLAUDE_WEB_SESSION_DEFAULTS,
+    selectors: { ...CLAUDE_WEB_SESSION_SELECTORS },
+    verified: false,
+    note: '模板：登录可能含邮箱验证码或第三方登录；需按当前页面校准选择器',
+  },
+  {
+    preset: 'gemini',
+    name: 'Gemini 网页版',
+    ...GEMINI_WEB_SESSION_DEFAULTS,
+    selectors: { ...GEMINI_WEB_SESSION_SELECTORS },
+    verified: false,
+    note: '模板：Google 登录通常需分步验证；需先完成持久会话并按当前页面校准选择器',
+  },
 ];
+
+const WEB_SESSION_PROVIDER_PRESET_KEYS: Partial<Record<WebSessionPreset, string>> = {
+  tiancai: 'tiancai-web',
+  afs: 'afs-web',
+  doubao: 'doubao-web',
+  qwen: 'qwen-web',
+  deepseek: 'deepseek-web',
+  chatgpt: 'chatgpt-web',
+  claude: 'claude-web',
+  gemini: 'gemini-web',
+};
 
 export function isWebSessionProtocol(protocol: unknown): boolean {
   return String(protocol ?? '').trim() === 'web-session';
 }
 
 export function findTiancaiWebSessionModel(id: string): WebSessionModelPreset | undefined {
-  return TIANCAI_WEB_SESSION_MODELS.find((model) => model.id === id);
+  return findWebSessionModel('tiancai', id);
+}
+
+export function webSessionModelsForPreset(preset: unknown): WebSessionModelPreset[] {
+  const key = String(preset ?? '').trim() as WebSessionPreset;
+  return WEB_SESSION_MODEL_CATALOG[key] || WEB_SESSION_MODEL_CATALOG.generic;
+}
+
+export function findWebSessionModel(
+  preset: unknown,
+  id: string,
+): WebSessionModelPreset | undefined {
+  return webSessionModelsForPreset(preset).find((model) => model.id === id);
+}
+
+export function providerPresetKeyForWebSession(preset: unknown): string | null {
+  const key = String(preset ?? '').trim() as WebSessionPreset;
+  return WEB_SESSION_PROVIDER_PRESET_KEYS[key] || null;
+}
+
+export function webSessionPresetFromProviderPresetKey(key: unknown): WebSessionPreset | null {
+  const normalized = String(key ?? '').trim();
+  const match = Object.entries(WEB_SESSION_PROVIDER_PRESET_KEYS)
+    .find(([, providerKey]) => providerKey === normalized);
+  return (match?.[0] as WebSessionPreset | undefined) || null;
 }
 
 export function findWebSessionTemplate(preset: unknown): WebSessionProviderTemplate | undefined {

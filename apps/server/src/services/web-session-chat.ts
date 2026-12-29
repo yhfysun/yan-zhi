@@ -2,11 +2,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { BrowserContext, Locator, Page } from 'playwright';
 import {
+  findWebSessionModel,
+  findWebSessionTemplate,
   findTiancaiWebSessionModel,
   isTiancaiGptImageModel,
+  webSessionModelsForPreset,
   type ChatChunk,
   type Message,
   type WebSessionConfig,
+  type WebSessionPreset,
 } from '@yan-zhi/shared';
 import { db, dataDir } from '../db.js';
 import { decrypt } from '../utils/crypto.js';
@@ -317,7 +321,7 @@ async function preparePage(
 
 async function selectTiancaiModel(page: Page, config: WebSessionConfig, modelId: string): Promise<void> {
   if (config.preset !== 'tiancai' || !modelId) return;
-  const preset = findTiancaiWebSessionModel(modelId);
+  const preset = findWebSessionModel('tiancai', modelId);
   if (!preset) return;
   const trigger = await firstVisible(page, config.selectors.modelTrigger);
   if (!trigger) throw new Error('网页会话未找到模型切换按钮');
@@ -368,6 +372,25 @@ async function selectTiancaiModel(page: Page, config: WebSessionConfig, modelId:
   if (!selectedLabel.includes(wantedLabel)) {
     throw new Error(`网页会话模型切换失败：期望 ${preset.label}，当前 ${selectedLabel || '未知'}；已取消发送以避免误用图片模型消耗额度`);
   }
+}
+
+type WebSessionModelSelector = (
+  page: Page,
+  config: WebSessionConfig,
+  modelId: string,
+) => Promise<void>;
+
+const WEB_SESSION_MODEL_SELECTORS: Partial<Record<WebSessionPreset, WebSessionModelSelector>> = {
+  tiancai: selectTiancaiModel,
+};
+
+async function selectWebSessionModel(
+  page: Page,
+  config: WebSessionConfig,
+  modelId: string,
+): Promise<void> {
+  const selector = WEB_SESSION_MODEL_SELECTORS[config.preset];
+  if (selector) await selector(page, config, modelId);
 }
 
 async function fillPrompt(
@@ -906,8 +929,9 @@ export function getWebSessionQuotaUsage(
   const earliestRecovery = allCooling
     ? Math.min(...coolingAccounts.map((item) => item.cooldownUntil || now))
     : 0;
+  const providerName = findWebSessionTemplate(config.preset)?.name || '网页会话';
   const unavailableReason = allCooling
-    ? `天材 AI 账号池当前均在限频冷却，最早约 ${Math.max(1, Math.ceil((earliestRecovery - now) / 60_000))} 分钟后恢复。`
+    ? `${providerName}账号池当前均在限频冷却，最早约 ${Math.max(1, Math.ceil((earliestRecovery - now) / 60_000))} 分钟后恢复。`
     : undefined;
   return {
     dailyUsed: accounts.reduce((sum, item) => sum + item.dailyUsed, 0),
@@ -934,7 +958,7 @@ export async function* streamWebSessionChat(
   try {
     const { page } = runtime;
     const newChatClicked = await preparePage(page, config, credential);
-    await selectTiancaiModel(page, config, options?.modelId || '');
+    await selectWebSessionModel(page, config, options?.modelId || '');
     const beforeCount = await page.locator(config.selectors.assistant).count().catch(() => 0);
     const beforeLastText = beforeCount ? await assistantText(page, config.selectors.assistant) : '';
     await fillPrompt(page, config.selectors.input, prompt);
@@ -994,7 +1018,7 @@ export async function generateWebSessionImage(
   try {
     const { page } = runtime;
     await preparePage(page, config, credential);
-    await selectTiancaiModel(page, config, modelId);
+    await selectWebSessionModel(page, config, modelId);
     const generationPrompt = isTiancaiGptImageModel(modelId)
       ? `${prompt}\n\n请直接调用图像生成能力输出最终图片，不要只返回文字方案、提示词或代码。`
       : prompt;
@@ -1017,6 +1041,7 @@ export async function generateWebSessionImage(
         : config.responseTimeoutMs
     );
     const pageErrorPattern = /(登录.*(?:失效|过期)|请先登录|积分不足|额度.*(?:不足|用尽)|触发.*(?:频率|使用).*限制|次数.*(?:限制|上限|用完)|限制为\s*\d+\s*次|请等待.*(?:小时|分钟).*后再试|生成失败|无法生成|暂不支持.*(?:图片|上传|生成)|上传失败|图片.*(?:违规|格式错误))/i;
+    const providerName = findWebSessionTemplate(config.preset)?.name || '网页会话';
     let lastAssistantText = '';
     let pageErrorSince = 0;
     const rejectedSources = new Set<string>();
@@ -1047,7 +1072,7 @@ export async function generateWebSessionImage(
       if (assistantNow && pageErrorPattern.test(assistantNow)) {
         if (!pageErrorSince) pageErrorSince = Date.now();
         if (Date.now() - pageErrorSince >= 2_000) {
-          throw new Error(`天材图片生成失败：${assistantNow.slice(-300)}`);
+          throw new Error(`${providerName}图片生成失败：${assistantNow.slice(-300)}`);
         }
       } else {
         pageErrorSince = 0;
@@ -1144,6 +1169,11 @@ export async function testWebSessionLogin(
 
 export async function testWebSessionPlatform(platformId: string): Promise<{ ok: boolean; durationMs: number; content?: string; msg?: string }> {
   const startedAt = Date.now();
+  const platform = currentPlatform(platformId);
+  const config = parseStoredWebSessionConfig(platform.headers_json);
+  if (!config) {
+    return { ok: false, durationMs: 0, msg: '网页会话配置缺失或无效，请重新编辑平台' };
+  }
   const messages: Message[] = [{
     id: 'web-session-test',
     conversationId: '',
@@ -1152,8 +1182,12 @@ export async function testWebSessionPlatform(platformId: string): Promise<{ ok: 
     createdAt: Date.now(),
   }];
   // 连接测试只用纯文本模型，绝不落到 nano-banana 等图片模型消耗出图额度。
-  const candidates = ['gpt-6.2-instant-wm', 'gpt-5-mini']
-    .filter((modelId) => findTiancaiWebSessionModel(modelId)?.type === 'llm');
+  const candidates = config.preset === 'tiancai'
+    ? ['gpt-6.2-instant-wm', 'gpt-5-mini']
+      .filter((modelId) => findTiancaiWebSessionModel(modelId)?.type === 'llm')
+    : webSessionModelsForPreset(config.preset)
+      .filter((model) => model.type === 'llm')
+      .map((model) => model.id);
   let lastError = '网页会话调用失败';
   for (const modelId of candidates) {
     try {

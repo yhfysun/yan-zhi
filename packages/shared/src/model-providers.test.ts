@@ -88,6 +88,36 @@ describe('目录结构', () => {
     expect(normalizeProtocol('gemini')).toBe('gemini');
     expect(isGeminiProtocol('gemini')).toBe(true);
   });
+
+  it('国内外主流 API 厂商都可直接添加', () => {
+    expect(findProviderPreset('openai')).toMatchObject({
+      protocol: 'openai-responses',
+      baseUrl: 'https://api.openai.com',
+    });
+    expect(findProviderPreset('anthropic')?.protocol).toBe('anthropic');
+    expect(findProviderPreset('xai')?.protocol).toBe('openai');
+    expect(findProviderPreset('mistral')?.protocol).toBe('openai');
+    expect(findProviderPreset('groq')?.protocol).toBe('openai');
+    expect(findProviderPreset('baidu-qianfan')?.protocol).toBe('openai');
+    expect(findProviderPreset('modelscope')?.protocol).toBe('openai');
+    expect(findProviderPreset('aliyun-bailian-intl')?.protocol).toBe('openai');
+  });
+
+  it('主流网页模型模板带完整默认配置并可直接进入账号池流程', () => {
+    for (const key of [
+      'doubao-web',
+      'qwen-web',
+      'deepseek-web',
+      'chatgpt-web',
+      'claude-web',
+      'gemini-web',
+    ]) {
+      const preset = findProviderPreset(key);
+      expect(preset?.protocol, key).toBe('web-session');
+      expect(preset?.webSessionDefaults?.loginUrl, key).toMatch(/^https:\/\//);
+      expect(preset?.webSessionDefaults?.selectors.assistant, key).toBeTruthy();
+    }
+  });
 });
 
 describe('resolveProtocolUrl：协议切换联动', () => {

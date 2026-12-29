@@ -145,9 +145,9 @@ import { ElMessage } from 'element-plus';
 import { Plus, Trash2 } from 'lucide-vue-next';
 import {
   DEFAULT_WEB_SESSION_SELECTORS,
-  TIANCAI_WEB_SESSION_SELECTORS,
   WEB_SESSION_PROVIDER_TEMPLATES,
   findWebSessionTemplate,
+  webSessionPresetFromProviderPresetKey,
   type ModelProviderPreset,
   type WebSessionPreset,
   type WebSessionSelectors,
@@ -192,7 +192,7 @@ function applyPreset(): void {
   form.accounts = [{ id: '', username: '', password: '' }];
   if (props.preset?.protocol === 'web-session' && props.preset.webSessionDefaults) {
     const defaults = props.preset.webSessionDefaults;
-    form.preset = props.preset.key === 'tiancai-web' ? 'tiancai' : 'generic';
+    form.preset = webSessionPresetFromProviderPresetKey(props.preset.key) || 'generic';
     form.name = props.preset.name;
     form.siteUrl = defaults.siteUrl;
     form.loginUrl = defaults.loginUrl;
@@ -241,7 +241,7 @@ async function loadPlatform(): Promise<void> {
     const config = data?.config;
     if (!config) throw new Error('网页会话配置为空');
     form.name = String(data.name || '');
-    form.preset = config.preset === 'tiancai' ? 'tiancai' : 'generic';
+    form.preset = findWebSessionTemplate(config.preset) ? config.preset : 'generic';
     const savedAccounts = Array.isArray(data.accounts) ? data.accounts : [];
     form.accounts = savedAccounts.length
       ? savedAccounts.map((account: any) => ({
@@ -365,9 +365,6 @@ async function runLoginTest(platformId: string): Promise<void> {
   }
 }
 
-if (props.preset?.key === 'tiancai-web') {
-  form.selectors = { ...TIANCAI_WEB_SESSION_SELECTORS };
-}
 </script>
 
 <style scoped>

@@ -29,6 +29,25 @@ describe('网页会话配置与提示词', () => {
     expect(isHostedVerifiedTiancaiConfig(config)).toBe(true);
   });
 
+  it('DeepSeek 模板自带默认配置，AFS 使用用户补全的实际地址', () => {
+    const deepseek = normalizeWebSessionConfig({ preset: 'deepseek' });
+    expect(deepseek.siteUrl).toBe('https://chat.deepseek.com');
+    expect(deepseek.loginUrl).toBe('https://chat.deepseek.com/sign_in');
+    expect(deepseek.selectors.assistant).toContain('.ds-markdown');
+
+    const afs = normalizeWebSessionConfig({
+      preset: 'afs',
+      siteUrl: 'https://afs.example.com',
+      loginUrl: 'https://afs.example.com/login',
+      chatUrl: 'https://afs.example.com/chat',
+      selectors: { assistant: '[data-role="assistant"]' },
+    });
+    expect(afs.preset).toBe('afs');
+    expect(afs.selectors.assistant).toBe('[data-role="assistant"]');
+    expect(afs.selectors.input).toBeTruthy();
+    expect(isHostedVerifiedTiancaiConfig(afs)).toBe(false);
+  });
+
   it('云端只放行官方天材模板，改地址或选择器仍拒绝', () => {
     const official = normalizeWebSessionConfig({ preset: 'tiancai' });
     expect(isHostedVerifiedTiancaiConfig({
