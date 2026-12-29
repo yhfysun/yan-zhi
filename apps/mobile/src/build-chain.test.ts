@@ -469,5 +469,14 @@ describe('Android 打包链接线', () => {
     expect(hostBridge).toContain('saveFile: saveUserFile');
     expect(hostBridge).toContain('keepAliveStatus:');
     expect(hostBridge).toContain('clipboardSet:');
+    // 常驻保活必须同时持 CPU 与 Wi-Fi 锁：息屏后 Wi-Fi 休眠会让 host WS 断连显示离线
+    const keepAlive = read('native/android-screen-host/RcKeepAliveService.java');
+    expect(keepAlive).toContain('PARTIAL_WAKE_LOCK');
+    expect(keepAlive).toContain('WIFI_MODE_FULL_LOW_LATENCY');
+    expect(keepAlive).toContain('yz:rc-keepalive-wifi');
+    expect(keepAlive).toContain('wifiLock.release()');
+    expect(keepAlive).toContain('TRANSPORT_CELLULAR');
+    expect(keepAlive).toContain('requestNetwork(');
+    expect(keepAlive).toContain('unregisterNetworkCallback(');
   });
 });

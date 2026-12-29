@@ -23,6 +23,7 @@ const PERMISSIONS = [
   'android.permission.RECEIVE_BOOT_COMPLETED',
   'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
   'android.permission.WAKE_LOCK',
+  'android.permission.ACCESS_NETWORK_STATE',
   'android.permission.WRITE_SECURE_SETTINGS',
 ];
 const SERVICE_XML = `<service
