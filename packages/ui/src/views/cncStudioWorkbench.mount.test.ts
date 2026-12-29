@@ -5,6 +5,7 @@ import { createPinia } from 'pinia';
 import ElementPlus from 'element-plus';
 import CncStudioWorkbench from './CncStudioWorkbench.vue';
 import { activeMode, setLead } from '../stores/mode';
+import { createDefaultCadDocument } from '../components/cnc-studio/cad/cadDocument';
 
 vi.mock('../components/cnc-studio/CncModelStage.vue', () => ({
   default: {
@@ -49,6 +50,25 @@ vi.mock('../components/cnc-studio/cad/CadManualWorkbench.vue', () => ({
     },
     emits: ['update:document', 'metrics', 'notice'],
     template: '<div data-test="cad-manual">手动建模特征树 · {{ document.features.length }}</div>',
+    methods: {
+      replaceDocument() {},
+      resetDocument() {},
+      exportStl: async () => new Uint8Array(),
+      exportStepBytes: async () => new Uint8Array(),
+      rebuild: async () => undefined,
+    },
+  },
+}));
+
+vi.mock('../components/free-modeling/FreeModelWorkbench.vue', () => ({
+  default: {
+    name: 'FreeModelWorkbench',
+    props: {
+      document: Object,
+      context: String,
+    },
+    emits: ['update:document', 'metrics', 'notice'],
+    template: '<div data-test="free-model">自由建模工作台 · {{ document.objects.length }} 对象 · {{ context }}</div>',
   },
 }));
 
@@ -57,6 +77,7 @@ let host: HTMLElement | null = null;
 
 beforeEach(() => {
   localStorage.clear();
+  window.location.hash = '';
   activeMode.value = 'cnc-studio';
   setLead('cnc-studio', 'human');
 });
@@ -136,9 +157,9 @@ describe('CncStudioWorkbench 挂载', () => {
     expect(el.textContent).toContain('风险分');
   });
 
-  it('切到手动建模后显示真实 B-Rep 特征工作面，并可返回模板', async () => {
+  it('切到精确零件后显示真实 B-Rep 特征工作面，并可返回模板', async () => {
     const el = await mountWorkbench();
-    const manual = [...el.querySelectorAll('button')].find((button) => button.textContent?.trim() === '手动建模') as HTMLButtonElement;
+    const manual = [...el.querySelectorAll('button')].find((button) => button.textContent?.trim() === '精确零件') as HTMLButtonElement;
     expect(manual).toBeTruthy();
     manual.click();
     await nextTick();
@@ -148,6 +169,31 @@ describe('CncStudioWorkbench 挂载', () => {
     template.click();
     await nextTick();
     expect(el.querySelector('[data-test="model-stage"]')).toBeTruthy();
+  });
+
+  it('切到自由建模后复用共享建模工作台并进入打印链路', async () => {
+    const el = await mountWorkbench();
+    const free = [...el.querySelectorAll('button')].find((button) => button.textContent?.trim() === '自由建模') as HTMLButtonElement;
+    expect(free).toBeTruthy();
+    free.click();
+    await nextTick();
+    expect(el.querySelector('[data-test="free-model"]')?.textContent).toContain('自由建模工作台');
+    expect(el.querySelector('[data-test="free-model"]')?.textContent).toContain('print');
+    expect(el.textContent).toContain('点线面 · 细分修改器 · 打印链路');
+  });
+
+  it('接收获模工作室工程零件交接并进入精确零件工作面', async () => {
+    localStorage.setItem('yz.cnc-studio.free-handoff.v1', JSON.stringify({
+      domain: 'cad',
+      title: '工程支架',
+      cad: createDefaultCadDocument(),
+    }));
+    window.location.hash = '#/cnc-studio?from=modeling-studio';
+    const el = await mountWorkbench();
+    expect(el.querySelector('[data-test="cad-manual"]')?.textContent).toContain('1');
+    expect(el.textContent).toContain('真实 B-Rep · 特征树重算');
+    const titleInput = el.querySelector('input[aria-label="项目名称"]') as HTMLInputElement;
+    expect(titleInput.value).toBe('工程支架');
   });
 
   it('打开设备与发送面板时把当前模型 STL 交给面板', async () => {

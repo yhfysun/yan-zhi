@@ -611,6 +611,7 @@ const MODE_ROUTE_KEYS: Record<string, AppMode> = {
   '/visual-mode-author': 'visual-learning',
   '/director': 'director',
   '/design-studio': 'design-studio',
+  '/modeling-studio': 'modeling-studio',
   '/cnc-studio': 'cnc-studio',
   '/electronics-studio': 'electronics-studio',
   '/game-studio': 'game-studio',

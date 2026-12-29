@@ -20,13 +20,13 @@ export const cncStudioManifest: PluginManifest = {
   name: '数控工作室',
   version: '0.2.0',
   category: '制造',
-  description: '3D 打印建模与设备中心：参数化模板、打印前检查、STL/项目导出、3MF 网格检查/修复/孔径调整，以及 OctoPrint、Moonraker、PrusaLink、GRBL、Bambu Connect 和本地制造包适配。',
+  description: '3D 打印建模与设备中心：参数化模板、自由建模、OCCT 精确零件、打印前检查、STL/项目导出、3MF 网格检查/修复/孔径调整，以及 OctoPrint、Moonraker、PrusaLink、GRBL、Bambu Connect 和本地制造包适配。',
   permissions: ['network', 'fs'],
   contributes: {
     mode: {
       key: 'cnc-studio',
       label: '数控工作室',
-      desc: '3D 打印建模 · 参数化模型 · 打印前检查 · STL 导出',
+      desc: '模板 · 自由建模 · 精确零件 · 打印前检查 · STL',
       icon: 'Box',
       route: '/cnc-studio',
       fallbackAgent: 'a_builtin_design_agent',

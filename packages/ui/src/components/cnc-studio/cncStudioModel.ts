@@ -2,6 +2,10 @@ import {
   parseCadDocument,
   type CadDocument,
 } from './cad/cadDocument';
+import {
+  normalizeFreeModelDocument,
+  type FreeModelDocument,
+} from '../free-modeling/freeModelDocument';
 
 export type CncTemplateKey = 'vase' | 'organizer' | 'phone-stand' | 'bracket';
 export type CncMaterialKey = 'PLA' | 'PETG' | 'TPU' | 'ABS';
@@ -99,14 +103,15 @@ export interface CncProposal {
 
 export interface CncProjectSnapshot {
   format: 'yanzhi.cnc-studio.project';
-  version: 1 | 2;
-  modelMode?: 'template' | 'manual';
+  version: 1 | 2 | 3;
+  modelMode?: 'template' | 'manual' | 'free';
   title: string;
   revision: number;
   savedAt: string;
   printerKey: string;
   params: CncParams;
   cad?: CadDocument;
+  freeModel?: FreeModelDocument;
 }
 
 export const CNC_DEFAULT_PRINTER_KEY = 'desktop-256';
@@ -769,12 +774,18 @@ export function createCncProjectSnapshot(
   printerKey: string,
   params: CncParams,
   cad?: CadDocument | null,
+  freeModel?: FreeModelDocument | null,
 ): CncProjectSnapshot {
   const manual = cad?.features.length ? cad : null;
+  const free = freeModel?.objects.length ? freeModel : null;
   return {
     format: 'yanzhi.cnc-studio.project',
-    version: manual ? 2 : 1,
-    ...(manual ? { modelMode: 'manual' as const, cad: manual } : {}),
+    version: free ? 3 : manual ? 2 : 1,
+    ...(free
+      ? { modelMode: 'free' as const, freeModel: free }
+      : manual
+        ? { modelMode: 'manual' as const, cad: manual }
+        : {}),
     title: title.trim() || '未命名打印项目',
     revision,
     savedAt: new Date().toISOString(),
@@ -787,14 +798,20 @@ export function parseCncProjectSnapshot(raw: unknown): CncProjectSnapshot | null
   if (!raw || typeof raw !== 'object') return null;
   const source = raw as Partial<CncProjectSnapshot>;
   if (source.format !== 'yanzhi.cnc-studio.project'
-    || (source.version !== 1 && source.version !== 2)) return null;
+    || (source.version !== 1 && source.version !== 2 && source.version !== 3)) return null;
   const params = normalizeCncParams(source.params);
   const cad = source.version === 2 ? parseCadDocument(source.cad) : null;
+  const freeModel = source.version === 3 ? normalizeFreeModelDocument(source.freeModel) : null;
   if (source.version === 2 && !cad) return null;
+  if (source.version === 3 && !freeModel) return null;
   return {
     format: 'yanzhi.cnc-studio.project',
     version: source.version,
-    ...(cad ? { modelMode: 'manual' as const, cad } : { modelMode: 'template' as const }),
+    ...(freeModel
+      ? { modelMode: 'free' as const, freeModel }
+      : cad
+        ? { modelMode: 'manual' as const, cad }
+        : { modelMode: 'template' as const }),
     title: typeof source.title === 'string' && source.title.trim() ? source.title.trim() : templateMeta(params.template).label,
     revision: Math.max(1, Math.round(Number(source.revision) || 1)),
     savedAt: typeof source.savedAt === 'string' ? source.savedAt : new Date().toISOString(),

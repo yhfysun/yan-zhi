@@ -249,6 +249,7 @@ import designAssetsRoutes from './routes/design-assets.js';
 import designRoomGraphRoutes from './routes/design-room-graph.js';
 import designFengShuiRoutes from './routes/design-feng-shui.js';
 import designPartRoutes from './routes/design-part.js';
+import modelingProjectRoutes from './routes/modeling-projects.js';
 import designAiRenderRoutes from './routes/design-ai-render.js';
 import designPromptImageRoutes from './routes/design-prompt-image.js';
 import designGalleryRoutes from './routes/design-gallery.js';
@@ -765,6 +766,8 @@ app.use('/api/design/room-graph', designRoomGraphRoutes);
 app.use('/api/design/feng-shui', designFengShuiRoutes);
 // 智造设计 · 零件：propose 只读提案，accept 才写 revision（用户明确确认）
 app.use('/api/design/part', designPartRoutes);
+// 建模工作室 · 工程文档 revision 与 AI 提案（propose 只读，accept 必须 confirmed=true）
+app.use('/api/modeling/projects', modelingProjectRoutes);
 // 独立免登录设计入口也走图生图/效果图；这里只需要登录或访客身份，不访问宿主机文件系统。
 app.use('/api/design/ai-render', authMiddleware);
 app.use('/api/design/ai-render', designAiRenderRoutes);
@@ -1838,6 +1841,11 @@ try {
     await registerPkgOrSource('design-studio', async () => {
       const { designStudioManifest, designStudioModule } = await import('./plugins/design-studio.js');
       await mgr.registerBuiltin(designStudioManifest, designStudioModule);
+    });
+    // 建模工作室（Pro / 桌面与 Web）：独立 3D 建模，数控自由建模复用同一网格文档。
+    await registerPkgOrSource('modeling-studio', async () => {
+      const { modelingStudioManifest, modelingStudioModule } = await import('./plugins/modeling-studio.js');
+      await mgr.registerBuiltin(modelingStudioManifest, modelingStudioModule);
     });
     // 通用 UI 设计工作台（桌面与移动共用）：灵感、令牌、组件、方案与预览。
     await registerPkgOrSource('ui-design-workbench', async () => {

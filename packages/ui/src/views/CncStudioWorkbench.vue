@@ -13,7 +13,7 @@
       </div>
 
       <nav class="cnc-workflow-tabs" aria-label="打印工作流">
-        <span class="active"><Box :size="14" />{{ modelMode === 'manual' ? '手动建模' : '建模与参数' }}</span>
+        <span class="active"><Box :size="14" />{{ modelMode === 'manual' ? '精确零件' : modelMode === 'free' ? '自由建模' : '建模与参数' }}</span>
         <span><ShieldCheck :size="14" />打印检查</span>
         <span><Layers3 :size="14" />{{ modelMode === 'manual' ? '仿真分析' : '层纹预演' }}</span>
         <span><Download :size="14" />导出</span>
@@ -51,7 +51,7 @@
     </header>
 
     <div class="cnc-commandbar">
-      <div v-if="modelMode !== 'manual'" class="cnc-mobile-actions">
+      <div v-if="modelMode === 'template'" class="cnc-mobile-actions">
         <button type="button" title="模型参数" aria-label="打开模型参数" @click="leftOpen = !leftOpen">
           <PanelLeft :size="15" />
         </button>
@@ -76,25 +76,35 @@
         </button>
         <button
           type="button"
+          :class="{ active: modelMode === 'free' }"
+          :aria-pressed="modelMode === 'free'"
+          @click="setModelMode('free')"
+        >
+          自由建模
+        </button>
+        <button
+          type="button"
           :class="{ active: modelMode === 'manual' }"
           :aria-pressed="modelMode === 'manual'"
           @click="setModelMode('manual')"
         >
-          手动建模
+          精确零件
         </button>
       </div>
 
       <div class="cnc-command-summary">
         <span class="cnc-live-dot" />
-        <strong>{{ modelMode === 'manual' ? '手动零件' : template.label }}</strong>
+        <strong>{{ modelMode === 'manual' ? '精确零件' : modelMode === 'free' ? '自由建模' : template.label }}</strong>
         <span>{{ dimsLabel }}</span>
         <span>{{ modelMode === 'manual'
           ? (manualMetrics?.geometryMode === 'mesh' ? 'STL 网格 · 打印准备' : '真实 B-Rep · 特征树重算')
-          : '拖拽旋转 · 滚轮缩放' }}</span>
+          : modelMode === 'free'
+            ? '点线面 · 细分修改器 · 打印链路'
+            : '拖拽旋转 · 滚轮缩放' }}</span>
       </div>
 
       <div class="cnc-viewcontrols">
-        <div v-if="modelMode !== 'manual'" class="cnc-segment" role="group" aria-label="预览方式">
+        <div v-if="modelMode === 'template'" class="cnc-segment" role="group" aria-label="预览方式">
           <button
             type="button"
             :class="{ active: previewMode === 'solid' }"
@@ -133,7 +143,18 @@
       </div>
     </div>
 
-    <div v-if="modelMode === 'manual'" class="cnc-manual-host">
+    <div v-if="modelMode === 'free'" class="cnc-manual-host">
+      <FreeModelWorkbench
+        ref="freeRef"
+        context="print"
+        :document="freeDocument"
+        @update:document="updateFreeDocument"
+        @metrics="handleFreeMetrics"
+        @notice="showNotice"
+      />
+    </div>
+
+    <div v-else-if="modelMode === 'manual'" class="cnc-manual-host">
       <CadManualWorkbench
         ref="manualRef"
         :document="cadDocument"
@@ -557,7 +578,7 @@
     </transition>
     <CncDevicePanel
       v-if="devicePanelOpen"
-      :model-name="modelMode === 'manual' ? '手动零件' : template.label"
+      :model-name="modelMode === 'manual' ? '精确零件' : modelMode === 'free' ? freeDocument.name : template.label"
       :stl-base64="panelStlBase64"
       @close="closeDevicePanel"
       @notice="showNotice"
@@ -606,12 +627,18 @@ import CncAssistant from '../components/cnc-studio/CncAssistant.vue';
 import CncDevicePanel from '../components/cnc-studio/CncDevicePanel.vue';
 import CncModelStage from '../components/cnc-studio/CncModelStage.vue';
 import CadManualWorkbench from '../components/cnc-studio/cad/CadManualWorkbench.vue';
+import FreeModelWorkbench from '../components/free-modeling/FreeModelWorkbench.vue';
 import {
   createDefaultCadDocument,
   parseCadDocument,
   type CadDocument,
 } from '../components/cnc-studio/cad/cadDocument';
 import type { CadMeshPayload } from '../components/cnc-studio/cad/cadEvaluator';
+import {
+  createFreeModelDocument,
+  normalizeFreeModelDocument,
+  type FreeModelDocument,
+} from '../components/free-modeling/freeModelDocument';
 import {
   buildCncGeometry,
   serializeCncAsciiStl,
@@ -640,6 +667,7 @@ import {
   validateCncPrint,
   type CncOrientation,
   type CncParams,
+  type CncCheck,
   type CncPreviewMode,
   type CncProposal,
   type CncTemplateKey,
@@ -651,8 +679,9 @@ interface StoredCncWorkspace {
   revision?: number;
   printerKey?: string;
   params?: Partial<CncParams>;
-  modelMode?: 'template' | 'manual';
+  modelMode?: 'template' | 'manual' | 'free';
   cad?: CadDocument;
+  freeModel?: FreeModelDocument;
 }
 
 interface CadManualWorkbenchHandle {
@@ -663,7 +692,15 @@ interface CadManualWorkbenchHandle {
   rebuild: () => Promise<void>;
 }
 
+interface FreeModelWorkbenchHandle {
+  exportStl: (binary?: boolean) => Promise<Uint8Array>;
+  resetDocument: () => void;
+  replaceDocument: (document: FreeModelDocument) => void;
+  fit: () => void;
+}
+
 const STORAGE_KEY = 'yz.cnc-studio.workspace.v1';
+const MODELING_HANDOFF_KEY = 'yz.cnc-studio.free-handoff.v1';
 const ORIENTATION_OPTIONS: ReadonlyArray<{ value: CncOrientation; label: string }> = [
   { value: 'upright', label: '直立' },
   { value: 'flat', label: '平放' },
@@ -672,11 +709,20 @@ const ORIENTATION_OPTIONS: ReadonlyArray<{ value: CncOrientation; label: string 
 
 const lead = computed<LeadMode>(() => leadOf('cnc-studio'));
 const params = ref<CncParams>(defaultCncParams('organizer'));
-const modelMode = ref<'template' | 'manual'>('template');
+const modelMode = ref<'template' | 'manual' | 'free'>('template');
 const cadDocument = ref<CadDocument>(createDefaultCadDocument());
+const freeDocument = ref<FreeModelDocument>(createFreeModelDocument('print'));
 const manualMetrics = ref<CadMeshPayload | null>(null);
+const freeMetrics = ref<{
+  vertices: number;
+  faces: number;
+  triangles: number;
+  sizeMm: [number, number, number];
+} | null>(null);
 const manualReady = ref(false);
+const freeReady = ref(false);
 const manualRef = ref<CadManualWorkbenchHandle | null>(null);
+const freeRef = ref<FreeModelWorkbenchHandle | null>(null);
 const printerKey = ref(CNC_DEFAULT_PRINTER_KEY);
 const projectTitle = ref('桌面收纳盒 · 打印方案');
 const revision = ref(1);
@@ -695,13 +741,67 @@ let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 const printer = computed(() => printerPreset(printerKey.value));
 const template = computed(() => templateMeta(params.value.template));
 const estimate = computed(() => estimateCncPrint(params.value, printer.value));
-const checks = computed(() => validateCncPrint(params.value, printer.value));
+const freeChecks = computed<CncCheck[]>(() => {
+  const metrics = freeMetrics.value;
+  if (!metrics) {
+    return [{
+      id: 'free-geometry',
+      label: '自由建模几何',
+      status: 'error',
+      short: '等待模型',
+      detail: '当前自由建模场景还没有可求值网格',
+    }];
+  }
+  const build = [printer.value.buildXMm, printer.value.buildYMm, printer.value.buildZMm];
+  const fits = metrics.sizeMm.every((size, index) => size <= build[index]);
+  return [
+    {
+      id: 'free-geometry',
+      label: '自由建模几何',
+      status: metrics.triangles > 0 ? 'pass' : 'error',
+      short: `${metrics.triangles.toLocaleString()} 三角面`,
+      detail: metrics.triangles > 0
+        ? `当前场景求值得到 ${metrics.vertices.toLocaleString()} 顶点、${metrics.faces.toLocaleString()} 面`
+        : '场景中没有可导出的三角面',
+    },
+    {
+      id: 'free-fit',
+      label: '打印空间',
+      status: fits ? 'pass' : 'error',
+      short: fits ? '尺寸可放入' : '超出打印空间',
+      detail: fits
+        ? `模型包围盒 ${metrics.sizeMm.map((value) => Math.round(value)).join(' × ')} mm，可放入 ${printer.value.label}`
+        : `模型包围盒 ${metrics.sizeMm.map((value) => Math.round(value)).join(' × ')} mm，超出 ${printer.value.label} 成型空间`,
+    },
+    {
+      id: 'free-wall',
+      label: '壁厚与闭合',
+      status: 'warn',
+      short: '需切片器复核',
+      detail: '自由建模可生成开放边和薄片，本视口不把面数统计冒充实体闭合或壁厚验证；导出后必须在切片器检查。',
+    },
+    {
+      id: 'free-overhang',
+      label: '悬垂与支撑',
+      status: 'warn',
+      short: '导出后检查',
+      detail: '当前不按自由网格逐面计算悬垂；请在切片器中复核摆放方向、桥接和支撑接触面。',
+    },
+  ];
+});
+const checks = computed<CncCheck[]>(() => (
+  modelMode.value === 'free'
+    ? freeChecks.value
+    : validateCncPrint(params.value, printer.value)
+));
 const errors = computed(() => checks.value.filter((item) => item.status === 'error'));
 const warnings = computed(() => checks.value.filter((item) => item.status === 'warn'));
 const isReady = computed(() => (
   modelMode.value === 'manual'
     ? manualReady.value
-    : errors.value.length === 0
+    : modelMode.value === 'free'
+      ? freeReady.value && errors.value.length === 0
+      : errors.value.length === 0
 ));
 const riskScore = computed(() => checks.value.reduce(
   (sum, item) => sum + (item.status === 'error' ? 10 : item.status === 'warn' ? 3 : 0),
@@ -710,7 +810,9 @@ const riskScore = computed(() => checks.value.reduce(
 const dims = computed(() => (
   modelMode.value === 'manual' && manualMetrics.value
     ? manualMetrics.value.sizeMm.map((value) => Math.round(value))
-    : placedDimensionsMm(params.value).map((value) => Math.round(value))
+    : modelMode.value === 'free' && freeMetrics.value
+      ? freeMetrics.value.sizeMm.map((value) => Math.round(value))
+      : placedDimensionsMm(params.value).map((value) => Math.round(value))
 ));
 const dimsLabel = computed(() => `${dims.value[0]} × ${dims.value[1]} × ${dims.value[2]} mm`);
 const readinessTone = computed(() => errors.value.length ? 'error' : warnings.value.length ? 'warn' : 'pass');
@@ -724,7 +826,9 @@ const readinessSummary = computed(() => {
   if (warnings.value.length) return `${warnings.value.length} 个提醒 · STL 可导出`;
   return '原型检查全部通过 · STL 可导出';
 });
-const proposal = computed<CncProposal | null>(() => createCncProposal(params.value, printer.value));
+const proposal = computed<CncProposal | null>(() => (
+  modelMode.value === 'template' ? createCncProposal(params.value, printer.value) : null
+));
 const proposalSignature = computed(() => cncParamsSignature(params.value, printerKey.value));
 const visibleProposal = computed(() => {
   if (!proposal.value || dismissedSignature.value === proposalSignature.value) return null;
@@ -753,6 +857,7 @@ function persist(): void {
       params: params.value,
       modelMode: modelMode.value,
       cad: cadDocument.value,
+      freeModel: freeDocument.value,
     } satisfies StoredCncWorkspace));
     savedState.value = '本地已保存';
   } catch {
@@ -772,12 +877,17 @@ function restore(): void {
         ? saved.title.trim()
         : `${templateMeta(params.value.template).label} · 打印方案`;
       revision.value = Math.max(1, Math.round(Number(saved.revision) || 1));
-      modelMode.value = saved.modelMode === 'manual' && parseCadDocument(saved.cad)
-        ? 'manual'
-        : 'template';
+      const restoredFree = normalizeFreeModelDocument(saved.freeModel);
+      modelMode.value = saved.modelMode === 'free' && restoredFree
+        ? 'free'
+        : saved.modelMode === 'manual' && parseCadDocument(saved.cad)
+          ? 'manual'
+          : 'template';
+      if (restoredFree) freeDocument.value = restoredFree;
       const restoredCad = parseCadDocument(saved.cad);
       if (restoredCad) cadDocument.value = restoredCad;
       manualReady.value = false;
+      freeReady.value = false;
     }
   } catch {
     showNotice('本地项目数据损坏，已恢复默认模板');
@@ -799,16 +909,21 @@ function applyTemplate(key: CncTemplateKey): void {
 }
 
 function resetTemplate(): void {
+  if (modelMode.value === 'free') {
+    freeRef.value?.resetDocument();
+    showNotice('已恢复自由建模打印模板');
+    return;
+  }
   if (modelMode.value === 'manual') {
     manualRef.value?.resetDocument();
-    showNotice('已恢复手动建模默认零件');
+    showNotice('已恢复精确零件默认特征');
     return;
   }
   params.value = defaultCncParams(params.value.template);
   showNotice('已恢复当前模板默认参数');
 }
 
-function setModelMode(next: 'template' | 'manual'): void {
+function setModelMode(next: 'template' | 'manual' | 'free'): void {
   if (modelMode.value === next) return;
   modelMode.value = next;
   if (next === 'manual') {
@@ -816,7 +931,16 @@ function setModelMode(next: 'template' | 'manual'): void {
     if (!projectTitle.value.trim() || projectTitle.value.includes('打印方案')) {
       projectTitle.value = '手动零件 · 建模方案';
     }
-    showNotice('已进入手动建模；使用真实 B-Rep 特征重建');
+    showNotice('已进入精确零件；使用真实 B-Rep 特征重建');
+  } else if (next === 'free') {
+    freeReady.value = Boolean(freeMetrics.value?.triangles);
+    if (!freeDocument.value.objects.length) {
+      freeDocument.value = createFreeModelDocument('print');
+    }
+    if (!projectTitle.value.trim() || projectTitle.value.includes('打印方案')) {
+      projectTitle.value = '自由建模 · 打印方案';
+    }
+    showNotice('已进入自由建模；点线面与修改器结果直接进入打印检查');
   } else {
     showNotice(`已返回「${template.value.label}」参数模板`);
   }
@@ -830,6 +954,21 @@ function updateCadDocument(next: CadDocument): void {
 function handleCadMetrics(payload: CadMeshPayload | null): void {
   if (payload) manualMetrics.value = payload;
   manualReady.value = Boolean(payload);
+}
+
+function updateFreeDocument(next: FreeModelDocument): void {
+  freeDocument.value = next;
+  freeReady.value = false;
+}
+
+function handleFreeMetrics(payload: {
+  vertices: number;
+  faces: number;
+  triangles: number;
+  sizeMm: [number, number, number];
+}): void {
+  freeMetrics.value = payload;
+  freeReady.value = payload.triangles > 0;
 }
 
 function setPrinter(key: string): void {
@@ -891,7 +1030,20 @@ async function exportStl(): Promise<void> {
   if (!isReady.value) {
     showNotice(modelMode.value === 'manual'
       ? '当前手动零件尚未完成 B-Rep 重建，先处理特征错误'
+      : modelMode.value === 'free'
+        ? '当前自由建模场景没有可导出的几何，或模型超出打印空间'
       : `仍有 ${errors.value.length} 个阻断项，先修复后再导出 STL`);
+    return;
+  }
+  if (modelMode.value === 'free') {
+    try {
+      const bytes = await freeRef.value?.exportStl(false);
+      if (!bytes?.byteLength) throw new Error('自由建模视口没有返回 STL');
+      downloadBytes(`${safeFileName()}.stl`, bytes, 'model/stl');
+      showNotice('已从自由建模场景导出 STL；壁厚与悬垂仍需切片器确认');
+    } catch (error) {
+      showNotice(`STL 导出失败：${(error as Error).message}`);
+    }
     return;
   }
   if (modelMode.value === 'manual') {
@@ -917,7 +1069,14 @@ async function exportStl(): Promise<void> {
 
 async function openDevicePanel(): Promise<void> {
   panelStlBase64.value = '';
-  if (modelMode.value === 'manual' && isReady.value) {
+  if (modelMode.value === 'free' && isReady.value) {
+    try {
+      const bytes = await freeRef.value?.exportStl(true);
+      if (bytes?.byteLength) panelStlBase64.value = bytesToBase64(bytes);
+    } catch (error) {
+      showNotice(`生成设备用 STL 失败：${(error as Error).message}`);
+    }
+  } else if (modelMode.value === 'manual' && isReady.value) {
     try {
       const bytes = await manualRef.value?.exportStl(true);
       if (bytes?.byteLength) panelStlBase64.value = bytesToBase64(bytes);
@@ -947,6 +1106,7 @@ function exportProjectJson(): void {
     printerKey.value,
     params.value,
     modelMode.value === 'manual' ? cadDocument.value : null,
+    modelMode.value === 'free' ? freeDocument.value : null,
   );
   downloadText(`${safeFileName()}.yzcnc.json`, JSON.stringify(snapshot, null, 2), 'application/json');
   showNotice('已导出数控工作室项目 JSON');
@@ -968,7 +1128,13 @@ async function importProjectFile(event: Event): Promise<void> {
     printerKey.value = parsed.printerKey;
     projectTitle.value = parsed.title;
     revision.value = parsed.revision;
-    if (parsed.modelMode === 'manual' && parsed.cad) {
+    if (parsed.modelMode === 'free' && parsed.freeModel) {
+      freeDocument.value = parsed.freeModel;
+      modelMode.value = 'free';
+      freeReady.value = false;
+      await nextTick();
+      freeRef.value?.replaceDocument(parsed.freeModel);
+    } else if (parsed.modelMode === 'manual' && parsed.cad) {
       cadDocument.value = parsed.cad;
       modelMode.value = 'manual';
       manualReady.value = false;
@@ -990,6 +1156,7 @@ watch(
     projectTitle.value,
     modelMode.value,
     cadDocument.value,
+    freeDocument.value,
   ] as const,
   () => {
     if (hydrating.value) return;
@@ -1010,9 +1177,50 @@ watch(
   },
 );
 
+function restoreModelingHandoff(): 'free' | 'cad' | null {
+  try {
+    const raw = localStorage.getItem(MODELING_HANDOFF_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { domain?: string; title?: string; document?: unknown; cad?: unknown };
+    if (parsed.domain === 'cad' || parsed.cad) {
+      const cad = parseCadDocument(parsed.cad);
+      if (!cad) return null;
+      cadDocument.value = cad;
+      modelMode.value = 'manual';
+      projectTitle.value = parsed.title?.trim() || '工程零件 · 打印方案';
+      localStorage.removeItem(MODELING_HANDOFF_KEY);
+      return 'cad';
+    }
+    const document = normalizeFreeModelDocument(parsed.document);
+    if (!document) return null;
+    freeDocument.value = document;
+    modelMode.value = 'free';
+    projectTitle.value = parsed.title?.trim() || document.name || '自由建模 · 打印方案';
+    localStorage.removeItem(MODELING_HANDOFF_KEY);
+    return 'free';
+  } catch {
+    return null;
+  }
+}
+
+function locationQueryValue(name: string): string {
+  if (typeof window === 'undefined') return '';
+  const hash = window.location.hash || '';
+  const hashQuery = hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '';
+  return new URLSearchParams(hashQuery || window.location.search).get(name) || '';
+}
+
 onMounted(async () => {
   restore();
+  const handoff = locationQueryValue('from') === 'modeling-studio' ? restoreModelingHandoff() : null;
   await nextTick();
+  if (handoff === 'free') {
+    freeRef.value?.replaceDocument(freeDocument.value);
+    showNotice('已接收建模工作室模型，可直接检查尺寸并导出 STL');
+  } else if (handoff === 'cad') {
+    manualRef.value?.replaceDocument(cadDocument.value);
+    showNotice('已接收获模工作室工程零件，可继续特征修改、打印检查与导出');
+  }
   hydrating.value = false;
 });
 

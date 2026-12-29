@@ -36,7 +36,7 @@ const GROUP_ORDER: Array<{
     label: '专业工作',
     description: '研发、工程、测试与专业制作',
     tone: 'work',
-    modes: ['dev', 'embedded', 'qa', 'ops', 'sec', 'wf', 'rpa', 'design-studio', 'cnc-studio', 'electronics-studio'],
+    modes: ['dev', 'embedded', 'qa', 'ops', 'sec', 'wf', 'rpa', 'design-studio', 'modeling-studio', 'cnc-studio', 'electronics-studio'],
   },
   {
     key: 'study',

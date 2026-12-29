@@ -262,11 +262,28 @@
       "frontendBundle": true,
       "notes": "桌面与移动共用 feature 插件，不新增授权模式；与住宅/室内智造设计数据隔离，代码修改复用开发工作台。"
     },
+    "modeling-studio": {
+      "kind": "mode",
+      "modeKey": "modeling-studio",
+      "label": "建模工作室",
+      "desc": "自由建模 · 工程零件 · 人物体块 · STEP / STL",
+      "icon": "Box",
+      "route": "/modeling-studio",
+      "backendEntry": "apps/server/src/plugins/modeling-studio.ts",
+      "manifestExport": "modelingStudioManifest",
+      "frontendViews": [
+        "views/ModelingStudioWorkbench.vue",
+        "components/free-modeling/**"
+      ],
+      "defaultEnabled": true,
+      "frontendBundle": true,
+      "notes": "独立 3D 建模工作室：自由多边形、人物体块、修改器、OCCT 工程零件、STEP/STL 导出；与数控工作室共用自由建模和精确零件内核。"
+    },
     "cnc-studio": {
       "kind": "mode",
       "modeKey": "cnc-studio",
       "label": "数控工作室",
-      "desc": "3D 打印建模 · 参数化模型 · 打印前检查 · STL 导出",
+      "desc": "模板 · 自由建模 · 精确零件 · 打印前检查 · STL",
       "icon": "Box",
       "route": "/cnc-studio",
       "backendEntry": "apps/server/src/plugins/cnc-studio.ts",
@@ -277,13 +294,13 @@
       ],
       "defaultEnabled": true,
       "frontendBundle": true,
-      "notes": "Pro 模式的 3D 打印建模原型：参数化网格、Three.js 视口、确定性打印检查、可审阅参数提案、STL/JSON 导出；不冒充真实切片器或 CAM。"
+      "notes": "Pro 模式的 3D 打印建模原型：参数化模板、自由建模、OCCT 精确零件、确定性打印检查、STL/JSON 导出；不冒充真实切片器或 CAM。"
     },
     "electronics-studio": {
       "kind": "mode",
       "modeKey": "electronics-studio",
       "label": "电子工坊",
-      "desc": "电路打板 · 机器人 · 懒人开关 · BOM 与固件",
+      "desc": "自由原理图 · ERC / AI 复核 · PCB · 机器人与固件",
       "icon": "Cpu",
       "route": "/electronics-studio",
       "desktopOnly": true,
@@ -295,7 +312,7 @@
       ],
       "defaultEnabled": true,
       "frontendBundle": true,
-      "notes": "Pro 桌面模式：打板布局/DRC/原型 Gerber、机器人动作仿真与固件、懒人开关 ESPHome YAML；输出必须经 KiCad/DFM、真机或电气人员复核。"
+      "notes": "Pro 桌面模式：自由原理图/ERC/AI 复核、PCB 布局/DRC/原型 Gerber、机器人动作仿真与固件、懒人开关 ESPHome YAML；输出必须经 KiCad/DFM、真机或电气人员复核。"
     },
     "novel-studio": {
       "kind": "mode",
@@ -540,6 +557,7 @@
       "director-mode",
       "design-studio",
       "ui-design-workbench",
+      "modeling-studio",
       "cnc-studio",
       "electronics-studio",
       "novel-studio",

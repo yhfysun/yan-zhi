@@ -365,6 +365,23 @@ export const BUILTIN_MODE_TEAMS: Readonly<Record<string, ModeTeamDefinition>> = 
       SHARED_REVIEW_ROLE,
     ],
   },
+  'modeling-studio': {
+    mode: 'modeling-studio',
+    label: '建模工作室',
+    description: '自由多边形、人物体块、修改器、OCCT 工程零件、STEP/STL 与跨工作室交付。',
+    primaryAgentId: 'a_builtin_design_agent',
+    members: [
+      role('a_builtin_ui_designer', '造型与可读性', '模型比例、轮廓、配色和建模工作台交互。', 85, {
+        bestFor: ['人物体块与潮玩', '道具与硬表面造型', '建模交互可读性'],
+        avoidWhen: ['真实承载认证', '未经验证的打印闭合性'],
+        inputContract: '当前对象树、点线面统计、修改器与目标用途',
+        outputContract: '可审阅的造型建议和操作顺序',
+        permissionNote: '修改网格前必须由用户确认',
+      }),
+      role('a_builtin_code_explorer', '网格与拓扑复核', '检查拓扑、修改器、导出网格和文档可重建性。', 80),
+      SHARED_REVIEW_ROLE,
+    ],
+  },
   'electronics-studio': {
     mode: 'electronics-studio',
     label: '电子工坊',

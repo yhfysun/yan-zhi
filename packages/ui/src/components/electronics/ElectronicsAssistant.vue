@@ -30,7 +30,7 @@
           <div class="ela-welcome">
             <Sparkles :size="19" />
             <strong>先复核边界，再交付文件</strong>
-            <span>我会读取当前工作面摘要，帮助检查 BOM、DRC、供电、固件和断电安全；涉及投板、烧录或强电接线时必须由你现场确认。</span>
+            <span>我会读取当前工作面摘要和结构化原理图上下文，帮助检查 ERC/DRC、BOM、供电、固件和断电安全；涉及投板、烧录或强电接线时必须由你现场确认。</span>
           </div>
         </template>
       </ChatMessageList>
@@ -54,10 +54,12 @@ const props = withDefaults(defineProps<{
   stats: string;
   detail: string;
   ready?: boolean;
+  context?: string;
   main?: boolean;
   compact?: boolean;
 }>(), {
   ready: true,
+  context: '',
   main: false,
   compact: false,
 });
@@ -77,7 +79,7 @@ const contextLine = computed(() => `${tabLabel.value} · ${props.title} · ${pro
 const suggestions = computed(() => {
   if (props.tab === 'board') {
     return [
-      { icon: ShieldAlert, title: '复核打板 DRC', detail: '隔离区、网络表和投板边界', prompt: `请复核当前电路板“${props.title}”的 DRC、网络表、继电器隔离和 Gerber 边界，说明哪些是原型规则，哪些必须在 KiCad/板厂 DFM 中确认。` },
+      { icon: ShieldAlert, title: '复核原理图 ERC', detail: '网络图、电压域、保护与投板边界', prompt: `请基于当前完整原理图上下文复核“${props.title}”的 ERC、悬空引脚、驱动冲突、电压域、LED 限流、I2C 上拉和继电器保护，区分确定错误、待确认项与必须在 KiCad/板厂 DFM 中核实的内容。${props.context ? `\n\n当前原理图上下文：${props.context}` : ''}` },
       { icon: Wrench, title: '整理投板清单', detail: 'BOM、层文件和现场复核项', prompt: '请根据当前打板项目整理一份投板前清单，区分可直接导出的文件、必须人工复核的制造项，以及不能由原型工具保证的生产参数。' },
       { icon: Cpu, title: '检查强弱电边界', detail: '低电压控制侧与负载侧', prompt: '请解释当前板为什么只布低电压控制侧，继电器负载侧需要哪些隔离、保险丝、阻燃外壳和电气人员验收。' },
     ];
@@ -101,7 +103,7 @@ function fillPrompt(prompt: string): void {
 }
 
 function insertContext(): void {
-  fillPrompt(`基于当前电子工坊上下文：${tabLabel.value} / ${props.title} / ${props.stats}。${props.detail}。请先复核风险，再给可执行的交付步骤。`);
+  fillPrompt(`基于当前电子工坊上下文：${tabLabel.value} / ${props.title} / ${props.stats}。${props.detail}。${props.context ? `\n\n结构化设计数据：${props.context}` : ''}\n\n请先复核风险，再给可执行的交付步骤。`);
 }
 
 function clearStale(): void {

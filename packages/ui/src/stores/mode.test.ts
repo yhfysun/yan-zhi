@@ -203,9 +203,9 @@ describe('模式定义完整性（路由与插件依赖）', () => {
     (globalThis as Record<string, unknown>).localStorage = new LocalStorageStub() as unknown as Storage;
   });
 
-  it('模式定义与 21 模式目录一致（douyin 已下线，测试模式已计入）', async () => {
+  it('模式定义与 22 模式目录一致（douyin 已下线，建模工作室与测试模式已计入）', async () => {
     const m = await freshModule(new LocalStorageStub());
-    expect(m.MODE_DEFS.map((d) => d.key)).toEqual(['office', 'live', 'dev', 'embedded', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'design-studio', 'cnc-studio', 'electronics-studio', 'novel', 'shop', 'learning', 'visual-learning', 'career', 'game-studio', 'video-commerce', 'qa']);
+    expect(m.MODE_DEFS.map((d) => d.key)).toEqual(['office', 'live', 'dev', 'embedded', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'design-studio', 'modeling-studio', 'cnc-studio', 'electronics-studio', 'novel', 'shop', 'learning', 'visual-learning', 'career', 'game-studio', 'video-commerce', 'qa']);
     expect(m.modeRoute('office')).toBe('/chat');
     const live = m.MODE_DEFS.find((d) => d.key === 'live');
     expect(live?.label).toBe('直播模式');

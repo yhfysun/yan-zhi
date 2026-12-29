@@ -22,6 +22,7 @@ on:
           - clip
           - director
           - design-studio
+          - modeling-studio
           - cnc-studio
           - electronics-studio
           - novel
@@ -59,11 +60,11 @@ jobs:
         run: |
           TARGET="${{ inputs.target }}"
           if [ -z "$TARGET" ]; then TARGET="all-packages"; fi
-          ALL_TARGETS="office live dev embedded ops sec wf rpa clip director design-studio cnc-studio electronics-studio novel shop learning visual-learning career game-studio video-commerce qa all"
+          ALL_TARGETS="office live dev embedded ops sec wf rpa clip director design-studio modeling-studio cnc-studio electronics-studio novel shop learning visual-learning career game-studio video-commerce qa all"
           case "$TARGET" in
             all-packages) TARGETS="$ALL_TARGETS" ;;
             full) TARGETS="all" ;;
-            office|live|dev|embedded|ops|sec|wf|rpa|clip|director|design-studio|cnc-studio|electronics-studio|novel|shop|learning|visual-learning|career|game-studio|video-commerce|qa)
+            office|live|dev|embedded|ops|sec|wf|rpa|clip|director|design-studio|modeling-studio|cnc-studio|electronics-studio|novel|shop|learning|visual-learning|career|game-studio|video-commerce|qa)
               TARGETS="$TARGET"
               ;;
             *)

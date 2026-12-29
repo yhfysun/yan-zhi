@@ -135,10 +135,24 @@
       "views": ["views/DesignStudioWorkbench.vue", "components/design-studio/**"],
       "markers": ["DesignStudioWorkbench", "DesignStudioScene", "MechanicalDrawing"]
     },
+    "modeling-studio": {
+      "label": "建模工作室",
+      "icon": "Box",
+      "desc": "自由建模 · 工程零件 · 人物体块 · STEP / STL",
+      "packagePort": 3122,
+      "route": "/modeling-studio",
+      "entry": "views/ModelingStudioWorkbench.vue",
+      "pluginId": "modeling-studio",
+      "views": [
+        "views/ModelingStudioWorkbench.vue",
+        "components/free-modeling/**"
+      ],
+      "markers": ["ModelingStudioWorkbench", "FreeModelWorkbench"]
+    },
     "cnc-studio": {
       "label": "数控工作室",
       "icon": "Box",
-      "desc": "3D 打印建模 · 参数化模型 · 打印前检查 · STL 导出",
+      "desc": "模板 · 自由建模 · 精确零件 · 打印前检查 · STL",
       "packagePort": 3118,
       "route": "/cnc-studio",
       "entry": "views/CncStudioWorkbench.vue",
@@ -149,7 +163,7 @@
     "electronics-studio": {
       "label": "电子工坊",
       "icon": "Cpu",
-      "desc": "电路打板 · 机器人 · 懒人开关 · BOM 与固件",
+      "desc": "自由原理图 · ERC / AI 复核 · PCB · 机器人与固件",
       "packagePort": 3119,
       "route": "/electronics-studio",
       "desktopOnly": true,
@@ -255,6 +269,6 @@
   "editionPresets": {
     "lite": ["office"],
     "basic": ["office", "wf", "dev", "rpa"],
-    "pro": ["office", "live", "wf", "dev", "embedded", "rpa", "clip", "director", "design-studio", "cnc-studio", "electronics-studio", "novel", "ops", "sec", "shop", "learning", "visual-learning", "career", "game-studio", "video-commerce", "qa"]
+    "pro": ["office", "live", "wf", "dev", "embedded", "rpa", "clip", "director", "design-studio", "modeling-studio", "cnc-studio", "electronics-studio", "novel", "ops", "sec", "shop", "learning", "visual-learning", "career", "game-studio", "video-commerce", "qa"]
   }
 }

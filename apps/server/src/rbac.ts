@@ -120,6 +120,7 @@ export const PERMISSION_TREE: PermissionDef[] = [
   { id: 'menu.shop', name: '商城', parent: 'menu' },
   { id: 'menu.director', name: '多媒体工作室', parent: 'menu' },
   { id: 'menu.design-studio', name: '智造设计', parent: 'menu' },
+  { id: 'menu.modeling-studio', name: '建模工作室', parent: 'menu' },
   { id: 'menu.cnc-studio', name: '数控工作室', parent: 'menu' },
   { id: 'menu.electronics-studio', name: '电子工坊', parent: 'menu' },
   { id: 'menu.novel', name: '小说工作室', parent: 'menu' },

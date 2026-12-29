@@ -6,6 +6,7 @@ import {
   serializeCncAsciiStl,
 } from './cncStudioGeometry';
 import { createDefaultCadDocument } from './cad/cadDocument';
+import { createFreeModelDocument } from '../free-modeling/freeModelDocument';
 import {
   CNC_DEFAULT_PRINTER_KEY,
   CNC_TEMPLATES,
@@ -115,6 +116,24 @@ describe('数控工作室参数与打印检查', () => {
     expect(restored?.version).toBe(2);
     expect(restored?.modelMode).toBe('manual');
     expect(restored?.cad?.features).toEqual(cad.features);
+  });
+
+  it('自由建模项目使用 v3 快照并携带共享网格文档', () => {
+    const freeModel = createFreeModelDocument('print');
+    const snapshot = createCncProjectSnapshot(
+      '自由打印件',
+      4,
+      'desktop-256',
+      defaultCncParams('organizer'),
+      null,
+      freeModel,
+    );
+    expect(snapshot.version).toBe(3);
+    expect(snapshot.modelMode).toBe('free');
+    const restored = parseCncProjectSnapshot(JSON.parse(JSON.stringify(snapshot)));
+    expect(restored?.version).toBe(3);
+    expect(restored?.modelMode).toBe('free');
+    expect(restored?.freeModel?.objects).toHaveLength(freeModel.objects.length);
   });
 });
 

@@ -19,12 +19,12 @@ export const electronicsStudioManifest: PluginManifest = {
   name: '电子工坊',
   version: '0.1.0',
   category: '制造',
-  description: '电路打板、机器人、懒人开关与跨工作室硬件项目：PCB 布局与原型 Gerber/BOM、行为仿真与固件、ESPHome YAML 与安全边界。',
+  description: '自由原理图、电气规则与 AI 复核、PCB 布局、机器人和懒人开关：网表/ERC、原型 Gerber/BOM、行为仿真与固件、ESPHome YAML 与安全边界。',
   contributes: {
     mode: {
       key: 'electronics-studio',
       label: '电子工坊',
-      desc: '电路打板 · 机器人 · 懒人开关 · BOM 与固件',
+      desc: '自由原理图 · ERC / AI 复核 · PCB · 机器人与固件',
       icon: 'Cpu',
       route: '/electronics-studio',
       desktopOnly: true,

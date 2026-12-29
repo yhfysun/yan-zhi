@@ -5,8 +5,8 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 import ElectronicsWorkbench from './ElectronicsWorkbench.vue';
 import { activeMode, setLead } from '../stores/mode';
 
-vi.mock('../components/electronics/ElectronicsBoardStudio.vue', () => ({
-  default: { name: 'BoardStudio', template: '<div data-test="board-studio">打板工作室</div>' },
+vi.mock('../components/electronics/ElectronicsCircuitStudio.vue', () => ({
+  default: { name: 'CircuitStudio', template: '<div data-test="board-studio">自由电路设计</div>' },
 }));
 vi.mock('../components/electronics/ElectronicsRobotLab.vue', () => ({
   default: { name: 'RobotLab', template: '<div data-test="robot-lab">机器人工坊</div>' },
@@ -23,6 +23,7 @@ vi.mock('../components/electronics/ElectronicsAssistant.vue', () => ({
       stats: String,
       detail: String,
       ready: Boolean,
+      context: String,
       main: { type: Boolean, default: false },
       compact: { type: Boolean, default: false },
     },
@@ -75,7 +76,7 @@ describe('ElectronicsWorkbench 挂载', () => {
     expect(el.querySelector('[data-test="board-studio"]')).toBeTruthy();
     expect(el.querySelector('[data-test="robot-lab"]')).toBeTruthy();
     expect(el.querySelector('[data-test="smart-switch"]')).toBeTruthy();
-    expect(el.textContent).toContain('电路打板');
+    expect(el.textContent).toContain('电路设计');
     expect(el.textContent).toContain('机器人工坊');
     expect(el.textContent).toContain('懒人开关');
     const smartTab = [...el.querySelectorAll('.elab-tabs button')].find((button) => button.textContent?.includes('懒人开关')) as HTMLButtonElement;

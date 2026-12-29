@@ -125,9 +125,9 @@ describe('EDITION_MODES · 档位到模式的映射', () => {
     expect(EDITION_MODES.basic).toEqual(['office', 'wf', 'dev', 'rpa']);
   });
 
-  it('高级版包含全部 21 个模式', () => {
+  it('高级版包含全部 22 个模式', () => {
     expect(EDITION_MODES.pro).toEqual([
-      'office', 'live', 'wf', 'dev', 'embedded', 'rpa', 'clip', 'director', 'design-studio', 'cnc-studio', 'electronics-studio', 'novel', 'ops', 'sec', 'shop', 'learning', 'visual-learning', 'career', 'game-studio', 'video-commerce', 'qa',
+      'office', 'live', 'wf', 'dev', 'embedded', 'rpa', 'clip', 'director', 'design-studio', 'modeling-studio', 'cnc-studio', 'electronics-studio', 'novel', 'ops', 'sec', 'shop', 'learning', 'visual-learning', 'career', 'game-studio', 'video-commerce', 'qa',
     ]);
   });
 

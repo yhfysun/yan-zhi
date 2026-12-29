@@ -57,10 +57,11 @@
 
     <div v-if="lead === 'human'" class="elab-workspace">
       <main class="elab-main" @dragover.prevent>
-        <ElectronicsBoardStudio
+        <ElectronicsCircuitStudio
           v-show="activeTab === 'board'"
           @summary="updateSummary('board', $event)"
           @notice="showNotice"
+          @ai-context="boardAiContext = $event"
         />
         <ElectronicsRobotLab
           v-show="activeTab === 'robot'"
@@ -98,6 +99,7 @@
           :stats="currentSummary.stats"
           :detail="currentSummary.detail"
           :ready="currentSummary.ready"
+          :context="activeTab === 'board' ? boardAiContext : ''"
         />
       </aside>
     </div>
@@ -110,6 +112,7 @@
         :stats="currentSummary.stats"
         :detail="currentSummary.detail"
         :ready="currentSummary.ready"
+        :context="activeTab === 'board' ? boardAiContext : ''"
       />
       <aside class="elab-ai-context">
         <div class="elab-panel-head"><div><strong>创客项目上下文</strong><span>{{ projectTitle }} · rev {{ revision }}</span></div></div>
@@ -152,7 +155,7 @@ import {
   Usb,
 } from 'lucide-vue-next';
 import ElectronicsAssistant from '../components/electronics/ElectronicsAssistant.vue';
-import ElectronicsBoardStudio from '../components/electronics/ElectronicsBoardStudio.vue';
+import ElectronicsCircuitStudio from '../components/electronics/ElectronicsCircuitStudio.vue';
 import ElectronicsRobotLab from '../components/electronics/ElectronicsRobotLab.vue';
 import ElectronicsSmartSwitch from '../components/electronics/ElectronicsSmartSwitch.vue';
 import { leadOf, type LeadMode } from '../stores/mode';
@@ -169,7 +172,7 @@ interface WorkSummary {
 
 const STORAGE_KEY = 'yz.electronics-studio.workspace.v1';
 const TABS = [
-  { key: 'board' as const, label: '电路打板', description: '器件布局 · 网络表 · DRC · Gerber / BOM', icon: Cpu },
+  { key: 'board' as const, label: '电路设计', description: '自由原理图 · ERC · PCB 布局 · Gerber / BOM', icon: Cpu },
   { key: 'robot' as const, label: '机器人工坊', description: '动作程序 · 行为仿真 · 固件 · 物料', icon: Bot },
   { key: 'switch' as const, label: '懒人开关', description: 'ESPHome · 离线按键 · 断电恢复 · 安全边界', icon: ToggleRight },
 ];
@@ -180,6 +183,7 @@ const activeTab = ref<ElectronicsTab>('board');
 const projectTitle = ref('创客项目 · 懒人开关与桌面机器人');
 const revision = ref(1);
 const notice = ref('');
+const boardAiContext = ref('');
 const hydrating = ref(true);
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -257,6 +261,7 @@ function exportProjectBundle(): void {
     revision: revision.value,
     activeTab: activeTab.value,
     summaries,
+    schematic: readStorage('yz.electronics-studio.schematic.v1'),
     board: readStorage('yz.electronics-studio.board.v1'),
     robot: readStorage('yz.electronics-studio.robot.v1'),
     smartSwitch: readStorage('yz.electronics-studio.smart-switch.v1'),
