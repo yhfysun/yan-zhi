@@ -1879,6 +1879,10 @@
         device.arch = bitness === '32' ? 'x86' : 'x64';
       } else if (device.type === 'windows' && architecture === 'arm' && bitness === '64') {
         device.arch = 'arm64';
+      } else if (device.type === 'macos' && architecture === 'arm' && bitness === '64') {
+        device.arch = 'arm64';
+      } else if (device.type === 'macos' && architecture === 'x86' && bitness === '64') {
+        device.arch = 'x64';
       }
     } catch (_) {}
 
@@ -1926,8 +1930,27 @@
       };
     }
 
-    if (device.type === 'macos' || device.type === 'linux' || device.type === 'ios') {
-      const labels = { macos: 'macOS', linux: 'Linux', ios: 'iOS' };
+    if (device.type === 'macos') {
+      if (device.arch === 'x64') {
+        return {
+          cardId: 'web',
+          device: 'Intel Mac',
+          title: '当前为 Intel Mac，推荐直接使用 Web 工作台',
+          text: '现有 macOS 安装包仅支持 Apple Silicon（M 系列芯片），Intel Mac 可先直接登录企业空间使用 Web 版。',
+          action: '打开 Web 工作台',
+        };
+      }
+      return {
+        cardId: 'macos-arm64',
+        device: device.arch === 'arm64' ? 'macOS Apple Silicon' : 'macOS',
+        title: '推荐下载 macOS Apple Silicon 安装包',
+        text: '安装包面向 Apple Silicon（M 系列芯片）；Intel Mac 请使用 Web 工作台。安装前可先核对 SHA-256。',
+        action: '下载 macOS 安装包',
+      };
+    }
+
+    if (device.type === 'linux' || device.type === 'ios') {
+      const labels = { linux: 'Linux', ios: 'iOS' };
       return {
         cardId: 'web',
         device: labels[device.type],
@@ -1971,6 +1994,19 @@
       else downloadRecommendationAction.removeAttribute('download');
     }
     downloadRecommendation.hidden = false;
+  }
+
+  function jumpToDownloadCard(card) {
+    if (!card) return;
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const action = card.querySelector('a.btn');
+    if (action) action.focus({ preventScroll: true });
+    if (typeof card.animate === 'function') {
+      card.animate([
+        { boxShadow: '0 0 0 3px rgba(20, 112, 90, .32)' },
+        { boxShadow: '0 0 0 0 rgba(20, 112, 90, 0)' },
+      ], { duration: 1200, easing: 'ease-out' });
+    }
   }
 
   function normalizeLightboxItem(item) {
@@ -2049,6 +2085,18 @@
   initPageToc();
   initCompareMatrixToggle();
   void initDemoAccounts();
+
+  Array.from(document.querySelectorAll('[data-download-jump]')).forEach(function (jump) {
+    jump.addEventListener('click', function (event) {
+      const card = downloadCards.find(function (item) {
+        return item.getAttribute('data-download-id') === jump.getAttribute('data-download-jump');
+      });
+      if (!card) return;
+      event.preventDefault();
+      history.replaceState(null, '', '#download');
+      jumpToDownloadCard(card);
+    });
+  });
 
   if (new URLSearchParams(window.location.search).get('contact') === 'form') {
     openCustomFormDialog(null);
