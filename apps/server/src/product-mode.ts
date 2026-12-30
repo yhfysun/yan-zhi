@@ -10,6 +10,13 @@
  */
 export type ProductMode = 'enterprise' | 'personal';
 
+/** 桌面端（main.cjs 注入）：个人版与企业版共用同一套 data.db，避免跨版本覆盖安装后「数据没了」 */
+export const DESKTOP_SHARED_DB_ENV = 'YZ_DESKTOP_SHARED_DB';
+
+export function isDesktopSharedDatabase(env: NodeJS.ProcessEnv = process.env): boolean {
+  return String(env[DESKTOP_SHARED_DB_ENV] || '').trim() === '1';
+}
+
 export function getProductMode(): ProductMode {
   const raw = String(process.env.YZ_PRODUCT_MODE || '').trim().toLowerCase();
   return raw === 'personal' ? 'personal' : 'enterprise';
@@ -20,9 +27,9 @@ export function isPersonalProduct(): boolean {
 }
 
 export function productDatabaseFileName(): string {
-  return isPersonalProduct() ? 'personal.db' : 'data.db';
+  return isPersonalProduct() && !isDesktopSharedDatabase() ? 'personal.db' : 'data.db';
 }
 
 export function productDataDirectoryName(): string {
-  return isPersonalProduct() ? 'yan-zhi-personal' : 'yan-zhi';
+  return isPersonalProduct() && !isDesktopSharedDatabase() ? 'yan-zhi-personal' : 'yan-zhi';
 }

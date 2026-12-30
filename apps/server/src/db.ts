@@ -58,6 +58,7 @@ import {
 } from './services/agent-tool-access.js';
 import { BROWSER_NAV_STREAK_LIMIT } from './constants.js';
 import { productDataDirectoryName, productDatabaseFileName } from './product-mode.js';
+import { mergePersonalDbInto, takeoverPersonalDbFiles } from './services/desktop-db-unify.js';
 // 剪映剪辑 skill 的参考文件（由 scripts/sync-jianying-skill-seed.cjs 从 .claude/skills 生成）
 import { JIANYING_SKILL_FILES } from './skills/jianying-editing-files.generated.js';
 // 游戏工作室自研技能种子（由 scripts/sync-gamedev-skills-seed.cjs 从第三方 awesome-gamedev-agent-skills 生成，Apache-2.0）
@@ -129,6 +130,8 @@ function resolveDataDir(): string {
 
 export const dataDir = resolveDataDir();
 fs.mkdirSync(dataDir, { recursive: true });
+// 桌面端统一库：data.db 尚不存在时直接接管旧 personal.db，避免覆盖安装后数据「消失」
+takeoverPersonalDbFiles(dataDir);
 const DB_PATH = path.join(dataDir, productDatabaseFileName());
 export const dbFilePath = DB_PATH;
 
@@ -140,6 +143,17 @@ export const dbFilePath = DB_PATH;
 // import { db } 拿到的必是已就绪连接。
 const opened = await openSqlite(DB_PATH);
 export const db: YzSqliteDb = opened.db;
+// 桌面端统一库：data.db 与旧 personal.db 共存时按主键并表，归档旧库而不删除
+try {
+  const unified = await mergePersonalDbInto(db, dataDir);
+  if (unified.mergedRows > 0) {
+    logger.info(
+      `[db] 已把旧 personal.db 并入统一库 data.db：${unified.mergedTables} 表 / ${unified.mergedRows} 行`,
+    );
+  }
+} catch (err) {
+  logger.warn('[db] 旧 personal.db 合并失败（data.db 仍可用，旧库保留待排查）:', err instanceof Error ? err.message : err);
+}
 
 /**
  * message 表「列表/上下文」安全列白名单 —— **不含 `system_prompt_snapshot`**。

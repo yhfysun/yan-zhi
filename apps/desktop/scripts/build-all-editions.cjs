@@ -267,17 +267,29 @@ function preflight(keepPython = true) {
  * 优先级：YZ_ARTIFACT_NAME（package.cjs --name）> YZ_ARTIFACT_SUFFIX > 模式短码 > 纯档位。
  * 一次构建多档时 `--name` 追加档位名，否则三档会抢同一个文件名。
  */
+function assertProductModeMatchesSuffix(suffix) {
+  const mode = String(process.env.YZ_PRODUCT_MODE || 'enterprise').trim().toLowerCase();
+  if (suffix.includes('local-enterprise') && mode !== 'enterprise') {
+    throw new Error(`产物后缀 ${suffix} 要求 YZ_PRODUCT_MODE=enterprise，当前为 ${mode}（企业版包会连错库）`);
+  }
+  if (suffix.includes('local-personal') && mode !== 'personal') {
+    throw new Error(`产物后缀 ${suffix} 要求 YZ_PRODUCT_MODE=personal，当前为 ${mode}`);
+  }
+}
+
 function suffixFor(edition) {
   const packageMode = String(process.env.YZ_PACKAGE_MODE || '').trim();
   if (packageMode) return `-${packageMode}`;
   const customName = process.env.YZ_ARTIFACT_NAME
     ? (editions.length > 1 ? `${process.env.YZ_ARTIFACT_NAME}-${edition}` : process.env.YZ_ARTIFACT_NAME)
     : null;
-  return artifactSuffixFor({
+  const suffix = artifactSuffixFor({
     edition,
     modes: parseModesArg(process.env.YZ_BUILD_MODES),
     override: customName || process.env.YZ_ARTIFACT_SUFFIX,
   });
+  assertProductModeMatchesSuffix(suffix);
+  return suffix;
 }
 
 function outDirFor(edition) {

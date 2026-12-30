@@ -2452,7 +2452,7 @@ let editionProductMode = 'enterprise';
 function readEditionEnv() {
   if (!app.isPackaged) {
     console.log('[版本档] 开发模式 → 高级版全量（pro，构建档与预置码档均为 pro）');
-    return { YZ_EDITION: 'pro', YZ_DEFAULT_EDITION: 'pro', YZ_PRODUCT_MODE: 'enterprise' };
+    return { YZ_EDITION: 'pro', YZ_DEFAULT_EDITION: 'pro', YZ_PRODUCT_MODE: 'enterprise', YZ_DESKTOP_SHARED_DB: '1' };
   }
   try {
     const cfg = PACKAGED_EDITION_CONFIG;
@@ -2466,6 +2466,8 @@ function readEditionEnv() {
     const env = {
       YZ_EDITION: cfg.edition,
       YZ_PRODUCT_MODE: editionProductMode,
+      // ★ 个人版与企业版共用同一套 data.db：跨版本覆盖安装不换库、不丢数据
+      YZ_DESKTOP_SHARED_DB: '1',
       ...(editionProductMode === 'enterprise' ? { YZ_ENTERPRISE_REQUIRE_LOGIN: '1' } : {}),
     };
     // 预置码档位与构建档是两件事（高级包带基础版码），故单独传，不合并。
