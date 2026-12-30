@@ -29,6 +29,13 @@ function fail(message) {
   throw new Error(`[deploy-server] ${message}`);
 }
 
+// Git Bash 的 GNU tar 会把 Windows 绝对路径里的 C: 误判为远程 host（Cannot connect to C），
+// 传给 tar 的路径统一转成 /c/... 形式；scp/ssh 仍用原生 Windows 路径。
+function tarPath(p) {
+  if (process.platform !== 'win32') return p;
+  return '/' + String(p).replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => d.toLowerCase());
+}
+
 function expandHome(value) {
   if (!value) return '';
   if (value === '~') return os.homedir();
@@ -133,8 +140,8 @@ function runPnpm(args, options = {}) {
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1',
     ELECTRON_SKIP_BINARY_DOWNLOAD: '1',
   };
-  if (options.heap && !process.env.NODE_OPTIONS) {
-    env.NODE_OPTIONS = `--max-old-space-size=${heapMb}`;
+  if (options.heap && !/--max-old-space-size=/.test(process.env.NODE_OPTIONS || '')) {
+    env.NODE_OPTIONS = `${process.env.NODE_OPTIONS || ''} --max-old-space-size=${heapMb}`.trim();
     console.log(`[deploy-server] 完整 Web 构建 Node 堆上限: ${heapMb} MB（仅推广页请用 pnpm deploy:promo）`);
   }
   if (process.platform !== 'win32') {
@@ -156,7 +163,7 @@ function buildWebPackage() {
   }
   fs.mkdirSync(WEB_OUT_ROOT, { recursive: true });
   const archive = path.join(WEB_OUT_ROOT, `yan-zhi-web-${Date.now()}.tar.gz`);
-  run('tar', ['-czf', archive, '-C', webDist, '.']);
+  run('tar', ['-czf', tarPath(archive), '-C', tarPath(webDist), '.']);
   return archive;
 }
 
@@ -180,7 +187,7 @@ function buildPromoPackage() {
   }
   fs.mkdirSync(PROMO_OUT_ROOT, { recursive: true });
   const archive = path.join(PROMO_OUT_ROOT, `yan-zhi-promo-${Date.now()}.tar.gz`);
-  run('tar', ['-czf', archive, '-C', promoDir, '.']);
+  run('tar', ['-czf', tarPath(archive), '-C', tarPath(promoDir), '.']);
   return archive;
 }
 
@@ -214,7 +221,7 @@ function buildDesignPackage() {
   }
   fs.mkdirSync(DESIGN_OUT_ROOT, { recursive: true });
   const archive = path.join(DESIGN_OUT_ROOT, `yan-zhi-design-${Date.now()}.tar.gz`);
-  run('tar', ['-czf', archive, '-C', designDir, '.']);
+  run('tar', ['-czf', tarPath(archive), '-C', tarPath(designDir), '.']);
   return archive;
 }
 
@@ -275,7 +282,7 @@ function buildServerCodePackage() {
     if (fs.existsSync(assetsDir)) {
       fs.cpSync(assetsDir, path.join(stage, 'assets'), { recursive: true, force: true });
     }
-    run('tar', ['-czf', archive, '-C', stage, '.']);
+    run('tar', ['-czf', tarPath(archive), '-C', tarPath(stage), '.']);
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }
