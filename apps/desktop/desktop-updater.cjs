@@ -40,14 +40,16 @@ function createDesktopUpdaterController(deps) {
   const getMainWindow = typeof deps.getMainWindow === 'function' ? deps.getMainWindow : () => null;
   const showUpdateNotice = typeof deps.showUpdateNotice === 'function' ? deps.showUpdateNotice : null;
   const onUpdateDetails = typeof deps.onUpdateDetails === 'function' ? deps.onUpdateDetails : null;
+  const onUpdateFallback = typeof deps.onUpdateFallback === 'function' ? deps.onUpdateFallback : null;
 
   const isWin = platform === 'win32';
   const isMac = platform === 'darwin';
   // downloadMode:
-  //   auto   = 下载 zip/exe 并自动安装（Windows 默认，macOS 在 A 阶段启用）
-  //   manual = 仅弹更新提示卡片，主按钮引导用户到推广页下载 dmg（macOS B 阶段默认）
+  //   auto   = 下载 zip/exe 并自动安装（Windows 与 macOS 默认；macOS 失败会降级引导下载）
+  //   manual = 仅弹更新提示卡片，主按钮引导用户到推广页下载 dmg（YZ_MAC_AUTO_UPDATE=0 可强制回退）
   //   unsupported = 平台不支持
-  const updateMode = deps.updateMode || (isWin ? 'auto' : isMac ? 'manual' : 'unsupported');
+  const macAuto = String(env.YZ_MAC_AUTO_UPDATE || '').trim() !== '0';
+  const updateMode = deps.updateMode || (isWin ? 'auto' : isMac ? (macAuto ? 'auto' : 'manual') : 'unsupported');
   const autoUpdate = updateMode === 'auto';
   const supported = !!(autoUpdater && app && app.isPackaged && (isWin || isMac));
   const channel = resolveDesktopReleaseChannel({
@@ -69,6 +71,7 @@ function createDesktopUpdaterController(deps) {
   let activeDownloadPromise = null;
   let manualCheck = false;
   let promptOnDownloaded = false;
+  let manualFallback = false;
   let autoCheckTimer = null;
   let autoCheckInterval = null;
   let disposed = false;
@@ -105,6 +108,7 @@ function createDesktopUpdaterController(deps) {
         bytesPerSecond: Number(progress.bytesPerSecond) || 0,
       } : null,
       error: error || '',
+      manualFallback,
       checkedAt,
       installPendingOnQuit,
       canCheck: supported && status !== 'checking' && status !== 'downloading',
@@ -234,6 +238,20 @@ function createDesktopUpdaterController(deps) {
     }
   }
 
+  function fallbackToManual(reason, version) {
+    if (!isMac || !autoUpdate) return;
+    manualFallback = true;
+    const message = safeErrorMessage(reason);
+    try { log.warn('[updater] macOS 自动更新失败，回退引导下载:', message); } catch { /* ignore */ }
+    try {
+      if (onUpdateFallback) onUpdateFallback({ version: String(version || ''), error: message });
+      else if (onUpdateDetails) onUpdateDetails();
+    } catch (e) {
+      try { log.warn('[updater] 回退引导下载打开失败:', safeErrorMessage(e)); } catch { /* ignore */ }
+    }
+    emitState();
+  }
+
   async function checkUpdate(options = {}) {
     const manual = options.manual !== false;
     if (!supported) return { ok: false, state: snapshot(), error: error || '当前环境不支持在线更新' };
@@ -246,6 +264,7 @@ function createDesktopUpdaterController(deps) {
 
     manualCheck = manual;
     error = '';
+    manualFallback = false;
     progress = null;
     installPendingOnQuit = false;
     if (autoUpdater) autoUpdater.autoInstallOnAppQuit = false;
@@ -301,6 +320,7 @@ function createDesktopUpdaterController(deps) {
       } catch (e) {
         error = safeErrorMessage(e);
         setStatus('error', { error, checkedAt: Date.now(), progress: null });
+        fallbackToManual(e, updateInfo && updateInfo.version);
         return snapshot();
       } finally {
         activeDownloadPromise = null;
@@ -321,6 +341,7 @@ function createDesktopUpdaterController(deps) {
     } catch (e) {
       error = safeErrorMessage(e);
       setStatus('error', { error, checkedAt: Date.now() });
+      fallbackToManual(e, updateInfo && updateInfo.version);
       return { ok: false, state: snapshot(), error };
     }
   }
@@ -329,6 +350,7 @@ function createDesktopUpdaterController(deps) {
     progress = null;
     updateInfo = null;
     installPendingOnQuit = false;
+    manualFallback = false;
     error = '';
     checkedAt = 0;
     if (autoUpdater) autoUpdater.autoInstallOnAppQuit = false;

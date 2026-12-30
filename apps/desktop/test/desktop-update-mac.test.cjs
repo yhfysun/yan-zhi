@@ -64,9 +64,9 @@ function makeController(overrides = {}) {
   };
 }
 
-describe('macOS 更新提示卡片（B：引导下载模式）', () => {
-  test('darwin 默认进入 manual 模式：支持检查与弹卡片，但不提供自动下载/安装', () => {
-    const { controller, cleanup } = makeController();
+describe('macOS 更新提示卡片（B：引导下载回退模式）', () => {
+  test('manual 模式：支持检查与弹卡片，但不提供自动下载/安装', () => {
+    const { controller, cleanup } = makeController({ updateMode: 'manual' });
     try {
       const state = controller.getState();
       assert.equal(state.supported, true);
@@ -86,6 +86,7 @@ describe('macOS 更新提示卡片（B：引导下载模式）', () => {
     const notices = [];
     let details = 0;
     const { controller, fake, dialogs, cleanup } = makeController({
+      updateMode: 'manual',
       showUpdateNotice: async (options) => {
         notices.push(options);
         return 'primary';
@@ -111,7 +112,7 @@ describe('macOS 更新提示卡片（B：引导下载模式）', () => {
   });
 
   test('manual 模式下 downloadUpdate / installUpdate 明确拒绝并提示手动安装', async () => {
-    const { controller, fake, cleanup } = makeController();
+    const { controller, fake, cleanup } = makeController({ updateMode: 'manual' });
     try {
       controller.initialize();
       await controller.checkUpdate({ manual: false });
@@ -160,6 +161,67 @@ describe('macOS 更新提示卡片（B：引导下载模式）', () => {
       assert.equal(state.downloadMode, 'unsupported');
       assert.equal(state.status, 'disabled');
       assert.match(state.error, /Windows \/ macOS/);
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+describe('macOS 自动更新（A：zip 下载 + Squirrel.Mac + 失败降级）', () => {
+  test('darwin 默认 auto：弹「发现新版本」→ 下载 zip → 弹「新版本已就绪」→ 重启安装', async () => {
+    const notices = [];
+    const { controller, fake, cleanup } = makeController({
+      showUpdateNotice: async (options) => {
+        notices.push(options);
+        return 'primary';
+      },
+    });
+    try {
+      const state = controller.getState();
+      assert.equal(state.downloadMode, 'auto');
+      assert.equal(state.canCheck, true);
+      assert.equal(state.manualFallback, false);
+      controller.initialize();
+      await controller.checkUpdate({ manual: false });
+      await waitUntil(() => notices.length >= 2 && fake.installs === 1);
+      assert.equal(notices[0].primaryText, '下载更新');
+      assert.equal(notices[1].title, '新版本已就绪');
+      assert.equal(notices[1].version, '0.1.3');
+      assert.equal(notices[1].primaryText, '开始更新');
+      assert.equal(fake.downloads, 1);
+      assert.equal(controller.getState().manualFallback, false);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test('macOS 下载失败时调用引导下载降级，保留真实错误并标记 manualFallback', async () => {
+    const fallbacks = [];
+    const { controller, fake, cleanup } = makeController({
+      showUpdateNotice: async () => 'primary',
+      onUpdateFallback: (payload) => { fallbacks.push(payload); },
+    });
+    fake.downloadUpdate = async () => { throw new Error('Squirrel.Mac signature mismatch'); };
+    try {
+      controller.initialize();
+      await controller.checkUpdate({ manual: false });
+      await waitUntil(() => fallbacks.length >= 1);
+      assert.equal(fallbacks[0].version, '0.1.3');
+      assert.match(fallbacks[0].error, /signature mismatch/);
+      const state = controller.getState();
+      assert.equal(state.status, 'error');
+      assert.equal(state.manualFallback, true);
+      assert.match(state.error, /signature mismatch/);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test('YZ_MAC_AUTO_UPDATE=0 可强制回退引导下载模式', () => {
+    const { controller, cleanup } = makeController({ env: { YZ_MAC_AUTO_UPDATE: '0' } });
+    try {
+      assert.equal(controller.getState().downloadMode, 'manual');
+      assert.equal(controller.getState().canDownload, false);
     } finally {
       cleanup();
     }

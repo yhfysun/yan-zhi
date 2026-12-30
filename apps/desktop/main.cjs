@@ -2104,6 +2104,12 @@ function ensureDesktopUpdater() {
         if (!isSafeExternalUrl(url)) return;
         shell.openExternal(url).catch(() => {});
       },
+      onUpdateFallback: ({ version, error }) => {
+        console.warn('[updater] macOS 自动更新不可用，引导手动下载:', version, error);
+        const url = 'https://vigorduovex.xyz/promo/#download';
+        if (!isSafeExternalUrl(url)) return;
+        shell.openExternal(url).catch(() => {});
+      },
       logger: console,
     });
     desktopUpdaterController.initialize();

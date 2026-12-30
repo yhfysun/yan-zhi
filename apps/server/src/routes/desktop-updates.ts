@@ -64,9 +64,12 @@ export function parseDesktopRelease(raw: unknown, expectedChannel: string): Desk
   const channel = String(input.channel || expectedChannel).trim().toLowerCase();
   if (channel !== expectedChannel) throw new Error('release.json channel 与升级目录不一致');
   const file = assertSafeBasename(input.file, 'file');
-  const blockmapRaw = input.blockmap ? String(input.blockmap).trim() : `${file}.blockmap`;
-  const blockmap = assertSafeBasename(blockmapRaw, 'blockmap');
-  if (blockmap !== `${file}.blockmap`) throw new Error('blockmap 文件名必须与安装包匹配');
+  // Windows NSIS 包带 .blockmap 做差分更新；macOS zip 无 blockmap，允许留空。
+  const blockmapRaw = input.blockmap === undefined || input.blockmap === null
+    ? `${file}.blockmap`
+    : String(input.blockmap).trim();
+  const blockmap = blockmapRaw ? assertSafeBasename(blockmapRaw, 'blockmap') : '';
+  if (blockmap && blockmap !== `${file}.blockmap`) throw new Error('blockmap 文件名必须与安装包匹配');
   const sha512 = String(input.sha512 || '').trim();
   if (!sha512) throw new Error('release.json 缺少 sha512');
   const size = Number(input.size);

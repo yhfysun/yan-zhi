@@ -105,4 +105,32 @@ describe('桌面端公开升级接口', () => {
     expect(compareDesktopVersions('0.2.0', '0.1.9')).toBe(1);
     expect(compareDesktopVersions('0.1.2-beta.1', '0.1.2')).toBe(-1);
   });
+
+  it('macOS zip 渠道允许 blockmap 为空并产出 latest.yml', async () => {
+    const parsed = parseDesktopRelease({
+      version: '0.1.3',
+      channel: 'desktop-pro',
+      publishedAt: '2026-12-30T10:00:00.000Z',
+      releaseNotes: 'macOS 0.1.3',
+      file: 'yan-zhi-0.1.3-arm64-mac.zip',
+      sha512: 'maczipsha512',
+      size: 12345,
+      blockmap: '',
+    }, 'desktop-pro');
+    expect(parsed.blockmap).toBe('');
+
+    const macDir = path.join(rootDir, 'desktop-pro');
+    fs.mkdirSync(macDir, { recursive: true });
+    fs.writeFileSync(path.join(macDir, 'release.json'), JSON.stringify(parsed));
+    fs.writeFileSync(path.join(macDir, parsed.file), 'zip-payload');
+
+    const yml = await fetch(`${baseUrl}/api/desktop-updates/desktop-pro/latest.yml`);
+    expect(yml.status).toBe(200);
+    const body = await yml.text();
+    expect(body).toContain('version: 0.1.3');
+    expect(body).toContain('yan-zhi-0.1.3-arm64-mac.zip');
+    const installer = await fetch(`${baseUrl}/api/desktop-updates/desktop-pro/${parsed.file}`);
+    expect(installer.status).toBe(200);
+    expect(await installer.text()).toBe('zip-payload');
+  });
 });

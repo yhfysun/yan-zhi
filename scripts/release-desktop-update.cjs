@@ -9,7 +9,7 @@
  * 产物：
  *   shared/downloads/desktop/<channel>/release.json
  *   shared/downloads/desktop/<channel>/<安装包>
- *   shared/downloads/desktop/<channel>/<安装包>.blockmap
+ *   shared/downloads/desktop/<channel>/<安装包>.blockmap（仅 Windows NSIS exe）
  *
  * 服务端 /api/desktop-updates/<channel>/latest.yml 会实时读取 release.json，
  * 所以升级入口无需重启后端。
@@ -103,10 +103,10 @@ function printHelp() {
 
 必填:
   --channel=<local-personal|local-enterprise|network|其它合法渠道>
-  --file=<electron-builder 生成的 Setup exe>
+  --file=<electron-builder 生成的 Setup exe 或 macOS zip>
 
 可选:
-  --blockmap=<文件>         默认取 <file>.blockmap
+  --blockmap=<文件>         默认取 <file>.blockmap（macOS zip 不需要）
   --version=<x.y.z>         默认从安装包文件名提取
   --notes=<更新说明>
   --notes-file=<文本文件>
@@ -124,7 +124,11 @@ function inferVersion(filePath, explicit) {
   }
   // 安装包名会在版本号后追加 -x64-local-personal / -x64-shell 等平台后缀，
   // 这些后缀不是 semver 预发布号，不能一起吞进 version。
-  const match = /Setup-(\d+\.\d+\.\d+)-/i.exec(path.basename(filePath));
+  const base = path.basename(filePath);
+  // Windows: yan-zhi-Setup-0.1.3-x64-local-personal.exe
+  // macOS:   yan-zhi-0.1.3-arm64-mac.zip
+  const match = /Setup-(\d+\.\d+\.\d+)-/i.exec(base)
+    || /(?:^|[-_])(\d+\.\d+\.\d+)(?:[-_.]|$)/.exec(base);
   if (!match) fail('无法从安装包文件名推断版本，请传 --version=x.y.z');
   return match[1];
 }
@@ -153,21 +157,25 @@ function run(cmd, args, options = {}) {
 
 function remoteInstallScript(remoteDir, channel, remoteTemp, file, blockmap) {
   const remoteChannelDir = `${remoteDir}/shared/downloads/desktop/${channel}`;
+  const blockmapLines = blockmap ? `BLOCKMAP=${shq(blockmap)}
+mv -f "$TMP/$BLOCKMAP" "$DEST/.$BLOCKMAP.next"
+mv -f "$DEST/.$BLOCKMAP.next" "$DEST/$BLOCKMAP"
+` : '';
+  const chmodTargets = blockmap
+    ? '"$DEST/$FILE" "$DEST/$BLOCKMAP" "$DEST/release.json"'
+    : '"$DEST/$FILE" "$DEST/release.json"';
   return `set -euo pipefail
 REMOTE_DIR=${shq(remoteDir)}
 DEST=${shq(remoteChannelDir)}
 TMP=${shq(remoteTemp)}
 FILE=${shq(file)}
-BLOCKMAP=${shq(blockmap)}
-mkdir -p "$DEST"
+${blockmapLines}mkdir -p "$DEST"
 chmod 755 "$DEST"
 mv -f "$TMP/$FILE" "$DEST/.$FILE.next"
 mv -f "$DEST/.$FILE.next" "$DEST/$FILE"
-mv -f "$TMP/$BLOCKMAP" "$DEST/.$BLOCKMAP.next"
-mv -f "$DEST/.$BLOCKMAP.next" "$DEST/$BLOCKMAP"
 mv -f "$TMP/release.json" "$DEST/.release.json.next"
 mv -f "$DEST/.release.json.next" "$DEST/release.json"
-chmod 644 "$DEST/$FILE" "$DEST/$BLOCKMAP" "$DEST/release.json"
+chmod 644 ${chmodTargets}
 if getent passwd yanzhi >/dev/null 2>&1; then
   chown -R yanzhi:yanzhi "$REMOTE_DIR/shared/downloads/desktop"
 fi
@@ -188,12 +196,18 @@ async function main() {
   const filePath = path.resolve(ROOT, opts.file);
   if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) fail(`安装包不存在: ${filePath}`);
   const file = path.basename(filePath);
-  const blockmapPath = path.resolve(ROOT, opts.blockmap || `${filePath}.blockmap`);
-  if (!fs.existsSync(blockmapPath) || !fs.statSync(blockmapPath).isFile()) {
-    fail(`blockmap 不存在: ${blockmapPath}（electron-builder 默认会生成）`);
+  const needsBlockmap = file.toLowerCase().endsWith('.exe');
+  const blockmapPath = needsBlockmap
+    ? path.resolve(ROOT, opts.blockmap || `${filePath}.blockmap`)
+    : '';
+  if (needsBlockmap) {
+    if (!fs.existsSync(blockmapPath) || !fs.statSync(blockmapPath).isFile()) {
+      fail(`blockmap 不存在: ${blockmapPath}（electron-builder 默认会生成）`);
+    }
+    const bm = path.basename(blockmapPath);
+    if (bm !== `${file}.blockmap`) fail('blockmap 必须与安装包同名并追加 .blockmap');
   }
-  const blockmap = path.basename(blockmapPath);
-  if (blockmap !== `${file}.blockmap`) fail('blockmap 必须与安装包同名并追加 .blockmap');
+  const blockmap = needsBlockmap ? path.basename(blockmapPath) : '';
 
   const version = inferVersion(filePath, opts.version);
   assertReleaseReady({ version });
@@ -260,13 +274,17 @@ async function main() {
     '-o', 'ConnectTimeout=20',
   ];
   run('ssh', [...sshCommon, target, `mkdir -p ${shq(remoteTemp)}`]);
-  run('scp', [...scpCommon, filePath, blockmapPath, localCatalog, `${target}:${remoteTemp}/`]);
+  run('scp', [...scpCommon, filePath, ...(blockmapPath ? [blockmapPath] : []), localCatalog, `${target}:${remoteTemp}/`]);
   const script = remoteInstallScript(remoteDir, channel, remoteTemp, file, blockmap);
   run('ssh', [...sshCommon, target, 'bash -s'], { input: script, stdio: ['pipe', 'inherit', 'inherit'] });
   console.log(`[release-desktop-update] 发布完成: ${channel} v${version}`);
 }
 
-main().catch((error) => {
-  console.error(error && error.stack ? error.stack : String(error));
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error && error.stack ? error.stack : String(error));
+    process.exit(1);
+  });
+}
+
+module.exports = { inferVersion, remoteInstallScript, normalizeChannel };
