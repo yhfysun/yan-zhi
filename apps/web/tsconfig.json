@@ -4,5 +4,5 @@
     "outDir": "dist",
     "types": ["vite/client"]
   },
-  "include": ["src"]
+  "include": ["src", "../../packages/ui/src/**/*.d.ts"]
 }
