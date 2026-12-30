@@ -461,8 +461,12 @@ const totalBytes = (() => {
   const members = ['python'];
   if (fs.existsSync(toolsDir)) members.push('python-tools');
   try { fs.rmSync(zipPath, { force: true }); } catch { /* 首次 */ }
-  // Windows 用系统自带 bsdtar（tar.exe）；macOS/Linux 用系统 tar（macOS 同为 bsdtar）。
-  const tarBin = process.platform === 'win32' ? 'tar.exe' : 'tar';
+  // Windows 用系统自带 bsdtar（tar.exe）；PATH 里的 tar.exe 可能是 Git Bash GNU tar，
+  // 会把绝对路径中的 C: 误判为远程 host（Cannot connect to C），故显式指向 System32。
+  const systemTar = 'C:\\Windows\\System32\\tar.exe';
+  const tarBin = process.platform === 'win32'
+    ? (fs.existsSync(systemTar) ? systemTar : 'tar.exe')
+    : 'tar';
   try {
     execFileSync(tarBin, ['-acf', zipPath, '-C', resDir, ...excludes, ...members], {
       stdio: 'inherit',

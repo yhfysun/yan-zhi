@@ -18,6 +18,15 @@ import { db } from '../db.js';
 import type { NewsDigestItem, NewsDigestPayload, NewsDigestSection, NewsItem } from '@yan-zhi/shared';
 import { getNewsFeed, getUserFeedSources } from './news-service.js';
 import { classifyByRule } from './sentiment-service.js';
+
+// nodejs-mobile 老 V8 不认字面量 \p{...}（解析期即炸），运行时构造 + 显式字符类降级（同 experience.ts PUNCT_RE）
+const PUNCT_CLASS = '!"#$%&\'()*+,\\-./:;<=>?@\\[\\\\\\]^_`{|}~¥€£\u3001\u3002\uFF01\uFF1F\uFF1B\uFF1A\u201C\u201D\u2018\u2019\uFF08\uFF09\u300A\u300B\u3008\u3009\u3010\u3011\u2026\u2014\u00B7\uFF5E';
+const TITLE_STRIP_RE: RegExp = (() => {
+  try { return new RegExp('[\\s\\p{P}\\p{S}]+', 'gu'); } catch { return new RegExp('[\\s' + PUNCT_CLASS + ']+', 'g'); }
+})();
+const TITLE_SPACE_RE: RegExp = (() => {
+  try { return new RegExp('[\\p{P}\\p{S}]+', 'gu'); } catch { return new RegExp('[' + PUNCT_CLASS + ']+', 'g'); }
+})();
 import { callModel, findDefaultModel } from './memory-llm.js';
 import { createLogger } from './logger.js';
 
@@ -108,7 +117,7 @@ export function saveDigestPrefs(userId: string, patch: Partial<DigestPrefs>): Di
 
 /** 标题归一：去标点/空白，转小写；CJK 与拉丁都退化成可比较的字符序列 */
 export function normalizeTitle(t: string): string {
-  return String(t || '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+  return String(t || '').toLowerCase().replace(TITLE_STRIP_RE, '');
 }
 
 /**
@@ -117,7 +126,7 @@ export function normalizeTitle(t: string): string {
  *   而分词必须保留词边界，否则 `new orders` 会粘成一个 token。
  */
 export function titleTokens(t: string): Set<string> {
-  const spaced = String(t || '').toLowerCase().replace(/[\p{P}\p{S}]+/gu, ' ');
+  const spaced = String(t || '').toLowerCase().replace(TITLE_SPACE_RE, ' ');
   const out = new Set<string>();
   for (const m of spaced.match(/[a-z0-9]+/g) || []) out.add(m);
   for (const seg of spaced.match(/[\u4e00-\u9fff]+/g) || []) {

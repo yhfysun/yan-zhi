@@ -11,6 +11,15 @@ import { createLogger } from './logger.js';
 
 const logger = createLogger('meeting-archaeology');
 
+// nodejs-mobile 老 V8 不认字面量 \p{...}（解析期即炸），运行时构造 + 显式字符类降级（同 experience.ts PUNCT_RE）
+const TOKEN_SPLIT_RE: RegExp = (() => {
+  try {
+    return new RegExp('[\\p{P}\\p{S}\\s]+', 'gu');
+  } catch {
+    return new RegExp('[\\s!"#$%&\'()*+,\\-./:;<=>?@\\[\\\\\\]^_`{|}~¥€£\u3001\u3002\uFF01\uFF1F\uFF1B\uFF1A\u201C\u201D\u2018\u2019\uFF08\uFF09\u300A\u300B\u3008\u3009\u3010\u3011\u2026\u2014\u00B7\uFF5E]+', 'g');
+  }
+})();
+
 export type MeetingItemKind = 'decision' | 'action' | 'question';
 
 export interface MeetingItemRow {
@@ -76,7 +85,7 @@ export function searchMeetingItems(userId: string, q: MeetingItemQuery = {}): Me
 
 /** 词面重叠度（无分词依赖）：CJK 二元组 + 拉丁词 */
 function tokens(t: string): Set<string> {
-  const s = String(t || '').toLowerCase().replace(/[\p{P}\p{S}\s]+/gu, ' ');
+  const s = String(t || '').toLowerCase().replace(TOKEN_SPLIT_RE, ' ');
   const out = new Set<string>();
   for (const m of s.match(/[a-z0-9]+/g) || []) out.add(m);
   for (const seg of s.match(/[\u4e00-\u9fff]+/g) || []) {
