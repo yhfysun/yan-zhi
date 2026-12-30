@@ -98,6 +98,9 @@ describe('桌面端统一库与旧 personal.db 迁移', () => {
     const serverDb = fs.readFileSync(path.join(root, 'apps/server/src/db.ts'), 'utf8');
     expect(serverDb).toContain('takeoverPersonalDbFiles(dataDir)');
     expect(serverDb).toContain('await mergePersonalDbInto(db, dataDir)');
+    const unify = fs.readFileSync(path.join(root, 'apps/server/src/services/desktop-db-unify.ts'), 'utf8');
+    expect(unify).toContain("sql NOT LIKE '%VIRTUAL TABLE%'");
+    expect(unify).toContain('db.loadExtension(vecPath)');
     const builder = fs.readFileSync(path.join(root, 'apps/desktop/scripts/build-all-editions.cjs'), 'utf8');
     expect(builder).toContain('assertProductModeMatchesSuffix(suffix)');
     expect(builder).toContain("suffix.includes('local-enterprise') && mode !== 'enterprise'");

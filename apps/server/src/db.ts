@@ -143,17 +143,6 @@ export const dbFilePath = DB_PATH;
 // import { db } 拿到的必是已就绪连接。
 const opened = await openSqlite(DB_PATH);
 export const db: YzSqliteDb = opened.db;
-// 桌面端统一库：data.db 与旧 personal.db 共存时按主键并表，归档旧库而不删除
-try {
-  const unified = await mergePersonalDbInto(db, dataDir);
-  if (unified.mergedRows > 0) {
-    logger.info(
-      `[db] 已把旧 personal.db 并入统一库 data.db：${unified.mergedTables} 表 / ${unified.mergedRows} 行`,
-    );
-  }
-} catch (err) {
-  logger.warn('[db] 旧 personal.db 合并失败（data.db 仍可用，旧库保留待排查）:', err instanceof Error ? err.message : err);
-}
 
 /**
  * message 表「列表/上下文」安全列白名单 —— **不含 `system_prompt_snapshot`**。
@@ -432,6 +421,19 @@ if (DB_DRIVER === 'better-sqlite3') {
   logger.warn('[db] sql.js（WASM）驱动不支持加载 sqlite-vec，向量检索功能降级为关键词检索');
 }
 export const hasSqliteVec = sqliteVecLoaded;
+
+// 桌面端统一库：data.db 与旧 personal.db 共存时按主键并表，归档旧库而不删除
+// ★ 必须在 sqlite-vec 扩展加载之后执行，否则读取含 vec0 虚拟表的旧库会报 no such module
+try {
+  const unified = await mergePersonalDbInto(db, dataDir);
+  if (unified.mergedRows > 0) {
+    logger.info(
+      `[db] 已把旧 personal.db 并入统一库 data.db：${unified.mergedTables} 表 / ${unified.mergedRows} 行`,
+    );
+  }
+} catch (err) {
+  logger.warn('[db] 旧 personal.db 合并失败（data.db 仍可用，旧库保留待排查）:', err instanceof Error ? err.message : err);
+}
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS user (

@@ -12,6 +12,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { openSqlite, type YzSqliteDb } from './sqlite-driver.js';
 import { isDesktopSharedDatabase } from '../product-mode.js';
 
@@ -49,8 +50,29 @@ function columnsOf(db: YzSqliteDb, table: string): Array<{ name: string; notnull
 }
 
 function tableNamesOf(db: YzSqliteDb): string[] {
-  return (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all() as Array<{ name: string }>)
-    .map((r) => r.name);
+  // 排除 vec0/FTS 虚拟表：它们依赖扩展模块且不参与跨库业务数据合并
+  return (db.prepare(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND sql NOT LIKE '%VIRTUAL TABLE%'",
+  ).all() as Array<{ name: string }>).map((r) => r.name);
+}
+
+/** 只读打开旧 personal.db：先加载 vec0 扩展，避免含向量虚拟表的库在读取 schema 时报 no such module */
+async function openLegacyReadonly(dbPath: string): Promise<YzSqliteDb> {
+  const { db } = await openSqlite(dbPath, { readonly: true });
+  if (db.loadExtension) {
+    try {
+      const require = createRequire(import.meta.url);
+      let vecPath: string = require('sqlite-vec').getLoadablePath();
+      const asarIdx = vecPath.toLowerCase().indexOf(`.asar${path.sep}`);
+      if (asarIdx !== -1) {
+        vecPath = vecPath.slice(0, asarIdx + '.asar'.length) + '.unpacked' + vecPath.slice(asarIdx + '.asar'.length);
+      }
+      db.loadExtension(vecPath);
+    } catch {
+      // 扩展不可用仍可继续：虚拟表已在 tableNamesOf 中排除
+    }
+  }
+  return db;
 }
 
 /**
@@ -68,7 +90,7 @@ export async function mergePersonalDbInto(
   if (!fs.existsSync(legacy)) return result;
 
   const targetTables = new Set(tableNamesOf(targetDb));
-  const { db: src } = await openSqlite(legacy, { readonly: true });
+  const src = await openLegacyReadonly(legacy);
   try {
     const run = targetDb.transaction(() => {
       for (const table of tableNamesOf(src)) {
