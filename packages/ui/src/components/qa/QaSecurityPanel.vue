@@ -9,6 +9,7 @@
         <button class="qa-sec-icon-btn" type="button" title="刷新扫描历史" aria-label="刷新扫描历史" @click="refreshJobs">
           <el-icon><Refresh /></el-icon>
         </button>
+        <button class="qa-feature-link" type="button" @click="openSecurityTemplate">报告模板</button>
         <button class="qa-feature-link" type="button" @click="openSecurityMode">
           <el-icon><Lock /></el-icon>
           <span>打开安全模式</span>
@@ -152,6 +153,10 @@
                 <el-icon><Download /></el-icon>
                 <span>导出报告</span>
               </button>
+              <button type="button" :disabled="actionBusy !== ''" @click="openFormalReport">
+                <el-icon><Document /></el-icon>
+                <span>正式报告</span>
+              </button>
             </div>
           </div>
 
@@ -231,6 +236,13 @@
         </template>
       </section>
     </div>
+
+    <QaReportPreview
+      v-model:visible="formalPreviewVisible"
+      :title="formalPreviewTitle"
+      :markdown="formalPreviewMarkdown"
+      :filename="formalPreviewFilename"
+    />
   </section>
 </template>
 
@@ -241,6 +253,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   Check,
   CircleCheck,
+  Document,
   Download,
   Lock,
   Refresh,
@@ -257,6 +270,7 @@ import type {
   QaSecuritySeverity,
 } from '@yan-zhi/shared';
 import { api } from '../../api/client';
+import QaReportPreview from './QaReportPreview.vue';
 
 type TestType = 'security' | 'pentest';
 type SeverityFilter = 'all' | QaSecuritySeverity;
@@ -280,6 +294,10 @@ const selectedJobId = ref('');
 const selectedJob = ref<QaSecurityJobDetail | null>(null);
 const severityFilter = ref<SeverityFilter>('all');
 const showSuppressed = ref(false);
+const formalPreviewVisible = ref(false);
+const formalPreviewTitle = ref('安全测试报告');
+const formalPreviewMarkdown = ref('');
+const formalPreviewFilename = ref('security-formal-report.md');
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 let loadingJobs = false;
 
@@ -636,6 +654,42 @@ async function exportReport(): Promise<void> {
       return;
     }
     downloadBase64(res.data.base64, res.data.filename, res.data.mimeType);
+  } finally {
+    actionBusy.value = '';
+  }
+}
+
+async function openSecurityTemplate(): Promise<void> {
+  const res = await api.post<{ markdown: string; filename: string }>(
+    '/plugin/sec-lab/report/export',
+    { format: 'template' },
+  );
+  if ('error' in res) {
+    ElMessage.error(String(res.error));
+    return;
+  }
+  formalPreviewTitle.value = '安全测试报告模板';
+  formalPreviewMarkdown.value = res.data.markdown || '';
+  formalPreviewFilename.value = res.data.filename || 'security-report-template.md';
+  formalPreviewVisible.value = true;
+}
+
+async function openFormalReport(): Promise<void> {
+  if (!selectedJob.value || actionBusy.value) return;
+  actionBusy.value = 'report';
+  try {
+    const res = await api.post<{ filename: string; markdown: string; title: string; count: number }>(
+      '/plugin/sec-lab/report/export',
+      { format: 'formal', jobId: selectedJob.value.id },
+    );
+    if ('error' in res) {
+      ElMessage.error(String(res.error));
+      return;
+    }
+    formalPreviewTitle.value = res.data.title || '安全测试报告';
+    formalPreviewMarkdown.value = res.data.markdown || '';
+    formalPreviewFilename.value = res.data.filename || 'security-formal-report.md';
+    formalPreviewVisible.value = true;
   } finally {
     actionBusy.value = '';
   }

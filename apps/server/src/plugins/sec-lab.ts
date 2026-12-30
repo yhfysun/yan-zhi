@@ -23,6 +23,7 @@ import {
   type ScopeEntry, type SecConfig,
 } from './sec-lab-guard.js';
 import { renderOutput, sortFindings, type Finding, type ToolOutput } from './sec-lab-types.js';
+import { buildFormalSecurityReport, SECURITY_REPORT_TEMPLATE } from './sec-lab/report-formal.js';
 // ★ 宿主能力走宿主桥（mode-pluginization P3）。
 import { pushPluginAudit } from '../host-bridge.js';
 import { getAuthMode } from '../rbac.js';
@@ -2886,7 +2887,37 @@ function registerRoutes(ctx: PluginContext) {
     r.post('/report/export', async (req: unknown, res: unknown) => {
       const b = bodyOf(req);
       const format = String(b.format || 'docx').toLowerCase();
-      if (!['docx', 'pdf', 'markdown'].includes(format)) return fail(res, 400, 'format 仅支持 docx / pdf / markdown');
+      if (format === 'template') {
+        return json(res, {
+          data: {
+            filename: 'security-report-template.md',
+            mimeType: 'text/markdown',
+            base64: Buffer.from(SECURITY_REPORT_TEMPLATE, 'utf8').toString('base64'),
+            markdown: SECURITY_REPORT_TEMPLATE,
+            count: 0,
+          },
+        });
+      }
+      if (!['docx', 'pdf', 'markdown', 'formal'].includes(format)) return fail(res, 400, 'format 仅支持 docx / pdf / markdown / formal / template');
+      if (format === 'formal') {
+        const jobs = await loadList<ScanJob>(K_SCAN_JOBS);
+        const jobId = b.jobId ? String(b.jobId) : undefined;
+        const job = jobId ? jobs.find((j) => j.id === jobId) : jobs.filter((j) => j.status === 'done').slice(-1)[0];
+        if (!job) return fail(res, 400, '未找到已完成的安全扫描作业');
+        const previous = jobId ? jobs.filter((j) => j.status === 'done' && j.id !== jobId && j.createdAt <= job.createdAt).slice(-1)[0] : undefined;
+        const formal = buildFormalSecurityReport({ job, previousJob: previous });
+        return json(res, {
+          data: {
+            filename: `security-formal-${job.id}-${Date.now().toString(36)}.md`,
+            mimeType: 'text/markdown',
+            base64: Buffer.from(formal.markdown, 'utf8').toString('base64'),
+            markdown: formal.markdown,
+            title: formal.title,
+            counts: formal.counts,
+            count: formal.activeCount,
+          },
+        });
+      }
       let report: { text: string; count: number };
       try {
         report = buildReportExport({

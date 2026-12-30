@@ -5,6 +5,11 @@ import type {
   QaAssertion,
   QaEnvironment,
   QaEnvironmentVariable,
+  QaPerformanceCaseFormat,
+  QaPerformanceImportResult,
+  QaPerformanceResult,
+  QaPerformanceTestCase,
+  QaPerformanceThresholds,
   QaRequestDefinition,
   QaRun,
   QaSuiteResult,
@@ -13,6 +18,9 @@ import type { PluginStorage } from '@yan-zhi/core';
 import { runQaRequest } from './protocol-runner.js';
 import { runHttpPerformanceTest } from './performance-runner.js';
 import { detectAppScanStatus, runAppScan } from './appscan-runner.js';
+import { importPerformanceArtifact, MAX_IMPORT_BYTES } from './performance-cases.js';
+import { buildPerformanceReport, PERFORMANCE_REPORT_TEMPLATE } from './performance-report.js';
+import { SECURITY_REPORT_TEMPLATE } from '../plugins/sec-lab/report-formal.js';
 import { dataDir } from '../host-bridge.js';
 
 const SECRET_MASK = '********';
@@ -23,7 +31,7 @@ function userIdOf(req: Request): string {
   return String((req as Request & { user?: { userId?: string } }).user?.userId || 'guest');
 }
 
-function keyOf(kind: 'requests' | 'environments' | 'runs' | 'performance', userId: string): string {
+function keyOf(kind: 'requests' | 'environments' | 'runs' | 'performance' | 'performance_cases', userId: string): string {
   return `${kind}:${userId}`;
 }
 
@@ -672,6 +680,192 @@ export function createQaRouter(storage: PluginStorage): Router {
       res.json({ data: list.slice().reverse() });
     } catch (error) {
       fail(res, 500, `读取性能测试历史失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
+
+  router.get('/report/templates', (_req: Request, res: Response) => {
+    res.json({
+      data: {
+        performance: PERFORMANCE_REPORT_TEMPLATE,
+        security: SECURITY_REPORT_TEMPLATE,
+      },
+    });
+  });
+
+  router.get('/performance/cases', async (req: Request, res: Response) => {
+    try {
+      const list = await loadList<QaPerformanceTestCase>(storage, keyOf('performance_cases', userIdOf(req)));
+      res.json({ data: list.slice().reverse() });
+    } catch (error) {
+      fail(res, 500, `读取性能用例失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
+
+  router.post('/performance/cases', async (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const userId = userIdOf(req);
+      const key = keyOf('performance_cases', userId);
+      const list = await loadList<QaPerformanceTestCase>(storage, key);
+      const index = typeof body.id === 'string' ? list.findIndex((item) => item.id === body.id) : -1;
+      const raw = body.case && typeof body.case === 'object' ? body.case as Record<string, unknown> : body;
+      const steps = Array.isArray(raw.steps)
+        ? raw.steps.flatMap((item): QaPerformanceTestCase['steps'] => {
+          if (!item || typeof item !== 'object') return [];
+          const s = item as Record<string, unknown>;
+          const url = String(s.url || '').trim();
+          if (!/^https?:\/\//i.test(url)) return [];
+          return [{
+            name: String(s.name || `${String(s.method || 'GET').toUpperCase()} ${url}`).slice(0, 120),
+            method: String(s.method || 'GET').toUpperCase(),
+            url,
+            ...(s.headers && typeof s.headers === 'object' && !Array.isArray(s.headers)
+              ? { headers: Object.fromEntries(Object.entries(s.headers as Record<string, unknown>).map(([k, v]) => [k, String(v)])) }
+              : {}),
+            ...(typeof s.body === 'string' && s.body ? { body: s.body.slice(0, 8000) } : {}),
+          }];
+        })
+        : [];
+      if (!steps.length) {
+        fail(res, 400, '用例至少需要一个 http:// 或 https:// 步骤');
+        return;
+      }
+      const clamp = (value: unknown, fallback: number, min: number, max: number) => {
+        const n = Number(value);
+        return Number.isFinite(n) ? Math.min(Math.max(Math.trunc(n), min), max) : fallback;
+      };
+      const thresholdsRaw = raw.thresholds && typeof raw.thresholds === 'object'
+        ? raw.thresholds as Record<string, unknown>
+        : undefined;
+      const thresholds: QaPerformanceThresholds | undefined = thresholdsRaw ? {
+        ...(Number(thresholdsRaw.p95Ms) > 0 ? { p95Ms: Number(thresholdsRaw.p95Ms) } : {}),
+        ...(Number(thresholdsRaw.errorRatePct) >= 0 ? { errorRatePct: Number(thresholdsRaw.errorRatePct) } : {}),
+        ...(Number(thresholdsRaw.minRps) > 0 ? { minRps: Number(thresholdsRaw.minRps) } : {}),
+      } : undefined;
+      const next: QaPerformanceTestCase = {
+        id: index >= 0 ? list[index].id : idOf('qa_case'),
+        name: String(raw.name || '未命名性能用例').trim().slice(0, 120),
+        source: raw.source === 'imported' ? 'imported' : 'manual',
+        format: typeof raw.format === 'string' ? raw.format as QaPerformanceCaseFormat : undefined,
+        description: typeof raw.description === 'string' ? raw.description.slice(0, 500) : undefined,
+        concurrency: clamp(raw.concurrency, 10, 1, 200),
+        rampUpSec: clamp(raw.rampUpSec, 0, 0, 60),
+        durationSec: clamp(raw.durationSec, 10, 1, 300),
+        ...(raw.timeoutMs !== undefined ? { timeoutMs: clamp(raw.timeoutMs, 10000, 100, 60000) } : {}),
+        steps,
+        ...(thresholds && Object.keys(thresholds).length ? { thresholds } : {}),
+        warnings: Array.isArray(raw.warnings) ? raw.warnings.map((w) => String(w)).slice(0, 20) : [],
+        createdAt: index >= 0 ? list[index].createdAt : Date.now(),
+        updatedAt: Date.now(),
+      };
+      if (index >= 0) list[index] = next;
+      else list.push(next);
+      await saveList(storage, key, list.slice(-50));
+      res.json({ data: next });
+    } catch (error) {
+      fail(res, 500, `保存性能用例失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
+
+  router.delete('/performance/cases/:id', async (req: Request, res: Response) => {
+    try {
+      const userId = userIdOf(req);
+      const key = keyOf('performance_cases', userId);
+      const list = await loadList<QaPerformanceTestCase>(storage, key);
+      const next = list.filter((item) => item.id !== req.params.id);
+      if (next.length === list.length) {
+        fail(res, 404, '性能用例不存在');
+        return;
+      }
+      await saveList(storage, key, next);
+      res.json({ data: { ok: true } });
+    } catch (error) {
+      fail(res, 500, `删除性能用例失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
+
+  router.post('/performance/cases/import', async (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const text = String(body.text || '');
+      if (Buffer.byteLength(text, 'utf8') > MAX_IMPORT_BYTES) {
+        fail(res, 413, '导入文件超过 2MB 上限');
+        return;
+      }
+      const parsed = importPerformanceArtifact(text, typeof body.filename === 'string' ? body.filename : undefined,
+        typeof body.format === 'string' ? body.format : undefined);
+      const warnings = [...parsed.warnings, ...(parsed.case?.warnings || [])];
+      const userId = userIdOf(req);
+      if (parsed.case && body.save !== false) {
+        const key = keyOf('performance_cases', userId);
+        const list = await loadList<QaPerformanceTestCase>(storage, key);
+        list.push(parsed.case);
+        await saveList(storage, key, list.slice(-50));
+      }
+      if (parsed.kind === 'result' && body.save !== false) {
+        const incoming = parsed.results?.length ? parsed.results : parsed.result ? [parsed.result] : [];
+        const key = keyOf('performance', userId);
+        const history = await loadList<QaPerformanceResult>(storage, key);
+        history.push(...incoming);
+        await saveList(storage, key, history.slice(-MAX_PERFORMANCE_RUNS));
+      }
+      res.json({ data: { ...parsed, warnings } satisfies QaPerformanceImportResult });
+    } catch (error) {
+      fail(res, 400, `导入性能用例失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
+
+  router.post('/performance/runs/import', async (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const text = String(body.text || '');
+      if (Buffer.byteLength(text, 'utf8') > MAX_IMPORT_BYTES) {
+        fail(res, 413, '导入结果超过 2MB 上限');
+        return;
+      }
+      const parsed = importPerformanceArtifact(text, typeof body.filename === 'string' ? body.filename : undefined,
+        typeof body.format === 'string' ? body.format : undefined);
+      if (parsed.kind !== 'result') {
+        fail(res, 400, '导入内容是用例而非结果，请使用 /performance/cases/import');
+        return;
+      }
+      const incoming = parsed.results?.length ? parsed.results : parsed.result ? [parsed.result] : [];
+      const userId = userIdOf(req);
+      const key = keyOf('performance', userId);
+      const history = await loadList<QaPerformanceResult>(storage, key);
+      history.push(...incoming);
+      await saveList(storage, key, history.slice(-MAX_PERFORMANCE_RUNS));
+      res.json({ data: { imported: incoming, warnings: parsed.warnings } });
+    } catch (error) {
+      fail(res, 400, `导入性能结果失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
+
+  router.post('/performance/report', async (req: Request, res: Response) => {
+    try {
+      const userId = userIdOf(req);
+      const body = (req.body || {}) as Record<string, unknown>;
+      const [history, cases] = await Promise.all([
+        loadList<QaPerformanceResult>(storage, keyOf('performance', userId)),
+        loadList<QaPerformanceTestCase>(storage, keyOf('performance_cases', userId)),
+      ]);
+      const ids = Array.isArray(body.runIds) ? new Set(body.runIds.map((item) => String(item))) : null;
+      const selected = ids && ids.size ? history.filter((item) => ids.has(item.id)) : history.slice(0, 10);
+      const selectedCase = typeof body.caseId === 'string'
+        ? cases.find((item) => item.id === body.caseId)
+        : undefined;
+      const thresholds = body.thresholds && typeof body.thresholds === 'object'
+        ? body.thresholds as QaPerformanceThresholds
+        : undefined;
+      const built = buildPerformanceReport({
+        runs: selected,
+        case: selectedCase,
+        thresholds,
+        environmentNote: typeof body.environmentNote === 'string' ? body.environmentNote : undefined,
+      });
+      res.json({ data: { ...built, template: PERFORMANCE_REPORT_TEMPLATE } });
+    } catch (error) {
+      fail(res, 400, `生成性能测试报告失败：${error instanceof Error ? error.message : String(error)}`);
     }
   });
 

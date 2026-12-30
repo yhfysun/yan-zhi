@@ -65,6 +65,7 @@ import { EDA_LCEDA_SKILL_SEEDS } from './skills/eda-lceda.generated.js';
 import { VISUAL_PERSISTENCE_SKILL_SEEDS } from './skills/visual-persistence-skills.js';
 // 2026-12-23：MengTo Game VFX（规则化特效）+ Character Rig（骨骼/多足）引擎无关补录（四项目融入方案 §2）。
 import { MENGTO_GAME_SKILL_SEEDS } from './skills/mengto-game-skills.js';
+import { QA_REPORT_SKILL_SEEDS } from './skills/qa-report-skills.js';
 // 2026-12-23：多设备并行操控（四项目融入方案 §3 NOCA，复用既有 deviceId 会话隔离 + spawn_subagent + verify，不造新编排）。
 import { NOCA_MULTI_DEVICE_SKILL_SEEDS } from './skills/noca-multi-device-skills.js';
 // 2026-12-26：包工头式分级分包（GitHub邪修AI融入方案 §1，提炼 cheap-ag 方法论，配合候选池 routing=cost 落地）
@@ -7261,6 +7262,8 @@ theme
   ...VISUAL_PERSISTENCE_SKILL_SEEDS,
   // 2026-12-23：MengTo Game VFX + Character Rig 引擎无关补录（四项目融入方案 §2，只取方法论，Web 等价实现）。
   ...MENGTO_GAME_SKILL_SEEDS,
+  // 2026-12-30：测试模式正式报告方法论（性能/安全报告编写规范，去 AI 味、标准化骨架）。
+  ...QA_REPORT_SKILL_SEEDS,
   // 2026-12-23：多设备并行操控（四项目融入方案 §3 NOCA，把既有 deviceId 会话 + spawn_subagent + verify 组合成群控纪律）。
   ...NOCA_MULTI_DEVICE_SKILL_SEEDS,
   // 2026-12-26：包工头式分级分包（GitHub邪修AI融入方案 §1，配合候选池 routing=cost 的成本分包方法论）
@@ -7397,6 +7400,8 @@ const SKILL_BODY_REFRESH_IDS = ['skill_anime_storyboard', 'skill_knowledge_award
   ...VISUAL_PERSISTENCE_SKILL_SEEDS.map((s) => s.id),
   // 2026-12-23：MengTo Game VFX + Character Rig（新内置一律进白名单，老库同 id 行才能刷到新 body）。
   ...MENGTO_GAME_SKILL_SEEDS.map((s) => s.id),
+  // 2026-12-30：性能/安全测试报告编写规范（新内置进白名单，老库同步拿到新正文与 references）。
+  ...QA_REPORT_SKILL_SEEDS.map((s) => s.id),
   // 2026-12-23：多设备并行操控（新内置一律进白名单）。
   ...NOCA_MULTI_DEVICE_SKILL_SEEDS.map((s) => s.id),
   // 2026-12-26：包工头式分级分包——一律进入正文刷新，旧库同 id 行可被刷成新 body。

@@ -5,8 +5,52 @@
         <span class="qa-feature-eyebrow">性能测试</span>
         <h2>HTTP / HTTPS 压测</h2>
       </div>
-      <span class="qa-feature-chip"><el-icon><Timer /></el-icon>并发与延迟分布</span>
+      <div class="qa-perf-head-actions">
+        <button type="button" :class="{ active: showImport }" @click="showImport = !showImport">导入用例 / 结果</button>
+        <button type="button" @click="openTemplate">报告模板</button>
+        <button type="button" class="qa-perf-primary" :disabled="!history.length" @click="generateReport">生成正式报告</button>
+      </div>
     </header>
+
+    <div v-if="showImport" class="qa-perf-import">
+      <div class="qa-perf-import-head">
+        <strong>导入他人提供的用例或结果</strong>
+        <span>支持 JMX / k6 JS / Locust PY / HAR / JTL / k6 JSON / 言智 JSON·YAML；脚本只做静态解析</span>
+      </div>
+      <div class="qa-perf-import-row">
+        <input v-model="importFilename" placeholder="文件名（可选，如 plan.jmx / result.jtl）" aria-label="导入文件名" />
+        <select v-model="importFormat" class="qa-native-select" aria-label="导入格式">
+          <option value="auto">自动识别</option>
+          <option value="jmx">JMeter .jmx</option>
+          <option value="k6">k6 .js</option>
+          <option value="locust">Locust .py</option>
+          <option value="har">HAR .har</option>
+          <option value="jtl">JMeter .jtl / CSV</option>
+          <option value="k6-json">k6 summary JSON</option>
+          <option value="json">言智 JSON</option>
+          <option value="yaml">言智 YAML</option>
+        </select>
+        <button type="button" :disabled="importBusy" @click="importArtifact">{{ importBusy ? '解析中' : '解析并导入' }}</button>
+      </div>
+      <textarea v-model="importText" class="qa-code-input" spellcheck="false" rows="4" placeholder="粘贴文件内容，或通过上方文件名让系统识别格式" />
+      <div v-if="importNote" class="qa-perf-import-note">{{ importNote }}</div>
+      <div v-if="importWarnings.length" class="qa-perf-import-warnings">
+        <div v-for="(warning, index) in importWarnings" :key="index">{{ warning }}</div>
+      </div>
+    </div>
+
+    <div v-if="cases.length" class="qa-perf-cases">
+      <div class="qa-perf-history-head"><strong>性能用例库</strong><span>{{ cases.length }} 条</span></div>
+      <div class="qa-perf-case-list">
+        <div v-for="item in cases" :key="item.id" class="qa-perf-case">
+          <button type="button" :class="{ active: caseId === item.id }" @click="applyCase(item)">
+            <span>{{ item.name }}</span>
+            <span class="qa-perf-history-meta">{{ item.source === 'imported' ? '导入' : '自编' }} · 并发 {{ item.concurrency }} · {{ item.durationSec }}s · {{ item.steps.length }} 步</span>
+          </button>
+          <button type="button" class="qa-perf-case-del" title="删除用例" @click="removeCase(item.id)">×</button>
+        </div>
+      </div>
+    </div>
 
     <div class="qa-perf-form">
       <div class="qa-perf-row">
@@ -42,6 +86,16 @@
         <input v-model="form.confirmed" type="checkbox" />
         <span>已获得目标授权，并确认压测会给目标带来真实负载</span>
       </label>
+
+      <div class="qa-perf-thresholds">
+        <span>验收阈值与报告环境（生成正式报告时使用）</span>
+        <div class="qa-perf-grid">
+          <label><span>P95 上限 ms</span><input v-model.number="thresholds.p95Ms" type="number" min="1" placeholder="未设" /></label>
+          <label><span>错误率上限 %</span><input v-model.number="thresholds.errorRatePct" type="number" min="0" step="0.1" placeholder="未设" /></label>
+          <label><span>最低 RPS</span><input v-model.number="thresholds.minRps" type="number" min="1" placeholder="未设" /></label>
+          <label><span>环境说明</span><input v-model="environmentNote" placeholder="未提供则报告写明未提供" /></label>
+        </div>
+      </div>
     </div>
 
     <div v-if="history.length" class="qa-perf-history">
@@ -60,6 +114,7 @@
           <span class="qa-perf-history-method">{{ item.method }}</span>
           <span class="qa-perf-history-url">{{ item.url }}</span>
           <span class="qa-perf-history-meta">{{ item.requestsPerSecond }} RPS · P95 {{ item.p95Ms }} ms</span>
+          <label class="qa-perf-report-pick" @click.stop><input v-model="reportRunIds" type="checkbox" :value="item.id" /><span>纳入报告</span></label>
         </button>
       </div>
     </div>
@@ -81,6 +136,13 @@
         </div>
       </div>
     </div>
+
+    <QaReportPreview
+      v-model:visible="previewVisible"
+      :title="previewTitle"
+      :markdown="previewMarkdown"
+      :filename="previewFilename"
+    />
   </section>
 </template>
 
@@ -88,8 +150,9 @@
 import { onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { Timer, VideoPlay as Play } from '@element-plus/icons-vue';
-import type { QaPerformanceResult } from '@yan-zhi/shared';
+import type { QaPerformanceImportResult, QaPerformanceResult, QaPerformanceTestCase } from '@yan-zhi/shared';
 import { api } from '../../api/client';
+import QaReportPreview from './QaReportPreview.vue';
 
 const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 const form = reactive({
@@ -106,6 +169,22 @@ const headersText = ref('');
 const running = ref(false);
 const result = ref<QaPerformanceResult | null>(null);
 const history = ref<QaPerformanceResult[]>([]);
+const cases = ref<QaPerformanceTestCase[]>([]);
+const caseId = ref('');
+const thresholds = reactive({ p95Ms: undefined as number | undefined, errorRatePct: undefined as number | undefined, minRps: undefined as number | undefined });
+const environmentNote = ref('');
+const reportRunIds = ref<string[]>([]);
+const showImport = ref(false);
+const importText = ref('');
+const importFilename = ref('');
+const importFormat = ref('auto');
+const importBusy = ref(false);
+const importNote = ref('');
+const importWarnings = ref<string[]>([]);
+const previewVisible = ref(false);
+const previewTitle = ref('性能测试报告模板');
+const previewMarkdown = ref('');
+const previewFilename = ref('performance-report-template.md');
 
 function parseHeaders(text: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -153,19 +232,128 @@ async function start(): Promise<void> {
     }
     result.value = res.data;
     history.value = [res.data, ...history.value.filter((item) => item.id !== res.data.id)].slice(0, 50);
+    if (!reportRunIds.value.length) reportRunIds.value = [res.data.id];
   } finally {
     running.value = false;
   }
+}
+
+function openPreview(title: string, markdown: string, filename: string): void {
+  previewTitle.value = title;
+  previewMarkdown.value = markdown;
+  previewFilename.value = filename;
+  previewVisible.value = true;
+}
+
+async function openTemplate(): Promise<void> {
+  const res = await api.get<{ performance: string; security: string }>('/plugin/qa-mode/report/templates');
+  if ('error' in res) {
+    ElMessage.error(String(res.error));
+    return;
+  }
+  openPreview('性能测试报告模板', res.data.performance, 'performance-report-template.md');
+}
+
+function applyCase(item: QaPerformanceTestCase): void {
+  caseId.value = item.id;
+  form.concurrency = item.concurrency;
+  form.durationSec = item.durationSec;
+  form.rampUpSec = item.rampUpSec;
+  if (item.timeoutMs) form.timeoutMs = item.timeoutMs;
+  const first = item.steps[0];
+  if (first) {
+    form.url = first.url;
+    form.method = methods.includes(first.method) ? first.method : 'GET';
+    headersText.value = Object.entries(first.headers || {}).map(([k, v]) => `${k}: ${v}`).join('\n');
+    form.body = first.body || '';
+  }
+  thresholds.p95Ms = item.thresholds?.p95Ms;
+  thresholds.errorRatePct = item.thresholds?.errorRatePct;
+  thresholds.minRps = item.thresholds?.minRps;
+  if (item.steps.length > 1) ElMessage.info('该用例含多个步骤，当前压测器只执行首个 URL；报告会如实标注未覆盖串联');
+}
+
+async function removeCase(id: string): Promise<void> {
+  const res = await api.delete(`/plugin/qa-mode/performance/cases/${encodeURIComponent(id)}`);
+  if ('error' in res) {
+    ElMessage.error(String(res.error));
+    return;
+  }
+  cases.value = cases.value.filter((item) => item.id !== id);
+  if (caseId.value === id) caseId.value = '';
+}
+
+async function importArtifact(): Promise<void> {
+  if (importBusy.value) return;
+  importBusy.value = true;
+  importNote.value = '';
+  importWarnings.value = [];
+  try {
+    const res = await api.post<QaPerformanceImportResult>('/plugin/qa-mode/performance/cases/import', {
+      text: importText.value,
+      filename: importFilename.value,
+      format: importFormat.value,
+      save: true,
+    });
+    if ('error' in res) {
+      ElMessage.error(String(res.error));
+      return;
+    }
+    const data = res.data;
+    importWarnings.value = data.warnings || [];
+    if (data.kind === 'case' && data.case) {
+      importNote.value = `已导入用例：${data.case.name}（${data.case.steps.length} 步，并发 ${data.case.concurrency}，${data.case.durationSec}s）`;
+      await loadCases();
+    } else {
+      const imported = data.results?.length || (data.result ? 1 : 0);
+      importNote.value = `已导入 ${imported} 条既有压测结果，已写入历史，可直接生成正式报告`;
+      await loadHistory();
+    }
+    importText.value = '';
+  } finally {
+    importBusy.value = false;
+  }
+}
+
+async function generateReport(): Promise<void> {
+  const runIds = reportRunIds.value.length ? reportRunIds.value : history.value.slice(0, 1).map((r) => r.id);
+  if (!runIds.length) {
+    ElMessage.warning('请先运行压测或导入结果');
+    return;
+  }
+  const payload: Record<string, unknown> = {
+    runIds,
+    caseId: caseId.value || undefined,
+    thresholds: {
+      ...(thresholds.p95Ms ? { p95Ms: thresholds.p95Ms } : {}),
+      ...(thresholds.errorRatePct !== undefined ? { errorRatePct: thresholds.errorRatePct } : {}),
+      ...(thresholds.minRps ? { minRps: thresholds.minRps } : {}),
+    },
+    environmentNote: environmentNote.value,
+  };
+  const res = await api.post<{ report: { id: string }; markdown: string }>('/plugin/qa-mode/performance/report', payload);
+  if ('error' in res) {
+    ElMessage.error(String(res.error));
+    return;
+  }
+  openPreview(`性能测试报告 — ${res.data.report.id}`, res.data.markdown, `${res.data.report.id}.md`);
+}
+
+async function loadCases(): Promise<void> {
+  const res = await api.get<QaPerformanceTestCase[]>('/plugin/qa-mode/performance/cases');
+  if ('error' in res) return;
+  cases.value = res.data || [];
 }
 
 async function loadHistory(): Promise<void> {
   const res = await api.get<QaPerformanceResult[]>('/plugin/qa-mode/performance/runs');
   if ('error' in res) return;
   history.value = res.data || [];
+  if (!reportRunIds.value.length && history.value.length) reportRunIds.value = [history.value[0].id];
 }
 
 onMounted(() => {
-  void loadHistory();
+  void Promise.all([loadHistory(), loadCases()]);
 });
 </script>
 
@@ -199,12 +387,33 @@ onMounted(() => {
 .qa-perf-kpis strong { font-size: 17px; }
 .qa-perf-errors { margin-top: 10px; padding: 10px 12px; border: 1px solid color-mix(in srgb, #be123c 35%, var(--color-border, #d9dee5)); border-radius: 7px; color: #be123c; background: #fff1f2; font-size: 12px; }
 .qa-perf-errors > div { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; }
+.qa-perf-head-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.qa-perf-head-actions button { padding: 6px 10px; border: 1px solid var(--color-border, #d9dee5); border-radius: 6px; background: var(--color-surface, #fff); color: var(--color-text, #1f2933); font-size: 12px; cursor: pointer; }
+.qa-perf-head-actions button.active { border-color: #0f766e; color: #0f766e; }
+.qa-perf-head-actions button.qa-perf-primary { border-color: #0f766e; background: #0f766e; color: #fff; }
+.qa-perf-import, .qa-perf-cases, .qa-perf-thresholds { max-width: 960px; margin-top: 12px; padding: 12px 14px; border: 1px solid var(--color-border, #d9dee5); border-radius: 8px; background: var(--color-surface, #fff); }
+.qa-perf-import-head { display: flex; flex-direction: column; gap: 3px; margin-bottom: 10px; font-size: 12px; }
+.qa-perf-import-head span { color: var(--color-text-secondary, #667085); }
+.qa-perf-import-row { display: flex; gap: 8px; margin-bottom: 8px; }
+.qa-perf-import-row input { flex: 1; min-width: 0; padding: 7px 9px; border: 1px solid var(--color-border, #d9dee5); border-radius: 6px; background: var(--color-surface-sunken, #f8fafc); color: var(--color-text, #1f2933); font-size: 12px; }
+.qa-perf-import-row button { padding: 7px 12px; border: 1px solid #0f766e; border-radius: 6px; background: #0f766e; color: #fff; font-size: 12px; cursor: pointer; }
+.qa-perf-import .qa-code-input { width: 100%; min-height: 76px; padding: 8px; border: 1px solid var(--color-border, #d9dee5); border-radius: 6px; background: var(--color-surface-sunken, #f8fafc); color: var(--color-text, #1f2933); font: 12px/1.5 ui-monospace, monospace; }
+.qa-perf-import-note { margin-top: 8px; color: #0f766e; font-size: 12px; }
+.qa-perf-import-warnings { margin-top: 6px; padding: 8px 10px; border-radius: 6px; background: #fffbeb; color: #92400e; font-size: 11px; }
+.qa-perf-case-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.qa-perf-case { display: flex; align-items: stretch; gap: 4px; }
+.qa-perf-case > button:first-child { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 8px 9px; text-align: left; border: 1px solid var(--color-border, #d9dee5); border-radius: 7px; background: var(--color-surface, #fff); color: var(--color-text, #1f2933); cursor: pointer; }
+.qa-perf-case > button:first-child.active { border-color: #0f766e; }
+.qa-perf-case-del { width: 28px; border: 1px solid var(--color-border, #d9dee5); border-radius: 7px; background: var(--color-surface, #fff); color: var(--color-text-secondary, #667085); cursor: pointer; }
+.qa-perf-thresholds > span { display: block; margin-bottom: 8px; color: var(--color-text-secondary, #667085); font-size: 11px; }
+.qa-perf-thresholds .qa-perf-grid { margin-bottom: 0; }
+.qa-perf-report-pick { grid-column: 1 / -1; display: flex; align-items: center; gap: 5px; margin-top: 4px; color: var(--color-text-secondary, #667085); font-size: 11px; }
 @media (max-width: 780px) {
   .qa-feature-panel { padding: 14px 12px 24px; }
   .qa-feature-head { flex-direction: column; }
-  .qa-perf-row { flex-direction: column; }
+  .qa-perf-row, .qa-perf-import-row { flex-direction: column; }
   .qa-perf-method { width: 100%; }
-  .qa-perf-grid, .qa-perf-kpis { grid-template-columns: 1fr 1fr; }
+  .qa-perf-grid, .qa-perf-kpis, .qa-perf-case-list { grid-template-columns: 1fr 1fr; }
   .qa-perf-two { grid-template-columns: 1fr; }
   .qa-perf-history-list { grid-template-columns: 1fr; }
 }

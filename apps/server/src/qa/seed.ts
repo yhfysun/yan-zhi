@@ -54,7 +54,7 @@ export const qaModeAgentDefs: Array<Record<string, unknown>> = [
     type: 'harness',
     is_builtin: 1,
     builtin_tool_ids: JSON.stringify(QA_AGENT_BUILTIN_TOOLS),
-    skill_ids: JSON.stringify([]),
+    skill_ids: JSON.stringify(['skill_qa_performance_report', 'skill_qa_security_report']),
     system_prompt: QA_AGENT_SYSTEM_PROMPT,
     force_sync: true,
     agent_kind: 'main',

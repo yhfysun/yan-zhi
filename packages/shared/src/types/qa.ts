@@ -178,6 +178,8 @@ export interface QaPerformanceResult {
   p95Ms: number;
   p99Ms: number;
   maxMs: number;
+  /** 平均响应时间（ms）；旧历史记录可能缺失，缺失时不做 Little's Law 校验 */
+  avgMs?: number;
   errors: Array<{ message: string; count: number }>;
 }
 
@@ -279,3 +281,76 @@ export interface QaAppScanResult {
   reportType: string;
   message: string;
 }
+
+// ── 性能测试用例导入 / 正式报告（2026-12-30） ────────────────────────────
+
+export type QaPerformanceCaseFormat = 'jmx' | 'k6' | 'locust' | 'har' | 'json' | 'yaml';
+export type QaPerformanceResultFormat = 'jtl' | 'k6-json' | 'json' | 'csv';
+
+export interface QaPerformanceThresholds {
+  /** P95 响应时间上限（ms） */
+  p95Ms?: number;
+  /** 错误率上限（%） */
+  errorRatePct?: number;
+  /** 最低吞吐（RPS） */
+  minRps?: number;
+}
+
+export interface QaPerformanceStep {
+  name: string;
+  method: string;
+  url: string;
+  headers?: Record<string, string>;
+  body?: string;
+}
+
+export interface QaPerformanceTestCase {
+  id: string;
+  name: string;
+  source: 'manual' | 'imported';
+  format?: QaPerformanceCaseFormat;
+  description?: string;
+  concurrency: number;
+  rampUpSec: number;
+  durationSec: number;
+  timeoutMs?: number;
+  steps: QaPerformanceStep[];
+  thresholds?: QaPerformanceThresholds;
+  warnings: string[];
+  createdAt: number;
+  updatedAt?: number;
+}
+
+export interface QaPerformanceImportResult {
+  kind: 'case' | 'result';
+  format: QaPerformanceCaseFormat | QaPerformanceResultFormat;
+  case?: QaPerformanceTestCase;
+  result?: QaPerformanceResult;
+  results?: QaPerformanceResult[];
+  warnings: string[];
+}
+
+export interface QaReportThresholdCheck {
+  metric: string;
+  label: string;
+  expected: string;
+  actual: string;
+  passed: boolean;
+}
+
+export interface QaPerformanceReport {
+  id: string;
+  generatedAt: number;
+  conclusion: 'pass' | 'fail' | 'inconclusive';
+  conclusionText: string;
+  standard: string[];
+  caseName: string;
+  caseSource: string;
+  environmentNote: string;
+  thresholds: QaPerformanceThresholds;
+  checks: QaReportThresholdCheck[];
+  runs: QaPerformanceResult[];
+  littleLaw: { expectedMs: number; actualMs: number; deviationPct: number } | null;
+  limitations: string[];
+}
+

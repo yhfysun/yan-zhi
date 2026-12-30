@@ -135,6 +135,9 @@ export async function runHttpPerformanceTest(config: QaPerformanceConfig): Promi
     p95Ms: percentile(sorted, 95),
     p99Ms: percentile(sorted, 99),
     maxMs: sorted[sorted.length - 1] || 0,
+    avgMs: sorted.length
+      ? Number((sorted.reduce((sum, value) => sum + value, 0) / sorted.length).toFixed(2))
+      : 0,
     errors: Array.from(errors.entries())
       .sort((a, b) => b[1] - a[1])
       .slice(0, 20)
