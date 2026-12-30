@@ -2100,7 +2100,7 @@ function ensureDesktopUpdater() {
       getMainWindow: () => mainWindow,
       showUpdateNotice: (options) => ensureDesktopUpdateNotice().show(options),
       onUpdateDetails: () => {
-        const url = 'https://vigorduovex.xyz/promo/';
+        const url = 'https://vigorduovex.xyz/promo/#download';
         if (!isSafeExternalUrl(url)) return;
         shell.openExternal(url).catch(() => {});
       },

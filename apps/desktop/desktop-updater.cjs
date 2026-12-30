@@ -41,7 +41,15 @@ function createDesktopUpdaterController(deps) {
   const showUpdateNotice = typeof deps.showUpdateNotice === 'function' ? deps.showUpdateNotice : null;
   const onUpdateDetails = typeof deps.onUpdateDetails === 'function' ? deps.onUpdateDetails : null;
 
-  const supported = !!(autoUpdater && app && app.isPackaged && platform === 'win32');
+  const isWin = platform === 'win32';
+  const isMac = platform === 'darwin';
+  // downloadMode:
+  //   auto   = 下载 zip/exe 并自动安装（Windows 默认，macOS 在 A 阶段启用）
+  //   manual = 仅弹更新提示卡片，主按钮引导用户到推广页下载 dmg（macOS B 阶段默认）
+  //   unsupported = 平台不支持
+  const updateMode = deps.updateMode || (isWin ? 'auto' : isMac ? 'manual' : 'unsupported');
+  const autoUpdate = updateMode === 'auto';
+  const supported = !!(autoUpdater && app && app.isPackaged && (isWin || isMac));
   const channel = resolveDesktopReleaseChannel({
     editionConfig: deps.editionConfig,
     hasLocalBackend: deps.hasLocalBackend,
@@ -52,7 +60,7 @@ function createDesktopUpdaterController(deps) {
   let serverUrl = resolveEffectiveUpdateServerUrl(configPath, DEFAULT_UPDATE_SERVER_URL);
   let feedUrl = buildDesktopUpdateFeedUrl(serverUrl, channel);
   let status = supported ? 'idle' : 'disabled';
-  let error = supported ? '' : (platform !== 'win32' ? '当前仅支持 Windows 桌面端在线更新' : '开发环境不执行在线更新');
+  let error = supported ? '' : ((isWin || isMac) ? '开发环境不执行在线更新' : '当前仅支持 Windows / macOS 桌面端在线更新');
   let checkedAt = 0;
   let updateInfo = null;
   let progress = null;
@@ -79,6 +87,7 @@ function createDesktopUpdaterController(deps) {
       status,
       channel,
       channelLabel,
+      downloadMode: updateMode,
       currentVersion: app && typeof app.getVersion === 'function' ? app.getVersion() : '',
       serverUrl,
       defaultServerUrl: DEFAULT_UPDATE_SERVER_URL,
@@ -99,8 +108,8 @@ function createDesktopUpdaterController(deps) {
       checkedAt,
       installPendingOnQuit,
       canCheck: supported && status !== 'checking' && status !== 'downloading',
-      canDownload: supported && status === 'available',
-      canInstall: supported && status === 'downloaded',
+      canDownload: supported && autoUpdate && status === 'available',
+      canInstall: supported && autoUpdate && status === 'downloaded',
     };
   }
 
@@ -174,22 +183,27 @@ function createDesktopUpdaterController(deps) {
     if (!version || promptedVersions.has(version)) return;
     promptedVersions.add(version);
     const notes = shortReleaseNotes(info && info.releaseNotes);
+    const primaryText = autoUpdate ? '下载更新' : '前往下载';
     const action = await noticeOrMessageBox(
-      { title: '发现新版本', version, secondaryText: '稍后', primaryText: '下载更新', notes },
+      { title: '发现新版本', version, secondaryText: '稍后', primaryText, notes },
       {
         type: 'info',
         title: '发现新版本',
         message: `言智 ${version} 已发布`,
-        detail: notes || '新版本已经准备好，可以下载并在确认后安装。',
-        buttons: ['下载更新', '稍后'],
+        detail: notes || (autoUpdate
+          ? '新版本已经准备好，可以下载并在确认后安装。'
+          : '新版本已发布，将前往下载页获取最新安装包。'),
+        buttons: [primaryText, '稍后'],
         defaultId: 0,
         cancelId: 1,
         noLink: true,
       },
       { 0: 'primary', 1: 'dismiss' },
     );
-    if (action === 'primary') await downloadUpdate({ promptOnDownloaded: true });
-    else if (action === 'secondary' && onUpdateDetails) onUpdateDetails();
+    if (action === 'primary') {
+      if (autoUpdate) await downloadUpdate({ promptOnDownloaded: true });
+      else if (onUpdateDetails) onUpdateDetails();
+    } else if (action === 'secondary' && onUpdateDetails) onUpdateDetails();
   }
 
   async function showInstallDialog() {
@@ -266,6 +280,7 @@ function createDesktopUpdaterController(deps) {
 
   async function downloadUpdate(options = {}) {
     if (!supported) return { ok: false, state: snapshot(), error: error || '当前环境不支持在线更新' };
+    if (!autoUpdate) return { ok: false, state: snapshot(), error: '当前为引导下载模式，请前往下载页手动安装' };
     if (status === 'downloaded') return { ok: true, state: snapshot() };
     if (status !== 'available') return { ok: false, state: snapshot(), error: '当前没有可下载的更新' };
     if (activeDownloadPromise) {
@@ -298,6 +313,7 @@ function createDesktopUpdaterController(deps) {
 
   function installUpdate() {
     if (!supported) return { ok: false, state: snapshot(), error: error || '当前环境不支持在线更新' };
+    if (!autoUpdate) return { ok: false, state: snapshot(), error: '当前为引导下载模式，请前往下载页手动安装' };
     if (status !== 'downloaded') return { ok: false, state: snapshot(), error: '更新尚未下载完成' };
     try {
       autoUpdater.quitAndInstall(false, true);
