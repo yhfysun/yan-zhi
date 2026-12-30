@@ -197,7 +197,9 @@ win:
   target: nsis
   icon: ../../assets/icons/icon.ico
 mac:
-  target: dmg
+  target:
+    - dmg
+    - zip
   icon: ../../assets/icons/icon.icns
   # CI 上无开发者证书，走 ad-hoc 签名；关闭 hardenedRuntime/gatekeeperAssess 以免卡在校验
   hardenedRuntime: false

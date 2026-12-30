@@ -131,7 +131,9 @@ win:
   target: nsis
   icon: ../../assets/icons/icon.ico
 mac:
-  target: dmg
+  target:
+    - dmg
+    - zip
   icon: ../../assets/icons/icon.icns
   hardenedRuntime: false
   gatekeeperAssess: false
