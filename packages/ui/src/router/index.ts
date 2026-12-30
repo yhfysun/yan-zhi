@@ -60,6 +60,14 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '差异', bare: true, guest: true },
   },
   {
+    // 学习场景独立窗口：note = 写笔记弹窗的独立版；video = 视频课工作台独立版（关窗自动合并回主窗）。
+    // bare 不套应用外壳，整窗由 ChildWindowFrame 画标题栏（可拖动、可拖边缩放、最小化/最大化/关闭）。
+    path: '/standalone/:kind',
+    name: 'standalone',
+    component: () => import('../views/StandaloneWindow.vue'),
+    meta: { title: '独立窗口', bare: true, guest: true },
+  },
+  {
     // 独立执行窗口（2026-10-17）：把一个任务单独开 OS 窗口跑给用户/录屏看。
     // 只读执行监视器（状态 + 计划进度 + 消息流），交互仍在主窗口会话页。
     // 同 diff-window：bare 不套应用外壳；guest 免授权门禁（子窗口独立渲染进程）。
@@ -104,6 +112,19 @@ const routes: RouteRecordRaw[] = [
     name: 'home',
     component: () => import('../views/Home.vue'),
     meta: { title: '首页' },
+  },
+  // 内容馆独立入口（问题账本 #22）：不绑学习模式，更多菜单/笔记页可达
+  {
+    path: '/video-hub',
+    name: 'video-hub',
+    component: () => import('../views/VideoHubView.vue'),
+    meta: { title: '视频馆' },
+  },
+  {
+    path: '/library',
+    name: 'library-hall',
+    component: () => import('../views/LibraryView.vue'),
+    meta: { title: '图书馆' },
   },
   ...(CUSTOM_VISUAL_VIEW_LOADERS.workbench
     ? [{

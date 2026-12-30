@@ -28,11 +28,11 @@ function rowToAgent(r: any): Agent {
     description: r.description,
     avatar: r.avatar,
     systemPrompt: r.system_prompt || '',
-    temperature: r.temperature ?? 0.7,
+    temperature: r.temperature ?? null,
     maxTokens: r.max_tokens ?? DEFAULT_AGENT_PARAMS.maxTokens,
-    topP: r.top_p ?? 1.0,
-    frequencyPenalty: r.frequency_penalty ?? 0,
-    presencePenalty: r.presence_penalty ?? 0,
+    topP: r.top_p ?? null,
+    frequencyPenalty: r.frequency_penalty ?? null,
+    presencePenalty: r.presence_penalty ?? null,
     platformId: r.platform_id || '',
     modelId: r.model_id || '',
     // 模型候选池（宽容解析：损坏/缺失 → undefined = 未配置，走平台/全局回退）
@@ -151,11 +151,11 @@ const DEFAULT_AGENT_DATA = {
     DATA_QUERY_PROMPT_BLOCK +
     '\n\n' +
     WEB_PAGE_OPERATION_PROMPT_BLOCK,
-  temperature: 0.7,
+  temperature: DEFAULT_AGENT_PARAMS.temperature,
   maxTokens: DEFAULT_AGENT_PARAMS.maxTokens,
-  topP: 1.0,
-  frequencyPenalty: 0,
-  presencePenalty: 0,
+  topP: DEFAULT_AGENT_PARAMS.topP,
+  frequencyPenalty: DEFAULT_AGENT_PARAMS.frequencyPenalty,
+  presencePenalty: DEFAULT_AGENT_PARAMS.presencePenalty,
   skillIds: DEFAULT_AGENT_SKILL_IDS,
   knowledgeBaseIds: ['builtin-app-guide'],
   category: '默认',
@@ -249,11 +249,11 @@ const PAGE_AGENT_DATA = {
   · browser_get_visible_text —— 纯正文：只读内容、抽取长文时用，输出最小。
 - 定位元素优先级：取编号列表 → index 定位（最稳，不依赖页面结构）→ 稳定 id / ARIA / :contains(可见文本) 选择器 → 坐标（最后手段）。
 - 终止条件：同一选择器连续 miss 2 次即停止盲试；返回 warning（连续 3 次无页面变化）立即停止并换策略；绝不进入截图→猜选择器→miss→换选择器、或坐标盲点的无界循环。`,
-  temperature: 0.3,
+  temperature: DEFAULT_AGENT_PARAMS.temperature,
   maxTokens: DEFAULT_AGENT_PARAMS.maxTokens,
-  topP: 1.0,
-  frequencyPenalty: 0,
-  presencePenalty: 0,
+  topP: DEFAULT_AGENT_PARAMS.topP,
+  frequencyPenalty: DEFAULT_AGENT_PARAMS.frequencyPenalty,
+  presencePenalty: DEFAULT_AGENT_PARAMS.presencePenalty,
   isBuiltin: true,
   skillIds: [...PAGE_AGENT_SKILL_IDS],
   config: {
@@ -337,11 +337,11 @@ const DATA_AGENT_DATA = {
 - **只读取数**：禁止 INSERT / UPDATE / DELETE / DDL；兜底 SQL 有只读护栏。
 - **字段只能引用本体已声明的维度/度量/时间维度/过滤器**，报「字段不存在」时按报错里的可用字段改名重试，最多 2 次；连续 2 次取数失败就停下如实说明原因与已尝试的本体 code。
 - 结果可能截断：关注 truncated 标记，必要时加过滤器缩小范围或翻页。`,
-  temperature: 0.2,
+  temperature: DEFAULT_AGENT_PARAMS.temperature,
   maxTokens: DEFAULT_AGENT_PARAMS.maxTokens,
-  topP: 1.0,
-  frequencyPenalty: 0,
-  presencePenalty: 0,
+  topP: DEFAULT_AGENT_PARAMS.topP,
+  frequencyPenalty: DEFAULT_AGENT_PARAMS.frequencyPenalty,
+  presencePenalty: DEFAULT_AGENT_PARAMS.presencePenalty,
   isBuiltin: true,
   // 16 → 500（2026-10-20 用户诉求：所有智能体统一 500 步）。
   config: { maxReActSteps: 500 },

@@ -2,30 +2,28 @@
   display: flex;
   flex: 1 1 auto;
   width: min(1320px, 100%);
-  min-height: 560px;
+  min-height: 0;
   margin: 0 auto;
   flex-direction: column;
-  gap: 16px;
-  padding: 22px 26px;
-  border: 1px solid var(--lv2-line, #dbe3df);
-  border-radius: 8px;
-  background: var(--lv2-surface, #fff);
-  box-shadow: 0 8px 24px rgba(24, 36, 30, .05);
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 .lv2-coach-context {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
+  gap: 10px;
+  padding: 8px 12px;
   border: 1px solid var(--lv2-line, #dbe3df);
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--lv2-card, #fafbfa);
 }
 .lv2-coach-context svg {
   flex: none;
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
   color: var(--lv2-accent, #2f6d54);
 }
 .lv2-coach-context b,
@@ -33,34 +31,34 @@
   display: block;
 }
 .lv2-coach-context b {
-  font-size: 14px;
-  line-height: 1.45;
+  font-size: 13px;
+  line-height: 1.35;
 }
 .lv2-coach-context span {
-  margin-top: 3px;
+  margin-top: 1px;
   color: var(--lv2-muted, #748078);
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: 11px;
+  line-height: 1.35;
 }
 .lv2-coach-thread {
   display: flex;
   flex: 1 1 auto;
-  min-height: 280px;
+  min-height: 0;
   max-height: none;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 6px 4px 8px;
+  padding: 2px 2px 6px;
   scrollbar-width: thin;
 }
 .lv2-coach-message {
   align-self: flex-start;
   width: fit-content;
   max-width: min(880px, 82%);
-  padding: 15px 19px;
+  padding: 10px 14px;
   border: 1px solid var(--lv2-line, #dbe3df);
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--lv2-card, #fafbfa);
 }
 .lv2-coach-message.user {
@@ -70,14 +68,14 @@
 }
 .lv2-coach-message > span {
   color: var(--lv2-accent, #3e6656);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   letter-spacing: .02em;
 }
 .lv2-coach-message p {
-  margin: 5px 0 0;
-  font-size: 14px;
-  line-height: 1.8;
+  margin: 3px 0 0;
+  font-size: 13.5px;
+  line-height: 1.65;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -89,20 +87,26 @@
   color: var(--lv2-muted, #748078);
   font-size: 12px;
 }
+.lv2-coach-composer {
+  display: grid;
+  flex: none;
+  gap: 7px;
+  padding-top: 8px;
+  border-top: 1px solid var(--lv2-line, #dbe3df);
+}
 .lv2-coach-prompts {
   display: flex;
-  flex: none;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
 }
 .lv2-coach-prompts button {
-  min-height: 38px;
-  padding: 8px 14px;
+  min-height: 30px;
+  padding: 4px 10px;
   border: 1px solid var(--lv2-line, #dbe3df);
   border-radius: 999px;
   background: var(--lv2-surface, #fff);
   color: var(--lv2-muted, #5f6a63);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   cursor: pointer;
   transition: border-color .15s ease, background .15s ease, color .15s ease;
@@ -120,21 +124,21 @@
   display: grid;
   flex: none;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 12px;
-  align-items: stretch;
+  gap: 8px;
+  align-items: end;
 }
 .lv2-coach-compose textarea {
-  min-height: 104px;
-  max-height: 220px;
-  padding: 14px 16px;
+  min-height: 44px;
+  max-height: 120px;
+  padding: 9px 12px;
   border: 1px solid var(--lv2-line, #dbe3df);
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--lv2-surface, #fff);
   color: inherit;
   resize: vertical;
   font: inherit;
-  font-size: 14px;
-  line-height: 1.65;
+  font-size: 13px;
+  line-height: 1.5;
 }
 .lv2-coach-compose textarea::placeholder {
   color: var(--lv2-muted, #7a857f);
@@ -146,26 +150,24 @@
 }
 .lv2-coach-compose button {
   display: inline-flex;
-  min-width: 116px;
-  min-height: 48px;
+  min-width: 88px;
+  min-height: 44px;
   align-self: end;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 0 22px;
+  gap: 6px;
+  padding: 0 16px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--lv2-accent, #2f6d54);
   color: #fff;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--lv2-accent, #2f6d54) 24%, transparent);
-  transition: filter .15s ease, transform .15s ease;
+  transition: filter .15s ease;
 }
 .lv2-coach-compose button:hover:not(:disabled) {
   filter: brightness(1.06);
-  transform: translateY(-1px);
 }
 .lv2-coach-compose button:disabled {
   opacity: .48;
@@ -187,38 +189,38 @@
     flex: none;
     width: 100%;
     min-height: 0;
-    gap: 14px;
-    padding: 16px;
+    gap: 10px;
+    padding: 0;
   }
   .lv2-coach-context {
-    padding: 12px 14px;
+    padding: 8px 10px;
   }
   .lv2-coach-thread {
     flex: none;
-    min-height: 260px;
+    min-height: 220px;
     max-height: 46vh;
   }
   .lv2-coach-message {
     max-width: 92%;
-    padding: 13px 16px;
+    padding: 10px 12px;
   }
   .lv2-coach-message p {
     font-size: 13px;
   }
   .lv2-coach-prompts button {
     min-height: 44px;
-    padding: 10px 14px;
+    padding: 8px 12px;
   }
   .lv2-coach-compose {
     grid-template-columns: 1fr;
     gap: 10px;
   }
   .lv2-coach-compose textarea {
-    min-height: 110px;
+    min-height: 76px;
   }
   .lv2-coach-compose button {
     width: 100%;
-    min-height: 48px;
+    min-height: 44px;
     align-self: stretch;
   }
 }

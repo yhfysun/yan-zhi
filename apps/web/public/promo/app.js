@@ -674,6 +674,8 @@
   const header = document.getElementById('siteHeader');
   const nav = document.getElementById('siteNav');
   const toggle = document.getElementById('menuToggle');
+  const themeToggle = document.getElementById('themeToggle');
+  const themeColorMeta = document.querySelector('meta[name="theme-color"]');
   const year = document.getElementById('year');
   const heroCarousel = document.getElementById('heroCarousel');
   const heroCarouselStage = document.getElementById('heroCarouselStage');
@@ -776,6 +778,39 @@
   function syncHeader() {
     if (!header) return;
     header.classList.toggle('is-scrolled', window.scrollY > 18);
+  }
+
+  function currentTheme() {
+    return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+  }
+
+  function setTheme(theme, persist) {
+    const nextTheme = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = nextTheme;
+    if (persist) {
+      try { window.localStorage.setItem('yz_promo_theme', nextTheme); } catch (_) {}
+    }
+    if (themeToggle) {
+      const nextLabel = nextTheme === 'dark' ? '切换到亮色配色' : '切换到暗色配色';
+      themeToggle.setAttribute('aria-label', nextLabel);
+      themeToggle.setAttribute('title', nextLabel);
+      themeToggle.setAttribute('aria-pressed', String(nextTheme === 'dark'));
+    }
+    if (themeColorMeta) {
+      themeColorMeta.setAttribute('content', nextTheme === 'dark' ? '#071f1a' : '#10b996');
+    }
+  }
+
+  function initTheme() {
+    setTheme(currentTheme(), false);
+    if (!themeToggle) return;
+    themeToggle.addEventListener('click', function () {
+      setTheme(currentTheme() === 'dark' ? 'light' : 'dark', true);
+    });
+    window.addEventListener('storage', function (event) {
+      if (event.key !== 'yz_promo_theme') return;
+      setTheme(event.newValue === 'dark' ? 'dark' : 'light', false);
+    });
   }
 
   function createSpan(className, text) {
@@ -2073,6 +2108,7 @@
     }
   }
 
+  initTheme();
   renderModeCards();
   initModeFilters();
   initModeRail();

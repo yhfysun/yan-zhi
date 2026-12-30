@@ -15,6 +15,7 @@
     :show-after="120"
     :hide-after="220"
     :show-arrow="false"
+    :persistent="true"
     popper-class="cal-pop-popper"
     @show="onOpen"
     @hide="ctx.visible = false"
@@ -42,6 +43,9 @@
           <span class="cal-chip">{{ constellationOf(sel.md[0], sel.md[1]) }}</span>
           <span v-if="sel.jieQi" class="cal-chip is-jieqi">{{ sel.jieQi }}</span>
           <span v-for="f in sel.festivals" :key="f" class="cal-chip is-fest">{{ f }}</span>
+          <span v-if="selHoliday" class="cal-chip" :class="selHoliday.isOffDay ? 'is-rest' : 'is-work'">
+            {{ selHoliday.badge }} · {{ selHoliday.name }}
+          </span>
         </div>
       </div>
 
@@ -69,16 +73,26 @@
       <div class="cal-weekdays">
         <span v-for="w in WEEKDAYS" :key="w">{{ w }}</span>
       </div>
-      <div class="cal-grid" @mouseleave="hoverKey = ''">
+      <div class="cal-grid" @mouseleave="onGridLeave">
         <button
           v-for="(cell, i) in grid"
           :key="i"
           type="button"
           class="cal-cell"
-          :class="{ 'is-out': !cell.inMonth, 'is-today': cell.isToday, 'is-sel': cell.key === selKey, 'is-hover': cell.key === hoverKey }"
+          :class="{
+            'is-out': !cell.inMonth,
+            'is-today': cell.isToday,
+            'is-sel': cell.key === selKey,
+            'is-hover': cell.key === hoverKey,
+            'is-rest-day': cell.holidayClass === 'is-rest',
+            'is-work-day': cell.holidayClass === 'is-work',
+            'has-activity': !!dayActivity(cell.key),
+            'ring-double': dayRingOf(dayActivity(cell.key)) === 'double',
+          }"
+          :style="ringStyle(cell.key)"
           :disabled="!cell.inMonth"
           :title="cell.titleText"
-          @mouseenter="cell.inMonth && (hoverKey = cell.key)"
+          @mouseenter="onCellEnter($event, cell)"
           @click="cell.inMonth && selectDay(cell.key)"
           @contextmenu="onCellContext($event, cell)"
         >
@@ -88,6 +102,7 @@
             <i v-if="cell.hasPlan" class="dot dot-plan"></i>
             <i v-if="cell.hasTask" class="dot dot-task"></i>
           </span>
+          <span v-if="cell.holidayBadge" class="cal-holiday-badge" :class="cell.holidayClass">{{ cell.holidayBadge }}</span>
         </button>
       </div>
 
@@ -154,18 +169,36 @@
       </div>
     </div>
   </el-popover>
+
+  <!-- 当天按任务分类的 hover 气泡 / 点击详情卡（与效率中心整页共用） -->
+  <CalendarDayPopover
+    :visible="detailDay ? true : hoverVisible"
+    :day="detailDay || hoverKey"
+    :activity="dayActivity(detailDay || hoverKey)"
+    :anchor="hoverAnchor"
+    :mode="detailDay ? 'detail' : 'hover'"
+    :now="now"
+    @enter="onPanelEnter"
+    @leave="onPanelLeave"
+    @close="closeDayLayer"
+    @open-detail="(d) => openDetail(d)"
+    @open-ref="onOpenRef"
+  />
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { Clock } from '@element-plus/icons-vue';
 import { Solar } from 'lunar-javascript';
 import { useScheduledTaskStore } from '../../stores/scheduledTask';
 import { api } from '../../api/client';
-import { WEEKDAYS, dayKeyOf, dayMeta, constellationOf, relativeText, buildMonthCells } from '../calendar/calendar-core';
-import type { Mark } from '../calendar/calendar-core';
+import { WEEKDAYS, dayKeyOf, dayMeta, constellationOf, relativeText, buildMonthCells, dayRingOf, dayRingTones } from '../calendar/calendar-core';
+import type { ActivityRefType, Mark } from '../calendar/calendar-core';
+import { useChinaHolidaySchedules } from '../calendar/useChinaHolidaySchedules';
+import { useCalendarActivity } from '../calendar/useCalendarActivity';
+import CalendarDayPopover from '../calendar/CalendarDayPopover.vue';
 import WeatherCard from '../wellbeing/WeatherCard.vue';
 
 const props = defineProps<{ now: number }>();
@@ -182,6 +215,8 @@ const today = new Date(props.now);
 const keyOf = (d: Date) => dayKeyOf(d);
 const hhmm = (ms: number) => new Date(ms).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
 const todayKey = keyOf(today);
+const { holidayLookup, syncHolidays } = useChinaHolidaySchedules();
+const holidayYearsAround = (year: number) => [year - 1, year, year + 1];
 
 // 生日（localStorage）
 const birthday = ref<string>(localStorage.getItem(KEY) || '');
@@ -203,6 +238,70 @@ const view = ref({ y: today.getFullYear(), m: today.getMonth() });
 const selKey = ref(todayKey);
 const hoverKey = ref('');
 
+// 当天活动（按任务分类）气泡与详情层
+const { activityOf, loadRange: loadActivity } = useCalendarActivity();
+const hoverAnchor = ref<HTMLElement | null>(null);
+const hoverVisible = ref(false);
+const detailDay = ref('');
+let hoverTimer: ReturnType<typeof setTimeout> | null = null;
+function clearHoverTimer() { if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null; } }
+function onCellEnter(e: MouseEvent, cell: { inMonth: boolean; key: string }) {
+  if (!cell.inMonth) return;
+  hoverKey.value = cell.key;
+  hoverAnchor.value = e.currentTarget as HTMLElement;
+  clearHoverTimer();
+  if (detailDay.value) return;
+  hoverTimer = setTimeout(() => { hoverVisible.value = true; }, 120);
+}
+function scheduleHoverHide() {
+  clearHoverTimer();
+  hoverTimer = setTimeout(() => { hoverVisible.value = false; }, 180);
+}
+function onGridLeave() { hoverKey.value = ''; scheduleHoverHide(); }
+function onPanelEnter() { clearHoverTimer(); }
+function onPanelLeave() { scheduleHoverHide(); }
+function openDetail(key: string) { clearHoverTimer(); detailDay.value = key; hoverVisible.value = false; }
+function closeDayLayer() { clearHoverTimer(); detailDay.value = ''; hoverVisible.value = false; }
+function dayTimeOf(day: string, hhmm: string): number {
+  const [y, m, d] = day.split('-').map(Number);
+  const [h, mi] = hhmm.split(':').map(Number);
+  return new Date(y, m - 1, d, h || 0, mi || 0).getTime();
+}
+function fallbackActivity(day: string) {
+  const groups: any[] = [];
+  const ps = plansByDay.value.get(day) || [];
+  if (ps.length) groups.push({
+    category: 'schedule', label: '日程安排', count: ps.length,
+    items: ps.map((x, i) => ({ id: `p${i}`, title: x.name, time: dayTimeOf(day, x.timeText), ref: { type: 'note', id: `${day}-${i}` } })),
+  });
+  const ts = scheduledByDay.value.get(day) || [];
+  if (ts.length) groups.push({
+    category: 'automation', label: '定时任务', count: ts.length,
+    items: ts.map((x, i) => ({ id: `s${i}`, title: x.name, time: dayTimeOf(day, x.timeText), ref: { type: 'scheduled-task', id: `${day}-${i}` } })),
+  });
+  return groups.length ? { day, groups, total: ps.length + ts.length } : null;
+}
+function dayActivity(key: string) {
+  return activityOf(key, () => fallbackActivity(key));
+}
+function ringStyle(key: string) {
+  const tones = dayRingTones(dayActivity(key));
+  return {
+    '--cad-ring-1': `var(--cad-${tones[0] || 'task'})`,
+    '--cad-ring-2': `var(--cad-${tones[1] || tones[0] || 'task'})`,
+  };
+}
+const REF_ROUTE: Record<ActivityRefType, string> = {
+  conversation: '/chat', note: '/notes', 'scheduled-task': '/scheduled-tasks',
+  'calendar-event': '', learning: '/learning', file: '/chat',
+};
+function onOpenRef(ref: { type: ActivityRefType; id: string }) {
+  const target = REF_ROUTE[ref.type];
+  closeDayLayer();
+  if (!target) return;
+  router.push(target).catch(() => ElMessage.info('请在主界面打开对应模块'));
+}
+
 function shiftMonth(delta: number) {
   let y = view.value.y;
   let m = view.value.m + delta;
@@ -210,8 +309,12 @@ function shiftMonth(delta: number) {
   view.value = { y, m };
   hoverKey.value = '';
 }
-function selectDay(key: string) { selKey.value = key; }
+function selectDay(key: string) { selKey.value = key; openDetail(key); }
 const viewTitle = computed(() => `${view.value.y} 年 ${view.value.m + 1} 月`);
+watch(() => `${view.value.y}-${view.value.m}`, () => {
+  void syncHolidays(holidayYearsAround(view.value.y));
+  void syncActivity();
+});
 
 // 个人计划（笔记 kind=plan）：主数据源
 const plans = ref<any[]>([]);
@@ -263,6 +366,7 @@ const previewDateText = computed(() => {
 });
 // 相对今天的友好提示：复用内核
 const previewRelativeText = computed(() => relativeText(previewKey.value, props.now));
+const selHoliday = computed(() => holidayLookup.value.get(selKey.value) || null);
 
 // 选中日的农历/宜忌/节日（复用内核 dayMeta）
 const sel = computed(() => {
@@ -277,7 +381,13 @@ const marksByDay = computed(() => {
   for (const [k, arr] of scheduledByDay.value) if (arr.length) map.set(k, { ...(map.get(k) || {}), hasTask: true, taskText: arr.map((x) => `${x.timeText} ${x.name}`).join('、').slice(0, 60) });
   return map;
 });
-const grid = computed(() => buildMonthCells(view.value.y, view.value.m, todayKey, marksByDay.value));
+const grid = computed(() => buildMonthCells(
+  view.value.y,
+  view.value.m,
+  todayKey,
+  marksByDay.value,
+  holidayLookup.value,
+));
 
 // 右键菜单
 const ctx = reactive({ visible: false, x: 0, y: 0, key: '', dateText: '' });
@@ -330,9 +440,16 @@ const fortune = computed(() => {
   };
 });
 
+function syncActivity() {
+  const from = new Date(view.value.y, view.value.m, 1).getTime() - 7 * 86400000;
+  const to = new Date(view.value.y, view.value.m + 1, 0).getTime() + 7 * 86400000;
+  void loadActivity(from, to, `${view.value.y}-${view.value.m}`);
+}
 function onOpen() {
+  void syncHolidays(holidayYearsAround(view.value.y));
   if (!taskStore.tasks.length) void taskStore.loadTasks();
   void loadPlans();
+  void syncActivity();
 }
 function goTasks() {
   ctx.visible = false;
@@ -368,6 +485,8 @@ function goWeather() {
 .cal-chip { padding: 0 5px; border-radius: 999px; background: var(--color-fill-2, rgba(0, 0, 0, 0.05)); font-size: 10px; line-height: 16px; }
 .cal-chip.is-jieqi { background: rgba(16, 185, 129, 0.12); color: #0f7b5f; }
 .cal-chip.is-fest { background: rgba(244, 63, 94, 0.12); color: #c02a4a; }
+.cal-chip.is-rest { background: rgba(225, 29, 72, 0.14); color: #be123c; font-weight: 600; }
+.cal-chip.is-work { background: rgba(37, 99, 235, 0.13); color: #1d4ed8; font-weight: 600; }
 .cal :deep(.weather-card.is-compact) { margin-bottom: 6px; border-radius: var(--radius-sm); box-shadow: none; }
 .cal :deep(.weather-card.is-compact .weather-compact-line) { min-height: 34px; padding: 0 8px; gap: 5px; }
 .cal :deep(.weather-card.is-compact .weather-compact-city) { font-size: 12px; }
@@ -388,18 +507,50 @@ function goWeather() {
 .cal-cell { position: relative; height: 29px; border: none; background: transparent; cursor: pointer; border-radius: 5px; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; color: var(--color-text, #1f2328); }
 .cal-cell:hover:not(:disabled) { background: var(--color-fill-2, rgba(0, 0, 0, 0.05)); }
 .cal-cell.is-out { opacity: 0.25; cursor: default; }
+.cal-cell.is-rest-day .cal-cell-top { padding-right: 10px; }
+.cal-cell.is-work-day .cal-cell-top { padding-right: 10px; }
 .cal-cell-day { font-size: 12px; line-height: 1.1; }
 .cal-cell-top { font-size: 8.5px; height: 8px; line-height: 1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary, #a8adb5); }
 .cal-cell-top.is-lunar { color: var(--color-text-secondary, #a8adb5); }
 .cal-cell-top.is-jieqi { color: #0f7b5f; }
 .cal-cell-top.is-fest { color: #c02a4a; font-weight: 600; }
 .cal-cell.is-today .cal-cell-day { background: var(--el-color-primary, #409eff); color: #fff; border-radius: 50%; width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; }
+/* 有活动的日子加彩色描边圈（多类双圈），与事件日历一致 */
+.cal-cell.has-activity .cal-cell-day { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; }
+.cal-cell.has-activity .cal-cell-day::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border: 1.4px solid var(--cad-ring-1, var(--color-warning));
+  border-radius: 50%;
+  pointer-events: none;
+}
+.cal-cell.has-activity.ring-double .cal-cell-day::after {
+  box-shadow: 0 0 0 1.5px var(--surface-modal, var(--color-bg)), 0 0 0 3px var(--cad-ring-2, var(--color-primary));
+}
 .cal-cell.is-sel { box-shadow: inset 0 0 0 1.5px var(--el-color-primary, #409eff); }
 .cal-cell.is-hover { background: var(--color-fill-2, rgba(0, 0, 0, 0.05)); }
 .cal-dots { display: inline-flex; gap: 2px; height: 4px; margin-top: 1px; }
 .cal-dots .dot { width: 3px; height: 3px; border-radius: 50%; }
 .cal-dots .dot-plan { background: var(--el-color-primary, #409eff); }
 .cal-dots .dot-task { background: #f59e0b; }
+.cal-holiday-badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 12px;
+  height: 12px;
+  padding: 0 2px;
+  border-radius: 4px;
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 12px;
+}
+.cal-holiday-badge.is-rest { background: rgba(225, 29, 72, 0.15); color: #be123c; }
+.cal-holiday-badge.is-work { background: rgba(37, 99, 235, 0.14); color: #1d4ed8; }
 .cal-tasks { margin-top: 5px; padding-top: 5px; border-top: 1px dashed var(--color-border, rgba(0, 0, 0, 0.08)); }
 .cal-tasks-head { display: flex; align-items: center; gap: 6px; color: var(--color-text-secondary, #8a8f98); font-size: 11px; }
 .cal-tasks-head > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

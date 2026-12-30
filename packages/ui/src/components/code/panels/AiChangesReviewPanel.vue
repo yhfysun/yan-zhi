@@ -13,15 +13,26 @@
     <div class="rvw-head">
       <span class="rvw-title">模型修改审查</span>
       <span v-if="changes.length" class="rvw-badge">{{ changes.length }}</span>
-      <span class="rvw-spacer" />
-      <el-button v-if="changes.length" size="small" text type="danger" :loading="rollbackAll" @click="onRollbackAll">全部回退</el-button>
-      <el-button size="small" text :icon="Refresh" :loading="loading" @click="refresh">刷新</el-button>
+      <div class="rvw-head-actions">
+        <el-tooltip content="全部回退" placement="top" :show-after="400">
+          <el-button
+            v-if="changes.length"
+            size="small" text type="danger" :icon="RefreshLeft"
+            title="全部回退" :loading="rollbackAll" @click="onRollbackAll"
+          />
+        </el-tooltip>
+        <el-tooltip content="刷新" placement="top" :show-after="400">
+          <el-button size="small" text :icon="Refresh" title="刷新" :loading="loading" @click="refresh" />
+        </el-tooltip>
+      </div>
     </div>
 
-    <div v-if="!changes.length && !loading" class="rvw-empty">
-      <el-icon :size="22"><CircleCheck /></el-icon>
-      <span>没有待审查的模型修改</span>
-      <span class="rvw-empty-hint">模型改文件后会出现在这里（按 路径 聚合，处理过的自动消失）</span>
+    <div
+      v-if="!changes.length && !loading"
+      class="rvw-empty"
+      title="模型改文件后会出现在这里（按路径聚合，处理过的自动消失）"
+    >
+      没有待审查的模型修改
     </div>
 
     <div v-else class="rvw-list">
@@ -49,7 +60,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { CircleCheck, Document, Refresh } from '@element-plus/icons-vue';
+import { Document, Refresh, RefreshLeft } from '@element-plus/icons-vue';
 import { useCodeStore } from '../../../stores/code';
 import { api } from '../../../api/client';
 import AiDiffView from '../AiDiffView.vue';
@@ -116,12 +127,12 @@ onMounted(() => { void refresh(); });
 
 <style scoped>
 .rvw { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.rvw-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px 6px; }
-.rvw-title { font-size: 12px; font-weight: 600; color: var(--color-text); }
-.rvw-badge { font-size: 11px; padding: 0 7px; border-radius: 9px; background: color-mix(in srgb, var(--color-primary, #4f46e5) 15%, transparent); color: var(--color-primary, #4f46e5); }
-.rvw-spacer { flex: 1; }
-.rvw-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 36px 16px; color: var(--color-text-secondary); font-size: 12px; }
-.rvw-empty-hint { font-size: 11px; opacity: 0.7; text-align: center; }
+.rvw-head { display: flex; align-items: center; gap: 4px 6px; padding: 6px 8px; }
+.rvw-title { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; color: var(--color-text); }
+.rvw-badge { flex: 0 0 auto; font-size: 11px; padding: 0 7px; border-radius: 9px; background: color-mix(in srgb, var(--color-primary, #4f46e5) 15%, transparent); color: var(--color-primary, #4f46e5); }
+.rvw-head-actions { margin-left: auto; flex: 0 0 auto; display: flex; align-items: center; gap: 2px; }
+.rvw-head-actions .el-button { padding: 4px; }
+.rvw-empty { padding: 12px 10px; color: var(--color-text-secondary); font-size: 11px; line-height: 1.5; }
 .rvw-list { flex: 0 0 auto; max-height: 42%; overflow-y: auto; padding: 0 6px; }
 .rvw-item { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 12px; }
 .rvw-item:hover { background: color-mix(in srgb, var(--color-primary, #4f46e5) 6%, transparent); }

@@ -10,7 +10,7 @@ describe('模式团队入口', () => {
   it('固定角色模式仍显示团队入口，只隐藏主智能体切换器', () => {
     expect(INPUT).toContain('<div v-if="!props.hideAgentBar" class="input-agent-bar">');
     expect(INPUT).toContain('<template v-if="!agentBarHidden">');
-    expect(INPUT).toContain('<AgentPicker @select="onAgentSwitch" />');
+    expect(INPUT).not.toContain('<AgentPicker @select="onAgentSwitch" />');
     expect(INPUT).toContain('<ModeTeamPicker');
     expect(INPUT).toContain('@delegate="onTeamDelegate"');
     expect(INPUT).toContain('@use-tool="onTeamUseTool"');

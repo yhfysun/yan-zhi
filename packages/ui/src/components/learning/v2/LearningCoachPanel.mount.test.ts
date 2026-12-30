@@ -109,17 +109,19 @@ describe('LearningCoachPanel', () => {
     });
   });
 
-  it('keeps the coach desk wide, tall and readable instead of a cramped center card', () => {
+  it('keeps the coach composer compact while filling the remaining workspace', () => {
     const css = readFileSync(resolve(__dirname, 'LearningCoachPanel.css'), 'utf8');
     const shellCss = readFileSync(resolve(__dirname, '../../../views/learning-v2.css'), 'utf8');
+    const host = mountPanel();
 
-    expect(css).toMatch(/\.lv2-coach-panel \{[^}]*flex: 1 1 auto;[^}]*width: min\(1320px, 100%\);[^}]*min-height: 560px;/s);
-    expect(css).toMatch(/\.lv2-coach-thread \{[^}]*flex: 1 1 auto;[^}]*min-height: 280px;/s);
-    expect(css).toMatch(/\.lv2-coach-message p \{[^}]*font-size: 14px;/s);
-    expect(css).toMatch(/\.lv2-coach-prompts button \{[^}]*min-height: 38px;[^}]*font-size: 12px;/s);
-    expect(css).toMatch(/\.lv2-coach-compose textarea \{[^}]*min-height: 104px;[^}]*font-size: 14px;/s);
-    expect(css).toMatch(/\.lv2-coach-compose button \{[^}]*min-width: 116px;[^}]*min-height: 48px;[^}]*font-size: 13px;/s);
-    expect(shellCss).toMatch(/\.lv2\.study-embedded \.lv2-session-coach-surface \{[^}]*display: flex;[^}]*flex-direction: column;/s);
-    expect(shellCss).toMatch(/\.lv2\.study-full \.lv2-session-coach-surface \{[^}]*display: flex;[^}]*flex-direction: column;/s);
+    expect(host.querySelector('.lv2-coach-composer .lv2-coach-prompts')).toBeTruthy();
+    expect(host.querySelector('.lv2-coach-compose textarea')?.getAttribute('rows')).toBe('1');
+    expect(css).toMatch(/\.lv2-coach-panel \{[^}]*flex: 1 1 auto;[^}]*width: min\(1320px, 100%\);[^}]*min-height: 0;[^}]*padding: 0;/s);
+    expect(css).toMatch(/\.lv2-coach-thread \{[^}]*flex: 1 1 auto;[^}]*min-height: 0;/s);
+    expect(css).toMatch(/\.lv2-coach-prompts button \{[^}]*min-height: 30px;[^}]*font-size: 11px;/s);
+    expect(css).toMatch(/\.lv2-coach-compose textarea \{[^}]*min-height: 44px;[^}]*max-height: 120px;[^}]*font-size: 13px;/s);
+    expect(css).toMatch(/\.lv2-coach-compose button \{[^}]*min-width: 88px;[^}]*min-height: 44px;[^}]*font-size: 12px;/s);
+    expect(shellCss).toMatch(/\.lv2\.study-embedded \.lv2-session-coach-surface \{[^}]*padding: 10px 16px 12px;/s);
+    expect(shellCss).toMatch(/\.lv2\.study-full \.lv2-session-coach-surface \{[^}]*padding: 10px 16px 12px;/s);
   });
 });

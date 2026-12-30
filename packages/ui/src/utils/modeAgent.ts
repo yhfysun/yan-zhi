@@ -1,35 +1,25 @@
-import { modeTeamPrimaryAgentId } from '@yan-zhi/shared';
-import { isFixedAgentMode, type AppMode } from '../stores/mode';
+import {
+  DEFAULT_MODE_AGENT_ID,
+  MODE_AGENT_IDS,
+  LEARNING_SUBJECT_AGENT_IDS,
+  modeTeamPrimaryAgentId,
+  resolveModeAgentIdByMode,
+  isLearningSubjectAgentId,
+  resolveAllowedModeAgentId,
+} from '@yan-zhi/shared';
+import type { AppMode } from '../stores/mode';
 
-/**
- * 每个模式的兜底智能体。
- *
- * 固定角色工作台必须先使用这张表，再考虑历史存档：
- * 历史 `yz:mode:ctx` 可能保存了旧版本或串台智能体，不能反过来覆盖工作台职责。
- */
-export const MODE_FALLBACK_AGENT_IDS: Readonly<Record<string, string>> = {
-  office: 'a_default_assistant',
-  live: 'a_default_assistant',
-  dev: 'a_builtin_code_agent',
-  embedded: 'a_builtin_code_agent',
-  ops: 'a_builtin_ops_agent',
-  sec: 'a_builtin_sec_agent',
-  wf: 'a_builtin_workflow_assistant',
-  rpa: 'a_builtin_rpa_builder',
-  clip: 'a_builtin_clip_agent',
-  director: 'a_builtin_media_producer', // 多媒体工作室主智能体；AI 导演是团队专家
-  'design-studio': 'a_builtin_design_agent',
-  'modeling-studio': 'a_builtin_design_agent',
-  'cnc-studio': 'a_builtin_design_agent',
-  'electronics-studio': 'a_builtin_code_agent',
-  novel: 'a_builtin_novel_agent',
-  shop: 'a_builtin_shop_agent',
-  learning: 'a_builtin_learning_subject_coach',
-  'visual-learning': 'a_default_assistant',
-  career: 'a_default_assistant',
-  'game-studio': 'a_builtin_game_designer',
-  qa: 'a_builtin_qa_agent',
+export {
+  DEFAULT_MODE_AGENT_ID,
+  MODE_AGENT_IDS,
+  LEARNING_SUBJECT_AGENT_IDS,
+  resolveModeAgentIdByMode,
+  isLearningSubjectAgentId,
+  resolveAllowedModeAgentId,
 };
+
+/** 兼容旧引用：模式主智能体唯一映射来自 @yan-zhi/shared，不再本地维护第二份表 */
+export const MODE_FALLBACK_AGENT_IDS: Readonly<Record<string, string>> = MODE_AGENT_IDS;
 
 export interface ResolveModeAgentInput {
   mode: AppMode;
@@ -39,20 +29,26 @@ export interface ResolveModeAgentInput {
 }
 
 export function fallbackAgentForMode(mode: AppMode, runtimeFallback = ''): string {
-  return runtimeFallback || MODE_FALLBACK_AGENT_IDS[mode] || modeTeamPrimaryAgentId(mode);
+  // 已知模式固定由共享表决定（插件声明的 fallback 不得覆盖，避免两端漂移）；
+  // 未知模式才允许用插件运行时 fallback 或团队主智能体兜底。
+  return MODE_AGENT_IDS[mode] || runtimeFallback || modeTeamPrimaryAgentId(mode);
 }
 
 /**
- * 固定角色工作台忽略存档智能体；普通对话模式才恢复用户上次选择。
- * 返回值可能尚未加载，调用方需继续监听 agents 列表并在就绪后再次收敛。
+ * 模式 → 主智能体统一解析（2026-12-30 全链路收口）。
+ *
+ * ★ 不再按「是否固定角色工作台」区分是否忽略存档：所有模式的主智能体都跟随模式，
+ *   历史 `yz:mode:ctx` / `last_selected_agent_id` 中的串台 agent 一律不生效。
+ *   唯一例外是 learning 模式的学科级动态角色，且必须在学科陪练白名单内。
  */
 export function resolveModeAgentId(input: ResolveModeAgentInput): string {
-  const fallback = fallbackAgentForMode(input.mode, input.runtimeFallback);
-  // 学习模式的助手随学科切换，是“固定入口 + 动态角色”，允许恢复学科级选择。
-  if (input.mode === 'learning' && input.savedAgent && input.availableAgentIds.includes(input.savedAgent)) {
+  if (
+    input.mode === 'learning'
+    && input.savedAgent
+    && isLearningSubjectAgentId(input.savedAgent)
+    && input.availableAgentIds.includes(input.savedAgent)
+  ) {
     return input.savedAgent;
   }
-  if (isFixedAgentMode(input.mode)) return fallback;
-  if (input.savedAgent && input.availableAgentIds.includes(input.savedAgent)) return input.savedAgent;
-  return fallback;
+  return fallbackAgentForMode(input.mode, input.runtimeFallback);
 }

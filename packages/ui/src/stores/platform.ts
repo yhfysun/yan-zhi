@@ -56,6 +56,8 @@ export function rowToModel(r: any): Model {
     alias: r.alias,
     type: r.type,
     contextWindow: r.context_window,
+    maxTokens: r.max_tokens ?? null,
+    reasoningEffort: r.reasoning_effort ?? null,
     enabled: !!r.enabled,
     /** 单模型共享（is_public=1）*/
     isPublic: !!r.is_public,
@@ -410,7 +412,7 @@ export const usePlatformStore = defineStore('platform', () => {
     if (on()) {
       const r = await api.post<any>(`/platforms/${m.platformId}/models`, {
         modelId: m.modelId, alias: m.alias, type: m.type,
-        contextWindow: m.contextWindow, capabilities: m.capabilities, pricing: m.pricing,
+        contextWindow: m.contextWindow, maxTokens: m.maxTokens, reasoningEffort: m.reasoningEffort, capabilities: m.capabilities, pricing: m.pricing,
         description: m.description, enabled: m.enabled, isDefault: m.isDefault,
         priority: m.priority ?? 0,
       });
@@ -421,8 +423,8 @@ export const usePlatformStore = defineStore('platform', () => {
     await ensurePricingUnitMigrated(); // 写之前先统一单位，避免把「元/千」值原样写回（坑 #20）
     const id = uid('m_');
     await adapter.db.exec(
-      'INSERT INTO model (id, platform_id, model_id, alias, type, context_window, enabled, is_default, priority, is_builtin, capabilities_json, pricing_json, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)',
-      [id, m.platformId, m.modelId, m.alias || null, m.type, m.contextWindow,
+      'INSERT INTO model (id, platform_id, model_id, alias, type, context_window, max_tokens, reasoning_effort, enabled, is_default, priority, is_builtin, capabilities_json, pricing_json, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)',
+      [id, m.platformId, m.modelId, m.alias || null, m.type, m.contextWindow, m.maxTokens ?? null, m.reasoningEffort ?? null,
         m.enabled ? 1 : 0, m.isDefault ? 1 : 0, m.priority ?? 0,
         m.capabilities ? JSON.stringify(m.capabilities) : null,
         m.pricing ? JSON.stringify(m.pricing) : null,
@@ -441,6 +443,8 @@ export const usePlatformStore = defineStore('platform', () => {
       const body: any = {};
       if (patch.alias !== undefined) body.alias = patch.alias;
       if (patch.contextWindow !== undefined) body.contextWindow = patch.contextWindow;
+      if (patch.maxTokens !== undefined) body.maxTokens = patch.maxTokens;
+      if (patch.reasoningEffort !== undefined) body.reasoningEffort = patch.reasoningEffort;
       if (patch.enabled !== undefined) body.enabled = patch.enabled;
       if (patch.visible !== undefined) body.visible = patch.visible;
       if (patch.isDefault !== undefined) body.isDefault = patch.isDefault;
@@ -461,6 +465,8 @@ export const usePlatformStore = defineStore('platform', () => {
     const params: unknown[] = [];
     if (patch.alias !== undefined) { sets.push('alias = ?'); params.push(patch.alias); }
     if (patch.contextWindow !== undefined) { sets.push('context_window = ?'); params.push(patch.contextWindow); }
+    if (patch.maxTokens !== undefined) { sets.push('max_tokens = ?'); params.push(patch.maxTokens); }
+    if (patch.reasoningEffort !== undefined) { sets.push('reasoning_effort = ?'); params.push(patch.reasoningEffort); }
     if (patch.enabled !== undefined) { sets.push('enabled = ?'); params.push(patch.enabled ? 1 : 0); }
     if (patch.visible !== undefined) { sets.push('visible = ?'); params.push(patch.visible ? 1 : 0); }
     if (patch.isDefault !== undefined) { sets.push('is_default = ?'); params.push(patch.isDefault ? 1 : 0); }

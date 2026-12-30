@@ -17,6 +17,8 @@ import {
 } from './llm-task-manager.js';
 import { findCreatedTask, rememberCreatedTask } from './chat-ws-dedupe.js';
 import { isLoopbackRequest, resolveWsUserId } from './auth.js';
+import { db } from './db.js';
+import { resolveModeAgentIdByMode } from './services/mode-agent.js';
 import { executionProfileForRequest, type ExecutionProfile } from './execution-profile.js';
 import { getActiveGoalForConversation } from './services/goal-store.js';
 // 本机单用户身份（与 auth.ts 的 LOCAL_USER 一致；全库 user_id 都是 guest）。
@@ -100,13 +102,19 @@ function createTaskOrInject(
   }
   const modelInvalid = validateTaskModel(uid, String(payload.platformId), String(payload.modelId));
   if (modelInvalid) throw new Error(modelInvalid);
+  // 主智能体统一跟随会话模式，忽略下发 agentId（2026-12-29）
+  const convRow = db.prepare('SELECT mode FROM conversation WHERE id = ?').get(String(conversationId)) as
+    | { mode?: string | null }
+    | undefined;
+  const effectiveAgentId = resolveModeAgentIdByMode(convRow?.mode);
+  db.prepare('UPDATE conversation SET agent_id = ? WHERE id = ?').run(effectiveAgentId, String(conversationId));
   const taskId = createTask({
     conversationId,
     userId: uid,
     platformId: payload.platformId!,
     modelId: payload.modelId!,
     userContent: payload.userContent,
-    agentId: payload.agentId ?? null,
+    agentId: effectiveAgentId,
     appGuide: payload.appGuide,
     systemPrompt: payload.systemPrompt,
     tools: payload.tools,

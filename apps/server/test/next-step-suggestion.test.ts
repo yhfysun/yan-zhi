@@ -111,6 +111,42 @@ describe('sanitizeSuggestion · 模型输出清洗', () => {
   it('超长建议截断到 30 字', () => {
     expect(sanitizeSuggestion('一'.repeat(60))).toHaveLength(30);
   });
+
+  it('★ 兜底过滤助手口吻（提问/承诺/客套），但不误杀用户口吻', () => {
+    for (const bad of [
+      '有什么需要帮忙的',
+      '需要我帮你加上本周风险项吗',
+      '要不要我继续跑测试',
+      '我来帮你整理一下',
+      '我可以帮你生成周报',
+      '是否已生成周报',
+      '请问要继续吗',
+      '不客气',
+      '已帮你完成修改',
+      '帮你加上风险项吗？',
+    ]) {
+      expect(sanitizeSuggestion(bad), `助手口吻应被过滤: ${bad}`).toBeNull();
+    }
+    for (const good of [
+      '帮我加上本周风险项',
+      '按地区拆一下',
+      '继续跑 P1-10 的测试',
+      '这个数据准确吗',
+      '把周报导出成 PDF',
+    ]) {
+      expect(sanitizeSuggestion(good), `用户口吻不应误杀: ${good}`).toBe(good);
+    }
+  });
+
+  it('★ 系统提示词钉死角色约束、正反例与助手提问硬规则', async () => {
+    const src = await import('node:fs').then((fs) =>
+      fs.readFileSync(new URL('../src/services/next-step-suggestion.ts', import.meta.url), 'utf8'));
+    expect(src).toContain('输出必须是用户接下来会打的字');
+    expect(src).toContain('不得是助手的提问、回答、承诺或客套');
+    expect(src).toContain('用户: 你好 / 助手: 有什么需要帮忙的 → 输出「无」');
+    expect(src).toContain('助手: 周报已生成 / → 输出「帮我加上本周风险项」');
+    expect(src).toContain('对话最后一句是助手提问且用户尚未回复时，输出「无」');
+  });
 });
 
 describe('collectSuggestionMaterial · 素材收集', () => {

@@ -1,0 +1,90 @@
+/* markmap 交互式思维导图样式。
+ * ★ 这些 DOM 由 utils/markmap.ts 动态创建，不带 Vue scoped 的 data-v-* 属性，
+ *   scoped 样式命不中——必须写在非 scoped 块，用 .yz-markmap 根类命名空间。 */
+.yz-markmap {
+  position: relative;
+  margin: 10px 0;
+  overflow: hidden;
+  border: 1px solid var(--lv2-line, #d8ded9);
+  border-radius: 10px;
+  background:
+    radial-gradient(1200px 400px at 50% -10%, color-mix(in srgb, var(--lv2-accent, #3f8a67) 6%, transparent), transparent),
+    var(--lv2-surface, #fff);
+}
+
+.yz-markmap-canvas {
+  width: 100%;
+  height: 260px; /* 兜底；实际由 renderMarkmap 按节点数内联覆盖 */
+}
+
+.yz-markmap-canvas svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  --markmap-text-color: var(--lv2-ink, #26312b);
+}
+
+.yz-markmap-canvas .markmap-foreign div {
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.yz-markmap-canvas .markmap-node > circle {
+  cursor: pointer;
+  transition: r .2s ease;
+}
+
+.yz-markmap-canvas .markmap-node > circle:hover {
+  stroke-width: 2.5px;
+}
+
+.yz-markmap-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  border-top: 1px solid var(--lv2-line, #d8ded9);
+  color: var(--lv2-muted, #748078);
+  font-size: 9.5px;
+}
+
+.yz-markmap-bar button {
+  padding: 3px 10px;
+  border: 1px solid var(--lv2-line, #d8ded9);
+  border-radius: 6px;
+  background: var(--lv2-surface, #fff);
+  color: inherit;
+  font-size: 9.5px;
+  cursor: pointer;
+}
+
+.yz-markmap-bar button:hover { border-color: var(--lv2-accent, #3f8a67); color: var(--lv2-accent, #3f8a67); }
+
+/* markmap 占位未被升级时（非视频面板场景）：大纲原文可读 */
+.md-markmap .md-markmap-fallback {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--lv2-accent, #3f8a67) 5%, transparent);
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
+/* 全屏：丝滑感的完全体——大画布 + 自动适配 */
+.yz-markmap.yz-markmap-full {
+  position: fixed;
+  inset: 0;
+  z-index: 4200;
+  display: flex;
+  margin: 0;
+  flex-direction: column;
+  border: none;
+  border-radius: 0;
+}
+
+.yz-markmap-full .yz-markmap-canvas { flex: 1; min-height: 0; height: auto !important; }
+.yz-markmap-full .yz-markmap-canvas svg { height: 100%; }
+.yz-markmap-full .yz-markmap-bar { flex: 0 0 auto; padding: 8px 14px; font-size: 11px; }

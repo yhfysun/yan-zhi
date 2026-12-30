@@ -177,7 +177,8 @@ describe('⑥ 工具链三段（注册 → 挂载 → 模型可见）', () => {
     const rawDb = read('apps/server/src/db.ts');
     const cnt = (rawDb.match(/'spawn_subagent'/g) || []).length;
     expect(cnt, `★ db.ts 挂载点过少（${cnt} 处）—— 只挂注册不挂清单 = 模型永远看不到`).toBeGreaterThanOrEqual(3);
-    expect(LTM, '★ 未在提示词里写使用引导（挂了也不会被用）').toMatch(/现场生成子智能体（spawn_subagent）/);
+    // ★ 2026-12-29：使用引导压缩为精简段（保留该用/不该用/工具边界三条护栏，参数走 tool_detail）
+    expect(LTM, '★ 未在提示词里写使用引导（挂了也不会被用）').toMatch(/## 现场生成子智能体[\s\S]{0,60}spawn_subagent/);
   });
 
   it('★★★ 第三段：必须能从 executeTool 真正执行（不能只挂不给实现）', () => {
@@ -210,13 +211,13 @@ describe('⑦ schema 与模型引导质量', () => {
   });
 
   it('★★ 提示词必须同时写"该用"和"不该用"（只写该用会滥用，每件小事都开子智能体）', () => {
-    const body = win(LTM, '## 缺少合适执行者时：现场生成子智能体', 4000, '使用引导段');
+    const body = win(LTM, '## 现场生成子智能体', 900, '使用引导段');
     expect(body, '★ 缺"适合用的场景"').toMatch(/适合用的场景/);
     expect(body, '★ 缺"不要用的场景"（会滥用）').toMatch(/不要用的场景/);
   });
 
   it('★ 提示词要让模型知道"要的工具只能是已挂载的子集"（避免反复试错）', () => {
-    const body = win(LTM, '## 缺少合适执行者时：现场生成子智能体', 4000, '使用引导段');
+    const body = win(LTM, '## 现场生成子智能体', 900, '使用引导段');
     expect(body, '★ 未说明工具边界').toMatch(/只能是\*\*你已挂载工具的子集\*\*|已挂载工具的子集/);
   });
 });

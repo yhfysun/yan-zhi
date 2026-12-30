@@ -13,7 +13,7 @@ const props = defineProps<{ content: string }>();
 const rootRef = ref<HTMLElement | null>(null);
 
 // 统一渲染工厂（与对话、文件预览同一管线，天然一致：任务清单 / callout / 公式 / mermaid / 锚点）
-const md = createMarkdownIt({ codeClass: 'md-pre', copyClass: 'md-copy-btn', langLabel: true, mermaid: true });
+const md = createMarkdownIt({ codeClass: 'md-pre', copyClass: 'md-copy-btn', langLabel: true, mermaid: true, markmap: true, mind: true });
 
 // ── 受控内联音频（docs/音乐双方向重构方案-2026-11-15.md §3.5 P1）─────────────────
 // 语法（独占一行）：{{audio /api/generated/audios/xxx.m4a 试听整曲}}

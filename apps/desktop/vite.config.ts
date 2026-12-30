@@ -130,7 +130,8 @@ export default defineConfig({
   // three 必须在 resolve 层去重：workspace 源码软链 + 预打包排除会产生两份 THREE 实例
   optimizeDeps: {
     exclude: ['@yan-zhi/ui', '@yan-zhi/core', '@yan-zhi/shared'],
-    include: ['three'],
+    // vditor 是 UMD 包，动态 import 需预构建才能被模块图解析（#17/#20 富笔记编辑器）
+    include: ['three', 'vditor'],
   },
   base: './',
   // 桌面端共享 web 的 public 目录（纹理图片、GeoJSON 等静态资源）

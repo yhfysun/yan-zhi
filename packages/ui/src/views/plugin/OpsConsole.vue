@@ -5,7 +5,7 @@
     <template #aside>
         <!-- 任务段（决策 13 / 5f.4）：多模式共享同一份会话列表；资源树之下保留
              ★ 可折叠：顶栏「历史任务」按钮控制（用户实报「历史任务按钮没了 / 发送后任务就没了」） -->
-        <div v-show="taskListVisible" class="ops-side-tasks">
+        <div v-show="taskListVisible" class="ops-side-tasks" :class="{ 'is-empty': opsTaskCount === 0 }" :style="{ height: taskPanelHeight + 'px' }">
           <!-- ★ 行尾 hover 操作组关掉（2026-10-23 实报「很容易误点击」）：
                操作组悬浮盖在标题上，窄栏里想点行打开任务容易误点成删除；
                置顶/重命名/移动/归档/删除右键、移动端长按面板都有。 -->
@@ -14,10 +14,28 @@
             :on-open="onTaskRowOpen"
             :on-new="onTaskRowNew"
             :active-conv-id="activeWin?.conversationId || ''"
+            :compact-empty="opsTaskCount === 0"
           />
         </div>
+        <button
+          v-if="taskListVisible"
+          type="button"
+          class="ops-aside-resize"
+          :class="{ dragging: asideResizeKind === 'task' }"
+          role="separator"
+          aria-label="上下拖动调整任务区高度"
+          aria-orientation="horizontal"
+          :aria-valuenow="taskPanelHeight"
+          :aria-valuemin="TASK_PANEL_MIN"
+          :aria-valuemax="taskPanelMax"
+          title="拖动调整任务区高度，双击恢复默认"
+          @pointerdown="startAsideResize('task', $event)"
+          @dblclick="resetAsidePanel('task')"
+          @contextmenu.prevent.stop
+          @keydown="resizeAsideWithKeyboard('task', $event)"
+        ></button>
         <!-- 发布项目（7b）：本地目录 + 服务器 + 流水线；绑定后工具面挂到当前窗口会话 -->
-        <div class="ops-side-release">
+        <div class="ops-side-release" :style="{ height: releasePanelHeight + 'px' }">
           <ReleaseProjectPanel
             :active-project-id="activeWin?.releaseProject?.id || ''"
             @bind="onBindReleaseProject"
@@ -25,16 +43,91 @@
             @open-release="mode = 'release'"
           />
         </div>
+        <button
+          type="button"
+          class="ops-aside-resize"
+          :class="{ dragging: asideResizeKind === 'release' }"
+          role="separator"
+          aria-label="上下拖动调整发布项目区高度"
+          aria-orientation="horizontal"
+          :aria-valuenow="releasePanelHeight"
+          :aria-valuemin="RELEASE_PANEL_MIN"
+          :aria-valuemax="releasePanelMax"
+          title="拖动调整发布项目区高度，双击恢复默认"
+          @pointerdown="startAsideResize('release', $event)"
+          @dblclick="resetAsidePanel('release')"
+          @contextmenu.prevent.stop
+          @keydown="resizeAsideWithKeyboard('release', $event)"
+        ></button>
         <div class="ops-tree-head">
-          <span class="ops-tree-title">资源</span>
+          <span class="ops-tree-title">资源 <small>{{ connections.length }}</small></span>
           <span class="ops-tree-actions">
+            <button
+              class="ops-tree-new"
+              :class="{ 'is-active': treeSearchOpen }"
+              type="button"
+              title="搜索资源"
+              @click.stop="toggleTreeSearch"
+            >
+              <el-icon :size="12"><Search /></el-icon>
+            </button>
             <button class="ops-tree-new" type="button" title="命令广播（多机执行）" @click.stop="broadcastOpen = true">
               <el-icon :size="12"><Promotion /></el-icon>
             </button>
-            <button class="ops-tree-new" type="button" title="新增资源" @click.stop="openAddDialog">
-              <el-icon :size="12"><Plus /></el-icon>
-            </button>
+            <el-popover
+              v-model:visible="addMenuOpen"
+              placement="bottom-end"
+              :width="248"
+              trigger="click"
+              popper-class="ops-add-pop"
+            >
+              <template #reference>
+                <button class="ops-tree-new" type="button" title="新增资源">
+                  <el-icon :size="12"><Plus /></el-icon>
+                </button>
+              </template>
+              <div class="ops-add-menu" @click.stop>
+                <div class="ops-add-section">服务器</div>
+                <div class="ops-add-resource-grid">
+                  <button type="button" @click="openAddFromMenu('ssh')">
+                    <el-icon :size="14"><Monitor /></el-icon>
+                    <span><b>SSH 服务器</b><small>终端 · SFTP</small></span>
+                  </button>
+                  <button type="button" @click="openAddFromMenu('docker')">
+                    <el-icon :size="14"><Box /></el-icon>
+                    <span><b>Docker 主机</b><small>容器管理</small></span>
+                  </button>
+                </div>
+                <div class="ops-add-section is-db">
+                  <span>数据库</span>
+                  <small>只读查询</small>
+                </div>
+                <div class="ops-add-db-grid">
+                  <button
+                    v-for="item in OPS_DB_TYPES"
+                    :key="item.value"
+                    type="button"
+                    @click="openAddFromMenu('database', item.value)"
+                  >
+                    <span class="ops-add-db-dot" :data-db-type="item.value" />
+                    {{ item.label }}
+                  </button>
+                </div>
+              </div>
+            </el-popover>
           </span>
+        </div>
+        <div v-if="treeSearchOpen" class="ops-tree-search">
+          <el-input
+            ref="treeSearchInputRef"
+            v-model="treeQuery"
+            size="small"
+            clearable
+            placeholder="名称 / 类型 / 地址 / 标签"
+            @keydown.esc.stop="closeTreeSearch"
+          >
+            <template #prefix><el-icon :size="12"><Search /></el-icon></template>
+          </el-input>
         </div>
         <!-- 资源树：目录可嵌套（子目录在前、资源在后），支持拖拽调整归属 -->
         <div
@@ -54,7 +147,7 @@
                 'is-drag-src': dragKind === 'group' && dragId === row.id,
               }"
               :style="{ paddingLeft: 5 + row.depth * 12 + 'px' }"
-              :draggable="row.id !== UNGROUPED"
+              :draggable="!treeSearching && row.id !== UNGROUPED"
               @dragstart.stop="onRowDragStart($event, 'group', row.id)"
               @dragend="onRowDragEnd"
               @dragover.stop="onDragOverGroup($event, row.id)"
@@ -68,7 +161,7 @@
               </el-icon>
               <el-icon class="ops-group-folder"><Folder /></el-icon>
               <span class="ops-group-name" :title="row.name">{{ row.name }}</span>
-              <span class="ops-group-count">{{ row.group!.items.length }}</span>
+              <span class="ops-group-count">{{ row.group!.count }}</span>
             </div>
 
             <!-- 资源行：点击打开；右键出操作菜单；可拖入目录 -->
@@ -81,13 +174,22 @@
               }"
               :style="{ paddingLeft: 8 + row.depth * 12 + 'px' }"
               :title="connTitle(row.conn!)"
-              draggable="true"
+              :draggable="!treeSearching"
               @dragstart.stop="onRowDragStart($event, 'conn', row.id)"
               @dragend="onRowDragEnd"
               @click="openConnection(row.conn!)"
               @contextmenu.prevent.stop="onConnCtx(row.conn!, $event)"
             >
-              <span class="ops-conn-dot" :data-type="connType(row.conn!)" />
+              <span
+                class="ops-conn-dot"
+                :data-type="connType(row.conn!)"
+                :data-db-type="connType(row.conn!) === 'database' ? (row.conn!.dbType || 'mysql') : undefined"
+              />
+              <span
+                v-if="connType(row.conn!) === 'database'"
+                class="ops-conn-db-kind"
+                :data-db-type="row.conn!.dbType || 'mysql'"
+              >{{ opsDbTypeShortLabel(row.conn!.dbType) }}</span>
               <span class="ops-conn-name">{{ row.name }}</span>
               <span
                 v-if="row.conn!.jumpConnectionId"
@@ -95,10 +197,17 @@
                 :title="`经跳板 ${jumpNameOf(row.conn!)}`"
               >跳板</span>
               <span v-if="testingId === row.id" class="ops-conn-testing">测试中…</span>
-              <el-tag v-if="row.conn!.tag" size="small" :type="isProdTag(row.conn!.tag) ? 'danger' : 'info'">{{ row.conn!.tag }}</el-tag>
+              <span
+                v-if="row.conn!.tag"
+                class="ops-conn-tag"
+                :class="{ danger: isProdTag(row.conn!.tag) }"
+                :title="`标签：${row.conn!.tag}`"
+              >{{ row.conn!.tag }}</span>
             </div>
           </template>
-          <div v-if="!treeRows.length" class="ops-group-empty">暂无资源，在列表空白处右键新建连接</div>
+          <div v-if="!treeRows.length" class="ops-group-empty">
+            {{ treeSearching ? '没有匹配的资源' : '暂无资源，在列表空白处右键新建连接' }}
+          </div>
         </div>
 
         <!-- 实时面板（任务 7.4）：跟随当前激活连接（SSH / Docker），10s 轮询只读指标 -->
@@ -666,7 +775,7 @@
                       <button class="ops-ai-start-primary" type="button" @click="startNoConnTask">
                         <el-icon :size="14"><ArrowRight /></el-icon>选择连接并开始
                       </button>
-                      <button class="ops-ai-start-secondary" type="button" @click="openAddDialog">
+                      <button class="ops-ai-start-secondary" type="button" @click="openAddDialog()">
                         <el-icon :size="14"><Plus /></el-icon>新建连接
                       </button>
                       <span>Ctrl+Enter 开始</span>
@@ -679,7 +788,7 @@
                         <b>已有连接</b>
                         <span>{{ connections.length }} 台</span>
                       </div>
-                      <button type="button" title="新建连接" @click="openAddDialog">
+                      <button type="button" title="新建连接" @click="openAddDialog()">
                         <el-icon :size="13"><Plus /></el-icon>
                       </button>
                     </header>
@@ -690,10 +799,14 @@
                         type="button"
                         @click="openConnection(c, 'chat')"
                       >
-                        <span class="ops-conn-dot" :data-type="connType(c)" />
+                        <span
+                          class="ops-conn-dot"
+                          :data-type="connType(c)"
+                          :data-db-type="connType(c) === 'database' ? (c.dbType || 'mysql') : undefined"
+                        />
                         <span>
                           <b>{{ c.name }}</b>
-                          <small>{{ c.username }}@{{ c.host }}:{{ c.port }}</small>
+                          <small>{{ connSub(c) }}</small>
                         </span>
                         <em v-if="c.tag" :class="{ danger: isProdTag(c.tag) }">{{ c.tag }}</em>
                         <el-icon :size="13"><ArrowRight /></el-icon>
@@ -701,21 +814,46 @@
                     </div>
                     <div v-else class="ops-start-connections-empty">
                       <span>还没有服务器连接。</span>
-                      <button type="button" @click="openAddDialog">添加第一台</button>
+                      <button type="button" @click="openAddDialog()">添加第一台</button>
                     </div>
                   </aside>
                 </template>
 
                 <template v-else>
                   <section class="ops-human-start">
-                    <span><el-icon :size="20"><FolderOpened /></el-icon></span>
-                    <div>
-                      <h2>打开一台服务器开始工作</h2>
-                      <p>终端、文件、容器和数据库都跟随所选连接。移动端可从左下角“资源”打开连接列表。</p>
+                    <header class="ops-human-head">
+                      <span><el-icon :size="20"><FolderOpened /></el-icon></span>
+                      <div>
+                        <h2>选择资产开始工作</h2>
+                        <p>终端、文件、容器和数据库跟随所选连接。</p>
+                      </div>
+                      <button type="button" @click="openAddDialog()">
+                        <el-icon :size="14"><Plus /></el-icon>新建连接
+                      </button>
+                    </header>
+                    <div v-if="connections.length" class="ops-human-list">
+                      <button
+                        v-for="c in connections.slice(0, 8)"
+                        :key="c.id"
+                        type="button"
+                        :class="{ active: isConnActive(c.id) }"
+                        @click="openConnection(c)"
+                      >
+                        <span
+                          class="ops-conn-dot"
+                          :data-type="connType(c)"
+                          :data-db-type="connType(c) === 'database' ? (c.dbType || 'mysql') : undefined"
+                        />
+                        <span class="ops-human-info">
+                          <b>{{ c.name }}</b>
+                          <small>{{ connSub(c) }}</small>
+                        </span>
+                        <span class="ops-human-kind">{{ connKindLabel(c) }}</span>
+                        <span v-if="c.tag" class="ops-human-tag" :class="{ danger: isProdTag(c.tag) }">{{ c.tag }}</span>
+                        <el-icon :size="13"><ArrowRight /></el-icon>
+                      </button>
                     </div>
-                    <button type="button" @click="openAddDialog">
-                      <el-icon :size="14"><Plus /></el-icon>新建连接
-                    </button>
+                    <div v-else class="ops-human-empty">暂无连接</div>
                   </section>
                 </template>
               </div>
@@ -885,7 +1023,7 @@ import { consumeSseStream } from '../../utils/sse';
 import { startVisiblePolling } from '../../utils/visible-polling';
 import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue';
 import {
-  Folder, FolderOpened,
+  Box, Folder, FolderOpened, Monitor, Search,
   ArrowDown, ArrowRight, ArrowUp, Close, Plus,
   ChatDotRound, User, Setting, Promotion, Clock,
   Loading, CircleCheck, WarningFilled,
@@ -901,8 +1039,24 @@ import { parsePromptCwd, applyPromptCwd, stripCommandEcho } from './remote-cwd';
 import type { Platform, Model, ReleaseProject } from '@yan-zhi/shared';
 import { useSettingsStore } from '../../stores/settings';
 import { usePlatformStore } from '../../stores/platform';
+import { useSpaceStore } from '../../stores/space';
+import { conversationVisibleInMode, visibleTaskSpaceIds } from '../../utils/task-mode-visibility';
 import SftpPanel from './SftpPanel.vue';
 import OpsConnectionDialog, { type OpsConn } from './OpsConnectionDialog.vue';
+import {
+  OPS_UNGROUPED_ID,
+  buildOpsAssetTree,
+  filterOpsAssetTree,
+  flattenOpsAssetTree,
+} from './opsAssetTree';
+import {
+  OPS_DB_TYPES,
+  isFileDatabase,
+  opsDbTypeLabel,
+  opsDbTypeShortLabel,
+  opsTablePreviewSql,
+  type OpsDbType,
+} from './opsConnectionMeta';
 import OpsMetricsPanel from '../../components/ops/OpsMetricsPanel.vue';
 import OpsMonitorCenter from '../../components/ops/OpsMonitorCenter.vue';
 import OpsRunbookCenter from '../../components/ops/OpsRunbookCenter.vue';
@@ -947,6 +1101,10 @@ const { width: fileW } = fileR;
 const testingId = ref('');
 /** 命令广播弹窗（7.14）：多机同时执行 */
 const broadcastOpen = ref(false);
+const addMenuOpen = ref(false);
+const treeSearchOpen = ref(false);
+const treeQuery = ref('');
+const treeSearchInputRef = ref<{ focus: () => void } | null>(null);
 const noConnBrief = ref('');
 const noConnBriefEl = ref<HTMLTextAreaElement | null>(null);
 let pendingNoConnBrief = '';
@@ -975,8 +1133,155 @@ const groups = opsGroups;
 const connections = opsConnections;
 /** 会话列表（任务段与"点会话→开服务器"共用同一份数据源） */
 const chatStore = useChatStore();
+const spaceStore = useSpaceStore();
+const opsTaskCount = computed(() => {
+  const visibleSpaces = visibleTaskSpaceIds(spaceStore.spaces, chatStore.conversations, activeMode.value);
+  return chatStore.conversations.filter((conv) => (
+    !conv.archivedAt
+    && !conv.deletedAt
+    && (!conv.spaceId || visibleSpaces.has(conv.spaceId))
+    && conversationVisibleInMode(conv, activeMode.value)
+  )).length;
+});
+
+const TASK_PANEL_KEY = 'ops_aside_task_height';
+const RELEASE_PANEL_KEY = 'ops_aside_release_height';
+const TASK_PANEL_MIN = 88;
+const TASK_PANEL_MAX = 420;
+const RELEASE_PANEL_MIN = 64;
+const RELEASE_PANEL_MAX = 280;
+const RESOURCE_TREE_RESERVE = 190;
+
+function readSavedPanelHeight(key: string, min: number, max: number): number | null {
+  try {
+    const stored = localStorage.getItem(key);
+    if (stored === null || stored.trim() === '') return null;
+    const raw = Number(stored);
+    if (Number.isFinite(raw)) return Math.min(max, Math.max(min, Math.round(raw)));
+  } catch { /* localStorage 不可用时保持默认 */ }
+  return null;
+}
+
+const savedTaskPanelHeight = readSavedPanelHeight(TASK_PANEL_KEY, TASK_PANEL_MIN, TASK_PANEL_MAX);
+const savedReleasePanelHeight = readSavedPanelHeight(RELEASE_PANEL_KEY, RELEASE_PANEL_MIN, RELEASE_PANEL_MAX);
+const taskPanelHeight = ref(savedTaskPanelHeight ?? (opsTaskCount.value ? 224 : 116));
+const releasePanelHeight = ref(savedReleasePanelHeight ?? 96);
+const taskPanelTouched = ref(savedTaskPanelHeight !== null);
+const asideResizeKind = ref<'' | 'task' | 'release'>('');
+
+function asideAvailableHeight(): number {
+  const aside = document.querySelector<HTMLElement>('.ops-console .cs-aside');
+  return aside?.getBoundingClientRect().height || 0;
+}
+
+function taskPanelMaxNow(): number {
+  const available = asideAvailableHeight();
+  if (!available) return TASK_PANEL_MAX;
+  return Math.max(
+    TASK_PANEL_MIN,
+    Math.min(TASK_PANEL_MAX, available - releasePanelHeight.value - RESOURCE_TREE_RESERVE),
+  );
+}
+
+function releasePanelMaxNow(): number {
+  const available = asideAvailableHeight();
+  if (!available) return RELEASE_PANEL_MAX;
+  return Math.max(
+    RELEASE_PANEL_MIN,
+    Math.min(RELEASE_PANEL_MAX, available - taskPanelHeight.value - RESOURCE_TREE_RESERVE),
+  );
+}
+
+const taskPanelMax = computed(taskPanelMaxNow);
+const releasePanelMax = computed(releasePanelMaxNow);
+
+function persistPanelHeights() {
+  try {
+    localStorage.setItem(TASK_PANEL_KEY, String(Math.round(taskPanelHeight.value)));
+    localStorage.setItem(RELEASE_PANEL_KEY, String(Math.round(releasePanelHeight.value)));
+  } catch { /* localStorage 不可用时仅保留本次布局 */ }
+}
+
+function resetAsidePanel(kind: 'task' | 'release') {
+  try {
+    localStorage.removeItem(kind === 'task' ? TASK_PANEL_KEY : RELEASE_PANEL_KEY);
+  } catch { /* ignore */ }
+  if (kind === 'task') {
+    taskPanelHeight.value = opsTaskCount.value ? 224 : 116;
+    taskPanelTouched.value = false;
+  } else {
+    releasePanelHeight.value = 96;
+  }
+  clampPanelHeights();
+}
+
+function clampPanelHeights() {
+  taskPanelHeight.value = Math.min(taskPanelHeight.value, taskPanelMaxNow());
+  releasePanelHeight.value = Math.min(releasePanelHeight.value, releasePanelMaxNow());
+}
+
+watch(opsTaskCount, (count) => {
+  if (!taskPanelTouched.value) taskPanelHeight.value = count ? 224 : 116;
+  clampPanelHeights();
+});
+
+let asideResizeStartY = 0;
+let asideResizeStartHeight = 0;
+
+function onAsideResizeMove(event: PointerEvent) {
+  const kind = asideResizeKind.value;
+  if (!kind) return;
+  const delta = event.clientY - asideResizeStartY;
+  if (kind === 'task') {
+    taskPanelHeight.value = Math.min(TASK_PANEL_MAX, Math.max(TASK_PANEL_MIN, asideResizeStartHeight + delta));
+    taskPanelHeight.value = Math.min(taskPanelHeight.value, taskPanelMaxNow());
+  } else {
+    releasePanelHeight.value = Math.min(RELEASE_PANEL_MAX, Math.max(RELEASE_PANEL_MIN, asideResizeStartHeight + delta));
+    releasePanelHeight.value = Math.min(releasePanelHeight.value, releasePanelMaxNow());
+  }
+}
+
+function stopAsideResize() {
+  if (asideResizeKind.value) persistPanelHeights();
+  asideResizeKind.value = '';
+  window.removeEventListener('pointermove', onAsideResizeMove);
+  window.removeEventListener('pointerup', stopAsideResize);
+  window.removeEventListener('pointercancel', stopAsideResize);
+  document.body.style.cursor = '';
+  document.body.style.userSelect = '';
+}
+
+function startAsideResize(kind: 'task' | 'release', event: PointerEvent) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  asideResizeKind.value = kind;
+  if (kind === 'task') taskPanelTouched.value = true;
+  asideResizeStartY = event.clientY;
+  asideResizeStartHeight = kind === 'task' ? taskPanelHeight.value : releasePanelHeight.value;
+  window.addEventListener('pointermove', onAsideResizeMove);
+  window.addEventListener('pointerup', stopAsideResize);
+  window.addEventListener('pointercancel', stopAsideResize);
+  document.body.style.cursor = 'row-resize';
+  document.body.style.userSelect = 'none';
+}
+
+function resizeAsideWithKeyboard(kind: 'task' | 'release', event: KeyboardEvent) {
+  if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  const target = kind === 'task' ? taskPanelHeight : releasePanelHeight;
+  const min = kind === 'task' ? TASK_PANEL_MIN : RELEASE_PANEL_MIN;
+  const max = kind === 'task' ? taskPanelMaxNow() : releasePanelMaxNow();
+  if (event.key === 'ArrowUp') target.value -= 16;
+  if (event.key === 'ArrowDown') target.value += 16;
+  if (event.key === 'Home') target.value = min;
+  if (event.key === 'End') target.value = max;
+  target.value = Math.min(max, Math.max(min, target.value));
+  if (kind === 'task') taskPanelTouched.value = true;
+  persistPanelHeights();
+}
+
 const collapsed = opsCollapsedGroups;
-const UNGROUPED = '__ungrouped__';
+const UNGROUPED = OPS_UNGROUPED_ID;
 
 // 会话状态来自模块作用域（切页不丢）；termEls/chatEls 是 DOM 引用，每次挂载重建
 const windows = opsWindows;
@@ -1025,10 +1330,19 @@ function winTitle(w: OpsWin): string {
 function winConnInfo(w: OpsWin): string {
   const c = connOf(w);
   if (!c) return '';
-  if (connType(c) === 'database') {
-    return `${c.dbType === 'postgres' ? 'pgsql' : 'mysql'} · ${c.username}@${c.host}:${c.port}/${c.database || ''}`;
-  }
+  if (connType(c) === 'database') return dbConnInfo(c);
   return `${c.username}@${c.host}:${c.port}`;
+}
+
+function dbConnInfo(c: OpsConn): string {
+  const label = opsDbTypeLabel(c.dbType);
+  if (isFileDatabase(c.dbType)) return `${label} · ${c.database || '未选择文件'}`;
+  return `${label} · ${c.username}@${c.host}:${c.port}/${c.database || ''}`;
+}
+
+function connKindLabel(c: OpsConn): string {
+  if (connType(c) === 'database') return opsDbTypeLabel(c.dbType);
+  return TYPE_LABELS[connType(c)];
 }
 
 function newWin(c: OpsConn, view: ViewKey): OpsWin {
@@ -1043,6 +1357,12 @@ function newWin(c: OpsConn, view: ViewKey): OpsWin {
     conversationId: '', chatMessages: [], chatInput: '', chatStreaming: false,
     cmdChatOpen: false, modelId: '', chatMode: 'agent',
   };
+}
+
+function primeWindow(w: OpsWin, c: OpsConn) {
+  if (connType(c) !== 'database') void openTerminal(w);
+  if (w.view === 'container') void loadContainers(w);
+  else if (w.view === 'db') void loadDbTables(w);
 }
 
 /**
@@ -1061,11 +1381,11 @@ function openConnection(c: OpsConn, want: 'primary' | 'chat' | 'file' = 'primary
   const w = newWin(c, targetView);
   windows.value.push(w);
   activateWindow(w.id);
-  // 终端**始终**在后台建立（不只是命令模式）：
+  // SSH / Docker 的终端在后台建立（数据库没有 shell，不能走终端 WS）：
   //   ★ 2026-10-21 用户实报「服务当前路径没有啊」——AI 模式不建终端就拿不到 pwd/提示符，
   //     顶部目录 chip 永远显示「…」，点击也换不了目录。后台建连不影响对话界面
   //     （终端在 v-show 隐藏容器里，pendingUnhide 负责量尺寸）。
-  void openTerminal(w);
+  primeWindow(w, c);
 }
 
 /** 强制新开一个窗口（同一连接可多开） */
@@ -1073,11 +1393,11 @@ function openConnectionNew(c: OpsConn): OpsWin {
   const w = newWin(c, preferredView(connType(c)));
   windows.value.push(w);
   activateWindow(w.id);
-  // 终端**始终**在后台建立（不只是命令模式）：
+  // SSH / Docker 的终端在后台建立（数据库没有 shell，不能走终端 WS）：
   //   ★ 2026-10-21 用户实报「服务当前路径没有啊」——AI 模式不建终端就拿不到 pwd/提示符，
   //     顶部目录 chip 永远显示「…」，点击也换不了目录。后台建连不影响对话界面
   //     （终端在 v-show 隐藏容器里，pendingUnhide 负责量尺寸）。
-  void openTerminal(w);
+  primeWindow(w, c);
   return w;
 }
 
@@ -1226,7 +1546,7 @@ function onTaskRowNew(): void {
   const w = newWin(conn, 'chat');
   windows.value.push(w);
   activateWindow(w.id);
-  void openTerminal(w);
+  primeWindow(w, conn);
 }
 
 function closeWindow(id: string) {
@@ -1745,7 +2065,7 @@ async function openTerminal(w: OpsWin) {
   if (alive) disposeTerminal(w);
   if (w.termConnecting || w.termOpen) return;
   const c = connOf(w);
-  if (!c) return;
+  if (!c || connType(c) === 'database') return;
   w.termConnecting = true;
   try {
     // 关键顺序：先把 xterm 挂上并量出真实行列，再用这个尺寸去开 PTY。
@@ -2867,6 +3187,7 @@ async function restartContainer(w: OpsWin, row: DockerRow) {
 async function loadDbTables(w: OpsWin) {
   const c = connOf(w);
   if (!c) return;
+  w.dbError = '';
   const r = await api.get<string[]>(`/plugin/ops-shell/db/tables?connectionId=${c.id}`);
   if ('data' in r) w.dbTables = r.data;
   else w.dbError = r.error;
@@ -2874,7 +3195,7 @@ async function loadDbTables(w: OpsWin) {
 
 function onPickTable(w: OpsWin, t: string) {
   if (!t) return;
-  w.dbSql = `SELECT * FROM ${t} LIMIT 20`;
+  w.dbSql = opsTablePreviewSql(connOf(w)?.dbType, t);
 }
 
 async function runDbQuery(w: OpsWin) {
@@ -2900,7 +3221,7 @@ function jumpNameOf(c: OpsConn): string {
 }
 function connSub(c: OpsConn): string {
   const addr = connType(c) === 'database'
-    ? `${c.dbType === 'postgres' ? 'pgsql' : 'mysql'} · ${c.username}@${c.host}:${c.port}/${c.database || ''}`
+    ? dbConnInfo(c)
     : `${c.username}@${c.host}:${c.port}`;
   const jump = jumpNameOf(c);
   return jump ? `经 ${jump} → ${addr}` : addr;
@@ -2915,7 +3236,8 @@ function connMeta(c: OpsConn): string {
 /** 行悬浮提示：类型 + 地址 + 已配置的默认命令 / SFTP 路径 */
 function connTitle(c: OpsConn): string {
   const meta = connMeta(c);
-  return `${c.name} · ${TYPE_LABELS[connType(c)]}\n${connSub(c)}${meta ? '\n' + meta : ''}`;
+  const tag = c.tag ? ` · ${c.tag}` : '';
+  return `${c.name} · ${connKindLabel(c)}${tag}\n${connSub(c)}${meta ? '\n' + meta : ''}`;
 }
 function isProdTag(tag: string): boolean {
   const t = (tag || '').toLowerCase();
@@ -2923,53 +3245,32 @@ function isProdTag(tag: string): boolean {
 }
 
 // ===== 左侧目录树（支持目录嵌套：子目录 + 资源；拖拽调整归属）=====
-interface GroupNode {
-  id: string; name: string; real: boolean;
-  parentId: string;
-  items: OpsConn[];
-  children: GroupNode[];
-}
-/** 渲染行：把树摊平，目录行与资源行都带 depth 缩进（避免递归组件） */
-interface TreeRow {
-  kind: 'group' | 'conn';
-  id: string;
-  name: string;
-  depth: number;
-  group?: GroupNode;
-  conn?: OpsConn;
-}
+const treeSearching = computed(() => !!treeQuery.value.trim());
+const groupTree = computed(() => buildOpsAssetTree(groups.value, connections.value));
+const filteredGroupTree = computed(() => filterOpsAssetTree(
+  groupTree.value,
+  groups.value,
+  treeQuery.value,
+));
+/** 摊平后的渲染行：目录 →（展开时）子目录 → 本目录资源；搜索时强制展开命中路径 */
+const treeRows = computed(() => flattenOpsAssetTree(
+  filteredGroupTree.value,
+  (id) => treeSearching.value || isExpanded(id),
+));
 
-const groupTree = computed<GroupNode[]>(() => {
-  const build = (parentId: string): GroupNode[] =>
-    groups.value
-      .filter((g) => (g.parentId || '') === parentId)
-      .map((g) => ({
-        id: g.id, name: g.name, real: true, parentId,
-        items: connections.value.filter((c) => c.groupId === g.id),
-        children: build(g.id),
-      }));
-  const roots = build('');
-  const loose = connections.value.filter((c) => !c.groupId || !groups.value.some((g) => g.id === c.groupId));
-  if (loose.length || !roots.length) {
-    roots.push({ id: UNGROUPED, name: '未分组', real: false, parentId: '', items: loose, children: [] });
+function toggleTreeSearch() {
+  if (treeSearchOpen.value) {
+    closeTreeSearch();
+    return;
   }
-  return roots;
-});
+  treeSearchOpen.value = true;
+  void nextTick(() => treeSearchInputRef.value?.focus());
+}
 
-/** 摊平后的渲染行：目录 →（展开时）子目录 → 本目录资源 */
-const treeRows = computed<TreeRow[]>(() => {
-  const out: TreeRow[] = [];
-  const walk = (nodes: GroupNode[], depth: number) => {
-    for (const n of nodes) {
-      out.push({ kind: 'group', id: n.id, name: n.name, depth, group: n });
-      if (n.id !== UNGROUPED && !isExpanded(n.id)) continue;
-      walk(n.children, depth + 1);
-      for (const c of n.items) out.push({ kind: 'conn', id: c.id, name: c.name, depth: depth + 1, conn: c });
-    }
-  };
-  walk(groupTree.value, 0);
-  return out;
-});
+function closeTreeSearch() {
+  treeSearchOpen.value = false;
+  treeQuery.value = '';
+}
 
 // ===== 拖拽：资源拖进目录 / 目录拖进目录（后端带防环校验）=====
 const dragKind = ref<'' | 'conn' | 'group'>('');
@@ -3058,9 +3359,11 @@ async function moveGroupToParent(groupId: string, parentId: string) {
 }
 
 function isExpanded(id: string): boolean {
+  if (treeSearching.value) return true;
   return !collapsed.value.has(id);
 }
 function toggleGroup(id: string) {
+  if (treeSearching.value) return;
   const s = new Set(collapsed.value);
   if (s.has(id)) s.delete(id); else s.add(id);
   collapsed.value = s;
@@ -3297,8 +3600,12 @@ async function testConnection(c: OpsConn) {
 
 // 新建 / 编辑连接：统一走 OpsConnectionDialog 组件
 const connDialogRef = ref<InstanceType<typeof OpsConnectionDialog> | null>(null);
-function openAddDialog() {
-  connDialogRef.value?.open();
+function openAddDialog(type?: 'ssh' | 'docker' | 'database', dbType?: OpsDbType) {
+  connDialogRef.value?.open(undefined, type ? { type, dbType } : undefined);
+}
+function openAddFromMenu(type: 'ssh' | 'docker' | 'database', dbType?: OpsDbType) {
+  addMenuOpen.value = false;
+  openAddDialog(type, dbType);
 }
 function openEditDialog(c: OpsConn) {
   connDialogRef.value?.open(c);
@@ -3350,6 +3657,7 @@ function init() {
   void loadGroups();
   void loadConnections();
   void loadAudit();
+  if (!spaceStore.spaces.length) void spaceStore.loadSpaces().catch(() => {});
   // 模型清单拉**全量**：会话内可切到任意平台的模型（只拉默认平台那份会让下拉缺项）
   if (!platformStore.platforms.length) void platformStore.loadPlatforms().catch(() => {});
   if (!platformStore.models.length) void platformStore.loadModels().catch(() => {});
@@ -3387,6 +3695,8 @@ async function decideApproval(row: ApprovalRow, approve: boolean) {
 }
 
 onMounted(() => {
+  clampPanelHeights();
+  window.addEventListener('resize', clampPanelHeights);
   // 待批准命令：可见性感知轮询（3s）—— 助手一登记就该尽快出现在界面上
   approvalPoll = startVisiblePolling(loadApprovals, { intervalMs: 3000 });
   // 任务列表兜底重拉（2026-10-21）：App.vue 切模式时才 loadConversations，
@@ -3406,6 +3716,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (approvalPoll) { approvalPoll(); approvalPoll = null; }
+  window.removeEventListener('resize', clampPanelHeights);
+  stopAsideResize();
   document.removeEventListener('click', onDocClick);
   document.removeEventListener('keydown', onDocKeydown);
   // 这里**不**销毁终端与对话：切到别的页面后要保留 shell 连接与对话会话，
@@ -3423,20 +3735,90 @@ onUnmounted(() => {
   --ops-row-hover: color-mix(in srgb, var(--color-primary) 7%, var(--color-surface));
   --ops-row-active: color-mix(in srgb, var(--color-primary) 13%, var(--color-surface));
 }
+.ops-console :deep(.cs-aside) {
+  padding: 8px 10px;
+}
 
-/* 左栏任务段（决策 13 / 5f.4）：在上、限高约 40%，超出滚动；资源树在下保留 */
+/* 左栏任务段：高度由中间拖拽条控制；默认按是否有任务选择紧凑/展开 */
 .ops-side-tasks {
   flex: 0 0 auto;
-  height: 34%;
-  min-height: 120px;
-  max-height: 40%;
+  min-height: 0;
   display: flex; flex-direction: column;
-  border-bottom: 1px solid var(--glass-border);
-  padding-bottom: 4px; margin-bottom: 6px;
+  overflow: hidden;
 }
+.ops-side-tasks.is-empty :deep(.es-wrap.is-compact) {
+  padding: 8px 12px 6px;
+  gap: 6px;
+}
+.ops-side-tasks.is-empty :deep(.es-action) { margin-top: 0; }
 .ops-side-tasks :deep(.tls) { height: 100%; }
+.ops-side-tasks :deep(.tls-head) { padding-left: 4px; padding-right: 4px; }
+
 /* 发布项目段（7b）：条目上限在组件内滚动，不挤压资源树 */
-.ops-side-release { flex: 0 0 auto; }
+.ops-side-release {
+  flex: 0 0 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.ops-side-release :deep(.relp) {
+  height: 100%;
+  min-height: 0;
+  padding: 4px 4px 2px;
+  border-top: 0;
+}
+.ops-side-release :deep(.relp-list) {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+
+/* 左栏纵向分隔条：整条可点，居中有短握柄；支持鼠标/触控笔/键盘 */
+.ops-aside-resize {
+  position: relative;
+  flex: 0 0 10px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: row-resize;
+  touch-action: none;
+  outline: none;
+}
+.ops-aside-resize::before {
+  position: absolute;
+  top: 50%;
+  left: 4px;
+  right: 4px;
+  height: 1px;
+  background: var(--glass-border);
+  content: '';
+  transform: translateY(-50%);
+  transition: background 0.14s ease;
+}
+.ops-aside-resize::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 30px;
+  height: 5px;
+  border: 1px solid var(--glass-border);
+  border-radius: 999px;
+  background: var(--color-surface);
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 8%, transparent);
+  content: '';
+  transform: translate(-50%, -50%);
+  transition: border-color 0.14s ease, background 0.14s ease, width 0.14s ease;
+}
+.ops-aside-resize:hover::before,
+.ops-aside-resize:focus-visible::before,
+.ops-aside-resize.dragging::before { background: var(--color-primary); }
+.ops-aside-resize:hover::after,
+.ops-aside-resize:focus-visible::after,
+.ops-aside-resize.dragging::after {
+  width: 38px;
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 12%, var(--color-surface));
+}
 
 /* 左栏底部实时面板（任务 7.4） */
 .ops-side-metrics {
@@ -3447,10 +3829,114 @@ onUnmounted(() => {
 }
 .ops-tree-head {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 0 2px 6px; flex-shrink: 0;
+  padding: 0 4px 6px; flex-shrink: 0;
 }
 .ops-tree-title { font-size: 12px; font-weight: 600; color: var(--color-text-secondary); }
+.ops-tree-title small {
+  margin-left: 3px;
+  color: var(--color-text-tertiary);
+  font-size: 10px;
+  font-weight: 500;
+}
 .ops-tree-actions { display: inline-flex; align-items: center; gap: 4px; }
+.ops-tree-search { padding: 0 4px 6px; flex-shrink: 0; }
+.ops-tree-search :deep(.el-input__wrapper) { min-height: 27px; }
+.ops-tree-search :deep(.el-input__inner) { font-size: 11px; }
+
+:global(.ops-add-pop.el-popover) { padding: 10px; border-radius: 10px; }
+.ops-add-menu { display: grid; gap: 5px; }
+.ops-add-section {
+  color: var(--color-text-tertiary);
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.ops-add-section.is-db {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-top: 3px;
+  padding-top: 7px;
+  border-top: 1px solid var(--glass-border);
+}
+.ops-add-section small { font-size: 9.5px; font-weight: 400; }
+.ops-add-resource-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.ops-add-resource-grid button {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+  border: 1px solid var(--glass-border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  text-align: left;
+  cursor: pointer;
+}
+.ops-add-resource-grid button:hover {
+  border-color: color-mix(in srgb, var(--color-primary) 45%, var(--glass-border));
+  background: var(--ops-row-hover);
+  color: var(--color-primary);
+}
+.ops-add-resource-grid button > span { min-width: 0; }
+.ops-add-resource-grid b,
+.ops-add-resource-grid small { display: block; }
+.ops-add-resource-grid b { color: var(--color-text); font-size: 11px; font-weight: 600; }
+.ops-add-resource-grid small { margin-top: 1px; color: var(--color-text-tertiary); font-size: 9px; }
+.ops-add-db-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.ops-add-db-grid button {
+  display: flex;
+  min-height: 27px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.ops-add-db-grid button:hover { background: var(--ops-row-hover); color: var(--color-text); }
+.ops-add-db-dot,
+.ops-conn-dot[data-db-type] {
+  --ops-db-color: #e6a23c;
+  background: var(--ops-db-color);
+}
+.ops-add-db-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+}
+.ops-add-db-dot[data-db-type="mysql"],
+.ops-conn-dot[data-db-type="mysql"],
+.ops-conn-db-kind[data-db-type="mysql"] { --ops-db-color: #0ea5e9; }
+.ops-add-db-dot[data-db-type="mariadb"],
+.ops-conn-dot[data-db-type="mariadb"],
+.ops-conn-db-kind[data-db-type="mariadb"] { --ops-db-color: #8b5cf6; }
+.ops-add-db-dot[data-db-type="postgres"],
+.ops-conn-dot[data-db-type="postgres"],
+.ops-conn-db-kind[data-db-type="postgres"] { --ops-db-color: #3b82f6; }
+.ops-add-db-dot[data-db-type="oracle"],
+.ops-conn-dot[data-db-type="oracle"],
+.ops-conn-db-kind[data-db-type="oracle"] { --ops-db-color: #dc2626; }
+.ops-add-db-dot[data-db-type="dm"],
+.ops-conn-dot[data-db-type="dm"],
+.ops-conn-db-kind[data-db-type="dm"] { --ops-db-color: #f59e0b; }
+.ops-add-db-dot[data-db-type="sqlite"],
+.ops-conn-dot[data-db-type="sqlite"],
+.ops-conn-db-kind[data-db-type="sqlite"] { --ops-db-color: #10b981; }
 
 /* 新增资源：与任务段「新建任务」同规格（20px 圆钮，hover 主色浅底） */
 .ops-tree-new {
@@ -3462,6 +3948,10 @@ onUnmounted(() => {
 }
 .ops-tree-new:hover {
   background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+  color: var(--color-primary);
+}
+.ops-tree-new.is-active {
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
   color: var(--color-primary);
 }
 .ops-tree { flex: 1; min-height: 0; overflow-y: auto; }
@@ -3508,6 +3998,17 @@ onUnmounted(() => {
 .ops-conn-dot[data-type="ssh"] { background: #409eff; }
 .ops-conn-dot[data-type="docker"] { background: #67c23a; }
 .ops-conn-dot[data-type="database"] { background: #e6a23c; }
+.ops-conn-db-kind {
+  flex: none;
+  max-width: 42px;
+  overflow: hidden;
+  color: var(--ops-db-color, var(--color-text-tertiary));
+  font-size: 9px;
+  font-weight: 650;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .ops-conn-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ops-conn-testing { font-size: 11px; color: var(--color-text-tertiary); flex-shrink: 0; }
 /* 经跳板接入的标记：轻量文字片，避免和标签 el-tag 抢视觉 */
@@ -3515,6 +4016,23 @@ onUnmounted(() => {
   flex-shrink: 0; font-size: 10px; line-height: 1.6; padding: 0 4px; border-radius: 3px;
   color: var(--color-text-tertiary);
   background: color-mix(in srgb, var(--color-text-tertiary) 14%, transparent);
+}
+.ops-conn-tag {
+  flex: 0 1 auto;
+  max-width: 44px;
+  overflow: hidden;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--color-text-tertiary) 12%, transparent);
+  color: var(--color-text-secondary);
+  font-size: 9px;
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ops-conn-tag.danger {
+  background: color-mix(in srgb, var(--el-color-danger) 12%, transparent);
+  color: var(--el-color-danger);
 }
 /* 录制中标记：录制默认开启，用户在终端里应当看得见这件事 */
 .ops-rec-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--el-color-danger); }
@@ -3628,14 +4146,35 @@ onUnmounted(() => {
 .ops-start-connections-empty { display: grid; gap: 8px; padding: 22px 16px; color: var(--color-text-tertiary); font-size: 11px; text-align: center; }
 .ops-start-connections-empty button { min-height: 34px; border: 1px solid var(--glass-border); border-radius: 7px; background: transparent; color: var(--color-primary); cursor: pointer; }
 .ops-human-start {
-  grid-column: 1 / -1; display: flex; max-width: 720px; align-items: center; gap: 14px; align-self: center; justify-self: center;
-  padding: 20px; border: 1px solid var(--glass-border); border-radius: 12px; background: color-mix(in srgb, var(--glass-bg) 72%, transparent);
+  grid-column: 1 / -1; display: grid; width: min(860px, 100%); max-width: 860px; gap: 12px;
+  align-self: start; justify-self: center; padding: 8px 0 0;
 }
-.ops-human-start > span { display: grid; width: 42px; height: 42px; flex: none; place-items: center; border-radius: 10px; background: color-mix(in srgb, var(--color-primary) 11%, transparent); color: var(--color-primary); }
-.ops-human-start > div { min-width: 0; flex: 1; }
-.ops-human-start h2 { margin: 0; font-size: 16px; }
-.ops-human-start p { margin: 5px 0 0; color: var(--color-text-secondary); font-size: 11.5px; line-height: 1.65; }
-.ops-human-start > button { display: inline-flex; min-height: 36px; align-items: center; gap: 6px; padding: 0 12px; border: 0; border-radius: 7px; background: var(--color-primary); color: #fff; font-size: 11.5px; cursor: pointer; }
+.ops-human-head { display: flex; align-items: center; gap: 12px; }
+.ops-human-head > span { display: grid; width: 40px; height: 40px; flex: none; place-items: center; border-radius: 10px; background: color-mix(in srgb, var(--color-primary) 11%, transparent); color: var(--color-primary); }
+.ops-human-head > div { min-width: 0; flex: 1; }
+.ops-human-head h2 { margin: 0; font-size: 16px; }
+.ops-human-head p { margin: 4px 0 0; color: var(--color-text-secondary); font-size: 11.5px; line-height: 1.6; }
+.ops-human-head > button { display: inline-flex; min-height: 34px; align-items: center; gap: 6px; padding: 0 12px; border: 0; border-radius: 7px; background: var(--color-primary); color: #fff; font-size: 11.5px; cursor: pointer; }
+.ops-human-list { display: grid; border-top: 1px solid var(--glass-border); }
+.ops-human-list > button {
+  display: grid; width: 100%; min-height: 52px; grid-template-columns: 8px minmax(0, 1fr) auto auto 14px;
+  align-items: center; gap: 10px; padding: 7px 10px; border: 0; border-bottom: 1px solid var(--glass-border);
+  background: transparent; color: inherit; text-align: left; cursor: pointer;
+}
+.ops-human-list > button:hover { background: var(--ops-row-hover); }
+.ops-human-list > button.active { background: var(--ops-row-active); box-shadow: inset 2px 0 0 var(--color-primary); }
+.ops-human-info { min-width: 0; }
+.ops-human-info b, .ops-human-info small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ops-human-info b { font-size: 12px; }
+.ops-human-info small { margin-top: 2px; color: var(--color-text-tertiary); font-family: Consolas, monospace; font-size: 9.5px; }
+.ops-human-kind { color: var(--color-text-tertiary); font-size: 10px; white-space: nowrap; }
+.ops-human-tag {
+  max-width: 64px; overflow: hidden; padding: 2px 6px; border-radius: 4px;
+  background: color-mix(in srgb, var(--color-text) 7%, transparent); color: var(--color-text-secondary);
+  font-size: 9px; text-overflow: ellipsis; white-space: nowrap;
+}
+.ops-human-tag.danger { background: color-mix(in srgb, var(--el-color-danger) 12%, transparent); color: var(--el-color-danger); }
+.ops-human-empty { padding: 24px 12px; border-top: 1px solid var(--glass-border); color: var(--color-text-tertiary); font-size: 11px; text-align: center; }
 .ops-tabs { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .ops-tabs :deep(.el-tabs__header) { margin-bottom: 8px; flex-shrink: 0; }
 .ops-tabs :deep(.el-tabs__content) { flex: 1; min-height: 0; }
@@ -3652,9 +4191,11 @@ onUnmounted(() => {
   .ops-ai-start-actions > span { display: none; }
   .ops-start-connections > header button { width: 44px; height: 44px; }
   .ops-start-connection-list > button { min-height: 60px; }
-  .ops-human-start { flex-wrap: wrap; padding: 16px; }
-  .ops-human-start > div { flex-basis: calc(100% - 60px); }
-  .ops-human-start > button { width: 100%; min-height: 44px; justify-content: center; }
+  .ops-human-start { padding: 0; }
+  .ops-human-head { flex-wrap: wrap; }
+  .ops-human-head > div { flex-basis: calc(100% - 56px); }
+  .ops-human-head > button { width: 100%; min-height: 44px; justify-content: center; }
+  .ops-human-list > button { min-height: 60px; }
 }
 
 /* 顶部一行：窗口标签（左可滚动） + 整体设置（右固定） */

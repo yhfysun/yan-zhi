@@ -308,8 +308,8 @@ describe('★ 同一动作不得有两个等价入口', () => {
     //   也照样绿，守门就失效了。必须再进组件内断言两件事：
     //     ① 触发器还在（class="agent-trigger"）；
     //     ② 切换动作真的调到 agentStore.selectAgent（不是死入口）。
-    expect(CHAT_INPUT, '输入框上方应渲染 AgentPicker（智能体切换的唯一保留入口）')
-      .toMatch(/<AgentPicker\s+@select="onAgentSwitch"\s*\/>/);
+    expect(CHAT_INPUT, '2026-12-29 起输入框不再渲染 AgentPicker，主智能体跟随模式')
+      .not.toContain('<AgentPicker');
     expect(AGENT_PICKER, '★ AgentPicker 必须有可点击的触发器（agent-trigger）').toMatch(/class="agent-trigger"/);
     expect(AGENT_PICKER, '★ AgentPicker 必须把选择交给统一聊天入口（否则是点不动的死入口）')
       .toMatch(/emit\('select', id\)/);

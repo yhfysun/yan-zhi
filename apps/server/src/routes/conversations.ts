@@ -15,7 +15,8 @@ import { suggestNextFor } from '../services/next-step-suggestion.js';
 import { buildPlanStepDetail } from '../services/plan-step-detail.js';
 import { WF_TOOL_PREFIX, MAX_WF_TOOLS_PER_CONVERSATION } from '../services/workflow-tool-registry.js';
 import { buildSystemPromptForBackend, buildToolsForBackend, setRunningTaskPermissionMode, compressConversationNow } from '../llm-task-manager.js';
-import { estimateTokens } from '@yan-zhi/shared';
+import { estimateTokens, resolveAllowedModeAgentId } from '@yan-zhi/shared';
+import { WEB_CONNECTOR_AGENT_ID } from '../builtin-web-agents.js';
 import { isRuntimeMode } from '../plugins/runtime-modes.js';
 // 会话来源标记：白名单与规范化只有 core 一处实现（写入与过滤共用，免得上游各自写字面量）
 import { normalizeConversationSource, normalizeSourceMeta, sourceFilterClause, excludeSourceClause, CONV_SOURCE_BROWSER_PAGE, CONV_SOURCE_FORK } from '@yan-zhi/core';
@@ -179,17 +180,17 @@ router.post('/', (req: Request, res: Response) => {
   const modesJson = Array.isArray(modes)
     ? JSON.stringify(Array.from(new Set(modes.filter((x: unknown): x is string => typeof x === 'string' && /^[a-z][a-z0-9-]{1,31}$/.test(x)))))
     : null;
-  // 未指定智能体时默认绑定 a_default_assistant，确保子智能体/工具挂载生效
-  let resolvedAgentId = agentId || null;
-  if (!resolvedAgentId) {
-    const def = db.prepare("SELECT 1 FROM agent WHERE id = 'a_default_assistant' AND (user_id = ? OR is_public = 1)").get(userId);
-    if (def) resolvedAgentId = 'a_default_assistant';
-  }
+  // 归属模式：前端建会话时带上当前模式；缺省 office（与存量迁移口径一致）
+  const resolvedMode = isValidMode(String(mode)) ? String(mode) : 'office';
+  // ★ 2026-12-30 全链路收口：主智能体由模式唯一决定，前端传入的串台 agentId 一律归位；
+  //   网页连接器专用智能体是唯一显式例外（与 routes/llm-tasks.ts 的 webConnector 分支同源）。
+  const resolvedAgentId = agentId === WEB_CONNECTOR_AGENT_ID
+    ? WEB_CONNECTOR_AGENT_ID
+    : resolveAllowedModeAgentId(resolvedMode, agentId);
   db.prepare(
     'INSERT INTO conversation (id, user_id, title, agent_id, platform_id, model_id, space_id, mcp_servers_json, skill_ids_json, pinned, permission_mode, execution_profile, mode, modes_json, task_type, title_source, source, source_meta_json, ops_connection_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   ).run(id, userId, title, resolvedAgentId, platformId || null, modelId || null, spaceId || null, '[]', '[]', 0, normalizePermissionMode(permissionMode, executionProfile), executionProfile,
-    // 归属模式：前端建会话时带上当前模式；缺省 office（与存量迁移口径一致）
-    isValidMode(String(mode)) ? String(mode) : 'office',
+    resolvedMode,
     modesJson,
     // 任务级任务类型（2026-10-14「父任务」层）：多任务目录里本条任务选中的子线；
     // 空 = 跟随目录（space.task_type）。父类型也允许落在会话上（选线前的占位由注入侧兜）。
@@ -236,7 +237,7 @@ router.post('/:id/fork', (req: Request, res: Response) => {
   ).run(
     newId, userId,
     `${src.title || '未命名会话'}（分叉）`,
-    src.agent_id || null, src.platform_id || null, src.model_id || null, src.space_id || null,
+    resolveAllowedModeAgentId(src.mode || 'office', src.agent_id), src.platform_id || null, src.model_id || null, src.space_id || null,
     src.mcp_servers_json || '[]', src.skill_ids_json || '[]', src.system_prompt || null,
     0, normalizePermissionMode(src.permission_mode, executionProfile), executionProfile, src.mode || 'office', src.modes_json || null, src.task_type || null,
     null, CONV_SOURCE_FORK, metaJson, now, now,
@@ -278,9 +279,17 @@ router.patch('/:id', (req: Request, res: Response) => {
 
   const sets: string[] = [];
   const vals: any[] = [];
-  const bodyFields: Record<string, string> = { title: 'title', platformId: 'platform_id', modelId: 'model_id', systemPrompt: 'system_prompt', agentId: 'agent_id' };
+  const bodyFields: Record<string, string> = { title: 'title', platformId: 'platform_id', modelId: 'model_id', systemPrompt: 'system_prompt' };
   for (const [key, col] of Object.entries(bodyFields)) {
     if (req.body[key] !== undefined) { sets.push(`${col} = ?`); vals.push(req.body[key]); }
+  }
+  // ★ 2026-12-30：PATCH 改 agentId 也不得把会话绑到模式外智能体（否则 UI 又显示错人）
+  if (req.body.agentId !== undefined) {
+    const requested = req.body.agentId === WEB_CONNECTOR_AGENT_ID
+      ? WEB_CONNECTOR_AGENT_ID
+      : resolveAllowedModeAgentId(existing.mode, req.body.agentId);
+    sets.push('agent_id = ?');
+    vals.push(requested);
   }
   // taskType：任务级任务类型（「父任务」层：多任务目录里给本条任务换一条子线）。
   //   传 null/空串 = 清掉，回落到跟随目录（space.task_type）。

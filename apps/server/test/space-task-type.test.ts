@@ -192,12 +192,18 @@ describe('③ 接线：DB 字段 + 提示词注入 + 面板两段式', () => {
     expect(SERVER_DB, '★ server db.ts 缺 ALTER 迁移（打包版旧库会报 no column）').toMatch(/ALTER TABLE space ADD COLUMN task_type/);
   });
 
-  it('★ 绑定了类型的目录必须把 SOP 注入系统提示词', () => {
-    expect(LTM, '★ 未导入任务类型注册表').toMatch(/formatTaskTypeContext/);
-    expect(LTM, '★ 提示词组装处未调用 formatTaskTypeContext').toMatch(/formatTaskTypeContext\(\s*taskType/);
+  it('★ 绑定了类型的目录：系统提示词给精简类型摘要 + 目录现状，完整 SOP 按需可读', () => {
+    // ★ 2026-12-29：完整 SOP 不再常驻（曾占数千字），系统提示词只留「类型名 + 600 字摘要 + 资源目录现状」；
+    //   完整 SOP（confirmBatchSize / parent 选线 / confirm_user 约束）走 api_space_memory_read 按需带回。
+    expect(LTM, '★ 未注入当前任务类型摘要').toMatch(/## 当前任务类型/);
+    expect(LTM, '★ 未压缩 SOP 摘要').toMatch(/compactDescription\(sop, 600\)/);
     expect(LTM, '★ 未注入资源目录现状（模型不知道用户放了什么）').toMatch(/summarizeResourceDirsSync\(spaceId\)/);
-    // 批次大小可覆盖
-    expect(LTM, '★ confirmBatchSize 覆盖配置未生效').toMatch(/confirmBatchSize/);
+    const SOP_CTX = readRepo('apps/server/src/services/task-type-context.ts');
+    expect(SOP_CTX, '★ 按需 SOP 未走库行与批次配置').toMatch(/loadEffectiveTaskTypes\(userId\)/);
+    expect(SOP_CTX, '★ 按需 SOP 未支持 confirmBatchSize 覆盖').toMatch(/confirmBatchSize/);
+    expect(SOP_CTX, '★ 按需 SOP 未支持父类型选线引导').toMatch(/formatParentTaskTypeSpecContext/);
+    const EXEC = readRepo('apps/server/src/mcp/api-tool-executor.ts');
+    expect(EXEC, '★ api_space_memory_read 未带回完整 SOP').toMatch(/buildTaskTypeSopContext\(uid, conversationId\)/);
   });
 
   it('★ 文件面板必须是两段式（本任务 / 项目资源）', () => {

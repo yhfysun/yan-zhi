@@ -196,6 +196,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // 开窗前投递初始载荷（diff 文本 / 冲突路径等），子窗口就绪后取走
     putPayload: (key, payload) => ipcRenderer.invoke('child-window:put-payload', key, payload),
     takePayload: (key) => ipcRenderer.invoke('child-window:take-payload', key),
+    // 视频学习独立窗关闭 → 主进程通知主窗自动合并回来
+    onLearningVideoMergeBack: (cb) => {
+      const h = (_e, payload) => cb(payload || null);
+      ipcRenderer.on('learning-video:merge-back', h);
+      return () => ipcRenderer.removeListener('learning-video:merge-back', h);
+    },
   },
 
   // 插件桌面窗口（openspec/changes/desktop-manager P0-0）：通用能力，任何声明了
@@ -807,6 +813,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // webview 引擎：把 <webview> 的 guest webContentsId 注册到主进程
     wvRegister: (tabId, wcId, scope) => ipcRenderer.invoke('browser:wv:register', tabId, wcId, scope),
     wvUnregister: (tabId) => ipcRenderer.invoke('browser:wv:unregister', tabId),
+    // 学习模式·视频课：对 VideoLessonPane 内嵌 webview 的播放器读控（固定模板脚本，见 main.cjs）
+    learningVideoEval: (wcId, action, arg) => ipcRenderer.invoke('learning:video:eval', wcId, action, arg),
   },
 
   // 收藏夹：从本机 Chrome/Edge 只读导入（返回归一化书签树，id/合并由渲染层处理）

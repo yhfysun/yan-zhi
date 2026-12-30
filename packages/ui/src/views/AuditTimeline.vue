@@ -129,6 +129,18 @@ onMounted(() => { void load(); });
   max-width: 960px;
   margin: 0 auto;
   width: 100%;
+  /* 填满可用高度（2026-12-29 空间审计：桌面底部 88% 空白） */
+  flex: 1;
+  min-height: 0;
+}
+
+/* 无记录时空态在整个时间线区域居中，而不是顶部一小坨 */
+.audit-page > .el-empty {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
 }
 
 .audit-page.is-embedded {

@@ -112,6 +112,52 @@ export type LearningV2EventDetail = {
   readonly sourceCards: readonly LearningV2EventSource[];
 };
 
+/**
+ * 视频学习播放通道（2026-12-29 评审定稿）：
+ * - `browser`：内置小浏览器（Electron `<webview>`，复用 BrowserPanel 的 webview 引擎）打开平台原页，
+ *   等同用户本人用浏览器上网课，天然带登录态、抗改版；配合主进程 CDP 可读播放器时间点/截帧/回跳。
+ * - `local`：本地或开放直链视频文件，用原生 `<video>` 播放，读控能力最强。
+ * `embed`（第三方 iframe 套页）只作总览卡片轻量预览的备选，不作为一等播放通道。
+ */
+export type LearningV2VideoChannel = 'browser' | 'local';
+
+/** 已知可对接的视频学习平台标识；未识别归入 `other`。 */
+export type LearningV2VideoPlatform =
+  | 'bilibili'
+  | 'smartedu-higher'
+  | 'smartedu-primary'
+  | 'smartedu-vocational'
+  | 'smartedu-lifelong'
+  | 'icourse163'
+  | 'xuetangx'
+  | 'khan'
+  | 'ocw'
+  | 'local'
+  | 'other';
+
+/**
+ * 一条学习视频引用。挂在 LessonStep 上，即「本步骤配一段视频讲解」。
+ * 字段设计对齐《学习模式视频学习升级方案-2026-12-28.md》§5.1，仅保留 P0 必需项。
+ */
+export type LearningV2VideoRef = {
+  readonly channel: LearningV2VideoChannel;
+  readonly platform: LearningV2VideoPlatform;
+  /** 原始页面地址（browser）或视频直链/文件路径（local）。 */
+  readonly url: string;
+  readonly title?: string;
+  readonly cover?: string;
+  readonly durationSec?: number;
+  /** B站分P页码 / 平台章节锚点，用于把长视频切成课时序列。 */
+  readonly part?: string;
+  /** 课时定位（长视频里的起止秒），回跳与进度用。 */
+  readonly startSec?: number;
+  readonly endSec?: number;
+  /** 平台是否要求登录后才能观看（browser 模式提示用户自行登录）。 */
+  readonly requireLogin?: boolean;
+  /** 入口提示，如「需在打开的页面里点击『开始学习』」。 */
+  readonly entryHint?: string;
+};
+
 export type LearningV2LessonStep = {
   readonly title: string;
   readonly body: string;
@@ -121,6 +167,8 @@ export type LearningV2LessonStep = {
   readonly checkpoint?: string;
   /** 手写命令、源码或追踪样例，在学习步骤正文之后原样展示。 */
   readonly example?: LearningV2LessonExample;
+  /** 本步骤配套的学习视频；无则本步骤不显示视频工作台。 */
+  readonly video?: LearningV2VideoRef;
 };
 
 export type LearningV2CodeLabTask = {

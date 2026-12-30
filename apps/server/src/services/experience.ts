@@ -262,6 +262,8 @@ export interface ExperienceFileSummary {
   topic: string;
   path: string;
   title: string;
+  /** 最新条目的标题，用于 L1 极简 SOP 索引的一句话摘要（A2） */
+  summary: string;
   entryCount: number;
 }
 
@@ -286,6 +288,7 @@ export function listExperienceSummaries(base: string): ExperienceFileSummary[] {
           topic: relName.replace(/\.md$/, ''),
           path: full,
           title: (content.match(/^# (.+)$/m)?.[1] || relName).replace(/^经验档案：/, ''),
+          summary: firstLineTitle(entries[entries.length - 1] || '') || firstLineTitle(entries[0] || ''),
           entryCount: entries.length,
         });
       } catch { /* 读失败跳过 */ }

@@ -970,6 +970,7 @@ import { resolveModelDisplayName } from '../../utils/model-display';
 import { sanitizeUserFacingError } from '../../utils/user-facing-errors';
 import { firstLocalPath } from '../../utils/file-open';
 import { resolveMessageAgent } from '../../utils/message-agent';
+import { resolveAllowedModeAgentId, resolveModeAgentIdByMode } from '@yan-zhi/shared/mode-agents';
 
 const {
   store, platformStore, fileStore, messagesRef, messageRounds, visibleRounds, ensureRoundVisible, formatTime, collapsedMessages, toggleMsgCollapse,
@@ -1187,12 +1188,19 @@ function messageModelName(msg?: { modelId?: string } | null): string {
   return perMsg || currentConvModel.value;
 }
 
-/** 消息头智能体身份：按 消息 agent_id → 会话 agent_id → 全局选中 解析（不再随全局切换一起变） */
-const currentConvAgentRef = computed(() =>
-  (store.conversations as Array<{ id: string; agentId?: string | null }>).find((c) => c.id === store.currentConvId) || null,
-);
+/** 消息头智能体身份：消息/会话 agent_id 先按模式归位，再按 消息 → 会话 → 模式主智能体 解析 */
+const currentConvAgentRef = computed(() => {
+  const conv = (store.conversations as Array<{ id: string; mode?: string | null; agentId?: string | null }>)
+    .find((c) => c.id === store.currentConvId);
+  if (!conv) return null;
+  const mode = conv.mode || activeMode.value;
+  return { mode, agentId: resolveAllowedModeAgentId(mode, conv.agentId) };
+});
 function messageAgent(msg?: { agentId?: string | null } | null) {
-  return resolveMessageAgent(msg, currentConvAgentRef.value, agentStore.agents as any, agentStore.selectedAgent as any);
+  const mode = currentConvAgentRef.value?.mode || activeMode.value;
+  const normalizedMsg = msg ? { agentId: resolveAllowedModeAgentId(mode, msg.agentId) } : null;
+  const modeAgent = agentStore.agents.find((a) => a.id === resolveModeAgentIdByMode(mode));
+  return resolveMessageAgent(normalizedMsg, currentConvAgentRef.value, agentStore.agents as any, modeAgent as any);
 }
 
 function onDismissCostNotice() {

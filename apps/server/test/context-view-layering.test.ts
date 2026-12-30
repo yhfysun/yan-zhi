@@ -315,3 +315,40 @@ describe('⑤ 硬兜底：压缩后仍超限 → 绝不把超长历史直接怼�
     expect(r.tokens).toBeLessThan(200 * 1024 / 4);
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe('⑥ 老推理过程常态压缩（A1）：随上下文组装一起生效', () => {
+  it('旧 assistant reasoningContent 被压缩，最近 keepRecent 条保持原文', async () => {
+    seedMessages(2, 100);
+    const ins = db.prepare(
+      'INSERT OR REPLACE INTO message (id, conversation_id, user_id, role, content, reasoning_content, created_at) VALUES (?,?,?,?,?,?,?)',
+    );
+    const long = 'THINK_START'.padEnd(6000, 'x') + 'THINK_END';
+    const ts = Date.now() + 1000;
+    for (let i = 0; i < 6; i++) {
+      ins.run(`reason_${i}`, CID, UID, 'assistant', 'ok', long, ts + i);
+    }
+    const raw = db.prepare(
+      'SELECT id, conversation_id, role, content, reasoning_content, parent_tool_call_id FROM message WHERE conversation_id = ? ORDER BY created_at ASC',
+    ).all(CID).map((r: any) => ({
+      id: r.id, conversationId: r.conversation_id, role: r.role,
+      content: r.content || '', reasoningContent: r.reasoning_content || undefined,
+      parentToolCallId: r.parent_tool_call_id || undefined,
+    }));
+    const r = await buildContextView({
+      conversationId: CID, userId: UID, rawMessages: raw as any,
+      model: mkModel(1_000_000), maxTokens: 100, keepRecent: 2,
+      summaryCache: { ids: [], summary: '' }, persist: false,
+    });
+    const reasoning = r.messages.filter((m: any) => m.id?.startsWith('reason_'));
+    expect(reasoning.length).toBe(6);
+    // 最近 2 条原文
+    expect(reasoning[4].reasoningContent).toBe(long);
+    expect(reasoning[5].reasoningContent).toBe(long);
+    // 旧消息已压缩且仍非空（DeepSeek 历史回传要求）
+    expect(reasoning[0].reasoningContent).not.toBe(long);
+    expect(reasoning[0].reasoningContent.length).toBeGreaterThan(0);
+    expect(reasoning[0].reasoningContent).toContain('推理过程已压缩');
+    expect(r.compacted).toBe(false); // 常态裁剪不应上报「已摘要压缩」事件刷屏
+  });
+});

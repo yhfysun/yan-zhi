@@ -39,6 +39,10 @@ export interface MarkdownOptions {
   idPrefix?: string;
   /** 是否把 ```mermaid 渲染成图（关掉则退回普通代码块） */
   mermaid?: boolean;
+  /** 是否把 ```markmap 渲染成思维导图占位（关掉则退回普通代码块；由 enhanceMarkmapBlocks 升级） */
+  markmap?: boolean;
+  /** 是否把 ```mind 渲染成「可编辑脑图块」占位（simple-mind-map，宿主面板负责挂载与写回） */
+  mind?: boolean;
 }
 
 /**
@@ -54,6 +58,8 @@ export function createMarkdownIt(opts: MarkdownOptions = {}): MDIt {
     headingIds = true,
     idPrefix = 'h',
     mermaid = false,
+    markmap = false,
+    mind = false,
   } = opts;
 
   const md = new MarkdownIt({
@@ -71,16 +77,24 @@ export function createMarkdownIt(opts: MarkdownOptions = {}): MDIt {
     },
   });
 
-  // ── mermaid 围栏：渲染成占位 div，源码 base64 存 data-src，由 enhanceRendered 异步升级 ──
-  if (mermaid) {
+  // ── mermaid / markmap / mind 围栏：渲染成占位 div，源码 base64 存 data-src，由 enhance* 异步升级 ──
+  if (mermaid || markmap || mind) {
     const defaultFence = md.renderer.rules.fence
       || ((tokens: any, idx: number, options: any, _env: any, self: any) => self.renderToken(tokens, idx, options));
     md.renderer.rules.fence = (tokens: any, idx: number, options: any, env: any, self: any) => {
       const token = tokens[idx];
       const info = (token.info || '').trim().split(/\s+/)[0].toLowerCase();
-      if (info === 'mermaid') {
+      if (mermaid && info === 'mermaid') {
         const b64 = utf8ToBase64(token.content);
         return `<div class="md-mermaid" data-src="${b64}"><pre class="md-mermaid-fallback">${md.utils.escapeHtml(token.content)}</pre></div>`;
+      }
+      if (markmap && info === 'markmap') {
+        const b64 = utf8ToBase64(token.content);
+        return `<div class="md-markmap" data-src="${b64}"><pre class="md-markmap-fallback">${md.utils.escapeHtml(token.content)}</pre></div>`;
+      }
+      if (mind && info === 'mind') {
+        const b64 = utf8ToBase64(token.content);
+        return `<div class="md-mind" data-src="${b64}"><pre class="md-mind-fallback">${md.utils.escapeHtml(token.content)}</pre></div>`;
       }
       return defaultFence(tokens, idx, options, env, self);
     };

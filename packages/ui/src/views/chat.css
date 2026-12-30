@@ -1853,6 +1853,8 @@
   flex-shrink: 0; height: 34px;
   overflow-x: auto; overflow-y: hidden;
 }
+/* 收起态右栏宽度 0：不挂载 tab 条，避免 sticky 操作钮在 0 宽容器里产生几何越界 */
+.right-panel:not(.open) .right-panel-tabs { display: none; }
 .right-panel-tabs::-webkit-scrollbar { height: 3px; }
 .right-panel-tabs::-webkit-scrollbar-thumb { background: var(--glass-border); border-radius: 2px; }
 .right-panel-tab {

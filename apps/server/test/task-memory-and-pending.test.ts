@@ -3,8 +3,9 @@
  *
  * 背景（2026-09-27 用户拍板「确认好的要记录到空间记忆」= 硬性验收项）：
  *   用户在 ask_user / confirm_user 确认过的内容（人物形象、响应格式、风格…）
- *   必须落盘到 <空间目录>/.yan-zhi/task-memory/decisions.md，且注入后续会话的
- *   系统提示词 —— 同目录新开会话时模型不再重复询问已确认的事项。
+ *   必须落盘到 <空间目录>/.yan-zhi/task-memory/decisions.md，且可通过
+ *   api_space_memory_read 按需取回 —— 同目录新开会话时模型不再重复询问已确认的事项
+ *   （2026-12-29 起不再常驻系统提示词，改为按需读取以省上下文）。
  *
  * 同时钉住 pending 交互的存活语义：
  *   ask_user/confirm_user 没有"超时"语义（用户隔天回来也要能回答），
@@ -73,11 +74,12 @@ describe('任务决策记录（task-memory）', () => {
     expect(fn, '★ 缺少 decisions.md 文件名').toMatch(/decisions\.md/);
   });
 
-  it('★ 决策记录必须注入系统提示词（loadTaskMemoryForConversation + formatTaskMemoryContext）', () => {
-    expect(LTM, '★ 未导入决策记录模块').toMatch(/loadTaskMemoryForConversation|formatTaskMemoryContext/);
-    // 提示词组装处必须真的调用（不是只 import）
-    expect(LTM, '★ 注入点未调用 loadTaskMemoryForConversation').toMatch(/loadTaskMemoryForConversation\(convId\)/);
-    expect(SPACE_MEM, '★ formatTaskMemoryContext 未声明"不要重复询问"语义（注入的意义就在此）')
+  it('★ 决策记录必须可按需读取（2026-12-29：走 api_space_memory_read，不常驻系统提示词）', () => {
+    const EXEC = read('src/mcp/api-tool-executor.ts');
+    expect(EXEC, '★ 按需读取未调用 loadTaskMemoryForConversation')
+      .toMatch(/loadTaskMemoryForConversation\(conversationId\)/);
+    expect(EXEC, '★ 按需读取未格式化决策上下文').toMatch(/decisionsContext:\s*formatTaskMemoryContext/);
+    expect(SPACE_MEM, '★ formatTaskMemoryContext 未声明"不要重复询问"语义（按需读取的意义就在此）')
       .toMatch(/不要重复询问/);
   });
 });

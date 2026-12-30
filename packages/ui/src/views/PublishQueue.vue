@@ -145,6 +145,11 @@ import PublishQueueTab from '../components/chat/PublishQueueTab.vue';
   grid-column: 1 / -1;
 }
 
+/* 队列为空时把引导内容垂直居中，不再顶部一小坨 + 下方 3/4 空白（2026-12-29 审计） */
+.publish-content :deep(.pq-tab:has(.pq-empty)) {
+  align-content: center;
+}
+
 .publish-content :deep(.pq-item) {
   min-width: 0;
   padding: 12px;

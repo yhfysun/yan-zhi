@@ -12,6 +12,7 @@ import type { DialectType } from './dialect.js';
 import { ElasticConnector, MongoConnector } from './doc-connectors.js';
 import { assertHostedRemoteTargetAllowed } from './outbound-url.js';
 import { currentRequestExecutionProfile } from './request-provenance.js';
+import { loadOracleLikeDriver, type OracleLikeDriverConnection } from './oracle-like-driver.js';
 
 /**
  * SQLite 文件数据源的驱动探测（connector 专用，与主库 sqlite-driver 同源）：
@@ -667,23 +668,10 @@ class PgConnector implements Connector {
   }
 }
 
-// ===== Oracle / 达梦（可选驱动：oracledb / dmdb，未安装时给出明确安装指引）=====
+// ===== Oracle / 达梦（oracledb / dmdb 随服务端正式依赖安装）=====
 // 两家官方 Node 驱动同构（getConnection/execute/metaData），共用一个实现类。
 
-export interface OracleLikeConn {
-  execute: (
-    sql: string,
-    binds?: unknown,
-    options?: { autoCommit?: boolean },
-  ) => Promise<{
-    rows?: Record<string, unknown>[];
-    metaData?: { name: string }[];
-    rowsAffected?: number;
-  }>;
-  commit?: () => Promise<void>;
-  rollback?: () => Promise<void>;
-  close?: () => Promise<void>;
-}
+export type OracleLikeConn = OracleLikeDriverConnection;
 
 export class OracleLikeConnector implements Connector {
   readonly type: DataSourceType;
@@ -701,21 +689,13 @@ export class OracleLikeConnector implements Connector {
   }
 
   private async connect(): Promise<OracleLikeConn> {
-    const moduleName = this.type === 'oracle' ? 'oracledb' : 'dmdb';
-    let mod: { getConnection: (cfg: unknown) => Promise<OracleLikeConn> };
-    try {
-      mod = await import(/* @vite-ignore */ moduleName);
-    } catch {
-      throw new Error(
-        `驱动 ${moduleName} 未安装。请执行：pnpm add ${moduleName} --filter @yan-zhi/server（${this.type === 'oracle' ? 'oracledb 需 Oracle Instant Client' : 'dmdb 为达梦官方 Node 驱动'}）`,
-      );
-    }
+    const driver = await loadOracleLikeDriver(this.type === 'oracle' ? 'oracle' : 'dm');
     const password = getPassword(this.row);
     const connectString =
       this.type === 'oracle'
         ? `${this.row.host || '127.0.0.1'}:${this.row.port || 1521}/${this.row.service_name || this.row.database || 'ORCLPDB1'}`
         : `${this.row.host || '127.0.0.1'}:${this.row.port || 5236}`;
-    return mod.getConnection({ user: this.row.username, password, connectString });
+    return driver.getConnection({ user: this.row.username, password, connectString });
   }
 
   async test(): Promise<TestResult> {

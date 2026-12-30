@@ -187,19 +187,76 @@ function htmlToMarkdownLite(text: string): string {
     .trim();
 }
 
+// --- 测试输出精简（RTK 口径：几百条通过记录只报总数，失败用例/期望/实际/堆栈必留）---
+const TEST_PASS_LINE_RE = /^\s*(?:✓|✔|√|ok\b|PASS\b|passed\b|\.\.\. ok\b)/i;
+const TEST_COLLAPSE_MARKER = '[tests: ';
+
+function compactTestOutput(output: string): string {
+  if (output.includes(TEST_COLLAPSE_MARKER)) return output; // 幂等
+  const lines = output.split('\n');
+  const kept: string[] = [];
+  let passRun = 0;
+  const flush = () => {
+    if (passRun > 0) {
+      kept.push(`  [tests: ${passRun} 条通过记录已折叠；失败用例、期望/实际与堆栈完整保留]`);
+      passRun = 0;
+    }
+  };
+  for (const line of lines) {
+    if (TEST_PASS_LINE_RE.test(line)) {
+      passRun++;
+    } else {
+      flush();
+      kept.push(line);
+    }
+  }
+  flush();
+  return kept.join('\n');
+}
+
+// --- eslint / tsc 输出精简：错误必留，同类 warning 折叠 ---
+const LINT_DIAG_RE = /^(.+?)[:(](\d+)[,:](\d+)[):]?\s*(error|warning)\s+(.*)$/i;
+const LINT_COLLAPSE_MARKER = '[lint: ';
+
+function compactLintOutput(output: string): string {
+  if (output.includes(LINT_COLLAPSE_MARKER)) return output; // 幂等
+  const lines = output.split('\n');
+  const kept: string[] = [];
+  let warnRun = 0;
+  const flush = () => {
+    if (warnRun > 0) {
+      kept.push(`  [lint: ${warnRun} 条 warning 已折叠；error 完整保留]`);
+      warnRun = 0;
+    }
+  };
+  for (const line of lines) {
+    const m = LINT_DIAG_RE.exec(line);
+    if (m && m[4].toLowerCase() === 'warning') {
+      warnRun++;
+    } else {
+      flush();
+      kept.push(line);
+    }
+  }
+  flush();
+  return kept.join('\n');
+}
+
 // ────────────────────── 规则注册表 ──────────────────────
 
-/** 工具名 → 可能的 bash 命令提取（言智的 bash 工具把命令存在 arguments 里） */
+/** 工具名 → 可能的命令提取（言智的 bash/python 工具把命令存在 arguments 里） */
 function extractBashCommand(toolInput: string): string {
   try {
     const parsed = JSON.parse(toolInput);
-    return String(parsed.command || parsed.cmd || parsed.input || '').slice(0, 200);
+    return String(parsed.command || parsed.cmd || parsed.input || parsed.script || parsed.code || '').slice(0, 200);
   } catch {
     return toolInput.slice(0, 200);
   }
 }
 
-const isBashTool = (name: string) => name === 'bash' || name === 'cmd_exec' || name === 'shell' || name.startsWith('mcp_') && name.includes('exec');
+const isBashTool = (name: string) =>
+  name === 'bash' || name === 'cmd_exec' || name === 'python_exec' || name === 'script_exec'
+  || name === 'shell' || (name.startsWith('mcp_') && name.includes('exec'));
 const isWebTool = (name: string) => name === 'webfetch' || name === 'browser_snapshot' || name === 'browser_get_page_content';
 
 export const BUILTIN_JUICE_RULES: JuiceRule[] = [
@@ -227,6 +284,18 @@ export const BUILTIN_JUICE_RULES: JuiceRule[] = [
     name: 'ls-recursive',
     match: (toolName, input) => isBashTool(toolName) && /\bls\s+.*-[a-z]*R\b/.test(extractBashCommand(input)),
     transform: (out) => truncateTable(out, 40),
+  },
+  {
+    name: 'test-output',
+    match: (toolName, input) => isBashTool(toolName)
+      && /\b(vitest|jest|pytest|mocha|npm\s+test|pnpm\s+(test|vitest)|go\s+test|cargo\s+test)\b/.test(extractBashCommand(input)),
+    transform: compactTestOutput,
+  },
+  {
+    name: 'lint-output',
+    match: (toolName, input) => isBashTool(toolName)
+      && /\b(eslint|tsc|vue-tsc)\b/.test(extractBashCommand(input)),
+    transform: compactLintOutput,
   },
   {
     name: 'html-strip',

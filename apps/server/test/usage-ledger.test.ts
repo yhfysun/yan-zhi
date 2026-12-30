@@ -42,7 +42,9 @@ function record(
     `e_${Math.random().toString(36).slice(2)}`, convId, null, 'guest', 'p1', ev.modelId,
     'main', 'token', null,
     ev.input, ev.read, ev.write, ev.output,
-    ev.cost, null, 0, now,
+    ev.cost, null, 0,
+    null, null, null, null,
+    now,
   );
   d.prepare(UPSERT_CONVERSATION_USAGE).run(
     convId, 'guest', ev.input, ev.read, ev.write, ev.output, ev.cost, ev.unpriced ? 1 : 0, now,

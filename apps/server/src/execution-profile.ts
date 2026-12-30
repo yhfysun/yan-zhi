@@ -166,6 +166,9 @@ const HOSTED_HARD_DENY_EXACT = new Set([
   'system_monitor_processes_at',
   'security_diff_audit',
   'code_video_preview',
+  // 视频学习台：帧识别读宿主机图片并跑本地 OCR，字幕转写跑本地 whisper/yt-dlp
+  'video_frame_analyze',
+  'video_transcribe',
 ]);
 
 /**
@@ -201,6 +204,7 @@ export const HOSTED_WEB_EXECUTABLE_TOOLS = new Set([
   'api_sfx',
   'code_video_render',
   'code_video_preview',
+  'video_mindmap', // 纯文本 → ```mind 大纲，不触碰宿主机文件/进程
   // 上传文件、办公文档与文本解析
   'file_list',
   'file_read',

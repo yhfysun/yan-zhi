@@ -1,9 +1,8 @@
 <template>
   <section class="awp" aria-label="任务工作区">
     <header class="awp-head">
-      <div class="awp-heading">
+      <div class="awp-heading" :title="repoRoot || projectLabel">
         <strong>任务工作区</strong>
-        <span :title="repoRoot">{{ projectLabel }}</span>
       </div>
       <div class="awp-head-actions">
         <button
@@ -14,7 +13,7 @@
           :disabled="loading"
           @click="load"
         >
-          <RefreshCw :size="14" :class="{ spinning: loading }" />
+          <RefreshCw :size="13" :class="{ spinning: loading }" />
         </button>
         <button
           type="button"
@@ -24,24 +23,23 @@
           :disabled="!repoRoot"
           @click="openCleanup"
         >
-          <Trash2 :size="14" />
+          <Trash2 :size="13" />
         </button>
         <button
           type="button"
-          class="awp-primary"
+          class="awp-icon-btn primary"
+          title="新任务"
+          aria-label="新任务"
           :disabled="!repoRoot"
           @click="openCreate"
         >
-          <Plus :size="14" />
-          新任务
+          <Plus :size="13" />
         </button>
       </div>
     </header>
 
-    <div v-if="!repoRoot" class="awp-empty">
-      <FolderGit2 :size="24" />
+    <div v-if="!repoRoot" class="awp-empty" title="任务工作区会从当前项目基线创建独立分支和目录。">
       <strong>先选择 Git 项目</strong>
-      <span>任务工作区会从当前项目基线创建独立分支和目录。</span>
     </div>
 
     <template v-else>
@@ -78,10 +76,8 @@
           </span>
         </button>
 
-        <div v-if="!workcells.length && !loading" class="awp-empty compact">
-          <GitBranch :size="20" />
+        <div v-if="!workcells.length && !loading" class="awp-empty compact" title="新建任务后，Agent 的改动会留在独立目录中，不碰当前工作区。">
           <strong>还没有任务工作区</strong>
-          <span>新建任务后，Agent 的改动会留在独立目录中，不碰当前工作区。</span>
         </div>
       </div>
     </template>
@@ -776,14 +772,13 @@ onBeforeUnmount(stopPolling);
 .awp-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 10px 8px 12px;
+  gap: 6px;
+  padding: 6px 8px;
   border-bottom: 1px solid var(--glass-border, #e7e4dc);
 }
-.awp-heading { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
-.awp-heading strong { font-size: 12px; font-weight: 650; }
-.awp-heading span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--color-text-secondary, #777); }
-.awp-head-actions { display: flex; align-items: center; gap: 5px; }
+.awp-heading { min-width: 0; flex: 1; display: flex; align-items: center; }
+.awp-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 650; }
+.awp-head-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 3px; }
 .awp-icon-btn,
 .awp-primary,
 .awp-text-btn,
@@ -798,13 +793,17 @@ onBeforeUnmount(stopPolling);
   cursor: pointer;
 }
 .awp-icon-btn {
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   border-radius: 6px;
   color: var(--color-text-secondary, #666);
   background: transparent;
 }
 .awp-icon-btn:hover:not(:disabled) { background: var(--glass-bg-hover, #efede7); color: var(--color-text, #111); }
+.awp-icon-btn.primary, .awp-icon-btn.primary:hover:not(:disabled) {
+  background: var(--color-primary, #2563eb); color: #fff;
+}
+.awp-icon-btn.primary:hover:not(:disabled) { filter: brightness(1.08); }
 .awp-primary {
   min-height: 28px;
   padding: 0 9px;
@@ -865,18 +864,15 @@ onBeforeUnmount(stopPolling);
 }
 .awp-empty {
   display: flex;
-  min-height: 180px;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  padding: 24px 18px;
+  padding: 14px 10px;
   text-align: center;
   color: var(--color-text-secondary, #777);
+  font-size: 11px;
 }
-.awp-empty.compact { min-height: 150px; }
-.awp-empty strong { font-size: 12px; color: var(--color-text, #333); }
-.awp-empty span { max-width: 210px; font-size: 11px; line-height: 1.55; }
+.awp-empty.compact { padding: 12px 10px; }
+.awp-empty strong { font-size: 11px; font-weight: 500; color: var(--color-text-secondary, #777); }
 .awp-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .awp-target-note {
   display: flex;

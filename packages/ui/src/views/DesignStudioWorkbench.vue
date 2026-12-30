@@ -711,13 +711,33 @@
           </div>
           <div v-if="state.templateOrigin" class="ds-template-copy-row">
             <div>
-              <span>模板副本</span>
+              <span>{{ state.templateOrigin.hasOverride ? '管理员修订模板' : '模板副本' }} · 未保存草稿</span>
               <strong :title="state.templateOrigin.name">{{ state.templateOrigin.name }}</strong>
             </div>
-            <button type="button" :disabled="galleryBusy" @click="restoreTemplateOrigin">
-              <RotateCcw :size="13" />
-              <span>{{ galleryBusy ? '恢复中…' : '恢复模板' }}</span>
-            </button>
+            <div class="ds-template-copy-actions">
+              <button type="button" :disabled="galleryBusy || templateOverrideBusy" @click="restoreTemplateOrigin">
+                <RotateCcw :size="13" />
+                <span>{{ galleryBusy ? '恢复中…' : '恢复模板' }}</span>
+              </button>
+              <button
+                v-if="canEditTemplates && state.templateOrigin.editable"
+                type="button"
+                :disabled="galleryBusy || templateOverrideBusy"
+                @click="saveTemplateOverride"
+              >
+                <Save :size="13" />
+                <span>{{ templateOverrideBusy ? '保存中…' : '保存为公共模板' }}</span>
+              </button>
+              <button
+                v-if="canEditTemplates && state.templateOrigin.hasOverride"
+                type="button"
+                :disabled="galleryBusy || templateOverrideBusy"
+                @click="resetTemplateToSource"
+              >
+                <RotateCcw :size="13" />
+                <span>还原源模板</span>
+              </button>
+            </div>
           </div>
           <div v-if="!galleryLineArt" class="ds-simple-floor-row">
             <span>当前楼层</span>
@@ -2288,6 +2308,8 @@ import DesignStudioQuickStart from '../components/design-studio/DesignStudioQuic
 import {
   fetchLocalTemplateImage,
   getLocalTemplateEditable,
+  resetLocalTemplateOverride,
+  saveLocalTemplateOverride,
 } from '../components/design-studio/designStudioFloorplanApi';
 import { renderDesignImage } from '../components/design-studio/designAiRenderApi';
 import { buildPlanSpatialNarrative } from '../components/design-studio/designStudioPlanNarrative';
@@ -2391,6 +2413,8 @@ type TemplateOrigin = {
   floors: number;
   editable: boolean;
   planAsset?: string;
+  hasOverride?: boolean;
+  overrideUpdatedAt?: number;
   /** 管理员预生成的 Banana 图，按楼层索引保存，用于右侧“平面效果图”结果区。 */
   generatedPlanImageUrls?: string[];
 };
@@ -3134,6 +3158,10 @@ function normalizeTemplateOrigin(value: unknown): TemplateOrigin | undefined {
     depthMm: Math.max(0, Number(raw.depthMm) || 0),
     floors: Math.max(1, Math.floor(Number(raw.floors) || 1)),
     editable: raw.editable !== false,
+    hasOverride: raw.hasOverride === true,
+    ...(Number.isFinite(Number(raw.overrideUpdatedAt))
+      ? { overrideUpdatedAt: Number(raw.overrideUpdatedAt) }
+      : {}),
     ...(typeof raw.planAsset === 'string' && raw.planAsset.trim() ? { planAsset: raw.planAsset.trim() } : {}),
     ...(generatedPlanImageUrls.some(Boolean) ? { generatedPlanImageUrls } : {}),
   };
@@ -4035,6 +4063,11 @@ function setPlanTool(tool: PlanToolKey): void {
 const proMode = ref<boolean>(false);
 const authStore = useAuthStore();
 const professionalAllowed = computed(() => authStore.workspace?.settings?.designStudioProEnabled === true);
+const canEditTemplates = computed(() => (
+  (authStore.authMode === 'guest' && !authStore.isPersonalEdition)
+  || authStore.isAdmin
+  || authStore.isSuperAdmin
+));
 const simpleWorkspace = ref<'lineart' | 'prompt'>('lineart');
 const simpleReferenceDataUrl = ref('');
 const simpleReferenceLabel = ref('当前线稿');
@@ -4045,6 +4078,7 @@ const galleryLineArt = ref<{
   record: DesignTemplateFloorplan;
 } | null>(null);
 const galleryBusy = ref(false);
+const templateOverrideBusy = ref(false);
 const simpleEffectBusy = ref(false);
 const simpleHouseBusy = ref(false);
 const simplePlanEffect = ref<{
@@ -4165,6 +4199,8 @@ async function switchSimpleWorkspace(next: 'lineart' | 'prompt'): Promise<void> 
 function templateOriginFromRecord(
   record: DesignTemplateFloorplan,
   editable: boolean,
+  hasOverride = false,
+  overrideUpdatedAt?: number,
 ): TemplateOrigin {
   const generatedPlanImageUrls = Array.isArray(record.generatedPlanImageUrls)
     ? record.generatedPlanImageUrls.map((item) => (typeof item === 'string' ? item.trim() : ''))
@@ -4177,6 +4213,8 @@ function templateOriginFromRecord(
     depthMm: record.depthMm,
     floors: record.floors,
     editable,
+    hasOverride,
+    ...(overrideUpdatedAt ? { overrideUpdatedAt } : {}),
     ...(record.planImageUrls[0] ? { planAsset: record.planImageUrls[0] } : {}),
     ...(generatedPlanImageUrls.some(Boolean) ? { generatedPlanImageUrls } : {}),
   };
@@ -4184,9 +4222,21 @@ function templateOriginFromRecord(
 
 function installEditableTemplateCopy(
   origin: TemplateOrigin,
-  editable: { floorCount: number; floors: string[] },
+  editable: {
+    floorCount: number;
+    floors: string[];
+    override?: { plan: unknown; furniture: unknown; updatedAt: number };
+  },
 ): { ok: true; wallCount: number; floorCount: number } | { ok: false; message: string } {
-  const built = buildRemoteEditableSnapshot(editable);
+  const built = editable.override
+    ? {
+        floorCount: Math.max(1, Math.floor(Number(editable.floorCount) || 1)),
+        snapshot: editable.override.plan as PlanSnapshot,
+        furnitureSnapshot: editable.override.furniture as FurnitureSnapshot,
+        widthMm: origin.widthMm,
+        depthMm: origin.depthMm,
+      }
+    : buildRemoteEditableSnapshot(editable);
   if (built.floorCount <= 0) return { ok: false, message: '模板没有可编辑楼层数据' };
   // 模板楼层必须严格等于模板层数：先补齐缺失层，再裁掉上一次模板残留的多余楼层。
   const keptFloors = floorModels()
@@ -4221,7 +4271,7 @@ function installEditableTemplateCopy(
 }
 
 function startTemplateDraft(origin: TemplateOrigin): void {
-  const title = `${origin.name}（副本）`;
+  const title = `${origin.name}（未保存草稿）`;
   state.projectId = DRAFT_ID;
   state.title = title;
   state.revision = 1;
@@ -4239,7 +4289,12 @@ async function onQuickUseTemplate(record: DesignTemplateFloorplan): Promise<void
     if (editable.ok) {
       const before = snapshotState();
       persist();
-      startTemplateDraft(templateOriginFromRecord(record, true));
+      startTemplateDraft(templateOriginFromRecord(
+        record,
+        true,
+        !!editable.data.override,
+        editable.data.override?.updatedAt,
+      ));
       const installed = installEditableTemplateCopy(state.templateOrigin!, editable.data);
       if (!installed.ok) {
         restoreState(before);
@@ -4250,7 +4305,7 @@ async function onQuickUseTemplate(record: DesignTemplateFloorplan): Promise<void
       syncTemplatePlanEffectImages(state.templateOrigin);
       resetHistory();
       persist();
-      showNotice(`已创建「${record.name}」模板副本：${installed.wallCount} 段墙体，${installed.floorCount} 层；原模板保持不变`);
+      showNotice(`已下载使用「${record.name}」：右侧进入未保存草稿，共 ${installed.floorCount} 层、${installed.wallCount} 段墙体；公共模板保持不变`);
       return;
     }
     // 静态包未随附原始可编辑构件时，直接展示本地平面图作为线稿预览，不请求外部地址。
@@ -4280,7 +4335,7 @@ async function onQuickUseTemplate(record: DesignTemplateFloorplan): Promise<void
     syncTemplatePlanEffectImages(state.templateOrigin);
     resetHistory();
     persist();
-    showNotice(`已创建「${record.name}」模板副本；原模板保持不变`);
+    showNotice(`已下载使用「${record.name}」：右侧进入未保存草稿；公共模板保持不变`);
   } catch (error) {
     showNotice(error instanceof Error ? error.message : '读取本地模板失败');
   } finally {
@@ -4298,7 +4353,12 @@ async function restoreTemplateOrigin(): Promise<void> {
     if (editable.ok) {
       const before = snapshotState();
       pushHistory();
-      const installed = installEditableTemplateCopy(origin, editable.data);
+      const latestOrigin: TemplateOrigin = {
+        ...origin,
+        hasOverride: !!editable.data.override,
+        ...(editable.data.override?.updatedAt ? { overrideUpdatedAt: editable.data.override.updatedAt } : {}),
+      };
+      const installed = installEditableTemplateCopy(latestOrigin, editable.data);
       if (!installed.ok) {
         restoreState(before);
         showNotice(installed.message);
@@ -4353,6 +4413,64 @@ async function restoreTemplateOrigin(): Promise<void> {
     showNotice(error instanceof Error ? error.message : '恢复模板失败');
   } finally {
     galleryBusy.value = false;
+  }
+}
+
+async function saveTemplateOverride(): Promise<void> {
+  const origin = state.templateOrigin;
+  if (!origin || !origin.editable || !canEditTemplates.value || templateOverrideBusy.value) return;
+  templateOverrideBusy.value = true;
+  try {
+    const size = planOutlineSize('floor1');
+    const floorCount = Math.max(1, floorModels().length || origin.floors);
+    const result = await saveLocalTemplateOverride({
+      sourceKey: origin.sourceKey,
+      floorCount,
+      widthMm: size.widthMm || origin.widthMm,
+      depthMm: size.depthMm || origin.depthMm,
+      plan: snapshotPlan(),
+      furniture: snapshotFurniture(),
+    });
+    if (!result.ok) {
+      showNotice(`保存公共模板失败：${result.message}`);
+      return;
+    }
+    state.templateOrigin = {
+      ...origin,
+      hasOverride: true,
+      overrideUpdatedAt: result.data.updatedAt,
+    };
+    persist();
+    showNotice(`已将当前 ${floorCount} 层方案保存为公共模板修订；普通用户只能下载为未保存草稿`);
+  } catch (error) {
+    showNotice(error instanceof Error ? `保存公共模板失败：${error.message}` : '保存公共模板失败');
+  } finally {
+    templateOverrideBusy.value = false;
+  }
+}
+
+async function resetTemplateToSource(): Promise<void> {
+  const origin = state.templateOrigin;
+  if (!origin || !origin.hasOverride || !canEditTemplates.value || templateOverrideBusy.value) return;
+  templateOverrideBusy.value = true;
+  try {
+    const result = await resetLocalTemplateOverride(origin.sourceKey);
+    if (!result.ok) {
+      showNotice(`还原源模板失败：${result.message}`);
+      return;
+    }
+    const nextOrigin: TemplateOrigin = { ...origin, hasOverride: false };
+    delete nextOrigin.overrideUpdatedAt;
+    state.templateOrigin = nextOrigin;
+    persist();
+    await restoreTemplateOrigin();
+    if (state.templateOrigin) {
+      showNotice('已还原为源站下载的原始模板；其他用户现在也会读取源模板');
+    }
+  } catch (error) {
+    showNotice(error instanceof Error ? `还原源模板失败：${error.message}` : '还原源模板失败');
+  } finally {
+    templateOverrideBusy.value = false;
   }
 }
 
@@ -7467,7 +7585,7 @@ window.addEventListener('keydown', onWorkspaceKeydown);
 
 .ds-template-copy-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
   padding: 9px 10px;
@@ -7476,14 +7594,22 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   background: var(--color-bg-secondary);
 }
 
-.ds-template-copy-row > div {
+.ds-template-copy-row > div:first-child {
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-.ds-template-copy-row span {
+.ds-template-copy-actions {
+  flex: 1 1 150px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.ds-template-copy-row > div:first-child span {
   color: var(--color-text-tertiary);
   font-size: 10px;
 }
@@ -7508,6 +7634,7 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   color: var(--color-text-secondary);
   background: var(--color-surface);
   font-size: 10px;
+  white-space: nowrap;
   cursor: pointer;
 }
 

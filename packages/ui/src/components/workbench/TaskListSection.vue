@@ -194,7 +194,8 @@
         icon="📝"
         title="暂无任务"
         description="还没有任务，点下方按钮开始"
-        action-text="新建任务"
+        :action-text="compactEmpty ? '' : '新建任务'"
+        :compact="compactEmpty"
         @action="onNew"
       />
     </div>
@@ -384,7 +385,9 @@ const props = withDefaults(defineProps<{
    *   传了就用外部值，不传保持原逻辑。
    */
   activeConvId?: string;
-}>(), { spaceId: undefined, activeConvId: '' });
+  /** 空列表使用紧凑占位（供运维等资产优先的侧栏释放高度） */
+  compactEmpty?: boolean;
+}>(), { spaceId: undefined, activeConvId: '', compactEmpty: false });
 
 const chatStore = useChatStore();
 const codeStore = useCodeStore();

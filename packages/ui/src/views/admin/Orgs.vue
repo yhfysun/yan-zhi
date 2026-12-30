@@ -301,7 +301,9 @@ onMounted(reload);
 </script>
 
 <style scoped>
-.admin-page { padding: 20px 24px; height: 100%; overflow: auto; }
+.admin-page { padding: 20px 24px; height: 100%; overflow: auto; display: flex; flex-direction: column; }
+.admin-page :deep(.el-table) { flex: 1; min-height: 240px; }
+.admin-page :deep(.el-table__inner-wrapper) { height: 100%; }
 .admin-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
 .admin-header h2 { margin: 0; font-size: 18px; }
 .tag { margin-right: 4px; }

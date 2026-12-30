@@ -220,7 +220,7 @@ import { installSelectAllScope } from './utils/selectAllScope';
 import { isModeWindow, isConvWindow, convIdOfWindow, modeKeyOfRoute } from './utils/modeWindow';
 import * as modeModule from './stores/mode';
 import { pluginModeMeta } from './stores/mode';
-import { resolveModeAgentId } from './utils/modeAgent';
+import { resolveModeAgentId, resolveAllowedModeAgentId, resolveModeAgentIdByMode } from './utils/modeAgent';
 import { userAvatarLabel, userIdentityTitle } from './utils/userIdentity';
 import { recordModeTransition } from './stores/modeTransitions';
 import { usePetBridge } from './composables/usePetBridge';
@@ -960,16 +960,44 @@ authStore.loadUser();
   const agentStore = useAgentStore();
   const codeStore = useCodeStore();
   const CTX_KEY = 'yz:mode:ctx';
+  const LAST_AGENT_KEY = 'last_selected_agent_id';
   type ModeCtx = Record<string, { conv: string; agent: string }>;
   const readCtx = (): ModeCtx => { try { return JSON.parse(localStorage.getItem(CTX_KEY) || '{}') as ModeCtx; } catch { return {}; } };
   const writeCtx = (c: ModeCtx) => { try { localStorage.setItem(CTX_KEY, JSON.stringify(c)); } catch { /* ignore */ } };
 
+  /** 存量存档一次性归位：历史 yz:mode:ctx / last_selected_agent_id 的串台 agent 不再生效 */
+  function normalizePersistedModeAgents() {
+    const ctx = readCtx();
+    let changed = false;
+    for (const [key, val] of Object.entries(ctx)) {
+      const normalized = resolveAllowedModeAgentId(key, val?.agent);
+      if (val?.agent !== normalized) {
+        ctx[key] = { ...val, agent: normalized };
+        changed = true;
+      }
+    }
+    if (changed) writeCtx(ctx);
+    try {
+      const expected = resolveModeAgentIdByMode(activeMode.value);
+      if (localStorage.getItem(LAST_AGENT_KEY) !== expected) localStorage.setItem(LAST_AGENT_KEY, expected);
+    } catch { /* ignore */ }
+  }
+  normalizePersistedModeAgents();
+
   watch(activeMode, async (m, old) => {
     if (!old || old === m) return;
-    // 1) 旧模式存档：当前会话 + 当前智能体
+    // 1) 旧模式存档：当前会话 + 该模式主智能体（绝不存 selectedId，防串台反复落盘）
     const ctx = readCtx();
-    ctx[old] = { conv: chatStore.currentConvId || '', agent: agentStore.selectedId || '' };
+    ctx[old] = { conv: chatStore.currentConvId || '', agent: resolveModeAgentIdByMode(old) };
     writeCtx(ctx);
+    try { localStorage.setItem(LAST_AGENT_KEY, resolveModeAgentIdByMode(m)); } catch { /* ignore */ }
+    const chat = await getChatComposable();
+    // 1.5) 场景标记归零（yz_scene_mode 是 localStorage 全局单键，不带模式前缀）：
+    //   先清掉旧模式的场景人格，避免店铺运营 → 办公时草稿态残留「店铺运营」chip、
+    //   并在首条消息把店铺场景提示词 + 选品技能注进办公新会话。
+    //   第 4 步 startNewChat 会按 code/wf/shop 重新挂回各自场景；有存档会话走
+    //   selectConv 时本就不该带模式场景标记。只清标记，不动智能体/挂载。
+    chat.resetSceneForTaskMode();
     // 2) 新模式恢复：智能体先行
     // dev → 代码编写助手；wf → 工作流助手（工作流模式的 AI 形态宿主，负责补参/调工作流/解读结果）；
     // clip → 剪辑师；shop → 店铺运营助手（选品/经营人格，工具面与店铺任务对齐）；
@@ -989,12 +1017,11 @@ authStore.loadUser();
     });
     const agentId = availableAgentIds.includes(resolvedAgentId)
       ? resolvedAgentId
-      : agentStore.selectedAgent?.id || agentStore.chatAgents[0]?.id || '';
+      : resolveModeAgentIdByMode(m);
     // syncConv=false：此刻 currentConvId 还停在旧模式会话上，回写会把新模式智能体
     // 绑进旧会话（实测把 a_builtin_code_agent 写进办公会话 → 切回办公助手"串"）。
     // 恢复的会话有自己的 agentId 绑定，第 4 步 selectConv 后由 applyConvAgent 接管。
     if (agentId && agentStore.visibleAgents.some((a) => a.id === agentId) && agentStore.selectedId !== agentId) {
-      const chat = await getChatComposable();
       chat.onAgentSwitch(agentId, false);
     }
     // 3) ★ 先按新模式重载会话列表，再做归属判断。
@@ -1015,7 +1042,6 @@ authStore.loadUser();
       !!savedConv &&
       (savedConv.mode || 'office') === m &&
       (m !== 'dev' || savedConv.spaceId === codeStore.projectSpaceId);
-    const chat = await getChatComposable();
     if (belongs) {
       await chat.selectConv(convId);
     } else {
@@ -1033,7 +1059,7 @@ authStore.loadUser();
     async () => {
       const m = activeMode.value;
       const availableAgentIds = agentStore.visibleAgents.map((a) => a.id);
-      if (!modeModule.isFixedAgentMode(m) || availableAgentIds.length === 0) return;
+      if (availableAgentIds.length === 0) return;
       const resolvedFallbackId = resolveModeAgentId({
         mode: m,
         savedAgent: agentStore.selectedId,
@@ -1042,7 +1068,7 @@ authStore.loadUser();
       });
       const fallbackId = availableAgentIds.includes(resolvedFallbackId)
         ? resolvedFallbackId
-        : agentStore.selectedAgent?.id || agentStore.chatAgents[0]?.id || '';
+        : resolveModeAgentIdByMode(m);
       if (fallbackId && agentStore.selectedId !== fallbackId) {
         const chat = await getChatComposable();
         chat.onAgentSwitch(fallbackId, false);

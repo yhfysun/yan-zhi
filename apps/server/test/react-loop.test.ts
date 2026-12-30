@@ -6,7 +6,7 @@
  *     修复点: getToolRegistry backend 竞态 → web_search 用百度后端 → 不再 fetch failed
  *   场景2 (71453caf): web_search(arguments={}) → "query is required" → 卡死
  *     修复点: 工具失败后空回复兜底 + 模型基于错误自行修正 → 流程不中断
- *   场景3: appGuide 注入验证（修复 appGuide 被丢弃的 bug）
+ *   场景3: appGuide 不再常驻系统提示词（2026-12-29 上下文瘦身）
  *   场景4: abortTask 清理 pendingToolCalls（修复孤立注释 bug）
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -253,7 +253,12 @@ vi.mock('@yan-zhi/core', () => ({
   resolveToolPath: (input: unknown, workspaceDir?: string | null) => {
     const raw = typeof input === 'string' ? input.trim() : '';
     const ws = typeof workspaceDir === 'string' ? workspaceDir.trim() : '';
-    return raw || ws || '.';
+    if (!raw) return ws || '.';
+    if (/^([a-zA-Z]:[\\/]|[\\/]{2}|\/)/.test(raw)) return raw;
+    if (!ws) return raw;
+    if (raw === '.') return ws;
+    if (raw.startsWith('./') || raw.startsWith('.\\')) return ws + '/' + raw.slice(2);
+    return ws + '/' + raw;
   },
   // ★ 2026-10-08 补：path-guard 的 collectPathArgs 新增用 isAbsolutePath 区分
   //   「无工作目录 + 相对路径」（不当越界）与「绝对路径」（真越界）。
@@ -274,6 +279,7 @@ vi.mock('@yan-zhi/core', () => ({
   //   白名单 mock 不同步 → `No "juiceMessages" export is defined on the "@yan-zhi/core" mock`。
   //   透传：不改消息内容（不屏蔽任何可观测行为），stats 空。
   juiceMessages: (ms: any[]) => ({ messages: ms, stats: [] }),
+  capStaleReasoning: (ms: any[]) => ms,
   // ★ 2026-10-10 补：A4（读路由按会话隔离）新增 setBrowserToolConversationId 到 core 主链路/白名单，
   //   本手工白名单 mock 未同步 → 浏览器类工具报 No "setBrowserToolConversationId" export。
   setBrowserToolConversationId: () => {},
@@ -474,9 +480,9 @@ describe('ReActLoopHistoryReplay', () => {
   });
 
   // ─────────────────────────────────────────────────────────────────────
-  // 场景3: appGuide 注入验证（修复 appGuide 被丢弃的 bug）
+  // 场景3: appGuide 不再无条件注入（2026-12-29 上下文瘦身）
   // ─────────────────────────────────────────────────────────────────────
-  it('场景3: appGuide 被正确注入系统提示词', async () => {
+  it('场景3: appGuide 不进入系统提示词且总长受预算约束', async () => {
     const convId = 'conv_test_scene3';
     hoisted.conversations[convId] = { id: convId, user_id: USER_ID, title: 'appGuide 测试', agent_id: AGENT_ID, platform_id: PLATFORM_ID, model_id: MODEL_ID };
 
@@ -502,9 +508,10 @@ describe('ReActLoopHistoryReplay', () => {
 
     hoisted.MockLlmClient.prototype.chatStream = origChatStream;
 
-    expect(capturedSystemPrompt).toContain('应用指引');
-    expect(capturedSystemPrompt).toContain('手机评测');
-    expect(capturedSystemPrompt).toContain('具体型号和价格区间');
+    // 2026-12-29：应用指引不再无条件注入系统提示词（多数任务与言智应用本身无关）
+    expect(capturedSystemPrompt).not.toContain('手机评测');
+    expect(capturedSystemPrompt).not.toContain('具体型号和价格区间');
+    expect(capturedSystemPrompt.length).toBeLessThan(16000);
   });
 
   // ─────────────────────────────────────────────────────────────────────
@@ -596,6 +603,9 @@ describe('ReActLoopHistoryReplay', () => {
       agent.custom_tool_ids = null;
       const toolsNoMount = buildToolsForBackend(AGENT_ID, USER_ID);
       expect(toolsNoMount.some((t: any) => t.function?.name?.endsWith('_weather'))).toBe(false);
+      // 提示词自裁剪控制面常驻（模型可自行剔除与任务无关的系统提示词段）
+      expect(toolsNoMount.some((t: any) => t.function?.name === 'prompt_prune_sections')).toBe(true);
+      expect(toolsNoMount.some((t: any) => t.function?.name === 'prompt_restore_sections')).toBe(true);
     } finally {
       agent.custom_tool_ids = prevCustomIds;
       hoisted.customTools.length = 0;

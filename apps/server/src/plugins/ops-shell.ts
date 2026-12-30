@@ -45,6 +45,7 @@ import {
 } from '../execution-profile.js';
 import { authMiddleware, resolveWsUserId } from '../auth.js';
 import { requestExecutionProfile } from '../services/request-provenance.js';
+import { loadOracleLikeDriver } from '../services/oracle-like-driver.js';
 import { allowedRootsForUser } from '../services/allowed-roots.js';
 import { isWithinRoot } from '../services/path-guard.js';
 import {
@@ -124,6 +125,33 @@ export const opsShellManifest: PluginManifest = {
 
 /** 连接类型：ssh=服务器终端；docker=Docker 宿主机（over SSH）；database=数据库（只读查询） */
 type OpsConnType = 'ssh' | 'docker' | 'database';
+type OpsDbType = 'mysql' | 'mariadb' | 'postgres' | 'oracle' | 'dm' | 'sqlite';
+
+const OPS_DB_TYPES: readonly OpsDbType[] = ['mysql', 'mariadb', 'postgres', 'oracle', 'dm', 'sqlite'];
+const OPS_DB_DEFAULT_PORTS: Record<OpsDbType, number> = {
+  mysql: 3306,
+  mariadb: 3306,
+  postgres: 5432,
+  oracle: 1521,
+  dm: 5236,
+  sqlite: 0,
+};
+const OPS_DB_LABELS: Record<OpsDbType, string> = {
+  mysql: 'MySQL',
+  mariadb: 'MariaDB',
+  postgres: 'PostgreSQL',
+  oracle: 'Oracle',
+  dm: '达梦 DM',
+  sqlite: 'SQLite',
+};
+
+function normalizeOpsDbType(raw: unknown): OpsDbType {
+  return typeof raw === 'string' && OPS_DB_TYPES.includes(raw as OpsDbType) ? raw as OpsDbType : 'mysql';
+}
+
+function isFileOpsDbType(type: OpsDbType): boolean {
+  return type === 'sqlite';
+}
 
 interface OpsConnection {
   id: string;
@@ -139,9 +167,9 @@ interface OpsConnection {
   secretEnc: string;
   /** 连接标签：含"生产/prod"的连接写操作需二次确认 */
   tag?: string;
-  /** database 类型专用：mysql / postgres */
-  dbType?: 'mysql' | 'postgres';
-  /** database 类型专用：默认连接的库名 */
+  /** database 类型专用：真实驱动类型 */
+  dbType?: OpsDbType;
+  /** database 类型专用：库名 / 服务名 / SQLite 文件路径 */
   database?: string;
   /** ssh/docker 类型：进入终端后自动执行的默认命令（如 cd /data/app && ls -al） */
   defaultCommand?: string;
@@ -233,12 +261,15 @@ async function loadAllConnections(): Promise<StoredConnection[]> {
   if (!pluginStorage) return [];
   const rows = await pluginStorage.get<StoredConnection[]>('connections');
   if (!Array.isArray(rows)) return [];
-  // 旧库兼容：type 缺省视为 ssh；dbType 兜底 mysql
-  return rows.map((c) => ({
-    ...c,
-    type: c.type === 'docker' || c.type === 'database' ? c.type : 'ssh',
-    dbType: c.dbType === 'postgres' ? 'postgres' : 'mysql',
-  }));
+  // 旧库兼容：type 缺省视为 ssh；database 的 dbType 兜底 mysql
+  return rows.map((c) => {
+    const type: OpsConnType = c.type === 'docker' || c.type === 'database' ? c.type : 'ssh';
+    return {
+      ...c,
+      type,
+      dbType: type === 'database' ? normalizeOpsDbType(c.dbType) : undefined,
+    };
+  });
 }
 
 export async function loadConnections(): Promise<StoredConnection[]> {
@@ -761,7 +792,7 @@ interface ConnInput {
   authType: 'password' | 'key';
   secret: string;
   tag?: string;
-  dbType?: 'mysql' | 'postgres';
+  dbType?: OpsDbType;
   database?: string;
   defaultCommand?: string;
   sftpPath?: string;
@@ -788,8 +819,8 @@ function normalizeSilent(v: unknown): SilentFlags | null {
 /** 归一化 HTTP 入参 → 连接字段（不做业务校验，校验见 validateConnInput） */
 function parseConnInput(body: Record<string, unknown>): ConnInput {
   const type: OpsConnType = body.type === 'docker' || body.type === 'database' ? body.type : 'ssh';
-  const dbType: 'mysql' | 'postgres' = body.dbType === 'postgres' ? 'postgres' : 'mysql';
-  const defaultPort = type === 'database' ? (dbType === 'postgres' ? 5432 : 3306) : 22;
+  const dbType = normalizeOpsDbType(body.dbType);
+  const defaultPort = type === 'database' ? OPS_DB_DEFAULT_PORTS[dbType] : 22;
   const opt = (v: unknown) => {
     const s = String(v ?? '').trim();
     return s || undefined;
@@ -821,11 +852,20 @@ function parseConnInput(body: Record<string, unknown>): ConnInput {
 
 /** 必填校验；返回错误文案，通过则返回 null */
 function validateConnInput(input: ConnInput, opts: { requireSecret: boolean }): string | null {
-  if (!input.name || !input.host || !input.username) return '名称 / 主机 / 用户名 均必填';
+  if (!input.name) return '名称必填';
+  if (input.type === 'database' && isFileOpsDbType(input.dbType || 'mysql')) {
+    if (!input.database) return 'SQLite 连接必须指定文件路径（database）';
+    return null;
+  }
+  if (!input.host || !input.username) return '主机 / 用户名 均必填';
   const denied = hostedRemoteTargetDeniedReason(input.host);
   if (denied) return denied;
   if (opts.requireSecret && !input.secret) return '密码或私钥必填';
-  if (input.type === 'database' && !input.database) return '数据库连接必须指定库名（database）';
+  if (input.type === 'database' && !input.database) {
+    return input.dbType === 'oracle'
+      ? 'Oracle 连接必须指定服务名（database）'
+      : '数据库连接必须指定库名（database）';
+  }
   return null;
 }
 
@@ -2387,17 +2427,106 @@ interface DbExecResult {
 const DB_MAX_ROWS = 200;
 const DB_CELL_CAP = 500;
 
+function dbHealthSql(type: OpsDbType): string {
+  return type === 'oracle' ? 'SELECT 1 AS ok FROM DUAL' : 'SELECT 1';
+}
+
+function dbTableListSql(type: OpsDbType): string {
+  switch (type) {
+    case 'postgres':
+      return "SELECT tablename AS name FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema') ORDER BY tablename";
+    case 'sqlite':
+      return "SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name";
+    case 'oracle':
+    case 'dm':
+      return 'SELECT table_name AS name FROM user_tables ORDER BY table_name';
+    default:
+      return 'SHOW TABLES';
+  }
+}
+
+async function sqliteReadOnlyQuery(
+  filePath: string,
+  sql: string,
+): Promise<{ rows: Record<string, unknown>[]; fields: string[] }> {
+  if (isHostedNetworkProfile()) {
+    throw new Error('网络版禁止打开服务器宿主机 SQLite 文件；请在本地桌面版使用，或连接远程数据库');
+  }
+  if (!existsSync(filePath)) throw new Error(`SQLite 文件不存在: ${filePath}`);
+  if (!statSync(filePath).isFile()) throw new Error(`SQLite 路径不是文件: ${filePath}`);
+  const { openSqlite } = await import('../services/sqlite-driver.js');
+  const opened = await openSqlite(filePath, { readonly: true });
+  try {
+    const stmt = opened.db.prepare(sql);
+    const rows = stmt.all() as Record<string, unknown>[];
+    const columns = typeof stmt.columns === 'function'
+      ? (stmt.columns() as unknown as Array<{ name?: string } | string>)
+        .map((column) => typeof column === 'string' ? column : String(column?.name || ''))
+        .filter(Boolean)
+      : Object.keys(rows[0] || {});
+    return { rows, fields: columns.length ? columns : Object.keys(rows[0] || {}) };
+  } finally {
+    opened.db.close();
+  }
+}
+
+async function oracleLikeReadOnlyQuery(
+  type: 'oracle' | 'dm',
+  conn: StoredConnection,
+  host: string,
+  port: number,
+  sql: string,
+): Promise<{ rows: Record<string, unknown>[]; fields: string[] }> {
+  const driver = await loadOracleLikeDriver(type);
+  const connectString = type === 'oracle'
+    ? `${host}:${port}/${conn.database || 'ORCLPDB1'}`
+    : `${host}:${port}`;
+  const client = await driver.getConnection({
+    user: conn.username,
+    password: decrypt(conn.secretEnc),
+    connectString,
+  });
+  try {
+    const result = await client.execute(sql, [], { autoCommit: true });
+    const rows = (result.rows || []) as Record<string, unknown>[];
+    const fields = (result.metaData || [])
+      .map((column) => String(column.name || ''))
+      .filter(Boolean);
+    return { rows, fields: fields.length ? fields : Object.keys(rows[0] || {}) };
+  } finally {
+    try { await client.close?.(); } catch { /* ignore */ }
+  }
+}
+
 async function dbExec(conn: StoredConnection, rawSql: string): Promise<DbExecResult> {
   if (conn.type !== 'database') throw new Error(`连接「${conn.name}」不是数据库连接`);
   const sql = assertReadOnly(rawSql);
+  const dbType = normalizeOpsDbType(conn.dbType);
   const database = conn.database || '';
   let rows: Record<string, unknown>[];
   let fields: string[];
+
+  if (dbType === 'sqlite') {
+    const result = await sqliteReadOnlyQuery(database, sql);
+    rows = result.rows;
+    fields = result.fields;
+    const truncated = rows.length > DB_MAX_ROWS;
+    const capped = (truncated ? rows.slice(0, DB_MAX_ROWS) : rows).map((row) => {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(row)) {
+        const s = v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+        out[k] = s.length > DB_CELL_CAP ? s.slice(0, DB_CELL_CAP) + '…' : s;
+      }
+      return out;
+    });
+    return { rows: capped, fields, truncated };
+  }
+
   // 跳板机：内网数据库只对跳板机可达时，本地开个临时端口把流量引进去，
   // mysql2/pg 照常连 127.0.0.1（pg 会调 socket 方法，不能直接塞 ssh2 channel）
   let tunnel: { port: number; close: () => void } | undefined;
   let host = conn.host;
-  let port = conn.port || (conn.dbType === 'postgres' ? 5432 : 3306);
+  let port = conn.port || OPS_DB_DEFAULT_PORTS[dbType] || 3306;
   if (conn.jumpConnectionId) {
     const all = await loadConnections();
     const hop = all.find((c) => c.id === conn.jumpConnectionId);
@@ -2417,7 +2546,7 @@ async function dbExec(conn: StoredConnection, rawSql: string): Promise<DbExecRes
     }
   }
   try {
-    if (conn.dbType === 'postgres') {
+    if (dbType === 'postgres') {
       const client = new pg.Client({
         host, port, user: conn.username,
         password: decrypt(conn.secretEnc), database, connectionTimeoutMillis: 10000,
@@ -2430,17 +2559,22 @@ async function dbExec(conn: StoredConnection, rawSql: string): Promise<DbExecRes
       } finally {
         try { await client.end(); } catch { /* ignore */ }
       }
+    } else if (dbType === 'oracle' || dbType === 'dm') {
+      const result = await oracleLikeReadOnlyQuery(dbType, conn, host, port, sql);
+      rows = result.rows;
+      fields = result.fields;
     } else {
       const c = await mysql.createConnection({
         host, port, user: conn.username,
         password: decrypt(conn.secretEnc), database, connectTimeout: 10000,
       });
       try {
-        const [result] = await c.query({ sql, timeout: 20000 });
+        const [result, meta] = await c.query({ sql, timeout: 20000 });
         const r = result as unknown[];
         rows = (Array.isArray(r) ? r : []) as Record<string, unknown>[];
-        const first = rows[0];
-        fields = first ? Object.keys(first) : [];
+        const rawFields = Array.isArray(meta) ? meta as Array<{ name?: string }> : [];
+        fields = rawFields.map((field) => String(field.name || '')).filter(Boolean);
+        if (!fields.length && rows[0]) fields = Object.keys(rows[0]);
       } finally {
         try { await c.end(); } catch { /* ignore */ }
       }
@@ -2893,8 +3027,11 @@ export function makeTools(): BuiltInTool[] {
         const gname = (id?: string) => groups.find((g) => g.id === id)?.name || '未分组';
         const cname = (id?: string) => conns.find((c) => c.id === id)?.name || '（已失效的跳板）';
         const lines = conns.map((c) => {
+          const dbType = normalizeOpsDbType(c.dbType);
           const addr = c.type === 'database'
-            ? `${c.username}@${c.host}:${c.port}/${c.database || ''}`
+            ? (isFileOpsDbType(dbType)
+              ? `${OPS_DB_LABELS[dbType]} · ${c.database || ''}`
+              : `${OPS_DB_LABELS[dbType]} · ${c.username}@${c.host}:${c.port}/${c.database || ''}`)
             : `${c.username}@${c.host}:${c.port}`;
           const bits = [`类型=${c.type}`, `地址=${addr}`, `目录=${gname(c.groupId)}`];
           if (c.tag) bits.push(`标签=${c.tag}`);
@@ -2913,20 +3050,22 @@ export function makeTools(): BuiltInTool[] {
       description:
         '新建运维连接。type：ssh=服务器终端，docker=Docker 宿主机，database=数据库（只读查询）。'
         + '认证：authType=password 时填 password；authType=key 时填 privateKey。'
-        + 'group 传已存在的目录名（不存在会报错并列出可选目录）。database 类型必须给 dbType 与 database。',
+        + 'group 传已存在的目录名（不存在会报错并列出可选目录）。'
+        + 'database 类型必须给 dbType 与 database；dbType 支持 mysql/mariadb/postgres/oracle/dm/sqlite，'
+        + 'SQLite 的 database 是本地文件路径，不需要 host/username/password。',
       inputSchema: {
         type: 'object',
         properties: {
           name: { type: 'string', description: '连接名称（唯一）' },
           type: { type: 'string', enum: ['ssh', 'docker', 'database'], description: '连接类型，默认 ssh' },
-          host: { type: 'string', description: '主机地址' },
-          port: { type: 'number', description: '端口，默认 22（mysql 3306 / postgres 5432）' },
-          username: { type: 'string', description: '登录用户名' },
+          host: { type: 'string', description: '主机地址；SQLite 不需要' },
+          port: { type: 'number', description: '端口；缺省按连接类型使用默认端口' },
+          username: { type: 'string', description: '登录用户名；SQLite 不需要' },
           authType: { type: 'string', enum: ['password', 'key'], description: '认证方式，默认 password' },
           password: { type: 'string', description: '登录密码（authType=password）' },
           privateKey: { type: 'string', description: '私钥内容（authType=key）' },
-          dbType: { type: 'string', enum: ['mysql', 'postgres'], description: 'database 类型必填' },
-          database: { type: 'string', description: 'database 类型必填：库名' },
+          dbType: { type: 'string', enum: [...OPS_DB_TYPES], description: 'database 类型必填' },
+          database: { type: 'string', description: 'database 类型必填：库名 / Oracle 服务名 / SQLite 文件路径' },
           tag: { type: 'string', description: '标签，如「生产」' },
           group: { type: 'string', description: '所属目录名（可选）' },
           jump: { type: 'string', description: '跳板机：已有连接的名称或 id（可选）。目标机只对跳板机可达时填，支持多级' },
@@ -2934,7 +3073,7 @@ export function makeTools(): BuiltInTool[] {
           defaultCommand: { type: 'string', description: '进终端后自动执行的命令（可选）' },
           note: { type: 'string', description: '备注（可选）' },
         },
-        required: ['name', 'host', 'username'],
+        required: ['name'],
       },
       execute: async (args) => {
         const list = await loadConnections();
@@ -2975,7 +3114,10 @@ export function makeTools(): BuiltInTool[] {
           return textResult(`保存失败: ${(e as Error).message}`);
         }
         await audit('connection.create', { connection: conn.name, detail: jumpName ? `经跳板 ${jumpName}` : 'agent tool', ok: true });
-        return textResult(`已新建连接「${conn.name}」（${conn.type} ${conn.username}@${conn.host}:${conn.port}），目录：${groupName || '未分组'}${jumpName ? `，跳板机：${jumpName}` : ''}`);
+        const addr = conn.type === 'database' && isFileOpsDbType(normalizeOpsDbType(conn.dbType))
+          ? `${OPS_DB_LABELS[normalizeOpsDbType(conn.dbType)]} · ${conn.database || ''}`
+          : `${conn.username}@${conn.host}:${conn.port}`;
+        return textResult(`已新建连接「${conn.name}」（${conn.type} ${addr}），目录：${groupName || '未分组'}${jumpName ? `，跳板机：${jumpName}` : ''}`);
       },
     },
     {
@@ -4141,13 +4283,13 @@ const opsShellModule: PluginModule = {
         }
         // 借用既有连接做临时对象（不落库、不入连接池）
         const probe = buildConnection(input, base);
-        if (!probe.secretEnc) {
+        if (!probe.secretEnc && !(probe.type === 'database' && isFileOpsDbType(normalizeOpsDbType(probe.dbType)))) {
           (res as { json: (d: unknown) => void }).json({ data: { ok: false, error: '密码或私钥必填' } });
           return;
         }
         try {
           if (probe.type === 'database') {
-            await dbExec(probe, 'SELECT 1');
+            await dbExec(probe, dbHealthSql(normalizeOpsDbType(probe.dbType)));
           } else {
             const { client, cleanup } = await sshProbe(probe);
             try {
@@ -4194,7 +4336,7 @@ const opsShellModule: PluginModule = {
         if (!conn) { (res as { status: (n: number) => { json: (d: unknown) => void } }).status(404).json({ error: '连接不存在' }); return; }
         try {
           if (conn.type === 'database') {
-            await dbExec(conn, 'SELECT 1');
+            await dbExec(conn, dbHealthSql(normalizeOpsDbType(conn.dbType)));
             (res as { json: (d: unknown) => void }).json({ data: { ok: true } });
             return;
           }
@@ -4214,15 +4356,11 @@ const opsShellModule: PluginModule = {
         if (!conn) { (res as { status: (n: number) => { json: (d: unknown) => void } }).status(404).json({ error: '连接不存在' }); return; }
         if (conn.type !== 'database') { (res as { status: (n: number) => { json: (d: unknown) => void } }).status(400).json({ error: '非数据库连接' }); return; }
         try {
-          const r = await dbExec(
-            conn,
-            conn.dbType === 'postgres'
-              ? "SELECT tablename AS name FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema') ORDER BY tablename"
-              : 'SHOW TABLES',
-          );
-          const tables = conn.dbType === 'postgres'
-            ? r.rows.map((row) => String(row.name ?? ''))
-            : r.rows.map((row) => String(Object.values(row)[0] ?? ''));
+          const dbType = normalizeOpsDbType(conn.dbType);
+          const r = await dbExec(conn, dbTableListSql(dbType));
+          const tables = r.rows.map((row) => String(
+            row.name ?? Object.values(row)[0] ?? '',
+          ));
           (res as { json: (d: unknown) => void }).json({ data: tables.filter(Boolean) });
         } catch (e) {
           (res as { json: (d: unknown) => void }).json({ error: (e as Error).message });

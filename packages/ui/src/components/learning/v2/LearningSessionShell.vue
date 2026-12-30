@@ -22,9 +22,6 @@ const props = defineProps<{
   stepLabel: string;
   practiceLabel: string;
   applyLabel: string;
-  objective: string;
-  evidence: string;
-  output: string;
   learnDone: boolean;
   practiceDone: boolean;
   applyDone: boolean;
@@ -149,21 +146,6 @@ function stageSummary(stage: 'learn' | 'practice' | 'apply'): string {
       </button>
     </nav>
 
-    <div class="session-context" aria-label="本步学习上下文" aria-live="polite">
-      <div>
-        <span>本步目标</span>
-        <p>{{ objective }}</p>
-      </div>
-      <div>
-        <span>完成证据</span>
-        <p>{{ evidence }}</p>
-      </div>
-      <div>
-        <span>本课产出</span>
-        <p>{{ output }}</p>
-      </div>
-    </div>
-
     <div class="session-surface">
       <slot />
     </div>
@@ -176,7 +158,7 @@ function stageSummary(stage: 'learn' | 'practice' | 'apply'): string {
   width: 100%;
   height: 100%;
   min-height: 0;
-  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   overflow: hidden;
   border: 1px solid #cfd6d0;
   border-radius: 10px;
@@ -186,11 +168,11 @@ function stageSummary(stage: 'learn' | 'practice' | 'apply'): string {
 
 .session-top {
   display: grid;
-  min-height: 62px;
+  min-height: 52px;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 14px;
+  gap: 10px;
   align-items: center;
-  padding: 9px 14px;
+  padding: 6px 12px;
   background: #182b23;
   color: #eef5f0;
 }
@@ -199,7 +181,7 @@ function stageSummary(stage: 'learn' | 'practice' | 'apply'): string {
 .session-action,
 .session-exit {
   display: inline-flex;
-  min-height: 38px;
+  min-height: 34px;
   align-items: center;
   justify-content: center;
   gap: 6px;
@@ -251,7 +233,7 @@ function stageSummary(stage: 'learn' | 'practice' | 'apply'): string {
 
 .session-actions {
   display: flex;
-  gap: 7px;
+  gap: 6px;
 }
 
 .session-action {
@@ -269,7 +251,7 @@ function stageSummary(stage: 'learn' | 'practice' | 'apply'): string {
 }
 
 .session-exit {
-  width: 38px;
+  width: 34px;
   padding: 0;
 }
 
@@ -291,11 +273,11 @@ function stageSummary(stage: 'learn' | 'practice' | 'apply'): string {
   position: relative;
   display: grid;
   min-width: 0;
-  min-height: 52px;
-  grid-template-columns: 28px minmax(0, 1fr);
-  gap: 9px;
+  min-height: 44px;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 8px;
   align-items: center;
-  padding: 7px 16px;
+  padding: 5px 14px;
   border: 0;
   border-right: 1px solid #d7ddd7;
   background: transparent;
@@ -314,8 +296,8 @@ function stageSummary(stage: 'learn' | 'practice' | 'apply'): string {
 
 .session-stage-icon {
   display: grid;
-  width: 27px;
-  height: 27px;
+  width: 24px;
+  height: 24px;
   place-items: center;
   border: 1px solid #c6cdc7;
   border-radius: 50%;
@@ -355,9 +337,9 @@ function stageSummary(stage: 'learn' | 'practice' | 'apply'): string {
 
 .session-stage.active::after {
   position: absolute;
-  right: 14px;
+  right: 12px;
   bottom: 0;
-  left: 14px;
+  left: 12px;
   height: 2px;
   background: #256a50;
   content: "";
@@ -373,40 +355,6 @@ function stageSummary(stage: 'learn' | 'practice' | 'apply'): string {
   border-color: #8fb19d;
   background: #e4efe8;
   color: #256a50;
-}
-
-.session-context {
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr);
-  gap: 1px;
-  border-bottom: 1px solid #d7ddd7;
-  background: #d7ddd7;
-}
-
-.session-context > div {
-  min-width: 0;
-  padding: 10px 14px;
-  background: #f9f8f3;
-}
-
-.session-context span {
-  display: block;
-  margin-bottom: 2px;
-  color: #597065;
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: .05em;
-}
-
-.session-context p {
-  display: -webkit-box;
-  margin: 0;
-  overflow: hidden;
-  color: #4d5a53;
-  font-size: 10px;
-  line-height: 1.55;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 
 .session-surface {
@@ -425,7 +373,7 @@ function stageSummary(stage: 'learn' | 'practice' | 'apply'): string {
 
 @media (max-width: 900px) {
   .learning-session {
-    grid-template-rows: auto auto auto minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
     min-height: 100%;
     margin: 0;
     border: 0;
@@ -509,29 +457,6 @@ function stageSummary(stage: 'learn' | 'practice' | 'apply'): string {
     display: block;
     margin-top: 1px;
     font-size: 8px;
-  }
-
-  .session-context {
-    display: block;
-    overflow-x: auto;
-    padding: 8px 10px;
-    border-bottom: 1px solid #d7ddd7;
-    background: #f9f8f3;
-  }
-
-  .session-context > div {
-    display: none;
-    padding: 0;
-    background: transparent;
-  }
-
-  .session-context > div:first-child {
-    display: block;
-  }
-
-  .session-context p {
-    font-size: 10px;
-    -webkit-line-clamp: 1;
   }
 
   .session-surface {

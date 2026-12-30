@@ -133,6 +133,9 @@ const rowToM = (r: any) => ({
   alias: r.alias,
   type: r.type,
   context_window: r.context_window,
+  /** 模型侧可选输出上限 / 思考强度；NULL = 按厂商默认 */
+  max_tokens: r.max_tokens ?? null,
+  reasoning_effort: r.reasoning_effort ?? null,
   capabilities_json: r.capabilities_json,
   pricing_json: r.pricing_json,
   description: r.description,
@@ -861,14 +864,14 @@ router.post('/:pid/models', (req: Request, res: Response) => {
   //   非目录来源的内置平台（如 ollama-local，模型由本地模型商城服务端直写）维持原守卫。
   if ((platform as any).is_builtin && !(platform as any).preset_key) { res.status(403).json({ error: '内置平台不可添加模型' }); return; }
   const {
-    modelId, alias, type, contextWindow, capabilities, pricing, enabled, isDefault,
+    modelId, alias, type, contextWindow, maxTokens, reasoningEffort, capabilities, pricing, enabled, isDefault,
     description, priority,
   } = req.body || {};
   if (!modelId) { res.status(400).json({ error: 'modelId 为必填项' }); return; }
   const id = uuid();
   const now = Date.now();
   db.prepare(
-    'INSERT INTO model (id, platform_id, user_id, model_id, alias, type, context_window, capabilities_json, pricing_json, description, enabled, is_default, priority, is_builtin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)',
+    'INSERT INTO model (id, platform_id, user_id, model_id, alias, type, context_window, max_tokens, reasoning_effort, capabilities_json, pricing_json, description, enabled, is_default, priority, is_builtin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)',
     // ★★★ D7（2026-10-10）：**保留 null 语义**（`||` 会把 null 兜成 1M，使前端改动白做）。
     //   背景：`resolveContextWindow` 把"恰好 1M"判为"用户没填"→ 退 32K 保守估算；
     //   而前端新增表单以前预填 1M ⇒ "没填"与"真 1M"**同形**（实测生产库 **561 个模型全是
@@ -876,6 +879,8 @@ router.post('/:pid/models', (req: Request, res: Response) => {
     //   ⇒ 存 NULL（schema 允许，无 NOT NULL），与"真 1M"可区分。
   ).run(id, pid, userId(req), modelId, alias || null, type || 'llm',
     (contextWindow === null || contextWindow === undefined) ? null : contextWindow,
+    (maxTokens === null || maxTokens === undefined || maxTokens === '') ? null : Number(maxTokens),
+    (reasoningEffort === null || reasoningEffort === undefined || reasoningEffort === '') ? null : String(reasoningEffort),
     JSON.stringify(resolveCapabilities(modelId, capabilities)), JSON.stringify(pricing || {}), description || null,
     enabled !== undefined ? (enabled ? 1 : 0) : 1, isDefault ? 1 : 0,
     normalizeModelPriority(priority), now);
@@ -900,7 +905,7 @@ router.patch('/models/:mid', (req: Request, res: Response) => {
     }
     values.push(mid);
     db.prepare(`UPDATE model SET ${preferences.join(', ')} WHERE id = ?`).run(...values);
-    const others = ['modelId', 'alias', 'type', 'isDefault', 'contextWindow', 'capabilities', 'pricing', 'description']
+    const others = ['modelId', 'alias', 'type', 'isDefault', 'contextWindow', 'maxTokens', 'reasoningEffort', 'capabilities', 'pricing', 'description']
       .some((k) => req.body[k] !== undefined);
     if (!others) { res.json({ data: rowToM(db.prepare('SELECT * FROM model WHERE id = ?').get(mid)) }); return; }
   }
@@ -923,6 +928,14 @@ router.patch('/models/:mid', (req: Request, res: Response) => {
   if (req.body.isDefault !== undefined) { sets.push('is_default = ?'); vals.push(req.body.isDefault ? 1 : 0); }
   if (req.body.enabled !== undefined) { sets.push('enabled = ?'); vals.push(req.body.enabled ? 1 : 0); }
   if (req.body.contextWindow !== undefined) { sets.push('context_window = ?'); vals.push(req.body.contextWindow); }
+  if (req.body.maxTokens !== undefined) {
+    sets.push('max_tokens = ?');
+    vals.push(req.body.maxTokens === null || req.body.maxTokens === '' ? null : Number(req.body.maxTokens));
+  }
+  if (req.body.reasoningEffort !== undefined) {
+    sets.push('reasoning_effort = ?');
+    vals.push(req.body.reasoningEffort === null || req.body.reasoningEffort === '' ? null : String(req.body.reasoningEffort));
+  }
   if (req.body.capabilities !== undefined) { sets.push('capabilities_json = ?'); vals.push(JSON.stringify(req.body.capabilities)); }
   if (req.body.pricing !== undefined) { sets.push('pricing_json = ?'); vals.push(JSON.stringify(req.body.pricing)); }
   if (req.body.description !== undefined) { sets.push('description = ?'); vals.push(req.body.description); }

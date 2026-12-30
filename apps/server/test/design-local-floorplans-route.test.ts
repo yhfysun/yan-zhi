@@ -3,8 +3,11 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
+import jwt from 'jsonwebtoken';
 import type { Server } from 'node:http';
-import designLocalFloorplanRoutes from '../src/routes/design-local-floorplans.js';
+import designLocalFloorplanRoutes, {
+  canManageLocalDesignTemplates,
+} from '../src/routes/design-local-floorplans.js';
 import { db } from '../src/db.js';
 import {
   clearLocalTemplateCache,
@@ -73,6 +76,7 @@ beforeAll(async () => {
     Date.now(),
   );
   process.env.YZ_DESIGN_TEMPLATE_DIR = root;
+  process.env.YZ_DESIGN_TEMPLATE_OVERRIDE_DIR = path.join(root, 'overrides');
   clearLocalTemplateCache();
 
   const app = express();
@@ -89,11 +93,13 @@ beforeAll(async () => {
 
 beforeEach(() => {
   clearLocalTemplateCache();
+  rmSync(path.join(root, 'overrides'), { recursive: true, force: true });
 });
 
 afterAll(async () => {
   if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
   delete process.env.YZ_DESIGN_TEMPLATE_DIR;
+  delete process.env.YZ_DESIGN_TEMPLATE_OVERRIDE_DIR;
   db.prepare('DELETE FROM design_gallery_image WHERE project_id = ?').run('template:20250101000000000001');
   rmSync(root, { recursive: true, force: true });
 });
@@ -169,11 +175,70 @@ describe('本地模板图片与侧车', () => {
 });
 
 describe('本地模板路由', () => {
-  it('模板目录与路由保持只读，不提供回写或删除模板的入口', () => {
+  it('源模板目录保持只读，管理员修订走独立且带管理员闸门的覆盖路由', () => {
     const service = readFileSync(new URL('../src/services/design-local-floorplans.ts', import.meta.url), 'utf8');
     const route = readFileSync(new URL('../src/routes/design-local-floorplans.ts', import.meta.url), 'utf8');
-    expect(service).not.toMatch(/writeFile|rename\(|unlink\(|rmSync|truncate/i);
-    expect(route).not.toMatch(/router\.(post|put|patch|delete)\s*\(/i);
+    expect(service).toContain('design-template-overrides');
+    expect(service).toContain('saveLocalTemplateOverride');
+    expect(route).toContain("router.put('/override', requireLocalTemplateAdmin");
+    expect(route).toContain("router.delete('/override', requireLocalTemplateAdmin");
+    expect(route).toContain('userIsSuperAdmin');
+  });
+
+  it('多用户模式下只有平台管理员能修改公共模板', () => {
+    const previous = process.env.YZ_AUTH_MODE;
+    const adminId = 'u_design_template_admin_test';
+    process.env.YZ_AUTH_MODE = 'multi';
+    db.prepare(
+      `INSERT OR REPLACE INTO user (id, username, email, password_hash, platform_role, created_at)
+       VALUES (?, ?, NULL, '!test-no-login', 'super_admin', ?)`,
+    ).run(adminId, adminId, Date.now());
+    try {
+      expect(canManageLocalDesignTemplates('normal-user')).toBe(false);
+      expect(canManageLocalDesignTemplates(adminId)).toBe(true);
+    } finally {
+      db.prepare('DELETE FROM user WHERE id = ?').run(adminId);
+      if (previous === undefined) delete process.env.YZ_AUTH_MODE;
+      else process.env.YZ_AUTH_MODE = previous;
+    }
+  });
+
+  it('普通用户携带有效登录令牌写入公共模板仍返回 403', async () => {
+    const previous = process.env.YZ_AUTH_MODE;
+    const userId = 'u_design_template_member_test';
+    process.env.YZ_AUTH_MODE = 'multi';
+    db.prepare(
+      `INSERT OR REPLACE INTO user (id, username, email, password_hash, created_at)
+       VALUES (?, ?, NULL, '!test-no-login', ?)`,
+    ).run(userId, userId, Date.now());
+    try {
+      const token = jwt.sign(
+        { userId, username: userId },
+        process.env.JWT_SECRET || 'yan-zhi-secret-change-in-production',
+        { expiresIn: '1h' },
+      );
+      const res = await fetch(`${baseUrl}/api/design/local-floorplans/override`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          sourceKey: '20250101000000000001',
+          floorCount: 1,
+          widthMm: 12000,
+          depthMm: 10000,
+          plan: { floors: { floor1: { walls: [], openings: [] } } },
+          furniture: { floors: { floor1: [] } },
+        }),
+      });
+      expect(res.status).toBe(403);
+      expect((await res.json() as any).code).toBe('DESIGN_TEMPLATE_ADMIN_REQUIRED');
+    } finally {
+      db.prepare('DELETE FROM user WHERE id = ?').run(userId);
+      if (previous === undefined) delete process.env.YZ_AUTH_MODE;
+      else process.env.YZ_AUTH_MODE = previous;
+    }
   });
 
   it('GET / 返回本地记录，GET /image 返回图片字节', async () => {
@@ -236,5 +301,56 @@ describe('本地模板路由', () => {
     expect(body.data.records).toEqual([]);
     expect(body.data.warnings.join(' ')).toContain('本地模板库尚未安装');
     process.env.YZ_DESIGN_TEMPLATE_DIR = root;
+  });
+
+  it('管理员修订写入独立覆盖文件，所有用户读取修订版，还原后重新读取源侧车', async () => {
+    const sourceKey = '20250101000000000001';
+    const payload = {
+      sourceKey,
+      floorCount: 2,
+      widthMm: 12000,
+      depthMm: 10000,
+      plan: {
+        geometryVersion: 2,
+        floors: {
+          floor1: { walls: [{ id: 'admin-wall' }], openings: [] },
+          floor2: { walls: [], openings: [] },
+        },
+        customRooms: { floor1: [{ name: '管理员修订客厅' }], floor2: [] },
+      },
+      furniture: {
+        version: 3,
+        floors: {
+          floor1: [{ id: 'admin-sofa', name: '管理员修订沙发' }],
+          floor2: [],
+        },
+      },
+    };
+    const saved = await fetch(`${baseUrl}/api/design/local-floorplans/override`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    expect(saved.status).toBe(200);
+    expect((await saved.json() as any).data.updatedBy).toBeTruthy();
+
+    const revised = await fetch(`${baseUrl}/api/design/local-floorplans/editable?sourceKey=${sourceKey}`);
+    expect(revised.status).toBe(200);
+    const revisedBody = await revised.json() as any;
+    expect(revisedBody.data.floorCount).toBe(2);
+    expect(revisedBody.data.override.plan.customRooms.floor1[0].name).toBe('管理员修订客厅');
+    expect(revisedBody.data.override.furniture.floors.floor1[0].name).toBe('管理员修订沙发');
+
+    const restored = await fetch(
+      `${baseUrl}/api/design/local-floorplans/override?sourceKey=${sourceKey}`,
+      { method: 'DELETE' },
+    );
+    expect(restored.status).toBe(200);
+    expect((await restored.json() as any).data.removed).toBe(true);
+
+    const source = await fetch(`${baseUrl}/api/design/local-floorplans/editable?sourceKey=${sourceKey}`);
+    const sourceBody = await source.json() as any;
+    expect(sourceBody.data.override).toBeUndefined();
+    expect(sourceBody.data.floors).toHaveLength(2);
   });
 });

@@ -66,7 +66,20 @@ async function mkDb(): Promise<YzSqliteDb> {
       estimated INTEGER NOT NULL DEFAULT 0,
       latency_ms INTEGER NOT NULL DEFAULT 0,
       error_code TEXT,
+      first_token_ms INTEGER,
+      status_code INTEGER,
+      app TEXT,
       created_at INTEGER NOT NULL
+    );
+    CREATE TABLE gateway_usage_monthly (
+      key_id TEXT NOT NULL,
+      month TEXT NOT NULL,
+      requests INTEGER NOT NULL DEFAULT 0,
+      tokens INTEGER NOT NULL DEFAULT 0,
+      cost_cny REAL NOT NULL DEFAULT 0,
+      upstream_cost_cny REAL NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (key_id, month)
     );
     CREATE TABLE gateway_rate_bucket (
       key_id TEXT NOT NULL,

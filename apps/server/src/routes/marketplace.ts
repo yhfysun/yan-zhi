@@ -1,7 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { authMiddleware, getAuthMode } from '../auth.js';
 import { db } from '../db.js';
-import { DEFAULT_AGENT_PARAMS } from '../constants.js';
 import { userIsSuperAdmin } from '../rbac.js';
 
 const router = Router();
@@ -87,9 +86,9 @@ router.post('/agents/publish', authMiddleware, (req: Request, res: Response) => 
   const exists = db.prepare('SELECT id FROM agent WHERE id = ?').get(a.id);
   const fields = [
     a.name, a.description || null, a.avatar || null, a.systemPrompt || null,
-    a.temperature ?? DEFAULT_AGENT_PARAMS.temperature, a.maxTokens ?? DEFAULT_AGENT_PARAMS.maxTokens,
-    a.topP ?? DEFAULT_AGENT_PARAMS.topP, a.frequencyPenalty ?? DEFAULT_AGENT_PARAMS.frequencyPenalty,
-    a.presencePenalty ?? DEFAULT_AGENT_PARAMS.presencePenalty,
+    a.temperature ?? null, a.maxTokens ?? null,
+    a.topP ?? null, a.frequencyPenalty ?? null,
+    a.presencePenalty ?? null,
     JSON.stringify(a.workflow || { nodes: [], edges: [] }),
     a.inputsSchema ? JSON.stringify(a.inputsSchema) : null,
     a.config ? JSON.stringify(a.config) : null,

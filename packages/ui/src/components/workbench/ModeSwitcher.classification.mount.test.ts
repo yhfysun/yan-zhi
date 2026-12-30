@@ -5,6 +5,7 @@ import * as Icons from '@element-plus/icons-vue';
 
 const push = vi.fn(async () => true);
 const setMode = vi.fn();
+const requestModeReset = vi.fn();
 const activeMode = ref('office');
 const modes = [
   { key: 'office', label: '办公模式', icon: 'ChatDotRound', desc: '文档 · 表格', route: '/chat' },
@@ -18,6 +19,7 @@ vi.mock('../../stores/mode', () => ({
   allModeDefs: computed(() => modes),
   visibleModeDefs: computed(() => modes),
   formOf: () => 'work',
+  requestModeReset,
   setMode,
   modeRoute: (key: string) => modes.find((mode) => mode.key === key)?.route || '/chat',
 }));
@@ -73,6 +75,7 @@ afterEach(() => {
   activeMode.value = 'office';
   push.mockClear();
   setMode.mockClear();
+  requestModeReset.mockClear();
 });
 
 describe('ModeSwitcher · 分类面板', () => {
@@ -105,5 +108,20 @@ describe('ModeSwitcher · 分类面板', () => {
     await nextTick();
     expect(setMode).toHaveBeenCalledWith('dev');
     expect(push).toHaveBeenCalledWith('/code');
+  });
+
+  it('再次点击当前模式会请求工作台回到模式根视图', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    app = createApp(Component);
+    app.component('ElPopover', PopoverStub);
+    app.component('ElIcon', IconStub);
+    for (const [key, component] of Object.entries(Icons)) app.component(key, component as any);
+    app.mount(host);
+    await nextTick();
+
+    (host.querySelector('.mode-card') as HTMLButtonElement).click();
+    expect(requestModeReset).toHaveBeenCalledTimes(1);
+    expect(push).not.toHaveBeenCalled();
   });
 });

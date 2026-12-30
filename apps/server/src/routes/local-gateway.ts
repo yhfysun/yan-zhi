@@ -215,7 +215,15 @@ function recordGatewayCall(input: {
   outputText: string;
   startedAt: number;
   errorCode?: string;
+  firstTokenMs?: number | null;
+  statusCode?: number | null;
+  app?: string | null;
 }): { detail: TokenUsageDetail; costCny: number; estimated: boolean } {
+  const monitor = {
+    firstTokenMs: input.firstTokenMs ?? null,
+    statusCode: input.statusCode ?? (input.status === 'ok' ? 200 : input.status === 'aborted' ? 499 : 502),
+    app: input.app ?? input.key.name ?? null,
+  };
   const normalized = usageDetail(input.detail, input.requestBody, input.outputText);
   const hasUsage = normalized.detail.inputTokens + normalized.detail.cacheReadTokens
     + normalized.detail.cacheWriteTokens + normalized.detail.outputTokens > 0;
@@ -236,6 +244,10 @@ function recordGatewayCall(input: {
         detail: normalized.detail,
         inputText: JSON.stringify(input.requestBody),
         outputText: input.outputText,
+        firstTokenMs: monitor.firstTokenMs,
+        statusCode: monitor.statusCode,
+        app: monitor.app,
+        latencyMs: Date.now() - input.startedAt,
       });
       const charges = computeGatewayCharges(db, input.key, input.candidate, normalized.detail);
       upstreamCostCny = charges.upstreamCostCny || upstream.costCny;
@@ -270,6 +282,9 @@ function recordGatewayCall(input: {
     estimated: normalized.estimated || saleUnpriced,
     latencyMs: Date.now() - input.startedAt,
     errorCode: input.errorCode,
+    firstTokenMs: monitor.firstTokenMs,
+    statusCode: monitor.statusCode,
+    app: monitor.app,
   });
   if (billable) {
     finishGatewayCallBilling(db, input.billing || null, chargedCny, input.requestId, `${input.protocol}:${input.apiModelId}`);
@@ -396,7 +411,7 @@ router.post('/v1/chat/completions', gatewayAuth, enforceGatewayLimits, async (re
       const recorded = recordGatewayCall({
         key, candidate: selected, billing, requestId, protocol: 'openai-chat', requestedModel, platformId: selected.platform.id,
         apiModelId: selected.model.modelId, status: 'ok', detail: chunk.usage?.detail,
-        requestBody: body, outputText, startedAt,
+        requestBody: body, outputText, startedAt, firstTokenMs: Date.now() - startedAt,
       });
       res.json({
         id: `chatcmpl_${requestId}`,
@@ -429,6 +444,7 @@ router.post('/v1/chat/completions', gatewayAuth, enforceGatewayLimits, async (re
     let lastDetail: TokenUsageDetail | undefined;
     let finishReason = 'stop';
     let failed = false;
+    let firstTokenMs: number | null = null;
     try {
       const gatewayStream = streamGatewayCandidates({
         db,
@@ -456,6 +472,7 @@ router.post('/v1/chat/completions', gatewayAuth, enforceGatewayLimits, async (re
         if (chunk.delta?.content) outputText += chunk.delta.content;
         if (chunk.delta?.reasoningContent) outputText += chunk.delta.reasoningContent;
         if (chunk.delta?.content || chunk.delta?.reasoningContent || chunk.delta?.toolCalls?.length) {
+          if (firstTokenMs === null) firstTokenMs = Date.now() - startedAt;
           writeSse(res, {
             id: chunkId, object: 'chat.completion.chunk', created, model: requestedModel,
             choices: [{
@@ -478,7 +495,7 @@ router.post('/v1/chat/completions', gatewayAuth, enforceGatewayLimits, async (re
             key, candidate: selectedCandidate, billing, requestId, protocol: 'openai-chat', requestedModel,
             platformId: selectedCandidate.platform.id,
             apiModelId: selectedCandidate.model.modelId, status: 'aborted', detail: lastDetail,
-            requestBody: body, outputText, startedAt, errorCode: 'client_disconnected',
+            requestBody: body, outputText, startedAt, firstTokenMs, errorCode: 'client_disconnected',
           });
         }
         cancelGatewayCallBilling(db, billing);
@@ -490,7 +507,7 @@ router.post('/v1/chat/completions', gatewayAuth, enforceGatewayLimits, async (re
           key, candidate: selectedCandidate, billing, requestId, protocol: 'openai-chat', requestedModel,
           platformId: selectedCandidate.platform.id,
           apiModelId: selectedCandidate.model.modelId, status: 'error', detail: lastDetail,
-          requestBody: body, outputText, startedAt,
+          requestBody: body, outputText, startedAt, firstTokenMs,
           errorCode: String((error as any)?.code || 'upstream_error'),
         });
       }
@@ -503,7 +520,7 @@ router.post('/v1/chat/completions', gatewayAuth, enforceGatewayLimits, async (re
         key, candidate: selectedCandidate, billing, requestId, protocol: 'openai-chat', requestedModel,
         platformId: selectedCandidate.platform.id,
         apiModelId: selectedCandidate.model.modelId, status: 'ok', detail: lastDetail,
-        requestBody: body, outputText, startedAt,
+        requestBody: body, outputText, startedAt, firstTokenMs,
       });
       writeSse(res, {
         id: chunkId, object: 'chat.completion.chunk', created, model: requestedModel,

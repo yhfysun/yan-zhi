@@ -255,19 +255,19 @@ describe('⑥ skill triggers 必须被消费 + 缺技能有去处', () => {
     expect(body, '★ 匹配函数未处理大小写（中文触发词没问题，英文触发词会漏）').toMatch(/toLowerCase/);
   });
 
-  it('★★ 必须真的读取 triggers_json 并据此决定是否注入 body', () => {
+  it('★★ triggers_json 作为召回关键词消费，且 Skill 正文绝不自动注入', () => {
     const i = anchor(LTM, 'triggers_json', 'skill 查询取 triggers_json');
-    const body = LTM.slice(i, i + 3000);
-    expect(body, '★ 查了 triggers_json 但没用它分流').toMatch(/matchSkillTriggers\(/);
-    expect(body, '★ 未命中的 skill 仍注入完整 body（挂 8 个塞 16000 字的老问题）')
-      .toMatch(/shouldInjectBody/);
+    const body = LTM.slice(i, i + 1800);
+    expect(body, '★ 查了 triggers_json 但没用于文本召回').toMatch(/keywords:/);
+    expect(body, '★ Skill 目录未走召回').toMatch(/recallTopK\(/);
+    expect(body, '★ 仍自动注入完整 body（挂 8 个塞 16000 字的老问题）')
+      .not.toMatch(/shouldInjectBody/);
   });
 
-  it('★★ 缺技能时模型必须知道可以去商城找装（而不是硬编流程或停下问用户）', () => {
-    expect(LTM, '★ 缺技能无处理指引').toMatch(/技能缺失时的处理/);
-    expect(LTM, '★ 未指引去商城搜索').toMatch(/api_marketplace_browse/);
-    expect(LTM, '★ 未指引安装').toMatch(/api_skill_install/);
-    expect(LTM, '★ 未指引沉淀为本地 skill').toMatch(/api_skill_create/);
+  it('★★ 缺技能时模型可通过常驻工具去商城找装或沉淀（不靠长段指引）', () => {
+    expect(LTM, '★ 未给按需 Skill 目录入口').toMatch(/api_skill_list/);
+    expect(LTM, '★ 未给商城搜索入口').toMatch(/api_marketplace_browse/);
+    expect(LTM, '★ 未指引按需读正文').toMatch(/api_skill_get/);
   });
 });
 
@@ -390,11 +390,12 @@ describe('⑨ 收尾必须做一次轻量记忆整理（用户明确要的"记�
 });
 // ────────────────────────────────────────────────────────────
 describe('⑩ 项目规则文件（AGENTS.md）必须自动读取', () => {
-  it('★★ 提示词必须注入「项目规则」段（此前完全不识别）', () => {
+  it('★★ 2026-12-29 起项目规则只给按需入口，正文不进系统提示词', () => {
     const i = anchor(LTM, 'function buildSystemPromptForBackend', '提示词构建函数');
     const body = LTM.slice(i, i + 24000);
-    expect(body, '★ 不读 AGENTS.md → 用户写好的项目规则模型看不到，每次都要重复交代')
-      .toMatch(/## 项目规则（自动读取自工作目录/);
+    expect(body, '★ 不给 AGENTS.md 按需入口').toMatch(/AGENTS\.md/);
+    expect(body, '★ 不给 file_read 入口').toMatch(/file_read/);
+    expect(body, '★ 仍全量注入项目规则正文').not.toMatch(/## 项目规则（自动读取自工作目录/);
   });
 
   it('★★ 必须同时支持 AGENTS.md 与 .yan-zhi/rules 两个位置', () => {
@@ -423,9 +424,10 @@ describe('⑩ 项目规则文件（AGENTS.md）必须自动读取', () => {
     expect(body, '★ 用了递归 readdir（会吸入依赖包的说明文档）').not.toMatch(/recursive:\s*true/);
   });
 
-  it('★ 注入时必须说明优先级与冲突处理（规则 vs 用户当前要求）', () => {
+  it('★ 按需入口必须覆盖团队规则与空间记忆', () => {
     const body = win(LTM, 'function buildSystemPromptForBackend', 24000, '提示词构建');
-    expect(body, '★ 未说明优先级高于默认行为').toMatch(/优先级高于默认行为/);
-    expect(body, '★ 未说明与用户当前要求冲突时以用户为准').toMatch(/用户当前.*为准|以用户为准/);
+    expect(body, '★ 未给规则与历史上下文按需入口').toMatch(/## 规则与历史上下文（按需）/);
+    expect(body).toMatch(/api_rule_read/);
+    expect(body).toMatch(/api_space_memory_read/);
   });
 });

@@ -14,13 +14,24 @@
           <button class="pill" :class="{ on: selKey === todayKey }" @click="goToday">今天</button>
         </div>
         <div class="cal-weekdays"><span v-for="(w, i) in WEEKDAYS" :key="w" :class="{ we: i === 0 || i === 6 }">{{ w }}</span></div>
-        <div class="cal-grid">
+        <div class="cal-grid" @mouseleave="onGridLeave">
           <button v-for="(c, i) in cells" :key="i" type="button" class="cal-cell"
-            :class="{ 'is-out': !c.inMonth, 'is-today': c.isToday, 'is-sel': c.key === selKey }"
+            :class="{
+              'is-out': !c.inMonth,
+              'is-today': c.isToday,
+              'is-sel': c.key === selKey,
+              'is-rest-day': c.holidayClass === 'is-rest',
+              'is-work-day': c.holidayClass === 'is-work',
+              'has-activity': !!dayActivity(c.key),
+              'ring-double': dayRingOf(dayActivity(c.key)) === 'double',
+            }"
+            :style="ringStyle(c.key)"
             :disabled="!c.inMonth" :title="c.titleText"
-            @click="c.inMonth && (selKey = c.key)">
+            @mouseenter="onCellEnter($event, c)"
+            @click="c.inMonth && selectCell(c.key)">
             <span class="cal-row1">
               <span class="cal-cday">{{ c.day }}</span>
+              <span v-if="c.holidayBadge" class="cal-holiday-badge" :class="c.holidayClass">{{ c.holidayBadge }}</span>
               <span v-if="c.count" class="cal-count">{{ c.count }}</span>
             </span>
             <span class="cal-clabel" :class="c.labelClass">{{ c.lunarLabel }}</span>
@@ -39,7 +50,10 @@
             <span class="cal-dnum">{{ smd[2] }}</span>
             <div class="cal-dmeta">
               <div class="cal-dmeta-1">{{ smd[1] }}月 · {{ selMeta.weekText }} <span class="cal-rel">{{ relText }}</span></div>
-              <div class="cal-dmeta-2">农历{{ selMeta.lunarText }} · {{ constellationOf(smd[1], smd[2]) }}<template v-if="selMeta.jieQi"> · {{ selMeta.jieQi }}</template><span v-if="selMeta.festivals.length" class="cal-fest">{{ selMeta.festivals[0] }}</span></div>
+              <div class="cal-dmeta-2">
+                农历{{ selMeta.lunarText }} · {{ constellationOf(smd[1], smd[2]) }}<template v-if="selMeta.jieQi"> · {{ selMeta.jieQi }}</template><span v-if="selMeta.festivals.length" class="cal-fest">{{ selMeta.festivals[0] }}</span>
+                <span v-if="selHoliday" class="cal-holiday-detail" :class="selHoliday.isOffDay ? 'is-rest' : 'is-work'">{{ selHoliday.badge }} · {{ selHoliday.name }}</span>
+              </div>
             </div>
           </div>
         </div>
@@ -93,31 +107,131 @@
         </div>
       </section>
     </div>
+
+    <!-- 当天按任务分类的 hover 气泡 / 点击详情卡，与底栏浮层共用 -->
+    <CalendarDayPopover
+      :visible="detailDay ? true : hoverVisible"
+      :day="detailDay || hoverDay"
+      :activity="dayActivity(detailDay || hoverDay)"
+      :anchor="hoverAnchor"
+      :mode="detailDay ? 'detail' : 'hover'"
+      :now="now"
+      @enter="onPanelEnter"
+      @leave="onPanelLeave"
+      @close="closeDayLayer"
+      @open-detail="(d) => openDetail(d)"
+      @open-ref="onOpenRef"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api } from '../../api/client';
 import { useScheduledTaskStore } from '../../stores/scheduledTask';
-import { WEEKDAYS, dayKeyOf, dayMeta, relativeText, constellationOf, buildMonthCells, keyToYmd } from '../calendar/calendar-core';
+import { WEEKDAYS, dayKeyOf, dayMeta, relativeText, constellationOf, buildMonthCells, keyToYmd, dayRingOf, dayRingTones } from '../calendar/calendar-core';
+import { useChinaHolidaySchedules } from '../calendar/useChinaHolidaySchedules';
+import { useCalendarActivity } from '../calendar/useCalendarActivity';
+import CalendarDayPopover from '../calendar/CalendarDayPopover.vue';
 import VoiceInputButton from '../common/VoiceInputButton.vue';
 import WeatherCard from '../wellbeing/WeatherCard.vue';
-import type { Mark } from '../calendar/calendar-core';
+import type { ActivityRefType, Mark } from '../calendar/calendar-core';
 
 const now = Date.now();
 const todayKey = dayKeyOf(new Date(now));
+const router = useRouter();
 const taskStore = useScheduledTaskStore();
+const { holidayLookup, syncHolidays } = useChinaHolidaySchedules();
+const { activityOf, loadRange: loadActivity, invalidate: invalidateActivity } = useCalendarActivity();
 
 const view = ref({ y: new Date(now).getFullYear(), m: new Date(now).getMonth() });
 const selKey = ref(todayKey);
 const smd = computed(() => keyToYmd(selKey.value));
 const selMeta = computed(() => dayMeta(selKey.value));
+const selHoliday = computed(() => holidayLookup.value.get(selKey.value) || null);
 const relText = computed(() => relativeText(selKey.value, now));
 
 function shiftMonth(delta: number) { let y = view.value.y; let m = view.value.m + delta; if (m < 0) { m = 11; y--; } else if (m > 11) { m = 0; y++; } view.value = { y, m }; }
 function goToday() { view.value = { y: new Date(now).getFullYear(), m: new Date(now).getMonth() }; selKey.value = todayKey; }
+
+// 当天活动（按任务分类）：hover 气泡 + 点击详情卡
+const hoverDay = ref('');
+const hoverAnchor = ref<HTMLElement | null>(null);
+const hoverVisible = ref(false);
+const detailDay = ref('');
+let hoverTimer: ReturnType<typeof setTimeout> | null = null;
+function clearHoverTimer() { if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null; } }
+function onCellEnter(e: MouseEvent, c: { inMonth: boolean; key: string }) {
+  if (!c.inMonth) return;
+  hoverDay.value = c.key;
+  hoverAnchor.value = e.currentTarget as HTMLElement;
+  clearHoverTimer();
+  if (detailDay.value) return;
+  hoverTimer = setTimeout(() => { hoverVisible.value = true; }, 120);
+}
+function scheduleHoverHide() {
+  clearHoverTimer();
+  hoverTimer = setTimeout(() => { hoverVisible.value = false; }, 180);
+}
+function onGridLeave() { hoverDay.value = ''; scheduleHoverHide(); }
+function onPanelEnter() { clearHoverTimer(); }
+function onPanelLeave() { scheduleHoverHide(); }
+function openDetail(key: string) { clearHoverTimer(); detailDay.value = key; hoverVisible.value = false; }
+function closeDayLayer() { clearHoverTimer(); detailDay.value = ''; hoverVisible.value = false; }
+function selectCell(key: string) { selKey.value = key; openDetail(key); }
+function fallbackActivity(day: string) {
+  const groups: any[] = [];
+  const evs = byDay.value.get(day) || [];
+  const [y, m, d] = day.split('-').map(Number);
+  const allDayTs = new Date(y, m - 1, d, 9).getTime();
+  if (evs.length) groups.push({
+    category: 'schedule', label: '日程安排', count: evs.length,
+    items: evs.map((o, i) => ({
+      id: `e${i}`, title: o.title, time: o.allDay ? allDayTs : o.start,
+      ref: { type: 'calendar-event', id: o.eventId },
+    })),
+  });
+  const ps = plans.value.filter((p: any) => p.planAt && dayKeyOf(new Date(p.planAt)) === day);
+  if (ps.length) groups.push({
+    category: 'schedule', label: '日程安排', count: ps.length,
+    items: ps.map((p: any, i: number) => ({
+      id: `p${i}`, title: p.title || '未命名计划', time: p.planAt, ref: { type: 'note', id: p.id },
+    })),
+  });
+  const ts = (taskStore.tasks as any[]).filter((t) => t.nextRunAt && dayKeyOf(new Date(t.nextRunAt)) === day);
+  if (ts.length) groups.push({
+    category: 'automation', label: '定时任务', count: ts.length,
+    items: ts.map((t: any) => ({
+      id: `t${t.id}`, title: t.name, time: t.nextRunAt, ref: { type: 'scheduled-task', id: t.id },
+    })),
+  });
+  return groups.length ? { day, groups, total: groups.reduce((n, g) => n + g.count, 0) } : null;
+}
+function dayActivity(key: string) {
+  return activityOf(key, () => fallbackActivity(key));
+}
+function ringStyle(key: string) {
+  const tones = dayRingTones(dayActivity(key));
+  return {
+    '--cad-ring-1': `var(--cad-${tones[0] || 'task'})`,
+    '--cad-ring-2': `var(--cad-${tones[1] || tones[0] || 'task'})`,
+  };
+}
+const REF_ROUTE: Record<ActivityRefType, string> = {
+  conversation: '/chat', note: '/notes', 'scheduled-task': '/scheduled-tasks',
+  'calendar-event': '', learning: '/learning', file: '/chat',
+};
+function onOpenRef(ref: { type: ActivityRefType; id: string }) {
+  const target = REF_ROUTE[ref.type];
+  closeDayLayer();
+  if (!target) return;
+  router.push(target).catch(() => ElMessage.info('请在主界面打开对应模块'));
+}
+function syncActivity(from: number, to: number) {
+  void loadActivity(from, to, `${view.value.y}-${view.value.m}`);
+}
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const fmtTime = (ts: number) => { const d = new Date(ts); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
@@ -134,6 +248,7 @@ async function loadRange() {
   const to = new Date(view.value.y, view.value.m + 1, 0).getTime() + 7 * 86400000;
   const r = await api.get<any>(`/calendar/range?from=${from}&to=${to}`);
   const d: any = (r as any).data ?? r; occs.value = d.occurrences || [];
+  syncActivity(from, to);
 }
 async function loadPlans() { const r = await api.get<any>('/notes/notes?kind=plan&sort=plan'); plans.value = (r as any).data || []; }
 if (!(taskStore.tasks as any[]).length) void taskStore.loadTasks();
@@ -152,7 +267,7 @@ const marksByDay = computed(() => {
   for (const t of taskStore.tasks as any[]) { if (!t.nextRunAt) continue; const k = dayKeyOf(new Date(t.nextRunAt)); touch(k).hasTask = true; }
   return map;
 });
-const cells = computed(() => buildMonthCells(view.value.y, view.value.m, todayKey, marksByDay.value)
+const cells = computed(() => buildMonthCells(view.value.y, view.value.m, todayKey, marksByDay.value, holidayLookup.value)
   .map((c) => {
     const arr = byDay.value.get(c.key) || [];
     const dotColors = arr.slice(0, 4).map((o) => (o.color && /^#[0-9a-f]{6}$/i.test(o.color) ? o.color : '#6382ff'));
@@ -182,10 +297,10 @@ async function doParse() {
 async function addFromNl() {
   const p = parsed.value; if (!p) return;
   const r = await api.post<any>('/calendar/events', { title: p.title, start: p.startTs, end: p.endTs, allDay: p.allDay, remindAt: p.remindAtTs, recur: { freq: 'none' } });
-  if ((r as any).ok) { ElMessage.success('已加入日程'); nl.value = ''; parsed.value = null; selKey.value = dayKeyOf(new Date(p.startTs)); await loadRange(); }
+  if ((r as any).ok) { ElMessage.success('已加入日程'); nl.value = ''; parsed.value = null; selKey.value = dayKeyOf(new Date(p.startTs)); invalidateActivity(); await loadRange(); }
   else ElMessage.error((r as any).error || '失败');
 }
-async function delEvent(e: any) { const r = await api.delete<any>(`/calendar/events/${e.eventId}`); if ((r as any).ok) { ElMessage.success('已删除'); await loadRange(); } }
+async function delEvent(e: any) { const r = await api.delete<any>(`/calendar/events/${e.eventId}`); if ((r as any).ok) { ElMessage.success('已删除'); invalidateActivity(); await loadRange(); } }
 
 const conflictMsg = ref('');
 const slots = ref<{ start: number; end: number }[]>([]);
@@ -217,11 +332,19 @@ async function onIcsFile(ev: Event) {
   const r = await api.post<any>('/calendar/import', { text });
   const d: any = (r as any).data ?? r;
   ElMessage.success(`导入完成：新增 ${d.added}/${d.total} 条`);
+  invalidateActivity();
   void loadRange();
 }
 
-onMounted(() => { void loadRange(); void loadPlans(); });
-watch(() => `${view.value.y}-${view.value.m}`, () => { void loadRange(); });
+onMounted(() => {
+  void syncHolidays([view.value.y - 1, view.value.y, view.value.y + 1]);
+  void loadRange();
+  void loadPlans();
+});
+watch(() => `${view.value.y}-${view.value.m}`, () => {
+  void syncHolidays([view.value.y - 1, view.value.y, view.value.y + 1]);
+  void loadRange();
+});
 </script>
 
 <style scoped>
@@ -351,6 +474,20 @@ watch(() => `${view.value.y}-${view.value.m}`, () => { void loadRange(); });
   font-weight: 650;
   text-align: center;
 }
+.cal-holiday-badge {
+  display: inline-flex;
+  min-width: 16px;
+  height: 14px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 3px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+}
+.cal-holiday-badge.is-rest { background: rgba(225, 29, 72, 0.14); color: #be123c; }
+.cal-holiday-badge.is-work { background: rgba(37, 99, 235, 0.13); color: #1d4ed8; }
 .cal-clabel {
   overflow: hidden;
   color: var(--color-text-tertiary);
@@ -367,6 +504,19 @@ watch(() => `${view.value.y}-${view.value.m}`, () => { void loadRange(); });
   border-color: color-mix(in srgb, var(--color-primary) 44%, transparent);
   background: var(--color-primary-soft);
 }
+/* 有活动的日子加彩色描边圈（多类双圈），与底栏浮层一致 */
+.cal-cell.has-activity .cal-cday { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; }
+.cal-cell.has-activity .cal-cday::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border: 1.4px solid var(--cad-ring-1, var(--color-warning));
+  border-radius: 50%;
+  pointer-events: none;
+}
+.cal-cell.has-activity.ring-double .cal-cday::after {
+  box-shadow: 0 0 0 1.5px var(--surface-modal, var(--color-bg)), 0 0 0 3px var(--cad-ring-2, var(--color-primary));
+}
 
 .cal-dayhead { display: flex; align-items: flex-end; margin-bottom: 14px; }
 .cal-dayhead-l { display: flex; align-items: center; gap: 12px; }
@@ -381,6 +531,16 @@ watch(() => `${view.value.y}-${view.value.m}`, () => { void loadRange(); });
 .cal-rel { margin-left: 4px; color: var(--color-primary); font-weight: 550; }
 .cal-dmeta-2 { margin-top: 3px; color: var(--color-text-secondary); font-size: 12px; }
 .cal-fest { margin-left: 6px; color: var(--color-danger); }
+.cal-holiday-detail {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-weight: 650;
+}
+.cal-holiday-detail.is-rest { background: rgba(225, 29, 72, 0.12); color: #be123c; }
+.cal-holiday-detail.is-work { background: rgba(37, 99, 235, 0.12); color: #1d4ed8; }
 
 .cal-ig {
   display: flex;

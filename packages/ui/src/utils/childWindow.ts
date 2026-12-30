@@ -11,7 +11,7 @@ import { ref } from 'vue';
 import { isElectron, isCapacitor } from '../api/client';
 
 interface ElectronChildWindowApi {
-  open: (opts: { key: string; route: string; width?: number; height?: number }) => Promise<{ ok: boolean; reused?: boolean; error?: string }>;
+  open: (opts: { key: string; route: string; width?: number; height?: number; rememberBounds?: boolean }) => Promise<{ ok: boolean; reused?: boolean; error?: string }>;
   openUrl?: (opts: { key: string; url: string; width?: number; height?: number; title?: string }) => Promise<{ ok: boolean; reused?: boolean; error?: string }>;
   isMaximized: () => Promise<boolean>;
   focusMain: () => Promise<boolean>;
@@ -36,6 +36,8 @@ export interface OpenChildWindowOptions {
   payload?: unknown;
   width?: number;
   height?: number;
+  /** 记住用户拖出来的位置与尺寸，下次打开沿用（默认 false） */
+  rememberBounds?: boolean;
 }
 
 /**
@@ -54,11 +56,17 @@ export async function openChildWindow(opts: OpenChildWindowOptions): Promise<boo
       route: opts.route,
       width: opts.width,
       height: opts.height,
+      rememberBounds: opts.rememberBounds,
     });
     return !!r?.ok;
   } catch {
     return false;
   }
+}
+
+/** 把当前状态写进主进程 payload（独立窗关闭时主进程据此回传，如视频学习自动合并） */
+export function putChildWindowPayload(key: string, payload: unknown): void {
+  try { void childApi()?.putPayload(key, payload); } catch { /* ignore */ }
 }
 
 /** 子窗口内取初始载荷（在子窗口路由组件里调用） */

@@ -40,6 +40,7 @@ import { resolveYtdlp, installYtdlp, ytdlpFetch, isYoutubeHost, youtubeEnabled }
 import { decideInstallPolicy, formatBytes } from '../services/runtime-installer.js';
 import { buildSrt, type SrtCue } from './srt.js';
 import { parseSrt, buildAss, SUBTITLE_ANIMATION_PRESETS } from './subtitle-style.js';
+import { executeVideoLearningTool } from './learning-video-tools.js';
 import {
   upsertPeer,
   listPeers,
@@ -59,7 +60,8 @@ import { deleteMemoryWithRecovery, recordMemoryDecision } from '../services/memo
 import {
   getMemoryNode, getMemoryNodeByPath, listMemoryNodes, type MemoryScope,
 } from '../services/memory-map.js';
-import { readSpaceMemory, appendSpaceMemory, readTaskProgressForConversation } from '../services/space-memory.js';
+import { readSpaceMemory, appendSpaceMemory, readTaskProgressForConversation, loadTaskMemoryForConversation, formatTaskMemoryContext } from '../services/space-memory.js';
+import { buildTaskTypeSopContext } from '../services/task-type-context.js';
 import {
   activateConversationToolNamespace,
   getConversationToolState,
@@ -97,6 +99,8 @@ import {
   resolveExperienceBase, listExperienceSummaries, readExperienceFile,
   appendExperienceEntry, type ExperienceKind,
 } from '../services/experience.js';
+import { buildSopIndex, experiencesToSopEntries } from '../services/sop-index.js';
+import { buildToolCatalog, type ToolCatalogAction } from '../services/tool-catalog.js';
 import { listVerificationCodes } from '../services/verification-codes.js';
 import { ensureArtifactDirFor, resolveArtifactDirFor } from '../services/artifact-dir.js';
 import { composeMusic } from '../services/music-render.js';
@@ -603,6 +607,28 @@ function resolveTaskSpaceId(conversationId?: string): string {
   return conv?.space_id || '';
 }
 
+/** A2：取当前会话最近用户消息作为 L1 SOP 索引召回查询（只读内容列，不碰快照） */
+function recentUserQueryForConversation(conversationId?: string | null): string {
+  if (!conversationId) return '';
+  try {
+    const rows = db.prepare(
+      "SELECT content FROM message WHERE conversation_id = ? AND role = 'user' ORDER BY created_at DESC LIMIT 3",
+    ).all(conversationId) as Array<{ content: string | null }>;
+    return rows.map((r) => String(r.content || '').slice(0, 400)).reverse().join(' ');
+  } catch { return ''; }
+}
+
+/** A2：按当前任务文本召回 ≤500 字符 SOP 索引，不注入系统提示词常驻 */
+function buildConversationSopIndex(conversationId?: string | null, workspaceDir?: string | null): string {
+  try {
+    const { base } = resolveExperienceBase(conversationId, workspaceDir);
+    return buildSopIndex(
+      experiencesToSopEntries(listExperienceSummaries(base)),
+      recentUserQueryForConversation(conversationId),
+    ).text;
+  } catch { return ''; }
+}
+
 /** conversation_file 行 → camelCase 输出（与 /api/conversations/:id/files 保持一致） */
 function rowToFile(r: any) {
   return {
@@ -663,7 +689,7 @@ export const SUPPORTED_API_TOOLS = new Set([
   // ★ 工具发现三件套：分类浏览在 tool_list（内置），
   //   这里补「查详情」与「关键词搜索」。同样受本白名单管辖 ——
   //   写 case 不写白名单 = 模型列不到（这条坑本文件顶上已记过，别再犯）。
-  'tool_detail', 'tool_search', 'tool_activate', 'fact_register', 'fact_resolve',
+  'tool_detail', 'tool_search', 'tool_activate', 'tool_catalog', 'fact_register', 'fact_resolve',
   // 统一安装入口（2026-10-22）：ffmpeg/yt-dlp/whisper/DiffSinger/语音包 都走它。
   //   确认不靠白名单，靠 llm-task-manager.confirmResourceInstall（任何权限模式都弹）。
   'install_resource',
@@ -680,6 +706,7 @@ export const SUPPORTED_API_TOOLS = new Set([
   'api_verification_code_latest', 'api_verification_code_list',
   'api_file_list', 'api_file_set_category', 'api_artifact_save',
   'api_peer_register', 'api_peer_list', 'api_peer_ping', 'api_chat_send', 'api_chat_poll',
+  'api_rule_read',
   'api_enterprise_resources', 'api_enterprise_mcp_connectors', 'api_enterprise_mcp_tools',
   'api_enterprise_design_resources',
   'api_enterprise_mcp_call', 'api_enterprise_runtime_nodes', 'api_enterprise_runtime_task_create',
@@ -760,6 +787,8 @@ export const SUPPORTED_API_TOOLS = new Set([
   'clip_jianying',
   // 网络素材获取：公开视频/图片直链下载（标准化见 media_compose 的 normalize 操作）
   'api_media_fetch', 'api_media_normalize',
+  // 视频学习台能力（问题账本 #8）：帧识别 / 字幕转写 / 生成思维导图
+  'video_frame_analyze', 'video_transcribe', 'video_mindmap',
 ]);
 
 /** 本体挂载范围：任务显式下发优先；否则读 server agent 表；均无 = undefined 不限 */
@@ -6750,6 +6779,53 @@ export async function executeApiTool(
           hint: `命名空间 ${requested} 已激活；从现在开始调用其它工具，下一轮模型请求会看到该工具族。`,
         });
       }
+      // B1-3：主智能体与子智能体共用的单一功能分类查询入口（替代 4 个常驻元工具）
+      case 'tool_catalog': {
+        const action = str(args, 'action') || 'categories';
+        if (action === 'activate') {
+          const catalog = new Map<string, { namespace: string; toolCount: number; examples: string[] }>();
+          for (const row of collectSearchableTools(userId)) {
+            if (!row.executable) continue;
+            const namespace = namespaceOfTool(row.name);
+            if (!namespace) continue;
+            const item = catalog.get(namespace) || { namespace, toolCount: 0, examples: [] };
+            item.toolCount++;
+            if (item.examples.length < 3) item.examples.push(row.name);
+            catalog.set(namespace, item);
+          }
+          const requested = normalizeNamespace(str(args, 'namespace'));
+          if (!requested) {
+            return ok({
+              action,
+              activeNamespaces: getConversationToolState(conversationId).activeNamespaces.map((item) => item.namespace),
+              namespaces: [...catalog.values()].sort((a, b) => a.namespace.localeCompare(b.namespace)),
+              hint: '传 namespace 激活对应工具族；激活后从下一次模型请求起可用，最多同时保留 3 个。',
+            });
+          }
+          if (!catalog.has(requested)) {
+            return fail(`未知命名空间：${requested}。可用：${[...catalog.keys()].sort().join('、') || '当前没有可分页工具族'}`);
+          }
+          const result = activateConversationToolNamespace(conversationId, requested);
+          return ok({
+            action, activated: requested, evicted: result.evicted,
+            activeNamespaces: result.state.activeNamespaces.map((item) => item.namespace),
+            availableNextRequest: true,
+            hint: `命名空间 ${requested} 已激活；从现在开始调用其它工具，下一轮模型请求会看到该工具族。`,
+          });
+        }
+        if (action === 'detail') {
+          return await toolDetail(str(args, 'toolName') || str(args, 'name'), userId);
+        }
+        const rows = collectSearchableTools(userId)
+          .filter((r) => r.executable)
+          .map((r) => ({ name: r.name, description: r.summary }));
+        const r = buildToolCatalog(rows, {
+          action: action as ToolCatalogAction,
+          category: str(args, 'category') || undefined,
+          query: str(args, 'query') || undefined,
+        });
+        return ok({ action: r.action, count: r.count, text: r.text });
+      }
       case 'fact_register': {
         const kindRaw = str(args, 'kind');
         if (!isWorkingFactKind(kindRaw)) {
@@ -7040,11 +7116,19 @@ export async function executeApiTool(
         // 不自动注入（防爆窗），只在模型主动读空间记忆时一并给出 —— 否则那些明细
         // 写下来就再也没人看得到（写了没人读 = 白写）。
         const progress = conversationId ? readTaskProgressForConversation(conversationId) : null;
+        // ★ 2026-12-29：任务决策记录不再常驻系统提示词，改为与进展一样随本工具按需带回
+        //   （否则 appendTaskDecision 写下的 decisions.md 无人读取，变成只写不读）。
+        const decisions = loadTaskMemoryForConversation(conversationId);
+        const taskTypeSop = buildTaskTypeSopContext(uid, conversationId);
+        const sopIndex = buildConversationSopIndex(conversationId, effectiveWorkspaceDir);
         return ok({
           ...mem,
           ...(progress && progress.content.trim() && progress.path !== mem.path
             ? { progressPath: progress.path, progressContent: progress.content }
             : {}),
+          ...(decisions ? { decisionsContext: formatTaskMemoryContext(decisions) } : {}),
+          ...(taskTypeSop ? { taskTypeSop } : {}),
+          ...(sopIndex ? { sopIndex } : {}),
         });
       }
       case 'api_space_memory_append': {
@@ -7080,8 +7164,13 @@ export async function executeApiTool(
           return ok(file);
         }
         const summaries = listExperienceSummaries(base);
+        // A2：轻量返回附 ≤500 字符 L1 SOP 索引（按当前任务文本 Top-5 召回），正文仍按 topic 按需取
+        const sopIndex = buildSopIndex(
+          experiencesToSopEntries(summaries),
+          recentUserQueryForConversation(conversationId),
+        ).text;
         return ok(summaries.length
-          ? { base, count: summaries.length, files: summaries }
+          ? { base, count: summaries.length, ...(sopIndex ? { sopIndex } : {}), files: summaries }
           : { base, count: 0, note: '暂无经验档案（第一条经验写入后会自动建档）' });
       }
       case 'api_experience_write': {
@@ -7170,6 +7259,21 @@ export async function executeApiTool(
           num(args, 'limit', 100),
           requireUser(userId),
         ));
+
+      // 团队规则正文按需读取（系统提示词只给规则目录）
+      case 'api_rule_read': {
+        const uid = requireUser(userId);
+        const id = str(args, 'id');
+        const name = str(args, 'name');
+        if (!id && !name) return fail('请提供 id 或 name');
+        const row = db.prepare(
+          `SELECT id, name, content FROM team_rule
+            WHERE enabled = 1 AND (scope = 'system' OR owner_user_id = ?)
+              AND (? <> '' AND id = ? OR ? <> '' AND name = ?)
+            LIMIT 1`,
+        ).get(uid, id, id, name, name) as any;
+        return row ? ok(row) : fail('未找到对应团队规则（可用 api_enterprise_resources 查看规则目录）');
+      }
 
       // 企业工作台：团队资源、集中式 MCP、工作节点与云工作区
       case 'api_enterprise_resources':
@@ -8332,6 +8436,11 @@ export async function executeApiTool(
         return await mediaFetch(args, conversationId);
       case 'api_media_normalize':
         return await mediaNormalize(args, conversationId);
+      // 视频学习台能力（问题账本 #8）：与 /api/learning/video 共用实现
+      case 'video_frame_analyze':
+      case 'video_transcribe':
+      case 'video_mindmap':
+        return ok(await executeVideoLearningTool(name, args, requireUser(userId), effectiveWorkspaceDir));
       case 'api_artifact_save':
         return await artifactSave(args, conversationId, userId);
 

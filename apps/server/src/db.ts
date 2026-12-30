@@ -49,7 +49,7 @@ import { createRequire } from 'node:module';
 import { openSqlite, detectFts5, type YzSqliteDb } from './services/sqlite-driver.js';
 import { migrateGameRuntimeConstraints } from './services/sqlite-game-migration.js';
 import { createLogger } from './services/logger.js';
-import { BROWSER_NAV_STREAK_LIMIT, DEFAULT_AGENT_PARAMS } from './constants.js';
+import { BROWSER_NAV_STREAK_LIMIT } from './constants.js';
 import { productDataDirectoryName, productDatabaseFileName } from './product-mode.js';
 // 剪映剪辑 skill 的参考文件（由 scripts/sync-jianying-skill-seed.cjs 从 .claude/skills 生成）
 import { JIANYING_SKILL_FILES } from './skills/jianying-editing-files.generated.js';
@@ -578,6 +578,10 @@ db.exec(`
     alias TEXT,
     type TEXT DEFAULT 'llm',
     context_window INTEGER DEFAULT 1048576,
+    /** 模型侧可选输出上限覆盖；NULL = 按厂商默认（2026-12-29） */
+    max_tokens INTEGER DEFAULT NULL,
+    /** 模型侧可选思考强度覆盖；NULL = 按厂商默认 */
+    reasoning_effort TEXT DEFAULT NULL,
     capabilities_json TEXT DEFAULT '[]',
     pricing_json TEXT DEFAULT '{}',
     description TEXT,
@@ -824,11 +828,11 @@ db.exec(`
     description TEXT,
     avatar TEXT,
     system_prompt TEXT,
-    temperature REAL DEFAULT ${DEFAULT_AGENT_PARAMS.temperature},
-    max_tokens INTEGER DEFAULT ${DEFAULT_AGENT_PARAMS.maxTokens},
-    top_p REAL DEFAULT ${DEFAULT_AGENT_PARAMS.topP},
-    frequency_penalty REAL DEFAULT ${DEFAULT_AGENT_PARAMS.frequencyPenalty},
-    presence_penalty REAL DEFAULT ${DEFAULT_AGENT_PARAMS.presencePenalty},
+    temperature REAL DEFAULT NULL,
+    max_tokens INTEGER DEFAULT NULL,
+    top_p REAL DEFAULT NULL,
+    frequency_penalty REAL DEFAULT NULL,
+    presence_penalty REAL DEFAULT NULL,
     platform_id TEXT,
     model_id TEXT,
     workflow_json TEXT DEFAULT '{"nodes":[],"edges":[]}',
@@ -1505,6 +1509,9 @@ for (const [name, def] of [
   ['upstream_cost_cny', 'REAL NOT NULL DEFAULT 0'],
   ['sale_price_snapshot_json', 'TEXT'],
   ['cost_price_snapshot_json', 'TEXT'],
+  ['first_token_ms', 'INTEGER'],
+  ['status_code', 'INTEGER'],
+  ['app', 'TEXT'],
 ] as const) {
   if (!gatewayUsageExistingCols.has(name)) {
     try { db.exec(`ALTER TABLE gateway_usage ADD COLUMN ${name} ${def}`); } catch {}
@@ -1563,6 +1570,9 @@ db.exec(`
     estimated INTEGER NOT NULL DEFAULT 0,
     latency_ms INTEGER NOT NULL DEFAULT 0,
     error_code TEXT,
+    first_token_ms INTEGER,
+    status_code INTEGER,
+    app TEXT,
     created_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_gateway_usage_key_day
@@ -1571,6 +1581,21 @@ db.exec(`
     ON gateway_usage(user_id, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_gateway_usage_account_day
     ON gateway_usage(account_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_gateway_usage_created
+    ON gateway_usage(created_at DESC);
+
+  -- 网关逐请求 90 天滚动清理前的月度汇总兜底：保住客户密钥的「总额度」与财务对账，
+  -- 不能因为明细过期而让累计额度归零（2026-12-29）。
+  CREATE TABLE IF NOT EXISTS gateway_usage_monthly (
+    key_id TEXT NOT NULL,
+    month TEXT NOT NULL,
+    requests INTEGER NOT NULL DEFAULT 0,
+    tokens INTEGER NOT NULL DEFAULT 0,
+    cost_cny REAL NOT NULL DEFAULT 0,
+    upstream_cost_cny REAL NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (key_id, month)
+  );
 `);
 
 // ★ 增量迁移必须**先于**建表/建索引执行（2026-12-23 修）：两段 ALTER 已上移到
@@ -1937,6 +1962,10 @@ try { db.exec('ALTER TABLE model ADD COLUMN visible INTEGER NOT NULL DEFAULT 1')
 // 模型自动调度优先级：数值越大越优先，默认 0。
 // 无显式候选池时参与兜底排序；候选池的 modelPriority 路由用它排序。
 try { db.exec('ALTER TABLE model ADD COLUMN priority INTEGER NOT NULL DEFAULT 0'); } catch {}
+
+// 2026-12-29：输出上限与思考强度归属模型侧（NULL = 按厂商默认，绝不硬塞 65536）
+try { db.exec('ALTER TABLE model ADD COLUMN max_tokens INTEGER DEFAULT NULL'); } catch {}
+try { db.exec('ALTER TABLE model ADD COLUMN reasoning_effort TEXT DEFAULT NULL'); } catch {}
 
 // 迁移：模型候选池（model-candidate-pools，2026-10-12；2026-10-13 修正第二层语义）。
 // 四槽位同构 JSON：{ llm[], vision[], image[], video[] }（槽位 → 有序 model 主键数组）。
@@ -9508,7 +9537,12 @@ try { db.exec('CREATE INDEX IF NOT EXISTS idx_conversation_usage_updated ON conv
 db.exec(USAGE_EVENT_SCHEMA);
 try { db.exec('ALTER TABLE usage_event ADD COLUMN agent_job_id TEXT'); } catch {}
 try { db.exec('ALTER TABLE usage_event ADD COLUMN agent_run_id TEXT'); } catch {}
+// ★ 请求监控埋点（2026-12-29）：首字延迟、HTTP 状态码、来源应用、总耗时；存量行 NULL 降级显示
+for (const col of ['first_token_ms INTEGER', 'status_code INTEGER', 'app TEXT', 'latency_ms INTEGER']) {
+  try { db.exec(`ALTER TABLE usage_event ADD COLUMN ${col}`); } catch {}
+}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_usage_event_conv ON usage_event(conversation_id, created_at)'); } catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_usage_event_created ON usage_event(created_at DESC)'); } catch {}
 
 // ===== 游戏工作室（tasks/game-studio-self-developed/plan.md Task 1.1）=====
 // 领域契约见 packages/shared/src/game/index.ts；这里只落存储：

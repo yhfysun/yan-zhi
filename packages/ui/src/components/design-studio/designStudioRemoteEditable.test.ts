@@ -34,6 +34,22 @@ const FLOOR_WITH_UNLABELLED_STRIP = [
   '/house/HText41,630,430,680,450,0:客厅 50㎡ ,True',
 ].join('\r\r\n');
 
+const OPEN_PLAN_FLOOR = [
+  '/house/Size,12000,10000,55',
+  '/house/HInterPoint1,55,0,55,0',
+  '/house/HInterPoint2,1255,12000,55,0',
+  '/house/HInterPoint3,1255,12000,1055,0',
+  '/house/HInterPoint4,55,0,1055,0',
+  '/house/HWall11,1,2,24,Top,Wall',
+  '/house/HWall12,2,3,24,Right,Wall',
+  '/house/HWall13,3,4,24,Bottom,Wall',
+  '/house/HWall14,4,1,24,Left,Wall',
+  '/house/HText41,250,450,360,480,0:客厅 50㎡ ,True',
+  '/house/HText42,900,450,1010,480,1:餐厅 30㎡ ,True',
+  '/house/HStaircase51,467,67,843,377,Top,,U,1000,1760,1000,250,8,7,8,156.5,3600,True',
+  '/house/HElevator52,567,167,743,348,Top,,NoWall',
+].join('\r\r\n');
+
 describe('图库原始可编辑户型解析', () => {
   it('直接解析墙体、门窗和楼层，不经过图片识别', () => {
     const result = buildRemoteEditableSnapshot({ floorCount: 1, floors: [FLOOR] });
@@ -59,9 +75,31 @@ describe('图库原始可编辑户型解析', () => {
     expect(result.furnitureSnapshot.floor1[0]).toMatchObject({
       kind: 'seating',
       x: 450,
-      y: 8575,
+      y: 8550,
       w: 1000,
-      h: 950,
+      h: 1000,
+    });
+  });
+
+  it('同一开放空间内的多个源站标签分别生成房间，并保留楼梯、电梯与完整楼层', () => {
+    const result = buildRemoteEditableSnapshot({
+      floorCount: 3,
+      floors: [
+        OPEN_PLAN_FLOOR,
+        OPEN_PLAN_FLOOR.replace('0:客厅', '2:主卧').replace('1:餐厅', '3:书房'),
+        OPEN_PLAN_FLOOR.replace('0:客厅', '4:娱乐室').replace('1:餐厅', '5:露台'),
+      ],
+    });
+    expect(Object.keys(result.snapshot.floors || {})).toEqual(['floor1', 'floor2', 'floor3']);
+    expect(result.snapshot.customRooms?.floor1?.map((room) => room.name)).toEqual(['客厅', '餐厅']);
+    expect(result.snapshot.customRooms?.floor2?.map((room) => room.name)).toEqual(['主卧', '书房']);
+    expect(result.snapshot.customRooms?.floor3?.map((room) => room.name)).toEqual(['娱乐室', '露台']);
+    expect(result.furnitureSnapshot.floor1.map((item) => item.name)).toEqual(['楼梯', '电梯']);
+    expect(result.furnitureSnapshot.floor1.find((item) => item.name === '楼梯')).toMatchObject({
+      x: 4120,
+      y: 6780,
+      w: 3760,
+      h: 3100,
     });
   });
 

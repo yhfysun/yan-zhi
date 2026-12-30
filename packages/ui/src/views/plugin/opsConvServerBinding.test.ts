@@ -203,7 +203,8 @@ describe('AI 模式下的直接执行 = 命令行（完整显示，不折叠）'
 
 describe('服务器当前目录 chip 必须真的看得见、点得动（用户两次实报）', () => {
   it('★★ chip 不得只在命令视图显示（AI 模式下也要有）', () => {
-    const at = CODE.indexOf('<el-popover');
+    const chipAt = CODE.indexOf('<button class="ops-cwd-chip"');
+    const at = CODE.lastIndexOf('<el-popover', chipAt);
     const seg = CODE.slice(at, at + 260);
     expect(seg, '★ v-if 限制 w.view === term → 对话视图完全没有目录入口')
       .not.toMatch(/v-if="w\.view === 'term' &&/);
@@ -214,7 +215,10 @@ describe('服务器当前目录 chip 必须真的看得见、点得动（用户�
     const fn = CODE.slice(CODE.indexOf('function openConnection'), CODE.indexOf('function openConnection') + 1500);
     expect(fn, '★ 只在 term 视图 openTerminal → 对话模式下 remoteCwd 永远空')
       .not.toMatch(/if \(w\.view === 'term'\) void openTerminal\(w\);/);
-    expect(fn).toMatch(/void openTerminal\(w\);/);
+    expect(fn).toMatch(/primeWindow\(w, c\);/);
+    const prime = CODE.slice(CODE.indexOf('function primeWindow'), CODE.indexOf('function primeWindow') + 300);
+    expect(prime).toMatch(/if \(connType\(c\) !== 'database'\) void openTerminal\(w\);/);
+    expect(prime, '★ 数据库没有 shell，不能误开终端').toContain("connType(c) !== 'database'");
   });
 
   it('★ 提示符解析基于累积缓冲尾部（PTY 分片会把一行切碎）', () => {

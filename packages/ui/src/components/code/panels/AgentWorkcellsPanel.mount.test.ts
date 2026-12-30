@@ -119,7 +119,7 @@ describe('AgentWorkcellsPanel', () => {
     expect(host.textContent).toContain('修复登录超时');
     expect(host.textContent).toContain('待审查');
     expect(host.textContent).toContain('yz/job-wc_1');
-    expect(host.textContent).toContain('新任务');
+    expect(host.querySelector('[aria-label="新任务"]')?.getAttribute('title')).toBe('新任务');
   });
 
   it('点击工作区加载检查点详情', async () => {

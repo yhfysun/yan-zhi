@@ -150,6 +150,7 @@ const hoisted = vi.hoisted(() => {
   // 2026-12 补：tool-juice（juiceMessages）进主链路；白名单 mock 不同步 →
   //   `No "juiceMessages" export is defined on the "@yan-zhi/core" mock`。透传实现。
   juiceMessages: (ms: any[]) => ({ messages: ms, stats: [] }),
+  capStaleReasoning: (ms: any[]) => ms,
   // repo-map（经 llm-task-manager import）模块加载期 loadTsCompiler() 预热 + parseWithTs 提符号；白名单 mock 必须同步补
   loadTsCompiler: async () => null,
   parseWithTs: () => null,...}))` 这种
@@ -239,6 +240,7 @@ vi.mock('@yan-zhi/core', () => ({
   // ★ 2026-12 补：tool-juice（juiceMessages）进 context-view 主链路，白名单 mock 未同步 →
   //   任务加载即 failed（报 No "juiceMessages" export）。透传实现：与生产同语义（不改结构）。
   juiceMessages: (ms: any[]) => ({ messages: ms, stats: [] }),
+  capStaleReasoning: (ms: any[]) => ms,
 }));
 vi.mock('../src/mcp/index.js', () => ({ ensureToolsInitialized: () => {} }));
 vi.mock('../src/mcp/api-tool-executor.js', () => ({ executeApiTool: vi.fn(), SUPPORTED_API_TOOLS: [] }));

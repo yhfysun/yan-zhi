@@ -1001,6 +1001,9 @@ async function remove(agent: Agent) {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
   gap: 20px;
+  /* 入口层卡片少时用 min-height 撑住可视区，避免整屏 3/4 空白（2026-12-29 审计） */
+  min-height: min(520px, 60vh);
+  align-content: center;
 }
 .hidden-market-toggle { margin-top: 10px; }
 .hidden-market-toggle .el-button { padding-left: 0; }

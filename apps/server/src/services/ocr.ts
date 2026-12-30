@@ -242,12 +242,18 @@ async function ocrWithTesseract(buffer: Buffer, lang: string): Promise<{ text: s
     logger.warn(`系统 tesseract 不可用，降级 tesseract.js: ${e?.message || e}`);
   }
   const { createWorker } = await import('tesseract.js');
-  const worker = await createWorker(lang, 1, { logger: () => {} });
+  // ★ errorHandler 必传：tesseract.js v5 在 recognize 收到 reject 状态时，若没有
+  //   errorHandler 会执行 `throw Error(data)`（createWorker.js:247）——这个 throw 落在
+  //   worker 的 message 事件回调里，无人捕获 → 未捕获异常直接打崩后端进程。
+  //   坏图 / 无法解码的图片正是这条路径（/notes/scan、视频帧识别都会遇到）。
+  //   传一个空 handler 即可：reject 仍会让 recognize() 的 Promise 抛出，被下面 try/finally
+  //   与调用方 catch 正常接住，进程不再崩。
+  const worker = await createWorker(lang, 1, { logger: () => {}, errorHandler: () => {} });
   try {
     const { data } = await worker.recognize(buffer);
     return { text: data.text || '', confidence: data.confidence };
   } finally {
-    await worker.terminate();
+    try { await worker.terminate(); } catch { /* worker 可能已因错误终止 */ }
   }
 }
 

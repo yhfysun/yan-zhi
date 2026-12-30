@@ -171,6 +171,42 @@ vi.mock('../stores/auth', () => ({
   useAuthStore: () => ({ isLoggedIn: true }),
 }))
 
+// 正文统一块编辑器（BlockNoteEditor）：jsdom 里 Vditor / simple-mind-map 不渲染，
+// 桩成保留 v-model + insert + focus 契约的 textarea，验证「单一渲染态」与主区联动。
+vi.mock('../components/notes/BlockNoteEditor.vue', async () => {
+  const { h: hh, ref: rref } = await import('vue')
+  return {
+    default: {
+      name: 'BlockNoteEditor',
+      props: { modelValue: { type: String, default: '' }, placeholder: String, compact: Boolean },
+      emits: ['update:modelValue'],
+      setup(props: any, { emit, expose }: any) {
+        const el = rref<HTMLTextAreaElement | null>(null)
+        expose({
+          focus: () => el.value?.focus(),
+          insert: (text: string) => {
+            const area = el.value
+            const cur = props.modelValue || ''
+            if (!area) { emit('update:modelValue', cur + text); return true }
+            const s = area.selectionStart ?? cur.length
+            emit('update:modelValue', cur.slice(0, s) + text + cur.slice(s))
+            return true
+          },
+        })
+        return () => hh('div', { class: 'bne' }, [
+          hh('textarea', {
+            ref: el,
+            class: 'np-block-editor',
+            value: props.modelValue || '',
+            placeholder: props.placeholder,
+            onInput: (ev: Event) => emit('update:modelValue', (ev.target as HTMLTextAreaElement).value),
+          }),
+        ])
+      },
+    },
+  }
+})
+
 const mounted: Array<{ host: HTMLElement; unmount: () => void }> = []
 const buttonLabel = (button: Element | null | undefined) => (
   button?.textContent?.replace(/\s+/g, '').trim() || ''
@@ -260,8 +296,8 @@ describe('两栏骨架与列表渲染（左=窄导航，右=记录/查看主区�
     await nextTick()
     const paper = el.querySelector('.np-doc-paper') as HTMLElement
     expect(paper).toBeTruthy()
-    expect(paper.querySelector('.np-title-view')).toBeTruthy()
-    expect(paper.querySelector('.np-main-body')).toBeTruthy()
+    expect(paper.querySelector('.np-title-input')).toBeTruthy()
+    expect(paper.querySelector('.np-main-body .bne')).toBeTruthy()
   })
 
   it('★ 计划时间 chip 状态色：逾期红 / 今日橙 / 未来灰（class 真落上）', async () => {
@@ -374,90 +410,54 @@ describe('两栏骨架与列表渲染（左=窄导航，右=记录/查看主区�
   })
 })
 
-describe('主区形态三态（编辑 / 双栏 / 查看，2026-11-15 用户定调）', () => {
+describe('主区单一渲染态（2026-12-30 全端统一：BlockNoteEditor，无编辑/预览/双栏切换）', () => {
   async function selectFirstRow(el: HTMLElement) {
     const row = el.querySelector('.np-row') as HTMLElement
     row.click()
     await nextTick()
   }
 
-  it('★ 三个切换按钮存在；默认查看态（单栏预览、无 textarea）', async () => {
+  it('★ 无三态切换按钮、无双栏把手、无独立预览区；正文只有一块编辑器', async () => {
     const el = await mountAndTrack()
     await selectFirstRow(el)
-    const labels = [...el.querySelectorAll('.np-mode-btn')].map((b) => buttonLabel(b))
-    expect(labels).toEqual(['编辑', '双栏', '查看'])
+    expect(el.querySelector('.np-mode-switch')).toBeNull()
+    expect(el.querySelectorAll('.np-mode-btn').length).toBe(0)
+    expect(el.querySelector('.np-split-resizer')).toBeNull()
+    expect(el.querySelector('.np-editor-preview')).toBeNull()
+    expect(el.querySelector('.np-editor')).toBeNull()
     const body = el.querySelector('.np-main-body') as HTMLElement
-    expect(body.classList.contains('mode-view')).toBe(true)
-    expect(body.querySelector('.np-editor')).toBeNull()
-    expect(body.querySelector('.np-editor-preview')).toBeTruthy()
+    expect(body.querySelector('.bne .np-block-editor')).toBeTruthy()
   })
 
-  it('★ 切「编辑」：满宽 textarea（mode-edit）；切「双栏」：分屏（mode-split）', async () => {
+  it('★ 正文就地改写即进入编辑态；点「保存」PATCH 带改动内容并回到已保存', async () => {
     const el = await mountAndTrack()
     await selectFirstRow(el)
-    const body = el.querySelector('.np-main-body') as HTMLElement
-    const modeBtn = (label: string) => [...el.querySelectorAll('.np-mode-btn')].find((b) => buttonLabel(b) === label) as HTMLElement
-    modeBtn('编辑').click()
-    await nextTick()
-    expect(body.classList.contains('mode-edit')).toBe(true)
-    expect(body.querySelector('.np-editor')).toBeTruthy()
-    expect(body.querySelector('.np-editor-preview')).toBeNull()
-    modeBtn('双栏').click()
-    await nextTick()
-    expect(body.classList.contains('mode-split')).toBe(true)
-    expect(body.querySelector('.np-editor')).toBeTruthy()
-    expect(body.querySelector('.np-editor-preview')).toBeTruthy()
-  })
-
-  it('★ 双栏分隔把手：双栏态出现（编辑/预览宽度可拖），编辑/查看态无', async () => {
-    const el = await mountAndTrack()
-    await selectFirstRow(el)
-    const body = el.querySelector('.np-main-body') as HTMLElement
-    const modeBtn = (label: string) => [...el.querySelectorAll('.np-mode-btn')].find((b) => buttonLabel(b) === label) as HTMLElement
-    expect(body.querySelector('.np-split-resizer')).toBeNull()
-    modeBtn('双栏').click()
-    await nextTick()
-    expect(body.querySelector('.np-split-resizer')).toBeTruthy()
-    modeBtn('编辑').click()
-    await nextTick()
-    expect(body.querySelector('.np-split-resizer')).toBeNull()
-  })
-
-  it('★ 编辑后切「查看」：自动保存（PATCH 真发出，且带改动后的内容）', async () => {
-    const el = await mountAndTrack()
-    await selectFirstRow(el)
-    const modeBtn = (label: string) => [...el.querySelectorAll('.np-mode-btn')].find((b) => buttonLabel(b) === label) as HTMLElement
-    modeBtn('编辑').click()
-    await nextTick()
-    const editor = el.querySelector('.np-editor') as HTMLTextAreaElement
+    const editor = el.querySelector('.np-block-editor') as HTMLTextAreaElement
     editor.value = '改动后的正文内容'
     editor.dispatchEvent(new Event('input'))
     await nextTick()
+    expect(el.querySelector('.np-save-state')?.textContent).toContain('编辑中')
     state.patchCalls.length = 0
-    modeBtn('查看').click()
-    // 自动保存是 async（PATCH → 回写 → 切形态），等最终态到位再断言
+    const save = [...el.querySelectorAll('.np-save-button')][0] as HTMLElement
+    expect(save).toBeTruthy()
+    save.click()
     await vi.waitFor(() => {
-      expect((el.querySelector('.np-main-body') as HTMLElement).classList.contains('mode-view')).toBe(true)
+      expect((el.querySelector('.np-save-state') as HTMLElement).textContent).toContain('已保存')
     })
     const call = state.patchCalls.find((c) => c.url.includes('/notes/notes/'))
     expect(call).toBeTruthy()
     expect((call!.body as { content: string }).content).toBe('改动后的正文内容')
   })
 
-  it('★ 编辑态按 Ctrl+S：直接保存当前笔记（桌面键盘工作流）', async () => {
+  it('★ 改写后按 Ctrl+S：直接保存当前笔记（桌面键盘工作流）', async () => {
     const el = await mountAndTrack()
     await selectFirstRow(el)
-    const edit = [...el.querySelectorAll('.np-mode-btn')].find((button) => buttonLabel(button) === '编辑') as HTMLElement
-    edit.click()
-    await nextTick()
-    const editor = el.querySelector('.np-editor') as HTMLTextAreaElement
+    const editor = el.querySelector('.np-block-editor') as HTMLTextAreaElement
     editor.value = '键盘保存内容'
     editor.dispatchEvent(new Event('input'))
     await nextTick()
     state.patchCalls.length = 0
-
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true }))
-
     await vi.waitFor(() => {
       const call = state.patchCalls.find((item) => item.url.includes('/notes/notes/'))
       expect(call).toBeTruthy()

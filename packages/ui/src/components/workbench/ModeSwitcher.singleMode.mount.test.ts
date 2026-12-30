@@ -21,6 +21,7 @@ vi.mock('../../stores/mode', () => {
     allModeDefs: computed(() => [office]),
     visibleModeDefs: computed(() => [office]),
     formOf: () => 'work',
+    requestModeReset: vi.fn(),
     setMode: vi.fn(),
     modeRoute: () => '/chat',
   };

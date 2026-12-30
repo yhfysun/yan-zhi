@@ -73,6 +73,7 @@ const PREFIX_RULES: readonly NamespaceRule[] = [
 
 const NEVER_PAGED = new Set<string>([
   ...TOOL_PRESENTATION_CONTROL_TOOLS,
+  'tool_catalog',
   'tool_list',
   'tool_search',
   'tool_detail',
@@ -81,6 +82,10 @@ const NEVER_PAGED = new Set<string>([
   'task_step',
   'ask_user',
   'confirm_user',
+  // ★ 2026-12-29 上下文瘦身：系统提示词只留薄目录，下列「按需详情」入口必须常驻，
+  // 否则模型看到目录却拿不到正文（api_skill_get 原本落在 skill-admin 命名空间会被分页隐藏）。
+  'api_kb_search', 'api_kb_chunks',
+  'api_space_memory_read', 'api_skill_get', 'api_experience_read', 'api_rule_read',
 ]);
 
 export function toolNameOf(tool: FunctionToolLike): string {
@@ -93,6 +98,14 @@ export function namespaceOfTool(name: string): string | null {
 
   const mcp = clean.match(/^mcp_([a-z0-9]{1,16})__/i);
   if (mcp) return `mcp:${mcp[1].toLowerCase()}`;
+
+  // 插件工具按插件 id 分命名空间（plugin_<id>__<tool>），让 tool_activate 目录能发现并按需激活。
+  // ★ computer-use 是桌面主能力：常驻不分页，避免「发微信/桌面操作」任务在激活前就看不见工具面。
+  const plugin = clean.match(/^plugin_([a-z0-9-]+)__/i);
+  if (plugin) {
+    const pluginId = plugin[1].toLowerCase();
+    return pluginId === 'computer-use' ? null : `plugin:${pluginId}`;
+  }
 
   for (const rule of PREFIX_RULES) {
     if (clean.startsWith(rule.prefix)) return rule.namespace;

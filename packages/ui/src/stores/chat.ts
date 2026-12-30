@@ -17,6 +17,7 @@ import { computePageStateSignature } from '@yan-zhi/core/tool/builtin/browser/pa
 import { uid, normalizeAskOptions } from '@yan-zhi/shared/utils';
 import { PAGE_AGENT_ID } from '@yan-zhi/shared/page-agent';
 import { isPhoneUseToolName } from '@yan-zhi/shared/phone-use';
+import { resolveAllowedModeAgentId, resolveModeAgentIdByMode } from '@yan-zhi/shared/mode-agents';
 import { useMcpStore } from './mcp';
 import { useAgentStore } from './agent';
 import { useCostStore } from './cost';
@@ -2155,15 +2156,11 @@ async function loadConversations(scope: 'active' | 'archived' | 'trashed' | 'all
   }
 
   async function createConversation(title: string, opts?: { platformId?: string; modelId?: string; skillIds?: string[]; spaceId?: string; agentId?: string; taskType?: string | null; source?: string; sourceMeta?: ConversationSourceMeta }): Promise<string> {
-    // 未显式指定时记录当前选中的智能体，保证会话打开时能还原
-    let agentId = opts?.agentId;
-    if (!agentId) {
-      try {
-        const { useAgentStore } = await import('./agent');
-        const agentStore = useAgentStore();
-        agentId = agentStore.selectedId || agentStore.selectedAgent?.id || undefined;
-      } catch { /* agent store 未加载则忽略 */ }
-    }
+    // ★ 2026-12-30 全链路收口：会话主智能体由模式唯一决定，不采信 selectedId / 外部 agentId
+    const requestedAgentId = opts?.agentId === 'a_builtin_web_connector_agent'
+      ? opts.agentId
+      : resolveAllowedModeAgentId(activeMode.value, opts?.agentId);
+    const agentId = requestedAgentId || resolveModeAgentIdByMode(activeMode.value);
     // 默认挂到当前选中的空间（null 表示"全部"则不归类，即 spaceId=null）
     let spaceId = opts?.spaceId;
     if (spaceId === undefined) {
@@ -2226,7 +2223,12 @@ async function loadConversations(scope: 'active' | 'archived' | 'trashed' | 'all
       if (patch.skillIds !== undefined) body.skillIds = patch.skillIds;
       if (patch.builtinToolIds !== undefined) body.builtinToolIds = patch.builtinToolIds;
       if (patch.systemPrompt !== undefined) body.systemPrompt = patch.systemPrompt;
-      if (patch.agentId !== undefined) body.agentId = patch.agentId;
+      if (patch.agentId !== undefined) {
+        const convMode = conversations.value.find((c) => c.id === id)?.mode || activeMode.value;
+        body.agentId = patch.agentId === 'a_builtin_web_connector_agent'
+          ? patch.agentId
+          : resolveAllowedModeAgentId(convMode, patch.agentId);
+      }
       if (patch.spaceId !== undefined) body.spaceId = patch.spaceId || null;
       // 任务级任务类型（「父任务」层）：给本条任务换一条子线；null = 清掉，回落跟随目录
       if (patch.taskType !== undefined) body.taskType = patch.taskType || null;
@@ -2264,7 +2266,14 @@ async function loadConversations(scope: 'active' | 'archived' | 'trashed' | 'all
     }
     if (patch.skillIds !== undefined) { sets.push('skill_ids_json = ?'); params.push(JSON.stringify(patch.skillIds)); }
     if (patch.systemPrompt !== undefined) { sets.push('system_prompt = ?'); params.push(patch.systemPrompt); }
-    if (patch.agentId !== undefined) { sets.push('agent_id = ?'); params.push(patch.agentId || null); }
+    if (patch.agentId !== undefined) {
+      const convMode = conversations.value.find((c) => c.id === id)?.mode || activeMode.value;
+      const normalized = patch.agentId === 'a_builtin_web_connector_agent'
+        ? patch.agentId
+        : resolveAllowedModeAgentId(convMode, patch.agentId);
+      sets.push('agent_id = ?');
+      params.push(normalized || null);
+    }
     if (sets.length === 0) return;
     sets.push('updated_at = ?');
     params.push(Math.floor(Date.now()));

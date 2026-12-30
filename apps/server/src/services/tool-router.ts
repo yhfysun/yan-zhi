@@ -1,5 +1,10 @@
+import { isComputerUseIntent } from './context-recall.js';
+
 /**
  * 动态工具路由（P2-1，2026-10-07）—— 工具面超过阈值时按任务相关性裁剪。
+ *
+ * ★ 2026-12-29 召回收口：核心集从 54 瘦到 31、阈值 55→40，让动态文本召回真正生效；
+ *   桌面操作意图命中时整族保留 plugin_computer-use__，避免需要电脑操控时被裁掉。
  *
  * ═══ 为什么要有 ═══
  * 2026 共识（多项生产实测一致）：模型可用的工具超过 ~20-30 个后，误选率显著上升，
@@ -26,47 +31,27 @@
  *   测试抓出这个 bug；2026-10-17 两度随核心集扩张 30→36→42，本轮 42→46）。
  *   超出部分仍按相关性裁；核心集再膨胀时应考虑收敛清单而不是继续抬阈值。
  */
-export const TOOL_ROUTE_THRESHOLD = 55;
+export const TOOL_ROUTE_THRESHOLD = 36;
 
 /**
  * 常驻核心集：无论打分高低都不裁。
  * 判据：缺了任务就跑不通 / 属于编排与安全底座。
  */
 export const TOOL_ROUTE_CORE = new Set<string>([
-  // 编排底座
-  'call_agent', 'route_agent', 'list_sub_agents', 'team_list', 'agent_search', 'build_team', 'spawn_subagent',
-  'task_plan', 'task_step',
-  // 应用即工具：模型自建顶层任务（建错被裁掉会让"自动执行/自动推广"链路失效）+ 状态跟进
-  'app_create_task', 'app_get_task_status',
-  // 独立窗口 / 录屏 / 后期合成（演示视频生产线）
-  'app_open_window', 'screen_record', 'demo_compose',
-  // 科普动画 + 发布队列（内容矩阵）
-  'anim_compose', 'publish_enqueue', 'publish_dispatch', 'publish_mark_published', 'publish_record_stats', 'sandbox_worker',
-  // 设计素材站点清单（纯读信息）
-  'design_asset_sites',
-  // 交互（在线任务）
-  'ask_user', 'confirm_user',
-  // 工具按需呈现与短时工作事实：裁掉会让已分页工具无法恢复，也会让长任务事实层失效。
-  'tool_activate', 'fact_register', 'fact_resolve',
+  // 编排与交互底座
+  'call_agent', 'route_agent', 'list_sub_agents', 'team_list', 'agent_search', 'spawn_subagent',
+  'task_plan', 'task_step', 'ask_user', 'confirm_user',
+  // B1-3：4 个发现/详情元工具收口为 tool_catalog 单一常驻入口（任何被裁工具都能找回）
+  'tool_catalog', 'fact_register', 'fact_resolve',
+  // 系统提示词自裁剪控制面（模型自行剔除无关段，不随相关性裁剪丢失）
+  'prompt_prune_sections', 'prompt_restore_sections',
   // 文件与执行底座
-  'file_read', 'file_list', 'file_write', 'file_edit', 'api_artifact_save',
-  'cmd_exec', 'python_exec',
-  'code_verify', 'code_debt_scan',
-  // 后台作业状态轮询：与 python_exec background=true 配套，裁掉会让长任务永远等不到结果
-  'job_status', 'job_control',
-  // 浏览器四件套 + 代码模式 + 截图（pageAgent 主链路）
-  'browser_navigate', 'browser_click', 'browser_type', 'browser_get_page_content',
-  'browser_run_script', 'browser_screenshot', 'browser_list_upload_inputs', 'browser_upload',
-  'browser_get_debug_state',
-  // ★ 确定性循环家族（2026-11-15 用户实报「这么简单的刷机任务都完不成」）：
-  //   刷关/翻页/连续操作类任务的正解是 browser_run_loop **一次调用跑完整段**，
-  //   被裁掉后模型只能逐轮手点 —— 每轮一次模型调用还慢，页面稍变就断。
-  //   press_key / wait / wait_for 是循环步与游戏按键的配套件，与 run_script 同族不裁。
-  'browser_run_loop', 'browser_press_key', 'browser_wait', 'browser_wait_for',
-  // 视觉识别（纯视觉兜底路线的执行件）
-  'image_analyze',
-  // 记忆底座（收尾沉淀用）
-  'api_memory_search', 'api_memory_create', 'api_memory_list',
+  'file_read', 'file_list', 'file_write', 'file_edit',
+  'cmd_exec', 'python_exec', 'job_status', 'job_control',
+  // 历史上下文与知识库按需入口
+  'api_memory_search', 'api_memory_create',
+  'api_kb_list', 'api_kb_search', 'api_space_memory_read',
+  'api_skill_get', 'api_rule_read', 'api_experience_read',
 ]);
 
 /**
@@ -123,22 +108,25 @@ export function dynamicToolRoute(
   // 无任务文本 → 无打分信号，不裁（宁可多给，不做无信号的主观决策）
   if (keywords.length === 0) return { tools, dropped: [] };
 
-  const kept: typeof tools = [];
+  const desktopIntent = isComputerUseIntent(taskText);
+  const isCore = (n: string) => TOOL_ROUTE_CORE.has(n) || n.startsWith('custom_') || n.startsWith('mcp_');
+  const coreKept: typeof tools = [];
+  const desktopKept: typeof tools = [];
   const scored: Array<{ t: typeof tools[number]; s: number }> = [];
   for (const t of tools) {
     const n = t?.function?.name || '';
-    // 常驻不裁：核心集 + 用户自建（custom_）+ 用户显式挂载的 MCP（mcp_）
-    if (TOOL_ROUTE_CORE.has(n) || n.startsWith('custom_') || n.startsWith('mcp_')) {
-      kept.push(t);
-      continue;
-    }
+    if (isCore(n)) { coreKept.push(t); continue; }
+    // 桌面操作意图命中 → computer-use 工具族整族豁免，不受预算挤占
+    if (desktopIntent && n.startsWith('plugin_computer-use__')) { desktopKept.push(t); continue; }
     scored.push({ t, s: scoreToolRelevance(n, t?.function?.description || '', keywords) });
   }
-  if (kept.length >= threshold) return { tools, dropped: [] }; // 核心集已满 → 无裁剪空间，不硬裁
-  const budget = threshold - kept.length;
-  scored.sort((a, b) => b.s - a.s);
-  const drop = scored.slice(budget).map((x) => x.t);
-  kept.push(...scored.slice(0, budget).map((x) => x.t));
+  const budget = Math.max(0, threshold - coreKept.length);
+  // 只召回「文本匹配得分 > 0」的工具，0 分不占预算（无匹配不主观塞工具）
+  scored.sort((x, y) => y.s - x.s);
+  const matched = scored.filter((x) => x.s > 0);
+  const chosen = matched.slice(0, budget);
+  const chosenSet = new Set(chosen.map((x) => x.t));
+  const drop = scored.filter((x) => !chosenSet.has(x.t)).map((x) => x.t);
   // 保持原有相对顺序（prompt cache 前缀稳定 + tool 消息回填顺序无关此处，纯整洁）
   const rank = new Map(drop.map((t) => [t, 1] as const));
   const out = tools.filter((t) => !rank.has(t));

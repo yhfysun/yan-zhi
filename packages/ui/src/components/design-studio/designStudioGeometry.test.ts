@@ -164,6 +164,31 @@ describe('智造设计平面几何模型', () => {
     expect(doorSymbol(south, entry).arc.r).toBe(entry.width / 2);
   });
 
+  it('单扇门可把铰链放在墙终点，开启弧仍以门扇宽度为半径', () => {
+    const wall = {
+      id: 'test-wall',
+      floor: 'floor1' as const,
+      x1: 0,
+      y1: 0,
+      x2: 4000,
+      y2: 0,
+      thickness: 120,
+      kind: 'internal' as const,
+    };
+    const symbol = doorSymbol(wall, {
+      id: 'test-door',
+      wallId: wall.id,
+      kind: 'door',
+      center: 2000,
+      width: 900,
+      hinge: 'end',
+      swing: -1,
+    });
+    expect(symbol.hinge).toEqual([2450, 0]);
+    expect(symbol.arc.r).toBe(900);
+    expect(symbol.leafEnd).toEqual([2450, -900]);
+  });
+
   it('洞口定位链并入轴线位置（距轴规范标注）且求和恒等总尺寸', () => {
     for (const floor of ['floor1', 'floor2'] as const) {
       const chain = dimChainsForFloor(floor).find((item) => item.kind === 'h' && item.at === -700)!;

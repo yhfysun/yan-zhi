@@ -123,6 +123,9 @@ export interface Model {
    *   ⇒ 前端改为留空提交 `null`，与"真 1M"可区分。
    */
   contextWindow: number | null;
+  /** 模型侧可选输出上限 / 思考强度；null = 按厂商默认（2026-12-29） */
+  maxTokens?: number | null;
+  reasoningEffort?: string | null;
   enabled: boolean;
   /** 用户自控可见性：false = 该模型不进模型下拉，也不参与智能体动态选型（与远端同步无关） */
   visible?: boolean;
@@ -617,11 +620,12 @@ export interface Agent {
   description?: string;
   avatar?: string;
   systemPrompt?: string;
-  temperature?: number;
-  maxTokens?: number;
-  topP?: number;
-  frequencyPenalty?: number;
-  presencePenalty?: number;
+  /** 采样参数默认 null = 不覆盖，由模型厂商 / 模型侧配置决定 */
+  temperature?: number | null;
+  maxTokens?: number | null;
+  topP?: number | null;
+  frequencyPenalty?: number | null;
+  presencePenalty?: number | null;
   platformId?: string;
   modelId?: string;
   /** 模型候选池（智能体层）：未配置的槽位按 平台池 → 全局池 → 自动兜底 回退（services/model-pools.ts） */

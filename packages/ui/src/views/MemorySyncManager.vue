@@ -20,17 +20,17 @@ const obs = ref({ enabled: false, outDir: '' });
 const obsBusy = ref(false);
 const obsMsg = ref('');
 async function loadObs() {
-  const r = await api.get('/api/memory/obsidian/config');
+  const r = await api.get('/memory/obsidian/config');
   if (!('error' in r)) obs.value = { ...obs.value, ...(r as any).data };
 }
 async function saveObs() {
-  await api.post('/api/memory/obsidian/config', obs.value);
+  await api.post('/memory/obsidian/config', obs.value);
   obsMsg.value = '已保存';
 }
 async function runExport() {
   if (!obs.value.outDir) { obsMsg.value = '请先填写导出目录'; return; }
   obsBusy.value = true; obsMsg.value = '';
-  const r = await api.post('/api/memory/obsidian/export', { outDir: obs.value.outDir });
+  const r = await api.post('/memory/obsidian/export', { outDir: obs.value.outDir });
   obsBusy.value = false;
   if ('error' in r) obsMsg.value = '导出失败：' + (r as any).error;
   else {
@@ -48,7 +48,7 @@ const TYPES = [
 
 async function load() {
   loading.value = true;
-  const r = await api.get('/api/memory/sync-sources');
+  const r = await api.get('/memory/sync-sources');
   if (!('error' in r)) sources.value = (r as any).data || [];
   loading.value = false;
 }
@@ -68,13 +68,13 @@ async function add() {
     config: form.value.type === 'github' ? { username: form.value.username.trim() } : {},
   };
   if (!payload.label) return;
-  const r = await api.post('/api/memory/sync-sources', payload);
+  const r = await api.post('/memory/sync-sources', payload);
   if (!('error' in r)) { showAdd.value = false; form.value = { type: 'github', label: '', connectorId: '', username: '', intervalMin: 20 }; await load(); }
 }
 
-async function toggle(s: any) { await api.patch(`/api/memory/sync-sources/${s.id}`, { enabled: !s.enabled }); await load(); }
-async function trigger(s: any) { s._busy = true; await api.post(`/api/memory/sync-sources/${s.id}/trigger`); s._busy = false; await load(); }
-async function remove(s: any) { await api.delete(`/api/memory/sync-sources/${s.id}`); await load(); }
+async function toggle(s: any) { await api.patch(`/memory/sync-sources/${s.id}`, { enabled: !s.enabled }); await load(); }
+async function trigger(s: any) { s._busy = true; await api.post(`/memory/sync-sources/${s.id}/trigger`); s._busy = false; await load(); }
+async function remove(s: any) { await api.delete(`/memory/sync-sources/${s.id}`); await load(); }
 
 function fmtTs(ts?: number) { return ts ? new Date(ts).toLocaleString() : '从未'; }
 </script>

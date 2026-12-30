@@ -149,8 +149,12 @@ onMounted(() => { store.loadSkills(); loadRemoteSources(); loadMarketChannels();
 </script>
 
 <style scoped>
-.mp-home { padding: 24px; }
-.mp-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 16px; }
+/* 落地页空间利用（2026-12-29 页面审计）：入口卡数量少时不再顶部贴一小坨、
+   下方 3/4 全空 —— 撑满可用高度并把卡片区垂直居中，观感从"没加载完"变"引导页"。 */
+.mp-home { padding: 24px; flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.mp-home :deep(.marketplace-shell) { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.mp-home :deep(.marketplace-shell-content) { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.mp-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 16px; align-content: center; flex: 1; }
 .hidden-market-toggle { margin-top: 10px; }
 .hidden-market-toggle .el-button { padding-left: 0; }
 .mp-card-grid :deep(.is-hidden-channel) { opacity: .64; }

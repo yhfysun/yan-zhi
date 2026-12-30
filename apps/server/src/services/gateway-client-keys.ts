@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { isIP } from 'node:net';
 import type { GatewayClientKeyView, GatewayUsageToday } from '@yan-zhi/shared';
 import type { YzSqliteDb } from './sqlite-driver.js';
+import { normalizeRequestMonitorFields } from './request-log-fields.js';
 
 const MAX_TOKENS_LIMIT = 10_000_000_000;
 const MAX_COST_LIMIT_CNY = 1_000_000;
@@ -373,7 +374,22 @@ export function gatewayUsageTotal(
       FROM gateway_usage
      WHERE key_id = ?
   `).get(keyId) as any;
-  return { tokens: Number(row?.tokens) || 0, costCny: Number(row?.cost_cny) || 0 };
+  // 明细 90 天滚动清理后，累计额度由月度汇总兜底（表不存在时静默降级，兼容精简测试库）
+  let archivedTokens = 0;
+  let archivedCost = 0;
+  try {
+    const arc = db.prepare(`
+      SELECT COALESCE(SUM(tokens), 0) AS tokens, COALESCE(SUM(cost_cny), 0) AS cost_cny
+        FROM gateway_usage_monthly
+       WHERE key_id = ?
+    `).get(keyId) as any;
+    archivedTokens = Number(arc?.tokens) || 0;
+    archivedCost = Number(arc?.cost_cny) || 0;
+  } catch {}
+  return {
+    tokens: (Number(row?.tokens) || 0) + archivedTokens,
+    costCny: (Number(row?.cost_cny) || 0) + archivedCost,
+  };
 }
 
 export function checkGatewayKeyLimits(
@@ -457,17 +473,34 @@ export interface GatewayUsageInput {
   latencyMs?: number;
   errorCode?: string | null;
   createdAt?: number;
+  firstTokenMs?: number | null;
+  statusCode?: number | null;
+  app?: string | null;
 }
 
 export function recordGatewayUsage(db: YzSqliteDb, input: GatewayUsageInput): void {
   try {
+    let app = input.app ?? null;
+    if (!app) {
+      try {
+        const k = db.prepare('SELECT name FROM gateway_client_key WHERE id = ?').get(input.keyId) as any;
+        app = k?.name ?? null;
+      } catch {}
+    }
+    const monitor = normalizeRequestMonitorFields({
+      firstTokenMs: input.firstTokenMs,
+      statusCode: input.statusCode ?? (input.status === 'ok' ? 200 : input.status === 'aborted' ? 499 : 502),
+      app,
+      latencyMs: input.latencyMs,
+    });
     db.prepare(`
       INSERT INTO gateway_usage
         (id, key_id, user_id, account_id, reservation_id, request_id, protocol, requested_model, platform_id,
          model_id, status, input_tokens, cache_read_tokens, cache_write_tokens,
          output_tokens, cost_cny, upstream_cost_cny, sale_price_snapshot_json,
-         cost_price_snapshot_json, estimated, latency_ms, error_code, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         cost_price_snapshot_json, estimated, latency_ms, error_code,
+         first_token_ms, status_code, app, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       crypto.randomUUID(), input.keyId, input.userId, input.accountId || null,
       input.reservationId || null, input.requestId, input.protocol,
@@ -478,7 +511,8 @@ export function recordGatewayUsage(db: YzSqliteDb, input: GatewayUsageInput): vo
       input.salePriceSnapshot ? JSON.stringify(input.salePriceSnapshot) : null,
       input.costPriceSnapshot ? JSON.stringify(input.costPriceSnapshot) : null,
       input.estimated ? 1 : 0,
-      Math.max(0, input.latencyMs || 0), input.errorCode || null, input.createdAt || Date.now(),
+      Math.max(0, input.latencyMs || 0), input.errorCode || null,
+      monitor.firstTokenMs, monitor.statusCode, monitor.app, input.createdAt || Date.now(),
     );
   } catch {
     // 网关审计旁路不能阻断模型调用本身。

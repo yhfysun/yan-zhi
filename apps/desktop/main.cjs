@@ -4316,10 +4316,14 @@ ipcMain.handle('child-window:open', (event, opts = {}) => {
   const url = childUrl(route);
   if (!url) return { ok: false, error: 'main window not ready' };
 
+  // 记住用户拖出来的窗口位置与尺寸（写笔记 / 视频学习独立窗）
+  const savedBounds = opts.rememberBounds ? childWindowBounds.get(key) : null;
   const win = new BrowserWindow({
     icon: getAppIconPath(),
-    width: Number(opts.width) || g.width,
-    height: Number(opts.height) || g.height,
+    width: savedBounds?.width || Number(opts.width) || g.width,
+    height: savedBounds?.height || Number(opts.height) || g.height,
+    ...(savedBounds?.x != null ? { x: savedBounds.x } : {}),
+    ...(savedBounds?.y != null ? { y: savedBounds.y } : {}),
     minWidth: 480,
     minHeight: 360,
     frame: false,              // 与主窗口一致：无边框 + 自定义标题栏
@@ -4344,10 +4348,27 @@ ipcMain.handle('child-window:open', (event, opts = {}) => {
     if (g.alwaysOnTop) { try { win.setAlwaysOnTop(true, 'screen-saver'); } catch { /* ignore */ } }
     win.show();
   });
+  // 关闭前记下位置与尺寸（最小化/最大化时不覆盖，避免下次以全屏尺寸打开）
+  win.on('close', () => {
+    if (!opts.rememberBounds) return;
+    try {
+      if (!win.isMinimized() && !win.isMaximized()) childWindowBounds.set(key, win.getBounds());
+    } catch { /* ignore */ }
+  });
   // 关窗即清理登记，避免 key 被已销毁窗口占住；正在录该窗口的录屏立即收尾落盘
   win.on('closed', () => {
     childWindows.delete(key);
     closeRecordingsOfWindow(win);
+    // 视频学习独立窗：任何方式关窗（标题栏 × / Alt+F4）都自动合并回主窗，
+    // 把独立窗最后写入的 payload（storageKey / 当前视频引用）一并带回。
+    if (key === 'learning-video') {
+      let payload = null;
+      try { payload = childPayloads.get('learning-video-state') || null; } catch { /* ignore */ }
+      try { childPayloads.delete('learning-video-state'); } catch { /* ignore */ }
+      try {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('learning-video:merge-back', payload);
+      } catch { /* ignore */ }
+    }
     // 游戏窗：释放移交 + 关闭它建立的 game scope tab（见 cleanupGameWindowTabs）
     if (key === 'browser-game') {
       try { cleanupGameWindowTabs(win.webContents.id); } catch { /* ignore */ }
@@ -4443,6 +4464,9 @@ ipcMain.handle('child-window:focus-main', () => {
  * 只保留最近一次（子窗口按 key 唯一，语义足够）；子窗口取走后立即清除。
  */
 const childPayloads = new Map();
+// 独立窗几何记忆（写笔记 / 视频学习）：关闭时记位置与尺寸，下次打开沿用用户拖出来的布局。
+const childWindowBounds = new Map();
+ipcMain.handle('child-window:bounds', (_e, key) => childWindowBounds.get(String(key)) || null);
 ipcMain.handle('child-window:put-payload', (_e, key, payload) => {
   childPayloads.set(String(key), payload);
   return true;
@@ -4962,6 +4986,154 @@ ipcMain.handle('browser:wv:unregister', (_e, tabId) => {
   const t = webviewTabs.get(tabId);
   if (t) { t.wcId = null; t.lastActiveAt = Date.now(); }
   return true;
+});
+
+// 视频课 guest（独立 persist:learning-video 分区）：崩溃诊断 + 弹窗管理（#31/#33）
+app.on('web-contents-created', (_event, wc) => {
+  if (!wc || wc.getType?.() !== 'webview') return;
+  wc.on('render-process-gone', (_e, details) => {
+    console.warn('[webview] render-process-gone', wc.id, details?.reason, details?.exitCode, wc.getURL().slice(0, 120));
+  });
+});
+
+// ============================================================
+// 学习模式·视频课播放器读控（2026-12-29 视频课 P0）
+// VideoLessonPane 内嵌 <webview> 学习平台原页后，需要拿播放器真实时间点
+// （带时间戳笔记）、回跳（写 currentTime）、看播控状态。渲染层只允许
+// webContentsId + 枚举 action，脚本是**固定模板 + 有限数值参数**，不存在任意注入面；
+// 截帧走 capturePage（与 browser_screenshot 同路径），不依赖页面内 canvas 跨域取样。
+// ============================================================
+const LEARNING_VIDEO_STATE_SCRIPT = `(function(){var v=document.querySelector('video');if(!v)return {hasVideo:false,title:document.title};return {hasVideo:true,title:document.title,currentTime:v.currentTime||0,duration:isFinite(v.duration)?v.duration:0,paused:!!v.paused,ended:!!v.ended,rate:v.playbackRate||1};})()`;
+const learningVideoSeekScript = (t) => `(function(){var v=document.querySelector('video');if(!v)return false;v.currentTime=${t};if(v.paused&&v.play){v.play().catch(function(){});}return true;})()`;
+const LEARNING_VIDEO_PLAY_SCRIPT = `(function(){var v=document.querySelector('video');if(!v)return false;if(v.paused&&v.play){v.play().catch(function(){});}return true;})()`;
+const LEARNING_VIDEO_PAUSE_SCRIPT = `(function(){var v=document.querySelector('video');if(!v)return false;if(!v.paused&&v.pause){v.pause();}return true;})()`;
+const learningVideoRateScript = (r) => `(function(){var v=document.querySelector('video');if(!v)return false;v.playbackRate=${r};return true;})()`;
+const LEARNING_VIDEO_HAS_VIDEO_SCRIPT = `!!document.querySelector('video')`;
+
+// #31：学习态加载 B站原页（可滚推荐区切换视频），播放器 <video> 位于跨域 iframe 内，
+// 顶层 executeJavaScript 拿不到它 → 读控失效。沿 WebFrameMain 帧树定位含 <video> 的帧，
+// 再在该帧执行固定模板脚本（仍是模板 + 有限数值参数，无任意注入面）。
+async function findLearningVideoFrame(wc) {
+  const walk = async (frame) => {
+    if (!frame || frame.isDestroyed?.()) return null;
+    try {
+      if (await frame.executeJavaScript(LEARNING_VIDEO_HAS_VIDEO_SCRIPT, false)) return frame;
+    } catch { /* 帧忙/销毁，继续找 */ }
+    for (const child of (frame.frames || [])) {
+      const hit = await walk(child);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return wc.mainFrame ? await walk(wc.mainFrame) : null;
+}
+
+ipcMain.handle('learning:video:eval', async (_e, wcId, action, arg) => {
+  const id = Number(wcId);
+  if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'wcId 无效' };
+  const wc = webContents.fromId(id);
+  if (!wc || wc.isDestroyed()) return { ok: false, error: '页面已关闭' };
+  // 只允许对 guest 页面动手（拒绝对调用者自身/后台页求值），且必须有 http(s)/file 页面地址
+  if (wc === _e.sender || wc.getType && wc.getType() === 'backgroundPage') return { ok: false, error: '目标不允许' };
+  const url = wc.getURL();
+  if (!/^(https?:|file:|about:)/i.test(url)) return { ok: false, error: '目标不允许' };
+  // #33：视频课弹窗管理——站内 window.open / target=_blank（如「进入哔哩哔哩观看更高清」）
+  // 不再弹裸标题独立窗口，改为在当前学习 webview 内跳转（前端 onWebviewNewWindow 作双保险）。
+  // 挂在这里是因为能确认 wc 就是 VideoLessonPane 的 guest（Electron 24 的 Session 不暴露 partition）。
+  if (!wc.__yzLearningPopupWired) {
+    wc.__yzLearningPopupWired = true;
+    try {
+      wc.setWindowOpenHandler(({ url: popupUrl }) => {
+        if (/^https?:\/\//i.test(popupUrl)) {
+          setTimeout(() => {
+            if (!wc.isDestroyed()) wc.loadURL(popupUrl).catch(() => {});
+          }, 0);
+        }
+        return { action: 'deny' };
+      });
+    } catch { /* ignore */ }
+  }
+  try {
+    const videoFrame = await findLearningVideoFrame(wc);
+    const run = (script, userGesture = true) => (videoFrame || wc).executeJavaScript(script, userGesture);
+    switch (action) {
+      case 'state': {
+        const data = videoFrame
+          ? await videoFrame.executeJavaScript(LEARNING_VIDEO_STATE_SCRIPT, true)
+          : await wc.executeJavaScript(LEARNING_VIDEO_STATE_SCRIPT, true);
+        return { ok: true, data: data || { hasVideo: false } };
+      }
+      case 'seek': {
+        const t = Number(arg);
+        if (!Number.isFinite(t) || t < 0 || t > 86400) return { ok: false, error: '时间点无效' };
+        return { ok: true, data: await run(learningVideoSeekScript(t)) };
+      }
+      case 'play': return { ok: true, data: await run(LEARNING_VIDEO_PLAY_SCRIPT) };
+      case 'pause': return { ok: true, data: await run(LEARNING_VIDEO_PAUSE_SCRIPT) };
+      case 'hide-scroll': {
+        // 视频课播放区（问题账本 #27/#31）：只隐藏滚动条**视觉**，保留滚轮/触摸滚动能力——
+        // 用户既嫌滚动条丑，又要在页内滚动切换推荐视频，不能禁 overflow。
+        await wc.insertCSS('::-webkit-scrollbar{width:0!important;height:0!important;display:none!important}html{scrollbar-width:none!important}', {});
+        return { ok: true };
+      }
+      case 'zoom': {
+        // 按面板宽度等比缩放真站点（"左边没有等比例缩放？怎么还要滚动？"）：
+        // 用 Electron 原生 zoomFactor，网页布局等比缩小铺满面板、无横向滚动，
+        // 且鼠标坐标/滚轮/播放器读控保持一致。
+        const factor = Number(arg);
+        if (!Number.isFinite(factor) || factor < 0.3 || factor > 2) return { ok: false, error: '缩放比例无效' };
+        if (Math.abs((wc.getZoomFactor?.() || 1) - factor) > 0.01) wc.setZoomFactor(factor);
+        return { ok: true, data: factor };
+      }
+      case 'rate': {
+        const r = Number(arg);
+        if (!Number.isFinite(r) || r < 0.25 || r > 4) return { ok: false, error: '倍速无效' };
+        return { ok: true, data: await run(learningVideoRateScript(r)) };
+      }
+      case 'frame': {
+        // 与浏览器截图同路径：webview 被隐藏时没有合成 surface，重试前不点亮由调用方（可见面板）保证
+        const image = await wc.capturePage();
+        return { ok: true, data: image.toDataURL() };
+      }
+      case 'autofill': {
+        // 平台账号自动填充（视频课 P1）：值经 JSON.stringify 转义进固定模板，只填不提交——
+        // 短信/图形验证码场景把主动权留给用户（填好后用户自己点登录）。
+        const u = String((arg && arg.username) || '').slice(0, 200);
+        const p = String((arg && arg.password) || '').slice(0, 200);
+        if (!u && !p) return { ok: false, error: '没有可填充的账号' };
+        const script = `(function(){
+          var U = ${JSON.stringify(u)}, P = ${JSON.stringify(p)};
+          var setV = function(el, v){
+            var proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+            var d = Object.getOwnPropertyDescriptor(proto, 'value');
+            if (d && d.set) d.set.call(el, v); else el.value = v;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+          };
+          var vis = function(el){ var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !el.disabled && !el.readOnly; };
+          var pwd = [].slice.call(document.querySelectorAll('input[type=password]')).filter(vis)[0] || null;
+          var filled = { user: false, pass: false, hasPwdField: !!pwd, hasCaptcha: !!document.querySelector('img[src*="captcha"],img[alt*="验证码"],canvas[class*="captcha"],[class*="slider"],[class*="geetest"],[class*="tcaptcha"]') };
+          if (pwd && P) { setV(pwd, P); filled.pass = true; }
+          if (U) {
+            var hintRe = /user|account|phone|mail|手机|邮箱|账号|帐号|账户/;
+            var target = [].slice.call(document.querySelectorAll('input[type=text],input[type=tel],input[type=email],input:not([type])'))
+              .filter(function(el){ if (!vis(el) || el === pwd) return false; var h = ((el.placeholder || '') + ' ' + (el.name || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase(); return hintRe.test(h); })[0];
+            if (!target && pwd && pwd.form) {
+              target = [].slice.call(pwd.form.querySelectorAll('input'))
+                .filter(function(el){ return vis(el) && el !== pwd && (el.type === 'text' || el.type === 'tel' || el.type === 'email' || !el.type); })[0] || null;
+            }
+            if (target) { setV(target, U); filled.user = true; }
+          }
+          return filled;
+        })()`;
+        return { ok: true, data: await wc.executeJavaScript(script, true) };
+      }
+      default:
+        return { ok: false, error: '未知操作' };
+    }
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
 });
 
 // ============================================================
@@ -19879,6 +20051,15 @@ app.whenReady().then(async () => {
           ],
         },
       });
+      return;
+    }
+    // ★ 应用 CSP 只覆盖言智自己的页面；<webview> 加载的第三方站点必须保留自身 CSP，
+    //   否则外部视频页/网站会被套上 script-src 'self' 而整站失效（#31 真机排查）。
+    const u = String(details.url || '');
+    const isAppOrigin = /^(file:|yz:)/i.test(u)
+      || /^https?:\/\/(127\.0\.0\.1|localhost):(1420|3001|3002|5173)(?:\/|$|:)/i.test(u);
+    if (!isAppOrigin) {
+      callback({});
       return;
     }
     callback({

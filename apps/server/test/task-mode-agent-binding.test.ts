@@ -317,11 +317,12 @@ describe('⑥ 父任务层：父类型分组 + 任务级优先', () => {
     expect(routes, '★★ 内置行没有保护（用户改坏内置类型无法恢复）').toMatch(/row\.is_builtin\)/);
     expect(routes, '★★ 删父类型会级联删掉子线（用户的子线被一起毁掉）')
       .toMatch(/UPDATE task_type SET parent_key = NULL[\s\S]{0,80}WHERE parent_key = \?/);
-    // ④ 注入读库（库行为准），并保留内置兜底
-    const ltm = read('src/llm-task-manager.ts');
-    expect(ltm, '★★ 注入侧没按当前用户读库（用户自建 SOP 或租户隔离会失效）').toMatch(/const effective = loadEffectiveTaskTypes\(userId\)/);
+    // ④ 按需 SOP 读库（库行为准），并保留内置兜底；2026-12-29 起完整 SOP 从系统提示词移至
+    //   services/task-type-context.ts，由 api_space_memory_read 按需带回
+    const sopCtx = read('src/services/task-type-context.ts');
+    expect(sopCtx, '★★ 按需 SOP 没按当前用户读库（用户自建 SOP 或租户隔离会失效）').toMatch(/const effective = loadEffectiveTaskTypes\(userId\)/);
     // 2026-10-17 起两种父：独立 parent 类型 + 有注册子线的业务父类型（都读库行）
-    expect(ltm, '★★ 父类型判定没走库行（库里建的父子关系不生效）')
+    expect(sopCtx, '★★ 父类型判定没走库行（库里建的父子关系不生效）')
       .toMatch(/const childTypes = taskType === 'parent'\s*\?\s*effective\.filter\(isConcrete\)\s*:\s*effective\.filter\(\(t\) => t\.parentId === taskType\)/);
     expect(read('src/db.ts'), '★ 缺 loadEffectiveTaskTypes').toMatch(/export function loadEffectiveTaskTypes/);
   });
@@ -341,20 +342,25 @@ describe('⑥ 父任务层：父类型分组 + 任务级优先', () => {
     }
   });
 
-  it('★★ 注入侧必须读任务级 task_type，且父类型走「选线」引导', () => {
+  it('★★ 任务级 task_type 优先于目录级，且父类型走「选线」引导（按需 SOP 侧）', () => {
+    // ① 系统提示词精简段与按需 SOP 必须同源读 conversation.task_type
     const ltm = read('src/llm-task-manager.ts');
-    // ① 任务级优先于目录级（顺序反了 → 目录换类型会悄悄改掉老任务的线）
-    expect(ltm, '★★ 注入侧没读 conversation.task_type（任务里选的线不生效）')
+    expect(ltm, '★★ 精简段没读 conversation.task_type（任务里选的线不生效）')
       .toMatch(/SELECT space_id, task_type FROM conversation/);
     expect(ltm, '★★ 生效类型没有按「任务级 ?? 目录级」取（顺序反了会静默改掉老任务的线）')
       .toMatch(/convRow\?\.task_type \|\| tRow\?\.task_type/);
-    // ② 父类型不得走进 formatTaskTypeContext（父类型 steps 为空 → 注入空，模型没有任何约束）
-    //    2026-10-17 起独立 parent 类型同样走「选线」引导（子线 = 全部具体类型）
-    expect(ltm, '★★ 父类型没有分支到选线引导（模型会自己猜一条线跑完）')
+    // ② 完整 SOP 在 services/task-type-context.ts：父类型不得走进 formatTaskTypeContext
+    //    （父类型 steps 为空 → 注入空，模型没有任何约束），而要走「选线」引导
+    const sopCtx = read('src/services/task-type-context.ts');
+    expect(sopCtx, '★★ 按需 SOP 没读 conversation.task_type')
+      .toMatch(/SELECT space_id, task_type FROM conversation/);
+    expect(sopCtx, '★★ 生效类型没有按「任务级 ?? 目录级」取')
+      .toMatch(/convRow\?\.task_type \|\| tRow\?\.task_type/);
+    expect(sopCtx, '★★ 父类型没有分支到选线引导（模型会自己猜一条线跑完）')
       .toMatch(/const parent = hit && \(taskType === 'parent' \|\| childTypes\.length > 0\)/);
-    expect(ltm, '★★ 选线引导没吃库行（库里建的子线列不出来）')
+    expect(sopCtx, '★★ 选线引导没吃库行（库里建的子线列不出来）')
       .toMatch(/formatParentTaskTypeSpecContext\(hit, childTypes\)/);
-    expect(ltm, '★★ 子线 SOP 没吃库行（用户在库里改的步骤不生效）')
+    expect(sopCtx, '★★ 子线 SOP 没吃库行（用户在库里改的步骤不生效）')
       .toMatch(/formatTaskTypeSpecContext\(hit, batchSize\)/);
   });
 

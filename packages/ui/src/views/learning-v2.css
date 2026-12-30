@@ -28,7 +28,8 @@
   display: block;
   background: transparent;
 }
-.lv2.is-library-open {
+.lv2.is-library-open,
+.lv2.is-video-hub-open {
   display: block;
   background: transparent;
 }
@@ -515,19 +516,7 @@ html[data-skin="on"] .lv2-ai-welcome-foot button {
 .lv2-subjects.collapsed .lv2-subject i { width: 32px; height: 32px; font-size: 12px; }
 .lv2-subject-list {
   display: flex; min-height: 0; flex: 1 1 0; flex-direction: column; gap: 2px; overflow-y: auto;
-  padding-right: 7px; scrollbar-gutter: stable; scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--lv2-muted) 72%, transparent) color-mix(in srgb, var(--lv2-line) 42%, transparent);
-}
-.lv2-subject-list::-webkit-scrollbar { width: 8px; }
-.lv2-subject-list::-webkit-scrollbar-track { background: color-mix(in srgb, var(--lv2-line) 38%, transparent); }
-.lv2-subject-list::-webkit-scrollbar-thumb {
-  border: 2px solid transparent; border-radius: 999px;
-  background: color-mix(in srgb, var(--lv2-muted) 72%, transparent);
-  background-clip: padding-box;
-}
-.lv2-subject-list:hover::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--lv2-muted) 78%, transparent);
-  background-clip: padding-box;
+  padding-right: 2px; scrollbar-gutter: auto; scrollbar-width: none; -ms-overflow-style: none;
 }
 .lv2-subject-group {
   display: grid;
@@ -1939,10 +1928,10 @@ html[data-skin="on"] .lv2 :where(button) { color: inherit; }
 /* 中等桌面宽度：保留教材目录，但把今日概览收成可展开的窄轨。
    1105px / 1024px 下旧三栏会把正文压到 450px 左右，课程卡被迫逐字换行。 */
 @media (min-width: 901px) and (max-width: 1360px) {
-  .lv2:not(.is-learning-ai):not(.is-library-open):not(.study-full) {
+  .lv2:not(.is-learning-ai):not(.is-library-open):not(.is-video-hub-open):not(.study-full) {
     grid-template-columns: 196px minmax(0, 1fr);
   }
-  .lv2.subjects-collapsed:not(.is-learning-ai):not(.is-library-open):not(.study-full) {
+  .lv2.subjects-collapsed:not(.is-learning-ai):not(.is-library-open):not(.is-video-hub-open):not(.study-full) {
     grid-template-columns: 76px minmax(0, 1fr);
   }
   .lv2-topbar {
@@ -2002,10 +1991,10 @@ html[data-skin="on"] .lv2 :where(button) { color: inherit; }
 }
 
 @media (min-width: 901px) and (max-width: 1100px) {
-  .lv2:not(.is-learning-ai):not(.is-library-open):not(.study-full) {
+  .lv2:not(.is-learning-ai):not(.is-library-open):not(.is-video-hub-open):not(.study-full) {
     grid-template-columns: 184px minmax(0, 1fr);
   }
-  .lv2.subjects-collapsed:not(.is-learning-ai):not(.is-library-open):not(.study-full) {
+  .lv2.subjects-collapsed:not(.is-learning-ai):not(.is-library-open):not(.is-video-hub-open):not(.study-full) {
     grid-template-columns: 76px minmax(0, 1fr);
   }
   .lv2-workspace.has-textbook-toc > .rpane:first-child:not(.rpane-collapsed) {
@@ -2119,7 +2108,7 @@ html[data-skin="on"] .lv2 :where(button) { color: inherit; }
 .lv2.study-embedded .session-back, .lv2.study-embedded .session-action, .lv2.study-embedded .session-exit { border-color: #cbd3cc; background: #fbfaf6; color: #405047; }
 .lv2.study-embedded .session-back:hover, .lv2.study-embedded .session-action:hover, .lv2.study-embedded .session-exit:hover { border-color: #2f6d54; color: #2f6d54; background: #e5efe9; }
 /* 陪练面在嵌入态补上填充布局，让陪练工作台铺满可用宽高而不是缩在中间小卡片。 */
-.lv2.study-embedded .lv2-session-coach-surface { display: flex; height: 100%; min-height: 0; flex-direction: column; overflow-y: auto; padding: 18px 24px 24px; background: #f5f4ee; }
+.lv2.study-embedded .lv2-session-coach-surface { display: flex; height: 100%; min-height: 0; flex-direction: column; overflow-y: auto; padding: 10px 16px 12px; background: #f5f4ee; }
 .lv2.study-embedded .lv2-session-coach-surface::-webkit-scrollbar { width: 10px; }
 .lv2.study-embedded .lv2-session-coach-surface::-webkit-scrollbar-thumb { background: rgba(47, 109, 84, .32); border-radius: 8px; border: 3px solid transparent; background-clip: padding-box; }
 /* 练习面同样只在 study-full 下有布局，嵌入态补内部滚动，避免被 .lv2-content(overflow:hidden) 裁切、内容超界滚不动（2026-12-17，尤其「查看题库」展开后）。 */
@@ -2190,7 +2179,9 @@ html[data-skin="on"] .lv2 :where(button) { color: inherit; }
   .lv2-head-tools { justify-self: auto; margin: 0; }
 }
 
-/* 学习态滚动条：移动端一律隐藏（保留滚动能力，只是不显示亮色轨道） */
+/* 学习模式统一隐藏原生滚动条：总览、课程、陪练、实践与移动端都保留滚动能力，但不露轨道。 */
+.lv2, .lv2 * { scrollbar-width: none !important; -ms-overflow-style: none !important; }
+.lv2 *::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
 html.yz-learning-study .lv2 * { scrollbar-width: none; -ms-overflow-style: none; }
 html.yz-learning-study .lv2 *::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
 html.yz-learning-study, html.yz-learning-study body { scrollbar-width: none; }
@@ -2230,9 +2221,10 @@ html.yz-learning-study::-webkit-scrollbar, html.yz-learning-study body::-webkit-
 .ln-research-sources a:hover { border-color: #5c9b7e; }
 .ln-research-sources a span { font-size: 10px; font-weight: 600; line-height: 1.5; }
 .ln-research-sources a small { color: #748078; font-size: 9px; }
-.ln-write { display: inline-flex; min-height: 30px; align-items: center; padding: 5px 12px; border: 0; border-radius: 999px; background: #2f6d54; color: #fff; font-size: 10px; cursor: pointer; }
-.ln-write:hover { background: #245841; }
-.ln-hint { margin-top: 6px !important; color: #8a948e !important; font-size: 9px !important; }
+.ln-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.ln-head h4 { margin: 0; }
+.ln-write { display: inline-flex; min-height: 24px; align-items: center; padding: 2px 10px; border: 1px solid #2f6d54; border-radius: 999px; background: transparent; color: #2f6d54; font-size: 9px; cursor: pointer; }
+.ln-write:hover { background: #2f6d54; color: #fff; }
 
 /* 文章包进三栏容器后必须自带纸面，否则按钮像悬在深色底上 */
 .lv2-lesson-body > article { background: #fbfcf8; color: #24302a; padding-bottom: 22px; }
@@ -2309,7 +2301,7 @@ html[data-theme="dark"][data-skin="on"] .lv2.study-full:not(.study-lesson) {
   min-height: 0;
   flex-direction: column;
   overflow-y: auto;
-  padding: 18px 24px 24px;
+  padding: 10px 16px 12px;
   background: #f5f4ee;
 }
 .lv2-session-practice-head {

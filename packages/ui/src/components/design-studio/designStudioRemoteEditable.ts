@@ -27,6 +27,8 @@ interface ParsedOpening {
   center: number;
   width: number;
   double?: boolean;
+  swing?: 1 | -1;
+  hinge?: 'start' | 'end';
 }
 
 const REMOTE_FURNITURE: ReadonlyArray<{
@@ -49,9 +51,17 @@ const REMOTE_FURNITURE: ReadonlyArray<{
   { prefix: '/house/HKitchenStove', name: '灶具', kind: 'appliance', height: 850, material: 'gray' },
   { prefix: '/house/HKitchenSink', name: '水槽', kind: 'appliance', height: 850, material: 'gray' },
   { prefix: '/house/HKitchenIcebox', name: '冰箱', kind: 'appliance', height: 1850, material: 'white' },
+  { prefix: '/house/HKitchen', name: '橱柜', kind: 'cabinet', height: 900, material: 'oak' },
   { prefix: '/house/HHandsink', name: '洗手盆', kind: 'sanitary', height: 850, material: 'white' },
   { prefix: '/house/HClosestool', name: '坐便器', kind: 'sanitary', height: 760, material: 'white' },
   { prefix: '/house/HShowerroom', name: '淋浴区', kind: 'sanitary', height: 2100, material: 'white' },
+  { prefix: '/house/HBathtub', name: '浴缸', kind: 'sanitary', height: 560, material: 'white' },
+  { prefix: '/house/HPlay', name: '娱乐设施', kind: 'decor', height: 750, material: 'oak' },
+  { prefix: '/house/HElectrical', name: '电器', kind: 'appliance', height: 900, material: 'gray' },
+  { prefix: '/house/HLivAir', name: '挑空', kind: 'decor', height: 0, material: 'white' },
+  { prefix: '/house/HElevator', name: '电梯', kind: 'decor', height: 2400, material: 'gray' },
+  { prefix: '/house/HStaircase', name: '楼梯', kind: 'decor', height: 2800, material: 'gray' },
+  { prefix: '/house/HGatehead', name: '门头台阶', kind: 'decor', height: 450, material: 'gray' },
 ];
 const REMOTE_FURNITURE_BY_SPECIFICITY = [...REMOTE_FURNITURE]
   .sort((a, b) => b.prefix.length - a.prefix.length);
@@ -213,6 +223,8 @@ function deriveRooms(
   const rows = Math.max(1, Math.ceil(depth / cell));
   const count = cols * rows;
   const visited = new Uint8Array(count);
+  const cellOwner = new Int16Array(count);
+  cellOwner.fill(-1);
   const drafts: Array<{
     minX: number;
     minY: number;
@@ -222,6 +234,7 @@ function deriveRooms(
     centerY: number;
     areaM2: number;
     outline: Array<[number, number]>;
+    cells: number[];
   }> = [];
   const directions: Array<[number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   const cellCenter = (index: number) => ({
@@ -290,58 +303,65 @@ function deriveRooms(
       centerY,
       areaM2: Math.abs(doubledArea) / 2 / 1_000_000,
       outline,
+      cells: component,
     });
   }
 
-  // 原始 HText 与房间分区必须一对一匹配。不能把同一个标签重复分给多个连通域，
-  // 否则同一层的 L 形客厅或残余小区域会同时显示多个“客厅 / 卫生间”。
-  const assigned = new Map<number, string>();
-  const usedLabels = new Set<number>();
-  while (assigned.size < drafts.length) {
-    let best: { draftIndex: number; labelIndex: number; score: number } | null = null;
-    drafts.forEach((draft, draftIndex) => {
-      if (assigned.has(draftIndex)) return;
-      labels.forEach((label, labelIndex) => {
-        if (usedLabels.has(labelIndex)) return;
-        if (
-          label.x < draft.minX - cell * 1.5
-          || label.x > draft.maxX + cell * 1.5
-          || label.y < draft.minY - cell * 1.5
-          || label.y > draft.maxY + cell * 1.5
-        ) {
-          return;
-        }
-        const distance = Math.hypot(label.x - draft.centerX, label.y - draft.centerY);
-        const areaDelta = label.areaLabel && label.areaHint
-          ? Math.abs(label.areaHint - draft.areaM2) / Math.max(label.areaHint, draft.areaM2, 1)
-          : 0;
-        const score = distance / Math.max(cell * 2, 1) + areaDelta * 4 + (label.areaLabel ? 0 : 0.8);
-        if (!best || score < best.score) {
-          best = { draftIndex, labelIndex, score };
-        }
-      });
-    });
-    if (!best) break;
-    const match = best as { draftIndex: number; labelIndex: number; score: number };
-    assigned.set(match.draftIndex, labels[match.labelIndex].name);
-    usedLabels.add(match.labelIndex);
+  // 源站同一开放空间允许放多个 HText（例如客厅 / 餐厅 / 玄关之间没有完整隔墙）。
+  // 先按墙体拆连通域，再在有多标签的连通域内按最近标签做网格分区，避免把同一标签
+  // 重复赋给多个区域，也避免开放空间只剩一个名字、其他房间凭空丢失。
+  for (let draftIndex = 0; draftIndex < drafts.length; draftIndex += 1) {
+    const draft = drafts[draftIndex];
+    for (const index of draft.cells) cellOwner[index] = draftIndex;
   }
 
   const rooms: PlanRoom[] = [];
-  drafts.forEach((draft, draftIndex) => {
-    const name = assigned.get(draftIndex);
-    // 未匹配到原始 HText 的连通域只是设备平台、入口过渡或墙体切出的残余区域，
-    // 不能凭空生成“房间 1/2”或覆盖户型显示。
-    if (!name) return;
-    const roomIndex = rooms.length + 1;
-    rooms.push({
-      id: `xz-${floorId}-room-${roomIndex}`,
-      roomId: `xz-${floorId}-room-${roomIndex}`,
-      name,
-      floor: floorId,
-      polygon: draft.outline,
+  for (let draftIndex = 0; draftIndex < drafts.length; draftIndex += 1) {
+    const draft = drafts[draftIndex];
+    const owners = labels.filter((label) => {
+      const cx = Math.max(0, Math.min(cols - 1, Math.floor(label.x / cell)));
+      const cy = Math.max(0, Math.min(rows - 1, Math.floor(label.y / cell)));
+      return cellOwner[cy * cols + cx] === draftIndex;
     });
-  });
+    if (!owners.length) continue;
+
+    const buckets: number[][] = owners.map(() => []);
+    for (const index of draft.cells) {
+      const point = cellCenter(index);
+      let best = 0;
+      let distance = Number.POSITIVE_INFINITY;
+      owners.forEach((label, labelIndex) => {
+        const next = Math.hypot(label.x - point.x, label.y - point.y)
+          + (label.areaLabel ? 0 : cell * 0.15);
+        if (next < distance) {
+          best = labelIndex;
+          distance = next;
+        }
+      });
+      buckets[best].push(index);
+    }
+
+    buckets.forEach((cells, labelIndex) => {
+      if (cells.length < 2) return;
+      const polygon = componentOutline(cells, cols, rows, cell, width, depth);
+      if (polygon.length < 4) return;
+      let doubledArea = 0;
+      for (let index = 0; index < polygon.length; index += 1) {
+        const [x1, y1] = polygon[index];
+        const [x2, y2] = polygon[(index + 1) % polygon.length];
+        doubledArea += x1 * y2 - x2 * y1;
+      }
+      if (Math.abs(doubledArea) / 2 < 1_000_000) return;
+      const roomIndex = rooms.length + 1;
+      rooms.push({
+        id: `xz-${floorId}-room-${roomIndex}`,
+        roomId: `xz-${floorId}-room-${roomIndex}`,
+        name: owners[labelIndex].name,
+        floor: floorId,
+        polygon,
+      });
+    });
+  }
   return rooms;
 }
 
@@ -350,32 +370,41 @@ function normalizeFurnitureSize(
   rawW: number,
   rawH: number,
 ): { w: number; h: number; shape: 'rect' | 'circle' } {
-  const orient = (long: number, short: number) => (
-    rawW >= rawH ? { w: long, h: short } : { w: short, h: long }
-  );
   if (name === '餐桌') {
-    const diameter = Math.max(1200, Math.min(1800, Math.round(Math.min(rawW, rawH) * 0.75)));
+    const diameter = Math.max(600, Math.round((rawW + rawH) / 2));
     return { w: diameter, h: diameter, shape: 'circle' };
   }
-  if (name === '沙发') {
-    return { ...orient(Math.min(3000, Math.max(rawW, rawH)), 950), shape: 'rect' };
-  }
-  if (name === '床') {
-    return { ...orient(2200, 2000), shape: 'rect' };
-  }
-  if (name === '电视') {
-    return { ...orient(1500, 180), shape: 'rect' };
-  }
-  if (name === '书桌') {
-    return { ...orient(Math.min(1600, Math.max(rawW, rawH)), Math.min(800, Math.min(rawW, rawH))), shape: 'rect' };
-  }
-  if (name === '衣柜') {
-    return { ...orient(Math.min(3600, Math.max(rawW, rawH)), Math.min(650, Math.min(rawW, rawH))), shape: 'rect' };
-  }
-  if (name === '娱乐家具') {
-    return { w: Math.min(1600, rawW), h: Math.min(1600, rawH), shape: 'rect' };
-  }
   return { w: rawW, h: rawH, shape: 'rect' };
+}
+
+function sourceDoorDirection(
+  wall: PlanWall,
+  direction: string,
+  gateLike: boolean,
+): Pick<PlanOpening, 'swing' | 'hinge'> {
+  const horizontal = Math.abs(wall.y1 - wall.y2) <= 1;
+  const ux = Math.sign(wall.x2 - wall.x1);
+  const uy = Math.sign(wall.y2 - wall.y1);
+  let sideX = 0;
+  let sideY = 0;
+  let hinge: PlanOpening['hinge'] | undefined;
+
+  if (horizontal) {
+    sideY = direction.includes('Top') ? 1 : -1;
+    if (!gateLike) {
+      const hingeAtLowX = direction.includes('Left');
+      hinge = (hingeAtLowX ? wall.x1 <= wall.x2 : wall.x1 >= wall.x2) ? 'start' : 'end';
+    }
+  } else {
+    sideX = direction.includes('Left') ? -1 : 1;
+    if (!gateLike) {
+      const hingeAtHighY = direction.includes('Top');
+      hinge = (hingeAtHighY ? wall.y1 >= wall.y2 : wall.y1 <= wall.y2) ? 'start' : 'end';
+    }
+  }
+  // doorSymbols 的 swing=1 指向墙轴线左侧法线 (-uy, ux)。
+  const swing: 1 | -1 = (-uy * sideX + ux * sideY) >= 0 ? 1 : -1;
+  return { swing, ...(hinge ? { hinge } : {}) };
 }
 
 function parseFloor(
@@ -485,7 +514,10 @@ function parseFloor(
     if (!wall) continue;
     const length = Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1);
     const width = Math.max(600, Math.round(Number(door.values[2]) || 900));
-    const isGate = /Gate|Yard/i.test(door.values[3] || '');
+    const doorType = door.values[3] || '';
+    const isGate = /Gate|Yard/i.test(doorType);
+    const direction = door.values[4] || '';
+    const geometry = sourceDoorDirection(wall, direction, /Gate|Yard|Plug|Shutter/i.test(doorType));
     openings.push({
       id: `xz-${floorId}-door-${door.id}`,
       wallId: wall.id,
@@ -493,6 +525,7 @@ function parseFloor(
       center: Math.round(Math.max(width / 2, Math.min(length - width / 2, length * (Number(door.values[1]) || 0.5)))),
       width,
       double: isGate && width >= 1500,
+      ...geometry,
       sillHeight: 0,
       lintelHeight: isGate ? 2700 : 2100,
       code: `M${++doorNo}`,
@@ -518,10 +551,10 @@ function parseFloor(
       ...(labelAreaHint(rawLabel) ? { areaHint: labelAreaHint(rawLabel) } : {}),
     });
   }
-  // 门洞在墙体显示上确实是缺口，但房间分区不能穿过门洞；只给分区算法补临时挡板。
+  // 源站的墙体会在门窗位置留出缺口；房间分区必须把两类洞口都补成临时挡板，
+  // 否则相邻房间会从窗户串成同一个连通域，导致客厅/餐厅/露台等被吞并。
   const roomBarriers: PlanWall[] = [...walls];
   for (const opening of openings) {
-    if (opening.kind !== 'door') continue;
     const wall = walls.find((item) => item.id === opening.wallId);
     if (!wall) continue;
     const length = Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1) || 1;
@@ -531,7 +564,7 @@ function parseFloor(
     const end = Math.min(length, opening.center + opening.width / 2);
     roomBarriers.push({
       ...wall,
-      id: `${wall.id}-door-barrier-${opening.id}`,
+      id: `${wall.id}-${opening.kind}-barrier-${opening.id}`,
       x1: wall.x1 + ux * start,
       y1: wall.y1 + uy * start,
       x2: wall.x1 + ux * end,

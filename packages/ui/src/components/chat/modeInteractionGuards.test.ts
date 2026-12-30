@@ -19,7 +19,7 @@ describe('固定角色工作台的聊天交互保护', () => {
   it('固定助手隐藏主智能体切换器，但保留模式团队入口', () => {
     expect(inputSource).toContain('computed(() => !!props.hideAgentBar || agentSwitchLocked.value)');
     expect(inputSource).not.toContain('agent-locked-badge');
-    expect(inputSource).toContain('<AgentPicker @select="onAgentSwitch" />');
+    expect(inputSource).not.toContain('<AgentPicker @select="onAgentSwitch" />');
     expect(inputSource).toContain('v-if="!agentBarHidden"');
     expect(inputSource).toContain('<ModeTeamPicker');
   });

@@ -68,9 +68,21 @@
             <strong><GitBranch :size="13" />调用图谱</strong>
             <small>{{ graphSubtitle }}</small>
           </div>
-          <button class="cg-icon-btn" :disabled="graphLoading || !graphPayload?.nodes.length" title="让图谱适应当前区域" aria-label="让图谱适应当前区域" @click="fitCodeGraph">
-            <Crosshair :size="13" />
-          </button>
+          <div class="cg-section-actions">
+            <button class="cg-icon-btn" :disabled="graphLoading || !graphPayload?.nodes.length" title="让图谱适应当前区域" aria-label="让图谱适应当前区域" @click="fitCodeGraph">
+              <Crosshair :size="13" />
+            </button>
+            <button
+              class="cg-icon-btn"
+              :disabled="graphLoading || !graphPayload?.nodes.length"
+              :title="graphFullscreen ? '退出全屏' : '全屏查看调用图谱'"
+              :aria-label="graphFullscreen ? '退出全屏' : '全屏查看调用图谱'"
+              @click="toggleGraphFullscreen"
+            >
+              <Minimize2 v-if="graphFullscreen" :size="13" />
+              <Maximize2 v-else :size="13" />
+            </button>
+          </div>
         </div>
 
         <div class="cg-graph-search">
@@ -106,7 +118,16 @@
         <div v-else-if="!graphPayload?.nodes.length" class="cg-graph-state">
           {{ graphPayload?.message || '暂无可展示的调用关系' }}
         </div>
-        <div v-else class="cg-flow-shell">
+        <div v-else class="cg-flow-shell" :class="{ 'is-fullscreen': graphFullscreen }">
+          <button
+            v-if="graphFullscreen"
+            class="cg-icon-btn cg-fs-close"
+            title="退出全屏"
+            aria-label="退出全屏"
+            @click="graphFullscreen = false"
+          >
+            <Minimize2 :size="15" />
+          </button>
           <VueFlow
             v-model:nodes="vfNodes"
             v-model:edges="vfEdges"
@@ -174,7 +195,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { VueFlow, useVueFlow, type Edge as FlowEdge, type Node as FlowNode } from '@vue-flow/core';
 import '@vue-flow/core/dist/style.css';
 import '@vue-flow/core/dist/theme-default.css';
@@ -183,6 +204,8 @@ import {
   Crosshair,
   GitBranch,
   Loader2,
+  Maximize2,
+  Minimize2,
   RefreshCw,
   Search,
 } from 'lucide-vue-next';
@@ -227,6 +250,7 @@ const selectedGraphNodeId = ref('');
 const vfNodes = ref<FlowNode[]>([]);
 const vfEdges = ref<FlowEdge[]>([]);
 let graphRequestSeq = 0;
+const graphFullscreen = ref(false);
 
 const unparsedHint = computed(() => {
   const u = st.value?.unparsedLanguages;
@@ -386,6 +410,16 @@ async function fitCodeGraph(): Promise<void> {
   await fitView({ padding: 0.12, maxZoom: 1.05 }).catch(() => {});
 }
 
+async function toggleGraphFullscreen(): Promise<void> {
+  graphFullscreen.value = !graphFullscreen.value;
+  await nextTick();
+  await fitCodeGraph();
+}
+
+function onGraphKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && graphFullscreen.value) graphFullscreen.value = false;
+}
+
 async function refresh() {
   actionError.value = '';
   const ok = await loadStatus();
@@ -493,9 +527,14 @@ async function doImpact() {
 }
 
 onMounted(async () => {
+  window.addEventListener('keydown', onGraphKeydown);
   await loadCapability();
   const ok = await loadStatus();
   if (ok) await loadGraph();
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGraphKeydown);
 });
 
 watch(
@@ -523,8 +562,8 @@ watch(
   gap: 8px;
   font-size: 13px;
 }
-.cg-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.cg-title { font-weight: 600; }
+.cg-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.cg-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .cg-tip { margin: 0; color: var(--color-text-secondary); font-size: 12px; line-height: 1.5; }
 .cg-sub { color: var(--color-text-secondary); font-size: 11px; line-height: 1.5; }
 .cg-line { font-size: 12px; }
@@ -615,6 +654,7 @@ code { padding: 0 3px; border-radius: 4px; background: rgba(127,127,127,.12); }
 }
 .cg-section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .cg-section-head > div { min-width: 0; display: grid; gap: 2px; }
+.cg-section-actions { display: flex; align-items: center; gap: 2px; flex: none; }
 .cg-section-head strong { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
 .cg-section-head small {
   overflow: hidden;
@@ -658,7 +698,28 @@ code { padding: 0 3px; border-radius: 4px; background: rgba(127,127,127,.12); }
     radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--color-text-primary, #334155) 11%, transparent) 1px, transparent 0);
   background-size: 18px 18px;
 }
+.cg-flow-shell.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  border-radius: 0;
+  background-color: var(--el-bg-color-overlay, #fff);
+}
+.cg-fs-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 5;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--glass-border, #dcdfe6);
+  background: var(--el-bg-color-overlay, #fff);
+}
 .cg-flow-shell :deep(.vue-flow) { height: 270px; background: transparent; }
+.cg-flow-shell.is-fullscreen :deep(.vue-flow) { flex: 1; height: 100%; }
 .cg-flow-shell :deep(.vue-flow__edge-text) { font-size: 9px; }
 .cg-node {
   width: 132px;

@@ -8,7 +8,6 @@ import { authMiddleware, getAuthMode } from '../auth.js';
 import { aclExistsSql } from '../services/resource-acl.js';
 import { userIsSuperAdmin } from '../rbac.js';
 import { db, resetBuiltinAgent } from '../db.js';
-import { DEFAULT_AGENT_PARAMS } from '../constants.js';
 import { validateModelPools } from '../services/model-pools.js';
 import '../enterprise/schema.js';
 
@@ -125,11 +124,11 @@ router.post('/', (req: Request, res: Response) => {
     b.description || null,
     b.avatar || null,
     b.systemPrompt || null,
-    b.temperature ?? DEFAULT_AGENT_PARAMS.temperature,
-    b.maxTokens ?? DEFAULT_AGENT_PARAMS.maxTokens,
-    b.topP ?? DEFAULT_AGENT_PARAMS.topP,
-    b.frequencyPenalty ?? DEFAULT_AGENT_PARAMS.frequencyPenalty,
-    b.presencePenalty ?? DEFAULT_AGENT_PARAMS.presencePenalty,
+    b.temperature ?? null,
+    b.maxTokens ?? null,
+    b.topP ?? null,
+    b.frequencyPenalty ?? null,
+    b.presencePenalty ?? null,
     b.platformId || null,
     b.modelId || null,
     JSON.stringify(b.workflow || { nodes: [], edges: [] }),

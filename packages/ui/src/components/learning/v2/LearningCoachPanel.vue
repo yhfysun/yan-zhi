@@ -144,18 +144,20 @@ onMounted(() => { void restoreConversation(); });
       <div v-if="streaming" class="lv2-coach-typing"><Sparkles :size="14" />正在组织追问…</div>
     </div>
 
-    <div class="lv2-coach-prompts">
-      <button v-for="prompt in prompts" :key="prompt" type="button" :disabled="sending || streaming" @click="send(prompt)">
-        {{ prompt }}
-      </button>
-    </div>
+    <div class="lv2-coach-composer">
+      <div class="lv2-coach-prompts">
+        <button v-for="prompt in prompts" :key="prompt" type="button" :disabled="sending || streaming" @click="send(prompt)">
+          {{ prompt }}
+        </button>
+      </div>
 
-    <form class="lv2-coach-compose" @submit.prevent="send()">
-      <textarea v-model="draft" rows="3" placeholder="说出你的理解、证据或卡住的位置" />
-      <button type="submit" :disabled="sending || streaming || !draft.trim()">
-        <Send :size="15" />{{ sending ? '发送中…' : '发送' }}
-      </button>
-    </form>
+      <form class="lv2-coach-compose" @submit.prevent="send()">
+        <textarea v-model="draft" rows="1" placeholder="说出你的理解、证据或卡住的位置" />
+        <button type="submit" :disabled="sending || streaming || !draft.trim()">
+          <Send :size="14" />{{ sending ? '发送中…' : '发送' }}
+        </button>
+      </form>
+    </div>
     <p v-if="error" class="lv2-coach-error" role="alert">{{ error }}</p>
   </section>
 </template>

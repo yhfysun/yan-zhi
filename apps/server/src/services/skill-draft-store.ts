@@ -57,3 +57,26 @@ export function insertSkillDraft(input: SkillDraftInsert): SkillDraftRow {
   );
   return db.prepare('SELECT * FROM skill_draft WHERE id = ?').get(id) as SkillDraftRow;
 }
+
+/** 列出草稿的元数据（A2 L3 固化回流用；不加载正文，避免大字段） */
+export function listSkillDraftProvenance(): Array<{
+  id: string;
+  title: string;
+  sourceConvId: string | null;
+  overview: unknown;
+}> {
+  const rows = db.prepare('SELECT id, title, source_conv_id, overview_json FROM skill_draft').all() as Array<{
+    id: string; title: string; source_conv_id: string | null; overview_json: string | null;
+  }>;
+  return rows.map((r) => {
+    let overview: unknown = null;
+    try { overview = r.overview_json ? JSON.parse(r.overview_json) : null; } catch { /* 坏 JSON 当空 */ }
+    return { id: r.id, title: r.title, sourceConvId: r.source_conv_id, overview };
+  });
+}
+
+/** 更新草稿 overview_json（A2 回流计数），只动这一列 */
+export function updateSkillDraftOverview(id: string, overview: unknown): void {
+  db.prepare('UPDATE skill_draft SET overview_json = ?, updated_at = ? WHERE id = ?')
+    .run(overview != null ? JSON.stringify(overview) : null, Date.now(), id);
+}

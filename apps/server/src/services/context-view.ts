@@ -22,7 +22,7 @@
  */
 import type { Message, Model } from '@yan-zhi/shared';
 import { effectiveContextLimit, resolveWindowBudgetFromPolicy, MAX_SESSION_MESSAGES } from '@yan-zhi/shared';
-import { ContextWindow, enforceBudget, isCoveredPrefix, isSyntheticMessageId, capStaleToolResults, juiceMessages, type SummaryCache } from '@yan-zhi/core';
+import { ContextWindow, enforceBudget, isCoveredPrefix, isSyntheticMessageId, capStaleToolResults, capStaleReasoning, juiceMessages, type SummaryCache } from '@yan-zhi/core';
 import { getLatestMessageSummary, insertMessageSummary, getRuntimeWindow } from '../db.js';
 // constants.ts 是**零依赖模块**（它自己的注释就写明"必须能被任意模块安全引入"），
 // 因此这里直接静态引用，不需要延迟注入 —— 窗口解析口径必须只有一处。
@@ -256,6 +256,9 @@ export async function buildContextView(opts: BuildContextViewOpts): Promise<Cont
   //   两者叠加，比单独 capStale 在同等信息量下省 30-50% token。
   payload = juiceMessages(payload, { keepRecent }).messages;
   payload = capStaleToolResults(payload, keepRecent);
+  // 老推理过程同样计入 tokenCount（window.ts:420），按相同两档分级压缩；
+  // 只改 reasoningContent 字段、保留非空串（DeepSeek 历史回传要求），不破坏工具配对。
+  payload = capStaleReasoning(payload, keepRecent);
 
   const cw = ContextWindow.forBudget(trigger, keepRecent, keepFirst);
   if (setSummaryModel) setSummaryModel(cw);

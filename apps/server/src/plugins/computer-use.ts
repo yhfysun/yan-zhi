@@ -2149,21 +2149,21 @@ Write-Output $found`;
     });
 
     // -- 截屏：临时区保存 + 返回路径/坐标偏移/screenshotUrl（UI 流式期间内嵌展示）；
-    //    模型本身看不到画面，需紧跟 image_analyze 完成视觉识别 --
+    //    截图由 attachImagesToMessages 自动注入视觉上下文，模型可直接看图操作 --
     ctx.registerTool({
       name: 'computer_screenshot',
       description:
         '截取屏幕画面并保存为 PNG：默认截取整个虚拟屏幕；传 window 时只截某个应用/窗口（模糊匹配标题，如 "钉钉"、"Excel"、"记事本"、"言智"，命中后自动把该窗口还原到前台再截），便于单独查看某个软件的界面、避免其它窗口干扰。' +
         '返回绝对路径、窗口/虚拟屏的左上角坐标（offsetX/offsetY）与尺寸，截图内像素坐标 + offset = 屏幕坐标，可直接喂给鼠标工具。' +
-        '注意：本工具只返回文件路径，你无法直接看到画面——需要识别屏幕内容或定位界面元素（按钮/输入框/聊天窗口等）时，' +
-        '必须紧接着调用 image_analyze 工具（path=返回的文件路径，prompt=描述你要找的元素及其位置）完成视觉识别，再按识别结果操作。可用 computer_list_windows 了解窗口布局。' +
+        '截图会随工具结果自动注入你的视觉上下文，直接看图操作即可，不需要再调用 image_analyze；' +
+        '定位按钮/输入框优先用 computer_get_ui_tree + computer_click_element（更准、更省 token），仅在需要视觉判断时用坐标点击。' +
         '临时截图约 30 分钟后自动清理；如需长期保留且任务已设置工作目录，传 save_as（相对工作目录的路径，如 "shots/登录页.png"）同时存一份到工作目录',
       inputSchema: {
         type: 'object',
         properties: {
           window: { type: 'string', description: '可选。只截取指定窗口：传标题关键字（如"钉钉"、"Excel"、"记事本"），大小写不敏感地匹配第一个可见窗口并自动还原到前台。匹配不到会返回当前所有可见窗口列表，可用列表里的准确标题重试。留空=截取整个桌面' },
           display: { type: 'string', description: '可选（Windows 多屏）。传 "list" 只返回各显示器的编号/分辨率/DPI/主副屏与左上角原点（不产图，供你决定截哪块）；传数字序号（如 "2"）则只截取第 2 块显示器的完整画面，返回的 offsetX/offsetY 即该屏原点，像素坐标+offset=屏幕坐标，可避免整虚拟屏并集带来的负原点与副屏空带问题。留空=截取整个虚拟屏（默认）。与 window 同时传时以 window 为准；macOS 忽略此参数' },
-          max_side: { type: 'number', description: '可选。把截图长边预缩放（HighQualityBicubic）到该像素上限（≥256，如 1568/2048），对齐所用视觉模型的输入预算，回传 screenshotScaleX/Y——喂给鼠标工具前需先乘回（屏幕=offset+像素/scale）。留空=不缩放（原始分辨率，坐标换算最直观）。4K/高 DPI 大图想省 token 或贴合模型上限时用' },
+          max_side: { type: 'number', description: '可选。把截图长边预缩放（HighQualityBicubic）到该像素上限（≥256，默认 1568），对齐视觉模型预算并省 token；回传 screenshotScaleX/Y——喂给鼠标工具前需先乘回（屏幕=offset+像素/scale）。传 0 表示不缩放（原始分辨率）' },
           save_as: { type: 'string', description: '可选。相对工作目录的保存路径（如 shots/登录页.png）；任务未设置工作目录时忽略此参数' },
         },
       },
@@ -2203,7 +2203,7 @@ Write-Output $found`;
               const done = (extra: Record<string, unknown>) => textResult({
                 file, screenshotUrl, ...extra, ...(keptTo ? { keptTo } : {}),
                 note: '按窗口截图：offsetX/offsetY 为该窗口左上角在屏幕坐标系中的位置（截图像素坐标 + offset = 屏幕坐标，可直接喂给鼠标工具）。screenshotUrl 供对话界面展示，与识别无关',
-                nextStep: `你看不到画面，请立即调用 image_analyze(path="${file}", prompt="描述窗口内容并给出你要操作的界面元素的位置") 完成视觉识别后再操作`,
+                nextStep: `截图已自动注入视觉上下文，直接看图操作；优先用 computer_get_ui_tree + computer_click_element 精准定位元素，必要时按 offsetX/offsetY 换算坐标`,
               }, { path: keptTo || file, name: path.basename(keptTo || file), category: 'intermediate' });
               if (MAC) {
                 const rb = await osa(ctx.adapter.shell!, `
@@ -2271,7 +2271,7 @@ Write-Output ('OK' + [string][char]9 + $f[0] + [string][char]9 + $f[1] + [string
                 file, screenshotUrl, offsetX: 0, offsetY: 0,
                 ...(keptTo ? { keptTo } : {}),
                 note: 'macOS：屏幕坐标与截图像素坐标一致（主屏）。screenshotUrl 供对话界面流式期间展示，与识别无关',
-                nextStep: `你看不到画面，请立即调用 image_analyze(path="${file}", prompt="描述屏幕内容并给出你要操作的界面元素的位置") 完成视觉识别后再操作`,
+                nextStep: `截图已自动注入视觉上下文，直接看图操作；优先用 computer_get_ui_tree + computer_click_element 精准定位元素，必要时按 offsetX/offsetY 换算坐标`,
               }, { path: keptTo || file, name: path.basename(keptTo || file), category: 'intermediate' });
             }
             // ---- 按单个显示器截图（Windows 多屏）：显式选屏，消除整虚拟屏并集的负原点与副屏空带 ----
@@ -2336,7 +2336,7 @@ $rows -join $nl`;
                   displays, count: displays.length,
                   note: `共 ${displays.length} 块显示器（坐标已按进程 DPI-awareness 统一）。传 display=<index> 只截该屏；该屏截图像素坐标 + originX/originY = 屏幕坐标。序号从 1 开始`,
                   nextStep: displays.length > 1
-                    ? '多屏环境：选择目标屏后调用 computer_screenshot(display="<index>") 单屏截图，再 image_analyze 识别（比整虚拟屏更准，无副屏空带）'
+                    ? '多屏环境：优先 computer_get_ui_tree(window=...) 读元素，必要时调用 computer_screenshot(display="<index>") 单屏截图（比整虚拟屏更准，无副屏空带）'
                     : '当前单屏，可直接 computer_screenshot() 截全屏，或传 display="1" 显式截取',
                 });
               }
@@ -2378,10 +2378,11 @@ Write-Output ('OK' + [string][char]9 + $x + [string][char]9 + $y + [string][char
                 offsetX: cap.x, offsetY: cap.y, width: cap.w, height: cap.h,
                 ...(keptTo ? { keptTo } : {}),
                 note: `单屏截图（第 ${idx} 块，${cap.dev}）：offsetX/offsetY 为该屏左上角屏幕坐标；截图像素坐标 + offset = 屏幕坐标，可直接喂鼠标工具。该图为整块显示器完整画面，无其它屏干扰、无并集空带。`,
-                nextStep: `你看不到画面，请立即调用 image_analyze(path="${file}", prompt="描述屏幕内容并给出你要操作的界面元素的位置") 完成视觉识别后再操作`,
+                nextStep: `截图已自动注入视觉上下文，直接看图操作；优先用 computer_get_ui_tree + computer_click_element 精准定位元素，必要时按 offsetX/offsetY 换算坐标`,
               }, { path: keptTo || file, name: path.basename(keptTo || file), category: 'intermediate' });
             }
-            const maxSideArg = Number((args as Record<string, unknown>)?.max_side);
+            const maxSideRaw = (args as Record<string, unknown>)?.max_side;
+            const maxSideArg = maxSideRaw === undefined ? 1568 : Number(maxSideRaw);
             const maxSide = Number.isFinite(maxSideArg) && maxSideArg >= 256 ? Math.floor(maxSideArg) : 0;
             const script = `${CU_DPI_PRE}
 Add-Type -AssemblyName System.Windows.Forms
@@ -2425,7 +2426,7 @@ Write-Output ('OK' + [string][char]9 + $b.X + [string][char]9 + $b.Y + [string][
               note: scaled
                 ? `坐标说明（已预缩放到 ${Number(iw)}×${Number(ih)}，原 ${sw}×${sh}）：屏幕坐标 = offset + 截图像素 / scale。即 屏幕X = ${ox} + 像素X / ${scaleX.toFixed(4)}，屏幕Y = ${oy} + 像素Y / ${scaleY.toFixed(4)}。喂给鼠标工具前务必先乘回，否则会点偏。`
                 : '坐标说明：鼠标工具使用屏幕坐标。单屏时与截图像素坐标一致；多屏时需将截图像素坐标加上 offsetX/offsetY。screenshotUrl 供对话界面流式期间展示，与识别无关',
-              nextStep: `你看不到画面，请立即调用 image_analyze(path="${file}", prompt="描述屏幕内容并给出你要操作的界面元素的位置") 完成视觉识别后再操作`,
+              nextStep: `截图已自动注入视觉上下文，直接看图操作；优先用 computer_get_ui_tree + computer_click_element 精准定位元素，必要时按 offsetX/offsetY 换算坐标`,
             }, { path: keptTo || file, name: path.basename(keptTo || file), category: 'intermediate' });
           },
           {},

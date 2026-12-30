@@ -1182,6 +1182,12 @@ defineExpose({
   padding: 2px;
 }
 
+/* 空态（EmptyState）在列表里吃满剩余高度居中（2026-12-29 空间审计：
+   0 任务时整屏下半空白）。非空态时该节点不存在，无副作用。 */
+.st-list :deep(.es-wrap) {
+  flex: 1;
+}
+
 .st-group {
   display: flex;
   flex-direction: column;

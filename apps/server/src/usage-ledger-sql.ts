@@ -46,6 +46,11 @@ export const USAGE_EVENT_SCHEMA = `
     estimated INTEGER NOT NULL DEFAULT 0,
     agent_job_id TEXT,
     agent_run_id TEXT,
+    -- 请求监控埋点（2026-12-29）：均为可空，存量行降级显示
+    first_token_ms INTEGER,
+    status_code INTEGER,
+    app TEXT,
+    latency_ms INTEGER,
     created_at INTEGER NOT NULL
   );
 `;
@@ -74,8 +79,9 @@ export const INSERT_USAGE_EVENT = `
   INSERT INTO usage_event
     (id, conversation_id, task_id, user_id, platform_id, model_id, source, kind, units,
      input_tokens, cache_read_tokens, cache_write_tokens, output_tokens,
-     cost_cny, price_snapshot_json, estimated, created_at)
-  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+     cost_cny, price_snapshot_json, estimated,
+     first_token_ms, status_code, app, latency_ms, created_at)
+  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 `;
 
 /** 写回提醒去重状态。`cost_warned_at` 只增不减（已预警过就不回退） */

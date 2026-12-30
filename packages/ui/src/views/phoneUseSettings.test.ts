@@ -24,7 +24,7 @@ describe('手机操作设置页', () => {
 
   it('关键按钮满足移动端 48px 触控高度并覆盖底部安全区', () => {
     expect(SRC).toMatch(/\.phone-use-btn\s*\{[\s\S]{0,100}min-height:\s*48px/);
-    expect(SRC).toContain('env(safe-area-inset-bottom)');
+    expect(SRC).toMatch(/env\(safe-area-inset-bottom(?:\s*,\s*0px)?\)/);
   });
 
   it('无线调试页提供配对、发现和 shell 验证入口，并明确后台屏边界', () => {

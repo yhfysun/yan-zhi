@@ -176,25 +176,38 @@
         <!-- Tab 2: 模型参数 -->
         <el-tab-pane label="模型参数" name="params">
           <div class="tab-inner">
+            <div class="param-hint">采样参数默认「跟随模型」（不发送给上游，由模型厂商默认或模型设置决定）；仅在明确需要覆盖时手动设置。</div>
             <div class="param-grid">
               <div class="param-item">
-                <div class="param-head"><span class="param-label">Temperature</span><span class="param-val">{{ form.temperature.toFixed(2) }}</span></div>
-                <el-slider v-model="form.temperature" :min="0" :max="2" :step="0.05" size="small" />
+                <div class="param-head">
+                  <span class="param-label">Temperature</span>
+                  <span class="param-val">{{ form.temperature == null ? '跟随模型' : form.temperature.toFixed(2) }}</span>
+                  <el-link v-if="form.temperature != null" type="primary" :underline="false" @click="form.temperature = null">清除</el-link>
+                </div>
+                <el-slider :model-value="form.temperature ?? 0.7" :min="0" :max="2" :step="0.05" size="small" @update:model-value="(v: number) => form.temperature = v" />
               </div>
               <div class="param-item">
-                <div class="param-head"><span class="param-label">Top P</span><span class="param-val">{{ form.topP.toFixed(2) }}</span></div>
-                <el-slider v-model="form.topP" :min="0" :max="1" :step="0.05" size="small" />
+                <div class="param-head">
+                  <span class="param-label">Top P</span>
+                  <span class="param-val">{{ form.topP == null ? '跟随模型' : form.topP.toFixed(2) }}</span>
+                  <el-link v-if="form.topP != null" type="primary" :underline="false" @click="form.topP = null">清除</el-link>
+                </div>
+                <el-slider :model-value="form.topP ?? 1" :min="0" :max="1" :step="0.05" size="small" @update:model-value="(v: number) => form.topP = v" />
               </div>
               <div class="param-item">
-                <div class="param-head"><span class="param-label">Max Tokens</span><span class="param-val">{{ form.maxTokens }}</span></div>
-                <el-slider v-model="form.maxTokens" :min="512" :max="MAX_TOKENS_SLIDER_MAX" :step="256" size="small" />
+                <div class="param-head">
+                  <span class="param-label">Max Tokens</span>
+                  <span class="param-val">{{ form.maxTokens == null ? '跟随模型' : form.maxTokens }}</span>
+                  <el-link v-if="form.maxTokens != null" type="primary" :underline="false" @click="form.maxTokens = null">清除</el-link>
+                </div>
+                <el-slider :model-value="form.maxTokens ?? 4096" :min="512" :max="MAX_TOKENS_SLIDER_MAX" :step="256" size="small" @update:model-value="(v: number) => form.maxTokens = v" />
               </div>
               <div class="param-item">
                 <div class="param-head"><span class="param-label">思考模式</span></div>
                 <!-- 取值对齐 2026-10 OpenAI 标准 reasoning_effort：minimal/low/medium/high/xhigh
-                     （'' = 关闭，请求不带该参数）；不支持某档位的模型由模型侧报错兜底。 -->
-                <el-select v-model="form.reasoningEffort" placeholder="关闭" size="small" style="width:100%">
-                  <el-option label="关闭" value="" /><el-option label="最小" value="minimal" />
+                     （'' = 跟随模型侧配置 / 不发送该参数）；不支持某档位的模型由模型侧报错兜底。 -->
+                <el-select v-model="form.reasoningEffort" placeholder="跟随模型" size="small" style="width:100%">
+                  <el-option label="跟随模型" value="" /><el-option label="最小" value="minimal" />
                   <el-option label="低" value="low" /><el-option label="中" value="medium" />
                   <el-option label="高" value="high" /><el-option label="超高" value="xhigh" />
                 </el-select>
@@ -429,14 +442,8 @@ const runtimeNodes = ref<RuntimeNode[]>([]);
 const mcpExpanded = reactive<Record<string, boolean>>({});
 const builtinToolsLoaded = ref(false);
 
-/**
- * 「Max Tokens」滑块上限。
- * ★ 与 `DEFAULT_AGENT_PARAMS.maxTokens` 同源（2026-10-10 收敛硬编码）——
- *   此前模板里裸写 65536，与后端默认值各写一份，是"改一处忘一处"的典型隐患。
- *   取默认值本身作为上限：再往上调没有实际收益（实测真实任务仅消耗约 7.7K token），
- *   反而容易让用户误以为"调满才够用"。
- */
-const MAX_TOKENS_SLIDER_MAX = DEFAULT_AGENT_PARAMS.maxTokens;
+/** 「Max Tokens」手动覆盖滑块上限（只是可滑范围，不是默认值；默认为 null = 跟随模型厂商） */
+const MAX_TOKENS_SLIDER_MAX = 65536;
 
 const form = ref<any>({
   name: '', description: '', systemPrompt: '', modelId: '', type: 'harness',
@@ -924,6 +931,7 @@ defineExpose({ save: handleSave, remove: handleDelete, reset: handleReset });
 .type-selector.disabled .type-card:hover { border-color: var(--el-border-color); color: var(--el-text-color-regular); }
 .type-card.active .type-icon { background: var(--color-primary); color: #fff; }
 
+.param-hint { font-size: var(--font-size-xs); color: var(--color-text-secondary); margin-bottom: 10px; }
 .param-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
 .param-item {
   display: flex; flex-direction: column; gap: 6px;

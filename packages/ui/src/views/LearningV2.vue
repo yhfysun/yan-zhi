@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 /**
  * Learning V2: unified, content-first learning surface.
  *
@@ -9,7 +9,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   BookOpen, Box, Brain, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck,
-  Ellipsis, Library, ListChecks, Maximize2, Minimize2, NotebookPen, PackageOpen, Play, Search, Sparkles, Wrench, X,
+  Ellipsis, Library, ListChecks, Maximize2, Minimize2, NotebookPen, PackageOpen, Play, Plus, Search, Sparkles, Video, Wrench, X,
 } from 'lucide-vue-next';
 import { useRouter } from 'vue-router';
 import {
@@ -45,7 +45,9 @@ import type {
   LearningV2Practice,
   LearningV2ReaderBook,
   LearningV2ReadingEntry,
+  LearningV2VideoRef,
 } from '@yan-zhi/shared/learning/v2-types';
+import { parseVideoLessonInput } from '@yan-zhi/shared/learning/video-source';
 import { getLearningV2ReadingForSubject } from '@yan-zhi/shared/learning/v2-library';
 import type { LearningSubjectContentPack } from '@yan-zhi/shared/learning/learning-content-pack';
 import {
@@ -59,13 +61,16 @@ import {
   visualLearningSubjectForKey,
 } from '@yan-zhi/shared/learning/visual-learning-scenes';
 import { api, isCapacitor } from '../api/client';
-import NoteQuickCreateDialog from '../components/notes/NoteQuickCreateDialog.vue';
+import { openChildWindow } from '../utils/childWindow';
+import NoteFloatingEditor from '../components/notes/NoteFloatingEditor.vue';
 import AlgorithmWorkbench from '../components/learning/AlgorithmWorkbench.vue';
 import LearningCoachPanel from '../components/learning/v2/LearningCoachPanel.vue';
 import LearningCodeLab from '../components/learning/v2/LearningCodeLab.vue';
 import LearningConversationRail from '../components/learning/v2/LearningConversationRail.vue';
 import LearningLibrary from '../components/learning/v2/LearningLibrary.vue';
 import LearningBookReader from '../components/learning/v2/LearningBookReader.vue';
+import VideoLessonPane from '../components/learning/v2/VideoLessonPane.vue';
+import VideoPlatformHub from '../components/learning/v2/VideoPlatformHub.vue';
 import LearningPracticeStudio from '../components/learning/v2/LearningPracticeStudio.vue';
 import KnowledgeGameLab from '../components/learning/v2/KnowledgeGameLab.vue';
 import RhythmKnowledgeGameLab from '../components/learning/v2/RhythmKnowledgeGameLab.vue';
@@ -92,7 +97,7 @@ import ZhouyiWorkbench from '../components/learning/zhouyi/ZhouyiWorkbench.vue';
 import ChatMessageList from '../components/chat/ChatMessageList.vue';
 import ChatInputArea from '../components/chat/ChatInputArea.vue';
 import { listStoredLearningContentPacks } from '../components/learning/v2/content-packs-storage';
-import { activeMode, leadOf, setLead, type LeadMode } from '../stores/mode';
+import { activeMode, leadOf, modeResetToken, setLead, type LeadMode } from '../stores/mode';
 import { conversationVisibleInMode } from '../utils/task-mode-visibility';
 import { useAgentStore } from '../stores/agent';
 import { useChat } from '../composables/chat/useChat';
@@ -256,6 +261,16 @@ const knowledgeGameLearningRecords = ref<Record<string, KnowledgeGameLearningRec
 const libraryOpen = ref(false);
 const readerOpen = ref(false);
 const readerBook = ref<LearningV2ReaderBook | null>(null);
+// 视频课工作台（P0）：videoLessons 存用户为「科目:课程:步骤」手动绑定的视频链接（localStorage 持久）。
+const VIDEO_LESSON_KEY = 'yz.learning.v2.video-lesson.v1';
+const videoOpen = ref(false);
+const videoActive = ref<LearningV2VideoRef | null>(null);
+const videoPaneKey = ref('');
+const videoLinkPrompt = ref(false);
+const videoLinkDraft = ref('');
+const videoLessons = ref<Record<string, LearningV2VideoRef>>(loadVideoLessons());
+// 视频馆（平台宫格入口，与图书馆同构）
+const videoHubOpen = ref(false);
 const mobileSubjectsOpen = ref(false);
 const mobileMoreOpen = ref(false);
 const mobileCoursePickerOpen = ref(false);
@@ -1111,60 +1126,6 @@ const sessionApplyLabel = computed(() =>
         : '待开始'
     : studioPracticeCompleted.value ? '已完成' : `${studios.value.studio.steps.length} 步`,
 );
-const sessionObjective = computed(() => {
-  if (sessionStage.value === 'practice') return currentQuiz.value?.focus || '用一组本课判断检查理解。';
-  if (sessionStage.value === 'apply') return knowledgeGame.value?.goal || studios.value.studio.title;
-  if (sessionStage.value === 'coach') return subject.value.coach.opening;
-  return currentLessonStep.value?.objective || coursePlan.value.plainLanguageGoal;
-});
-const sessionEvidence = computed(() => {
-  if (sessionStage.value === 'practice') {
-    if (practiceScope.value === 'subject') {
-      return quizAllSubmitted.value
-        ? `全科题库已完成 ${quizScore.value}/${quizTotal.value}；本课练习仍需完成 ${courseQuizSubmittedCount.value}/${courseQuizTotal.value}。`
-        : `全科练习已作答 ${quizSubmittedCount.value}/${quizTotal.value}；本课完成度仍按当前课程 ${courseQuizSubmittedCount.value}/${courseQuizTotal.value} 计算。`;
-    }
-    if (!quizAllSubmitted.value) return `完成本课 ${quizTotal.value} 道判断，并查看每题反馈。`;
-    if (courseCodeLab.value && !hasCodeEvidence('practice')) {
-      return `判断题已完成 ${quizScore.value}/${quizTotal.value}；还需要运行一次代码跟做。`;
-    }
-    return courseCodeLab.value
-      ? `判断题已完成 ${quizScore.value}/${quizTotal.value}，代码跟做已留下运行证据。`
-      : `已完成 ${quizTotal.value} 题，答对 ${quizScore.value} 题；错题可回原文复习。`;
-  }
-  if (sessionStage.value === 'apply') {
-    if (knowledgeGame.value) {
-      const evidence = knowledgeGameEvidenceFor(selectedCourseName.value);
-      const summary = currentKnowledgeGameSummary.value;
-      if (summary.complete) {
-        return `首次误差 ${summary.firstAttemptCost}，第五次误差 ${summary.fifthAttemptCost}，游戏外迁移题通过；学习效果证据已完整。`;
-      }
-      if (evidence) {
-        return `本轮规则验证已通过；同一学习者 ${summary.attemptCount}/5 次重复游玩，迁移题${summary.transferPassed ? '已通过' : '待完成'}。`;
-      }
-      return '先通过一轮知识游戏，再累计第 1 至第 5 次游玩并完成游戏外迁移题。';
-    }
-    if (courseCodeLab.value && hasCodeEvidence('apply')) {
-      return '课程代码已运行通过，退出码、输出与运行环境已记入本课证据。';
-    }
-    return studioPracticeCompleted.value
-      ? '实践产出已提交，并回到本课继续。'
-      : `完成 ${studios.value.studio.steps.length} 个实践步骤并提交产出。`;
-  }
-  if (sessionStage.value === 'coach') return '围绕当前知识点提问、复盘或整理笔记。';
-  return currentLessonStep.value?.checkpoint || '能用自己的话解释本步机制，并指出一个常见偏差。';
-});
-const sessionOutput = computed(() =>
-  sessionStage.value === 'practice'
-    ? practiceScope.value === 'subject'
-      ? `${subject.value.name}全科题库 ${quizTotal.value} 题`
-      : `本课程题库 ${quizTotal.value} 题`
-    : knowledgeGame.value
-      ? knowledgeGame.value.output
-    : courseCodeLab.value
-      ? `${courseCodeLab.value.apply.title} · 可运行源码与运行证据`
-      : studios.value.output,
-);
 const sessionLearnDone = computed(() => lessonFinished.value || currentCourseCompleted.value);
 const sessionPracticeDone = computed(() =>
   courseQuizAllSubmitted.value
@@ -1536,6 +1497,11 @@ function onMobileBack(event: Event): void {
     contentManagerOpen.value = false;
     return;
   }
+  if (videoHubOpen.value) {
+    event.preventDefault();
+    videoHubOpen.value = false;
+    return;
+  }
   if (libraryOpen.value) {
     event.preventDefault();
     closeLibrary();
@@ -1720,7 +1686,17 @@ function goLessonPractice() {
   selectPage('practice');
 }
 
-function openNote(title: string, content: string) {
+/** 写笔记：桌面端直接开真·独立 OS 窗口（可拖边缩放、位置尺寸记忆）；仅非桌面端降级为内嵌弹窗 */
+async function openNote(title: string, content: string) {
+  const opened = await openChildWindow({
+    key: 'note-window',
+    route: '/standalone/note',
+    payload: { title, content, categoryName: '学习' },
+    width: 760,
+    height: 620,
+    rememberBounds: true,
+  });
+  if (opened) return;
   noteTitle.value = title;
   noteContent.value = content;
   noteVisible.value = true;
@@ -1761,6 +1737,109 @@ function subjectReaderBook(entry: LearningV2ReadingEntry): LearningV2ReaderBook 
 function closeReadingBook() {
   readerOpen.value = false;
   readerBook.value = null;
+}
+
+// ── 视频课工作台（P0）───────────────────────────────────────────
+function loadVideoLessons(): Record<string, LearningV2VideoRef> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(VIDEO_LESSON_KEY) || '{}') as Record<string, unknown>;
+    return raw && typeof raw === 'object' ? (raw as Record<string, LearningV2VideoRef>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function persistVideoLessons() {
+  try {
+    localStorage.setItem(VIDEO_LESSON_KEY, JSON.stringify(videoLessons.value));
+  } catch {
+    /* 配额或隐私模式，内存态仍可用 */
+  }
+}
+
+const currentVideoKey = computed(() =>
+  `${selectedSubjectKey.value}:${selectedCourse.value?.id || selectedCourseName.value}:${lessonStep.value}`,
+);
+// 笔记文档按课时分桶（一课多文档 tab），与步骤级视频绑定键分离。
+const currentVideoDocKey = computed(() =>
+  `${selectedSubjectKey.value}:${selectedCourse.value?.id || selectedCourseName.value}`,
+);
+
+// 当前步骤的视频：优先用户绑定，其次课程数据里内置的 step.video。
+const currentStepVideo = computed<LearningV2VideoRef | null>(() =>
+  videoLessons.value[currentVideoKey.value]
+  || (currentLessonStep.value as { video?: LearningV2VideoRef } | undefined)?.video
+  || null,
+);
+
+function openVideoLesson(video: LearningV2VideoRef | null) {
+  if (!video) return;
+  switchLearningLead('human');
+  videoPaneKey.value = currentVideoDocKey.value;
+  videoActive.value = video;
+  videoOpen.value = true;
+}
+
+// 视频学习独立窗关闭 → 主进程发 learning-video:merge-back，自动合并回主窗工作台。
+let offVideoMergeBack: (() => void) | null = null;
+function mergeBackVideoWindow(payload: { video?: LearningV2VideoRef; storageKey?: string; defaultTitle?: string } | null) {
+  // 载荷为空时回落到主窗最近视频，保证「关窗即自动合并」不落空
+  const video = payload?.video || videoActive.value || currentStepVideo.value;
+  if (!video) return;
+  switchLearningLead('human');
+  if (payload?.storageKey) videoPaneKey.value = payload.storageKey;
+  videoActive.value = video;
+  videoOpen.value = true;
+}
+
+// 视频馆打开平台/续播：工作台文档按视频源分桶（hub:域名），与课时绑定互不干扰。
+function openVideoFromHub(video: LearningV2VideoRef) {
+  videoHubOpen.value = false;
+  libraryOpen.value = false;
+  switchLearningLead('human');
+  let host: string = video.platform;
+  try {
+    host = new URL(video.url).hostname;
+  } catch { /* 保留 platform 兜底 */ }
+  videoPaneKey.value = `hub:${host}`;
+  videoActive.value = video;
+  videoOpen.value = true;
+}
+
+function openVideoLinkPrompt() {
+  videoLinkDraft.value = '';
+  videoLinkPrompt.value = true;
+}
+
+function confirmVideoLink() {
+  const parsed = parseVideoLessonInput(videoLinkDraft.value);
+  if (!parsed) {
+    videoLinkDraft.value = '';
+    return;
+  }
+  videoLessons.value = { ...videoLessons.value, [currentVideoKey.value]: parsed };
+  persistVideoLessons();
+  videoLinkPrompt.value = false;
+  videoLinkDraft.value = '';
+  openVideoLesson(parsed);
+}
+
+function removeCurrentVideo() {
+  const next = { ...videoLessons.value };
+  delete next[currentVideoKey.value];
+  videoLessons.value = next;
+  persistVideoLessons();
+}
+
+function closeVideoLesson() {
+  videoOpen.value = false;
+  videoActive.value = null;
+}
+
+function exportVideoNotes(markdown: string, title: string) {
+  const fallback = videoActive.value?.title || coursePlan.value.title;
+  closeVideoLesson();
+  openNote(title || fallback, markdown);
 }
 
 function selectMobileCourse(name: string) {
@@ -1809,7 +1888,7 @@ function handleGotoSubject(key: string): void {
   activePage.value = 'overview';
 }
 
-type MobileLearningAction = 'visual' | 'studio' | 'practice' | 'coach' | 'content' | 'library';
+type MobileLearningAction = 'visual' | 'studio' | 'practice' | 'coach' | 'content' | 'library' | 'video';
 
 function closeMobileMore(restoreFocus = false): void {
   mobileMoreOpen.value = false;
@@ -1835,6 +1914,7 @@ function runMobileLearningAction(action: MobileLearningAction): void {
   if (action === 'coach') selectPage('coach');
   if (action === 'content') contentManagerOpen.value = true;
   if (action === 'library') libraryOpen.value = true;
+  if (action === 'video') videoHubOpen.value = true;
 }
 
 function onMobileMoreOutside(event: PointerEvent): void {
@@ -1863,6 +1943,10 @@ function onKeydown(event: KeyboardEvent) {
   if (mobileSubjectsOpen.value && event.key === 'Escape') {
     event.preventDefault();
     closeMobileSubjects(true);
+    return;
+  }
+  if (videoHubOpen.value && event.key === 'Escape') {
+    videoHubOpen.value = false;
     return;
   }
   if (libraryOpen.value && event.key === 'Escape') {
@@ -1975,6 +2059,14 @@ watch(activePage, async (page, previous) => {
   if (page === 'lesson') (specializedStudyRoot.value || lessonRoot.value)?.focus();
   if (page === 'studio') studioRoot.value?.focus();
 });
+watch(modeResetToken, () => {
+  if (activeMode.value !== 'learning') return;
+  closeMobileMore();
+  closeMobileSubjects();
+  libraryOpen.value = false;
+  videoHubOpen.value = false;
+  selectPage('overview');
+});
 watch(mobileMoreOpen, async (open) => {
   stopMobileMoreOutsideListener();
   if (open) {
@@ -2014,6 +2106,7 @@ onMounted(async () => {
   window.addEventListener('keydown', onKeydown);
   window.addEventListener('popstate', onStudyPopState);
   document.addEventListener('yz:mobile-back', onMobileBack);
+  offVideoMergeBack = (window as any).electronAPI?.childWindow?.onLearningVideoMergeBack?.(mergeBackVideoWindow) || null;
   compactMediaQuery = window.matchMedia?.('(max-width: 900px)') || null;
   if (compactMediaQuery) {
     compactMediaListener = (event: MediaQueryListEvent) => { isCompactLayout.value = event.matches; };
@@ -2051,6 +2144,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown);
   window.removeEventListener('popstate', onStudyPopState);
   document.removeEventListener('yz:mobile-back', onMobileBack);
+  offVideoMergeBack?.();
+  offVideoMergeBack = null;
   clearStudyHistoryMarker();
   if (compactMediaQuery && compactMediaListener) {
     compactMediaQuery.removeEventListener?.('change', compactMediaListener);
@@ -2074,14 +2169,26 @@ onBeforeUnmount(() => {
   <div
     v-if="subject"
     class="lv2"
-        :class="{ 'study-full': studyImmersive, 'study-embedded': isStudySurface && !studyImmersive, 'study-lesson': activePage === 'lesson', 'subjects-collapsed': subjectsCollapsed, 'dense-layout': isDenseLayout, 'is-learning-ai': lead === 'ai', 'is-library-open': libraryOpen }"
+        :class="{ 'study-full': studyImmersive, 'study-embedded': isStudySurface && !studyImmersive, 'study-lesson': activePage === 'lesson', 'subjects-collapsed': subjectsCollapsed, 'dense-layout': isDenseLayout, 'is-learning-ai': lead === 'ai', 'is-library-open': libraryOpen, 'is-video-hub-open': videoHubOpen }"
     :style="{ '--lv2-accent': subject.accent, '--lv2-tint': subject.tint }"
     :data-yz-annotate-id="activePage === 'lesson' ? 'learning-v2-lesson' : `learning-v2-${activePage}`"
     data-yz-annotate-label="学习"
     :data-learning-ready="learningReady ? 'true' : 'false'"
   >
     <section
-      v-if="libraryOpen"
+      v-if="videoHubOpen"
+      class="lv2-video-hub-page"
+      :style="{ '--lv2-accent': subject.accent, '--lv2-tint': subject.tint }"
+      aria-label="视频馆"
+    >
+      <VideoPlatformHub
+        @open-video="openVideoFromHub"
+        @close="videoHubOpen = false"
+      />
+    </section>
+
+    <section
+      v-else-if="libraryOpen"
       ref="libraryPage"
       class="lv2-library-page lv2-library-shell"
       :style="{ '--lv2-accent': subject.accent, '--lv2-tint': subject.tint }"
@@ -2091,7 +2198,6 @@ onBeforeUnmount(() => {
         :records="libraryRecords"
         :accent="subject.accent"
         :tint="subject.tint"
-        @close="closeLibrary"
         @open-book="openLibraryBook"
         @read-book="openReadingBook"
         @goto-subject="handleGotoSubject"
@@ -2169,6 +2275,9 @@ onBeforeUnmount(() => {
           <button type="button" @click="libraryOpen = true">
             <Library :size="15" /><span><b>图书馆</b><small>小说、名著、漫画与书架</small></span><ChevronRight :size="14" />
           </button>
+          <button type="button" data-video-hub-entry @click="videoHubOpen = true">
+            <Video :size="15" /><span><b>视频馆</b><small>国家平台、B站与你的学习视频源</small></span><ChevronRight :size="14" />
+          </button>
           <button type="button" @click="openLearningPage('review')">
             <Brain :size="15" /><span><b>复习</b><small>{{ subject.review.due }} 个薄弱点到期</small></span><ChevronRight :size="14" />
           </button>
@@ -2204,6 +2313,9 @@ onBeforeUnmount(() => {
             </button>
             <button type="button" class="lv2-ai-head-button" @click="libraryOpen = true">
               <Library :size="15" /><span>图书馆</span>
+            </button>
+            <button type="button" class="lv2-ai-head-button" data-video-hub-entry @click="videoHubOpen = true">
+              <Video :size="15" /><span>视频馆</span>
             </button>
           </div>
         </header>
@@ -2425,6 +2537,9 @@ onBeforeUnmount(() => {
             <button type="button" role="menuitem" data-mobile-action="library" @click="runMobileLearningAction('library')">
               <Library :size="17" /><span>图书馆</span>
             </button>
+            <button type="button" role="menuitem" data-mobile-action="video" @click="runMobileLearningAction('video')">
+              <Video :size="17" /><span>视频馆</span>
+            </button>
           </section>
         </div>
       </header>
@@ -2452,6 +2567,7 @@ onBeforeUnmount(() => {
           <button class="lv2-tool-chip" type="button" @click="selectPage('coach')">陪练</button>
           <button class="lv2-library-button" type="button" title="管理科目数据" aria-label="管理科目数据" @click="contentManagerOpen = true"><PackageOpen :size="17" /><span>科目数据</span></button>
           <button class="lv2-library-button" type="button" title="打开公共图书馆" aria-label="打开公共图书馆" @click="libraryOpen = true"><Library :size="17" /><span>图书馆</span></button>
+          <button class="lv2-library-button" type="button" title="打开视频馆" aria-label="打开视频馆" data-video-hub-entry @click="videoHubOpen = true"><Video :size="17" /><span>视频馆</span></button>
           <button
             v-if="isStudySurface"
             type="button"
@@ -2891,9 +3007,6 @@ onBeforeUnmount(() => {
             :step-label="sessionStepLabel"
             :practice-label="sessionPracticeLabel"
             :apply-label="sessionApplyLabel"
-            :objective="sessionObjective"
-            :evidence="sessionEvidence"
-            :output="sessionOutput"
             :learn-done="sessionLearnDone"
             :practice-done="sessionPracticeDone"
             :apply-done="sessionApplyDone"
@@ -3147,7 +3260,31 @@ onBeforeUnmount(() => {
                   :text="`${currentLessonStep?.title || ''}。${currentLessonStep?.body || ''}。${currentLessonStep?.practice || ''}。${currentLessonStep?.checkpoint || ''}。${currentLessonStep?.note || ''}`"
                   label="朗读本步"
                 />
+                <button v-if="currentStepVideo" class="lv2-lesson-note-action lv2-lesson-video-action" type="button" data-learning-video-entry @click="openVideoLesson(currentStepVideo)">
+                  <Play :size="14" />看视频
+                </button>
+                <button
+                  v-if="videoLessons[currentVideoKey] || !currentStepVideo"
+                  class="lv2-lesson-note-action"
+                  type="button"
+                  data-learning-video-add
+                  @click="openVideoLinkPrompt"
+                >
+                  <Plus :size="14" />{{ currentStepVideo ? '换视频' : '添加视频' }}
+                </button>
                 <button class="lv2-lesson-note-action" type="button" @click="openNote(coursePlan.title, currentLessonStep?.body || '')"><NotebookPen :size="14" />自由笔记</button>
+              </div>
+              <div v-if="videoLinkPrompt" class="lv2-video-bind" data-video-bind>
+                <input
+                  v-model="videoLinkDraft"
+                  type="text"
+                  placeholder="粘贴视频链接：B站 / 智慧高教 / 中国大学MOOC / mp4 直链…"
+                  aria-label="视频链接"
+                  @keydown.enter.prevent="confirmVideoLink"
+                />
+                <button type="button" class="primary" :disabled="!parseVideoLessonInput(videoLinkDraft)" @click="confirmVideoLink">绑定并打开</button>
+                <button v-if="videoLessons[currentVideoKey]" type="button" data-video-unbind @click="removeCurrentVideo(); videoLinkPrompt = false">解除绑定</button>
+                <button type="button" @click="videoLinkPrompt = false">取消</button>
               </div>
               <LearningEventDetailDialog
                 :event="activeEventDetail"
@@ -3183,18 +3320,18 @@ onBeforeUnmount(() => {
                   </a>
                 </section>
                 <section class="ln-block">
-                  <h4>我的笔记</h4>
-                  <button type="button" class="ln-write" @click="openNote(coursePlan.title, currentLessonStep?.body || '')">写一条笔记</button>
-                  <p class="ln-hint">在本页就地编辑，不会弹出窗口。</p>
+                  <div class="ln-head">
+                    <h4>我的笔记</h4>
+                    <button type="button" class="ln-write" @click="openNote(currentLessonStep?.title || coursePlan.title, '')">写一条笔记</button>
+                  </div>
+                  <!-- 非桌面端降级浮层；桌面端 openNote 直接开独立 OS 窗口 -->
+                  <NoteFloatingEditor
+                    v-model:visible="noteVisible"
+                    :title="noteTitle"
+                    :content="noteContent"
+                    category-name="学习"
+                  />
                 </section>
-                <!-- 页内面板：就地展开笔记编辑器，不再弹全屏 modal -->
-                <NoteQuickCreateDialog
-                  v-model:visible="noteVisible"
-                  :title="noteTitle"
-                  :content="noteContent"
-                  category-name="学习"
-                  inline
-                />
               </div>
             </ResizablePane>
             </div>
@@ -3532,6 +3669,23 @@ onBeforeUnmount(() => {
     </Teleport>
 
     <Teleport to="body">
+      <div
+        v-if="videoOpen && videoActive"
+        class="lv2-video-layer"
+        :style="{ '--lv2-accent': subject.accent, '--lv2-tint': subject.tint, '--lv2-surface': '#fff', '--lv2-line': '#d8ded9', '--lv2-muted': '#748078' }"
+      >
+        <VideoLessonPane
+          :key="videoPaneKey || currentVideoKey"
+          :video="videoActive"
+          :storage-key="videoPaneKey || currentVideoDocKey"
+          :default-title="currentLessonStep?.title || coursePlan.title"
+          @close="closeVideoLesson"
+          @export-notes="exportVideoNotes"
+        />
+      </div>
+    </Teleport>
+
+    <Teleport to="body">
       <div v-if="mobileSubjectsOpen" class="lv2-mobile-sheet-mask" :style="{ '--lv2-accent': subject.accent, '--lv2-tint': subject.tint }" @click.self="closeMobileSubjects(true)">
         <section ref="mobileSubjectSheet" class="lv2-mobile-subject-sheet" role="dialog" aria-modal="true" aria-labelledby="lv2-mobile-subject-title">
           <header>
@@ -3670,5 +3824,59 @@ onBeforeUnmount(() => {
 @media (max-width: 600px) {
   .lv2-vocab-overlay { padding: 0; }
   .lv2-vocab-panel { width: 100%; height: 100%; max-height: none; border-radius: 0; }
+}
+
+/* ── 视频课工作台（P0）────────────────────────────────────────── */
+.lv2-video-hub-page {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--lv2-surface, #fff);
+}
+.lv2-video-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 3300;
+  display: flex;
+  flex-direction: column;
+  background: var(--lv2-bg, #f2f4f2);
+}
+.lv2-video-layer > * { min-height: 0; }
+.lv2-video-bind {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+.lv2-video-bind input {
+  min-width: 240px;
+  flex: 1;
+  padding: 8px 10px;
+  border: 1px solid var(--lv2-line, #d8ded9);
+  border-radius: 8px;
+  background: var(--lv2-surface, #fff);
+  color: inherit;
+  font-size: 11px;
+}
+.lv2-video-bind button {
+  padding: 8px 12px;
+  border: 1px solid var(--lv2-line, #d8ded9);
+  border-radius: 8px;
+  background: var(--lv2-surface, #fff);
+  color: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.lv2-video-bind button.primary {
+  border-color: var(--lv2-accent, #3f8a67);
+  background: var(--lv2-accent, #3f8a67);
+  color: #fff;
+}
+.lv2-video-bind button.primary:disabled { opacity: 45%; cursor: default; }
+.lv2-lesson-video-action { color: var(--lv2-accent, #3f8a67) !important; }
+@media (max-width: 900px) {
+  .lv2-video-layer { z-index: 260; }
 }
 </style>

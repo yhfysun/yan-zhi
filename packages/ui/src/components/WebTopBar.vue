@@ -416,7 +416,7 @@ import {
   Minus, FullScreen, CopyDocument, Close, Moon, Sunny, ChatDotRound, Monitor, Setting, Collection,
   More, Cpu, Tools, Files, User, Link, Platform, MagicStick, Memo, Box, DataLine, Operation, Share, Refresh, Key,
   Search, SwitchButton, Notebook, Bell, CircleCheck, WarningFilled, Tickets, Postcard, Message, Timer,
-  ChatLineSquare, Promotion, Picture,
+  ChatLineSquare, Promotion, Picture, Reading, Film, Star,
 } from '@element-plus/icons-vue';
 import { Gamepad2 } from 'lucide-vue-next';
 import { useSettingsStore } from '../stores/settings';
@@ -437,6 +437,8 @@ import { setTitleBarOverlayOpen } from '../composables/useTitleBarOverlay';
 import { openFeedbackDialog } from '../composables/useFeedbackDialog';
 import { useNetworkEdition } from '../composables/useNetworkEdition';
 import { useWellbeingStore } from '../stores/wellbeing';
+import { usePetStore } from '../stores/pet';
+import { HAS_PET_ASSETS } from '../components/pet/pet-assets';
 const CommandPalette = defineAsyncComponent(() => import('./common/CommandPalette.vue'));
 import ModeSwitcher from './workbench/ModeSwitcher.vue';
 import WorkspaceModeSwitch from './workbench/WorkspaceModeSwitch.vue';
@@ -651,9 +653,47 @@ async function openPluginWindowEntry(composite: string): Promise<void> {
   }
 }
 
+const petStore = usePetStore();
+
 // 「更多」下拉：按「能力 / 数据 / 连接」三组 hover 二级展开 + 底部独立项（记忆/插件/插件注入）
 // MCP 不再单列：已并入 /tools 工具页「MCP 服务」tab
 const moreItems = computed<HoverMenuItem[]>(() => [
+  // 工作台常用入口（2026-12-30）：侧栏标签曾被隐藏，定时任务等页面一度无菜单直达。
+  {
+    key: 'group-workbench',
+    label: '工作台',
+    icon: Timer,
+    children: [
+      { key: 'scheduled-tasks', label: '定时任务', icon: Timer, path: '/scheduled-tasks', desc: '定时对话 · 工作流 · Runbook' },
+      { key: 'publish-queue', label: '发布中心', icon: Promotion, path: '/publish-queue', desc: '发布队列与记录' },
+      { key: 'task-board', label: '任务看板', icon: Notebook, path: '/task-board', desc: '议题层任务看板' },
+      { key: 'audit', label: '审计时间线', icon: CircleCheck, path: '/audit', desc: '运行与工具调用记录' },
+    ],
+  },
+  // 宠物伴星：不只在设置页里藏一层，顶栏直接给开关与设置入口（受打包资源选择集门控）
+  ...(HAS_PET_ASSETS
+    ? [{
+        key: 'group-pet',
+        label: '宠物伴星',
+        icon: Star,
+        children: [
+          {
+            key: 'pet-toggle',
+            label: petStore.settings.enabled ? '隐藏桌面宠物' : '显示桌面宠物',
+            icon: Star,
+            desc: 'Alt+P 也可开关',
+            check: petStore.settings.enabled,
+          },
+          {
+            key: 'pet-settings',
+            label: '宠物设置',
+            icon: Setting,
+            path: '/settings?pane=pet',
+            desc: '形象、动作与提醒',
+          },
+        ],
+      }]
+    : []),
   mergeIntoGroup({
     key: 'group-capability',
     label: '能力',
@@ -678,6 +718,16 @@ const moreItems = computed<HoverMenuItem[]>(() => [
       { key: 'memory', label: '记忆管理', icon: Memo, path: '/memory', desc: '长期记忆与检索治理' },
     ],
   }, 'data'),
+  // 内容馆（问题账本 #22）：图书馆/视频馆独立入口，不绑学习模式
+  {
+    key: 'group-halls',
+    label: '内容馆',
+    icon: Reading,
+    children: [
+      { key: 'hall-library', label: '图书馆', icon: Reading, path: '/library', desc: '小说、名著、漫画与书架' },
+      { key: 'hall-video', label: '视频馆', icon: Film, path: '/video-hub', desc: '视频课、时间线笔记与思维导图' },
+    ],
+  },
   mergeIntoGroup({
     key: 'group-connection',
     label: '连接',
@@ -952,6 +1002,18 @@ function suppressMore() {
 
 function onMoreSelect(item: HoverMenuItem) {
   suppressMore();
+  if (item.key === 'pet-toggle') {
+    const next = !petStore.settings.enabled;
+    petStore.update({ enabled: next });
+    try {
+      const petApi = (window as any).electronAPI?.pet;
+      if (petApi) {
+        if (next) void petApi.open();
+        else void petApi.close();
+      }
+    } catch { /* 非桌面端或窗口已关：只同步设置态 */ }
+    return;
+  }
   if (item.key === 'remote-control') {
     // /remote 是全屏裸路由：主窗口内跳转会整个盖住应用且没有返回钮；主进程
     // window.open 同源地址又被 setWindowOpenHandler 拦 —— 桌面端走独立子窗口

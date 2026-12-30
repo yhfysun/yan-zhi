@@ -67,18 +67,22 @@ async function save() {
   <Teleport to="body" :disabled="inline">
     <div v-if="visible" :class="inline ? 'nqc-inline' : 'nqc-mask'" @click.self="close">
       <div class="nqc-dialog" :class="{ 'is-inline': inline }">
-        <div class="nqc-head">
+        <div v-if="!inline" class="nqc-head">
           记到笔记
-          <button v-if="inline" type="button" class="nqc-close" aria-label="关闭笔记面板" @click="close">×</button>
         </div>
-        <input v-model="title" class="nqc-title" placeholder="标题" @keyup.enter="save" />
-        <input v-model="categoryName" class="nqc-cat" list="nqc-category-options" placeholder="分类（可选，输入即建）" />
-        <datalist id="nqc-category-options">
-          <option value="学习"></option>
-          <option value="工作"></option>
-          <option value="生活"></option>
-        </datalist>
-        <textarea v-model="content" class="nqc-content" rows="6" placeholder="内容（Markdown）"></textarea>
+        <div v-else class="nqc-inline-bar">
+          <button type="button" class="nqc-close" aria-label="关闭笔记面板" @click="close">×</button>
+        </div>
+        <input v-model="title" class="nqc-title" placeholder="笔记标题" @keyup.enter="save" />
+        <template v-if="!(inline && categoryName)">
+          <input v-model="categoryName" class="nqc-cat" list="nqc-category-options" placeholder="分类（可选，输入即建）" />
+          <datalist id="nqc-category-options">
+            <option value="学习"></option>
+            <option value="工作"></option>
+            <option value="生活"></option>
+          </datalist>
+        </template>
+        <textarea v-model="content" class="nqc-content" :rows="inline ? 4 : 6" :placeholder="inline ? '记下本步心得，支持 Markdown' : '内容（Markdown）'"></textarea>
         <div v-if="error" class="nqc-error">{{ error }}</div>
         <div class="nqc-ops">
           <button class="nqc-mini" @click="close">取消</button>
@@ -124,11 +128,14 @@ async function save() {
 }
 .nqc-primary:disabled { opacity: .6; cursor: default; }
 /* inline：沉浸学习台内就地展开，无遮罩/无 fixed，尺寸收窄并贴合浅色阅读表面 */
-.nqc-inline { margin-top: 12px; }
+.nqc-inline { margin-top: 10px; }
 .nqc-dialog.is-inline {
-  width: 100%; padding: 14px; border: 1px solid var(--lv2-line, var(--color-border, #e5e7eb));
+  gap: 8px; width: 100%; padding: 10px 12px 12px; border: 1px solid var(--lv2-line, var(--color-border, #e5e7eb));
   border-radius: 9px; box-shadow: none; background: var(--color-surface, #fff);
 }
+.nqc-dialog.is-inline .nqc-title, .nqc-dialog.is-inline .nqc-content { font-size: 12px; padding: 7px 9px; }
+.nqc-inline-bar { display: flex; justify-content: flex-end; margin: -4px -4px -6px; }
+.nqc-inline-bar .nqc-close { width: 22px; height: 22px; font-size: 15px; border-radius: 6px; }
 .nqc-head { display: flex; align-items: center; justify-content: space-between; }
 .nqc-close {
   width: 32px; height: 32px; border: 1px solid var(--color-border, #e5e7eb); border-radius: 7px;

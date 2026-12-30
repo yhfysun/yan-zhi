@@ -565,11 +565,14 @@ async function reload(): Promise<void> {
       api.get<Array<{ id: string; name: string }>>('/platforms'),
       gatewayAdminApi.contractorSavings().catch(() => null),
     ]);
-    accounts.value = nextAccounts;
-    keys.value = nextKeys;
-    models.value = nextModels;
-    prices.value = nextPrices;
-    platforms.value = 'data' in platformRes ? platformRes.data : [];
+    // 后端异常形态（error 体 / null）时不得污染 ref 为 undefined：模板里
+    // `accounts.length`、el-table :data 都按数组消费，之前整页渲染崩过一次。
+    accounts.value = Array.isArray(nextAccounts) ? nextAccounts : [];
+    keys.value = Array.isArray(nextKeys) ? nextKeys : [];
+    models.value = Array.isArray(nextModels) ? nextModels : [];
+    prices.value = Array.isArray(nextPrices) ? nextPrices : [];
+    const rawPlatforms = 'data' in platformRes ? platformRes.data : [];
+    platforms.value = Array.isArray(rawPlatforms) ? rawPlatforms : [];
     contractorSavings.value = savings;
   } catch (error: any) {
     ElMessage.error(error?.message || '加载模型网关数据失败');

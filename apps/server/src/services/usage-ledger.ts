@@ -44,6 +44,7 @@ import {
   type CostBudgetConfig,
   type CostNoticeState,
 } from '@yan-zhi/shared';
+import { normalizeRequestMonitorFields } from './request-log-fields.js';
 import { recordQuotaUsage } from '../enterprise/quota.js';
 
 /** 明细里的调用来源（与方案 §3.1 口径一致） */
@@ -68,6 +69,11 @@ export interface RecordUsageInput {
   /** 汇率（美元平台用）；不传走默认 */
   usdToCny?: number;
   estimated?: boolean;
+  /** 请求监控埋点：首字延迟 ms / HTTP 状态码 / 来源应用 / 总耗时 ms */
+  firstTokenMs?: number | null;
+  statusCode?: number | null;
+  app?: string | null;
+  latencyMs?: number | null;
 }
 
 export interface ConversationUsage {
@@ -154,6 +160,10 @@ export function recordStandaloneUsage(input: {
   /** detail 缺失时的估算原文 */
   inputText?: string;
   outputText?: string;
+  firstTokenMs?: number | null;
+  statusCode?: number | null;
+  app?: string | null;
+  latencyMs?: number | null;
 }): { costCny: number; unpriced: boolean } {
   try {
     let d = input.detail;
@@ -174,6 +184,10 @@ export function recordStandaloneUsage(input: {
       pricing: resolveModelPricing(input.modelId || '', loadModelPricingRaw(input.userId, input.platformId, input.modelId)),
       usdToCny: getCostBudgetConfig().usdToCny,
       estimated,
+      firstTokenMs: input.firstTokenMs,
+      statusCode: input.statusCode,
+      app: input.app,
+      latencyMs: input.latencyMs,
     });
     return { costCny, unpriced };
   } catch {
@@ -211,6 +225,12 @@ export function recordUsage(input: RecordUsageInput): { costCny: number; unprice
 
   const now = Date.now();
   const id = randomUUID();
+  const monitor = normalizeRequestMonitorFields({
+    firstTokenMs: input.firstTokenMs,
+    statusCode: input.statusCode === undefined ? 200 : input.statusCode,
+    app: input.app === undefined ? '言智' : input.app,
+    latencyMs: input.latencyMs,
+  });
 
   db.prepare(INSERT_USAGE_EVENT).run(
     id,
@@ -229,6 +249,10 @@ export function recordUsage(input: RecordUsageInput): { costCny: number; unprice
     costCny,
     input.pricing ? JSON.stringify(input.pricing) : null,
     input.estimated || detail.estimated ? 1 : 0,
+    monitor.firstTokenMs,
+    monitor.statusCode,
+    monitor.app,
+    monitor.latencyMs,
     now,
   );
   if (input.agentJobId || input.agentRunId) {

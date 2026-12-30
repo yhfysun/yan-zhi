@@ -35,7 +35,7 @@
 
     <!-- 左：任务目录（任务台形态）—— 与 AI 形态 /chat 共用同一套 ChatSidebar（空间/任务目录，按当前模式过滤） -->
     <aside v-if="!mobileShell" class="wb-nav-shell" aria-label="任务目录">
-      <ChatSidebar :show-tabs="false" :show-page-conversation-toggle="false" />
+      <ChatSidebar :show-page-conversation-toggle="false" />
     </aside>
     <!-- 左：文件树（移动端为覆盖式文件抽屉） -->
     <div

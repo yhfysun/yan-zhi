@@ -6,6 +6,16 @@ import { authMiddleware, getAuthMode } from '../auth.js';
 import { db } from '../db.js';
 import { hydrateSnapshot } from '../services/context-snapshot.js';
 import { userIsAdmin, userIsSuperAdmin } from '../rbac.js';
+import {
+  REQUEST_LOG_UNION_SQL,
+  buildRequestLogQuery,
+  buildRequestLogOverviewQuery,
+  buildRequestLogWhere,
+  deriveCacheRatios,
+  mapRequestLogRow,
+  type RequestLogFilters,
+} from '../services/request-logs.js';
+import { REQUEST_LOG_RETENTION_DAYS } from '../services/request-log-retention.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -200,6 +210,97 @@ router.get('/logs/overview', requireAdminLogs, (req: Request, res: Response) => 
     WHERE ${where}
   `).get(...args) as { calls: number; tokens: number; conversations: number; users: number };
   res.json({ data: row });
+});
+
+// ============================================================================
+// ★ 统一请求日志（2026-12-29，对标截图「请求日志」监控字段）
+//   时间 / 应用 / 供应商(平台) / 模型 / 成本(未定价) / 新增输入 / 输出 / 缓存命中 /
+//   速度(tok/s) / 首字(TTFT) / 状态码，并按 90 天保留。
+// ============================================================================
+
+const DAY_MS = 86_400_000;
+const RANGE_DAYS: Record<string, number> = {
+  '24h': 1,
+  '7d': 7,
+  '30d': 30,
+  '90d': REQUEST_LOG_RETENTION_DAYS,
+};
+
+function parseRequestLogFilters(query: any): RequestLogFilters {
+  const from = Number(query.from) || 0;
+  const to = Number(query.to) || 0;
+  const days = RANGE_DAYS[String(query.range || '90d')] ?? REQUEST_LOG_RETENTION_DAYS;
+  return {
+    from: from || Date.now() - days * DAY_MS,
+    to: to || undefined,
+    app: typeof query.app === 'string' && query.app ? query.app : undefined,
+    platformId: typeof query.platformId === 'string' && query.platformId ? query.platformId : undefined,
+    modelId: typeof query.modelId === 'string' && query.modelId ? query.modelId : undefined,
+    statusCode: query.statusCode ? Number(query.statusCode) : undefined,
+    keyword: typeof query.keyword === 'string' && query.keyword.trim() ? query.keyword.trim() : undefined,
+    limit: Math.min(parseInt(query.limit as string) || 50, 200),
+    offset: Math.max(0, parseInt(query.offset as string) || 0),
+  };
+}
+
+// GET /api/llm/request-logs  统一请求日志明细分页
+router.get('/request-logs', requireAdminLogs, (req: Request, res: Response) => {
+  const filters = parseRequestLogFilters(req.query || {});
+  const { sql, args } = buildRequestLogQuery(filters);
+  const { where, args: whereArgs } = buildRequestLogWhere(filters);
+  const totalRow = db.prepare(
+    `SELECT COUNT(*) AS c FROM (${REQUEST_LOG_UNION_SQL}) t ${where}`,
+  ).get(...whereArgs) as { c: number };
+  const rows = db.prepare(sql).all(...args) as unknown as any[];
+  res.json({
+    data: {
+      items: rows.map(mapRequestLogRow),
+      total: Number(totalRow?.c) || 0,
+      limit: filters.limit,
+      offset: filters.offset,
+      retentionDays: REQUEST_LOG_RETENTION_DAYS,
+    },
+  });
+});
+
+// GET /api/llm/request-logs/overview  顶部汇总（请求数 / 应用 / 供应商 / 模型 / token / 成本）
+router.get('/request-logs/overview', requireAdminLogs, (req: Request, res: Response) => {
+  const { sql, args } = buildRequestLogOverviewQuery(parseRequestLogFilters(req.query || {}));
+  const row = db.prepare(sql).get(...args) as any;
+  res.json({
+    data: {
+      requests: Number(row?.requests) || 0,
+      apps: Number(row?.apps) || 0,
+      platforms: Number(row?.platforms) || 0,
+      models: Number(row?.models) || 0,
+      tokens: Number(row?.tokens) || 0,
+      costCny: Number(row?.cost_cny) || 0,
+      ...deriveCacheRatios(Number(row?.input_tokens) || 0, Number(row?.cache_read_tokens) || 0),
+      outputTokenRatio: Number(row?.tokens) > 0
+        ? Math.round((Number(row?.output_tokens || 0) / Number(row.tokens)) * 10000) / 10000
+        : 0,
+      retentionDays: REQUEST_LOG_RETENTION_DAYS,
+    },
+  });
+});
+
+// GET /api/llm/request-logs/options  筛选选项（应用 / 供应商 / 模型 / 状态码）
+router.get('/request-logs/options', requireAdminLogs, (req: Request, res: Response) => {
+  const filters = parseRequestLogFilters(req.query || {});
+  const { where, args } = buildRequestLogWhere({ from: filters.from, to: filters.to });
+  const base = `FROM (${REQUEST_LOG_UNION_SQL}) t ${where}`;
+  const and = (cond: string) => (where ? `${where} AND ${cond}` : `WHERE ${cond}`);
+  const apps = db.prepare(`SELECT app AS value, COUNT(*) AS cnt ${base} GROUP BY app ORDER BY cnt DESC LIMIT 100`).all(...args);
+  const platforms = db.prepare(
+    `SELECT platform_id AS value, MAX(platform_name) AS label, COUNT(*) AS cnt ${base} ${and("platform_id <> ''")} GROUP BY platform_id ORDER BY cnt DESC LIMIT 100`,
+  ).all(...args);
+  const models = db.prepare(
+    `SELECT model_id AS value, MAX(model_name) AS label, COUNT(*) AS cnt ${base} ${and("model_id <> ''")} GROUP BY model_id ORDER BY cnt DESC LIMIT 200`,
+  ).all(...args);
+  const statusCodes = db.prepare(
+    `SELECT status_code AS value, COUNT(*) AS cnt ${base} ${and('status_code IS NOT NULL')} GROUP BY status_code ORDER BY cnt DESC LIMIT 50`,
+  ).all(...args);
+  res.json({ data: { apps, platforms, models, statusCodes } });
 });
 
 // GET /api/llm/logs/:id/detail  单条完整详情

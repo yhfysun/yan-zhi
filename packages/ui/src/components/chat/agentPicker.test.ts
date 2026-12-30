@@ -60,9 +60,9 @@ describe('8b.4–8b.9 · 选择器', () => {
     expect(STORE).toMatch(/chatAgents = computed\(\(\) => visibleAgents\.value\.filter\(\(a\) => isChatSelectableAgent\(a\)\)\)/);
   });
 
-  it('ChatInputArea 已换用 AgentPicker', () => {
-    expect(INPUT).toContain("import AgentPicker from './AgentPicker.vue'");
-    expect(INPUT).toMatch(/<AgentPicker\s+@select="onAgentSwitch"\s*\/>/);
-    expect(INPUT).not.toMatch(/<el-dropdown[^>]*agent-switch-popper/);
+  it('2026-12-29 输入框已移除 AgentPicker，智能体跟随模式自动选择', () => {
+    expect(INPUT).not.toContain("import AgentPicker from './AgentPicker.vue'");
+    expect(INPUT).not.toContain('<AgentPicker');
+    expect(INPUT).toContain('主智能体统一跟随当前模式');
   });
 });

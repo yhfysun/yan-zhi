@@ -53,6 +53,13 @@ describe('效率中心主题、布局与交互回归', () => {
     expect(calendarPopover).toMatch(/padding:\s*8px 10px !important/);
   });
 
+  it('整页日历与底栏浮层共用国家放假安排的休/班角标', () => {
+    expect(calendar).toContain('useChinaHolidaySchedules');
+    expect(calendarPopover).toContain('useChinaHolidaySchedules');
+    expect(calendar).toContain('cal-holiday-badge');
+    expect(calendarPopover).toContain('cal-holiday-badge');
+  });
+
   it('时间页为均衡双栏布局；桌面居中弹窗、移动端底部抽屉', () => {
     expect(time).toMatch(/\.tt-grid\s*\{[\s\S]*?grid-template-rows:\s*auto minmax\(0, 1fr\);/);
     expect(time).toMatch(/\.tt-aside\s*\{[\s\S]*?"summary settings"[\s\S]*?"week week";/);
@@ -81,6 +88,18 @@ describe('效率中心主题、布局与交互回归', () => {
   it('笔记分类只在标题右侧保留添加入口，避免列表里重复占位', () => {
     expect(notes).not.toContain('class="np-add-cat"');
     expect(notes).toContain('aria-label="新建分类"');
+  });
+
+  it('两处日历共用按任务分类的 hover 气泡与详情卡，并同步活动缓存', () => {
+    for (const src of [calendar, calendarPopover]) {
+      expect(src).toContain('CalendarDayPopover');
+      expect(src).toContain('useCalendarActivity');
+      expect(src).toContain('ring-double');
+      expect(src).toContain('openDetail');
+      expect(src).toContain('--cad-ring-1');
+    }
+    expect(calendar).toContain('invalidateActivity');
+    expect(calendarPopover).toContain(':persistent="true"');
   });
 
   it('自绘弹窗统一使用不透明模态表面，皮肤不会把弹窗本体变透明', () => {

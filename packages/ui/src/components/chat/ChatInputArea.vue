@@ -517,7 +517,7 @@
                v-if 语义原样保留；WebConnector/场景 chip 仍按条件出现。 -->
           <div v-if="!props.hideAgentBar" class="input-agent-bar">
             <template v-if="!agentBarHidden">
-              <AgentPicker @select="onAgentSwitch" />
+              <!-- ★ 2026-12-29：主智能体统一跟随当前模式，输入框不再提供手动选择 -->
               <WebConnectorPicker
                 v-if="agentStore.selectedId === 'a_builtin_web_connector_agent'"
                 @change="setWebConnectorSelection"
@@ -1270,7 +1270,6 @@ import { formatContextWindow } from '../../utils/context-window';
 import { normalizePricing, resolvePresetPricing, type Model, type GoalTemplate } from '@yan-zhi/shared';
 import { useRouter } from 'vue-router';
 import AgentAvatar from '../AgentAvatar.vue';
-import AgentPicker from './AgentPicker.vue';
 import ModeTeamPicker from './ModeTeamPicker.vue';
 import WebConnectorPicker from './WebConnectorPicker.vue';
 import { useComputerUseStore } from '../../stores/computer-use';
@@ -1282,7 +1281,6 @@ const props = defineProps<{
 }>();
 const agentSwitchLocked = computed(() => isFixedAgentMode(activeMode.value));
 const agentBarHidden = computed(() => !!props.hideAgentBar || agentSwitchLocked.value);
-const agentSwitchBlocked = computed(() => agentBarHidden.value);
 
 const {
   inputFocused, workspaceDir, hasWorkspaceDir, workspaceDisplayDir, hasWorkspaceDisplay, openWorkspaceDirPicker,
@@ -2920,13 +2918,7 @@ function runCommandDef(def: CommandDef | undefined | null, parsed?: ParsedComman
   // ★ 工具型命令（kind='tool'，如安全模式的 /portscan）：先确认再执行，结果以"运行卡"呈现
   if (def.kind === 'tool') { void runToolCommand(def, parsed); return; }
   if (def.run === 'agent') {
-    if (agentSwitchBlocked.value) {
-      ElMessage.info('当前工作台已绑定固定助手，不能切换智能体');
-      return;
-    }
-    slashMode.value = 'agent';
-    slashIndex.value = 0;
-    slashMenuOpen.value = true;
+    ElMessage.info('主智能体跟随当前模式自动选择，不再手动切换');
     return;
   }
   if (def.run === 'model') { slashMode.value = 'model'; slashIndex.value = 0; slashMenuOpen.value = true; return; }
@@ -3192,15 +3184,9 @@ function runCommandInput(): boolean {
   return true;
 }
 
-function pickSlashAgent(ag: { id: string }) {
-  if (agentSwitchBlocked.value) {
-    slashMenuOpen.value = false;
-    ElMessage.info('当前工作台已绑定固定助手，不能切换智能体');
-    return;
-  }
-  onAgentSwitch(ag.id);
+function pickSlashAgent(_ag: { id: string }) {
   slashMenuOpen.value = false;
-  input.value = '';
+  ElMessage.info('主智能体跟随当前模式自动选择，不再手动切换');
 }
 
 function pickSlashModel(m: { id: string }) {

@@ -251,6 +251,7 @@
               </el-select>
             </div>
           </SettingRow>
+          <div class="settings-subhead">上下文与并发</div>
           <SettingRow label="启用上下文压缩" tip="超长任务时自动摘要压缩" tip-after>
             <el-switch v-model="enableCompression" />
           </SettingRow>
@@ -259,44 +260,45 @@
           </SettingRow>
           <!-- 小说推文并发（2026-10-23）：随任务下发为子进程 env，模型也能在工具参数里覆盖 -->
           <SettingRow label="小说推文 · TTS 并发" tip="Edge-TTS 并行路数（1-16）。网络好可调高提速；频繁 403/超时则调低" tip-after>
-            <el-input-number v-model="novelTtsConcurrency" :min="1" :max="16" style="width: 120px" />
+            <el-input-number v-model="novelTtsConcurrency" :min="1" :max="16" />
           </SettingRow>
           <SettingRow label="小说推文 · 合成并发" tip="分段并行编码段数：0=按 CPU 自动，1=关闭分段退回整片单次编码，上限 8" tip-after>
-            <el-input-number v-model="novelComposeConcurrency" :min="0" :max="8" style="width: 120px" />
+            <el-input-number v-model="novelComposeConcurrency" :min="0" :max="8" />
           </SettingRow>
           <!-- 费用预算（2026-10-17 任务费用核算）：按会话累计 LLM 花费，到阈值**只提醒、不停任务**（D4）。
                智能体上还可配更严的「单任务费用上限」（取更严者生效）。 -->
+          <div class="settings-subhead">会话费用预算</div>
           <SettingRow label="费用预算" tip="按会话累计花费，到阈值只提醒、不会停止任务；关闭后仍统计，只是不提醒" tip-after>
             <el-switch v-model="costForm.enabled" />
           </SettingRow>
-          <SettingRow label="单会话提醒档位（元）" tip="每跨过一个档位提醒一次；0 = 只统计不提醒" tip-after>
-            <el-input-number v-model="costForm.limitCny" :min="0" :max="100000" :precision="2" :step="1" style="width: 160px" />
+          <SettingRow label="单会话提醒档位" tip="单位：元。每跨过一个档位提醒一次；0 = 只统计不提醒" tip-after>
+            <el-input-number v-model="costForm.limitCny" :min="0" :max="100000" :precision="2" :step="1" />
           </SettingRow>
           <SettingRow label="预警比例" tip="累计到档位的该比例时先提醒一次（默认 80%）" tip-after>
-            <el-input-number v-model="costForm.warnRatio" :min="0.05" :max="1" :precision="2" :step="0.05" style="width: 160px" />
+            <el-input-number v-model="costForm.warnRatio" :min="0.05" :max="1" :precision="2" :step="0.05" />
           </SettingRow>
-          <SettingRow label="美元汇率（USD→CNY）" tip="美元平台按调用当时的汇率折算；改汇率不重算历史账单" tip-after>
-            <el-input-number v-model="costForm.usdToCny" :min="0.01" :max="1000" :precision="2" :step="0.1" style="width: 160px" />
+          <SettingRow label="美元汇率" tip="USD→CNY；美元平台按调用当时的汇率折算；改汇率不重算历史账单" tip-after>
+            <el-input-number v-model="costForm.usdToCny" :min="0.01" :max="1000" :precision="2" :step="0.1" />
           </SettingRow>
-          <div class="settings-subhead">高级</div>
-          <SettingRow label="硬停上限（元，0 = 永不停）" tip="唯一会让任务停止的费用设置：用户自填才生效，默认 0 = 到阈值也只提醒（参考 Claude Code）" tip-after>
-            <el-input-number v-model="costForm.hardStopCny" :min="0" :max="100000" :precision="2" :step="1" style="width: 160px" />
+          <SettingRow label="硬停上限" tip="单位：元，0 = 永不停。唯一会让任务停止的费用设置：用户自填才生效，默认 0 = 到阈值也只提醒（参考 Claude Code）" tip-after>
+            <el-input-number v-model="costForm.hardStopCny" :min="0" :max="100000" :precision="2" :step="1" />
           </SettingRow>
-          <SettingRow label=" ">
+          <div class="settings-actions">
             <el-button size="small" type="primary" :loading="costSaving" @click="saveCostBudget">保存费用预算</el-button>
             <span class="cost-saved-hint">{{ costSavedHint }}</span>
-          </SettingRow>
+          </div>
           <!-- 任务预算（2026-12-15）：就一个金额 ¥。填了 = 累计花费到该值自动停；0/留空 = 不停（同旧「只提醒不停」）。-->
           <div class="settings-subhead">任务预算</div>
-          <SettingRow label="任务费用预算（元，0 = 不自动停）" tip="填个金额：某任务累计花费到达就自动停止接力；留 0 = 只提醒不停（默认）。会话里可临时改，会话优先" tip-after>
-            <el-input-number v-model="tbForm.maxCostCny" :min="0" :max="1000000" :precision="2" :step="1" style="width: 160px" />
+          <SettingRow label="任务费用预算" tip="单位：元，0 = 不自动停。填个金额：某任务累计花费到达就自动停止接力；留 0 = 只提醒不停（默认）。会话里可临时改，会话优先" tip-after>
+            <el-input-number v-model="tbForm.maxCostCny" :min="0" :max="1000000" :precision="2" :step="1" />
           </SettingRow>
-          <SettingRow label=" ">
+          <div class="settings-actions">
             <el-button size="small" type="primary" :loading="tbSaving" @click="saveTaskBudget">保存任务预算</el-button>
             <span class="cost-saved-hint">{{ tbSavedHint }}</span>
-          </SettingRow>
+          </div>
           <!-- 独立审查（2026-12-05 · Agent 工程闭环）：只读审查员，按需触发不强制。
                审查门禁默认关：编码任务完成后不会自动跑审查，开启后编排在「完成」前多一步独立复核。 -->
+          <div class="settings-subhead">独立审查</div>
           <SettingRow label="启用独立审查" tip="编码任务可触发只读审查员复核（默认关，不强制）；审查只报告不修改代码" tip-after>
             <el-switch v-model="reviewerForm.enabled" />
           </SettingRow>
@@ -310,10 +312,10 @@
               </el-select>
             </div>
           </SettingRow>
-          <SettingRow label=" ">
+          <div class="settings-actions">
             <el-button size="small" type="primary" :loading="reviewerSaving" @click="saveReviewerSettings">保存审查设置</el-button>
             <span class="cost-saved-hint">{{ reviewerSavedHint }}</span>
-          </SettingRow>
+          </div>
           <!-- 压缩触发阈值已移除：是否压缩由所选模型的上下文窗口配置自动决定 -->
           <!-- 桌面端截图 / 急停快捷键与聊天发送键已迁至独立「快捷键」分区（2026-10-17）：
                混在「通用」里层级太深，用户反馈"应该是个单独的菜单" -->
@@ -3800,17 +3802,32 @@ onMounted(async () => {
 }
 
 .data-section { display: flex; gap: 12px; }
-.settings-form { max-width: 600px; }
-/* 费用预算块内的「高级」分组标题（与快捷键分区同型：混在通用里层级太深 = 不存在） */
+.settings-form {
+  max-width: 600px;
+  --setting-row-label-width: 176px;
+}
+/* 说明已统一排在控件下方，行距收紧；分组靠 subhead 留白区分，不靠大块行距 */
+.settings-form :deep(.setting-row) { margin-bottom: 12px; }
+.settings-form :deep(.el-input-number) { width: 140px; }
 .settings-subhead {
-  margin: 18px 0 10px;
+  margin: 22px 0 10px;
+  padding: 0 0 6px;
+  border-bottom: 1px solid var(--glass-border);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.05em;
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--color-text-secondary, var(--el-text-color-secondary, #909399));
+}
+.settings-subhead:first-child { margin-top: 4px; }
+/* 保存按钮行：与控件列左对齐，不再用空 label 的 SettingRow 占一整行 */
+.settings-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: -2px 0 14px var(--setting-row-label-width, 176px);
 }
 .cost-saved-hint {
-  margin-left: 10px;
   font-size: 12px;
   color: var(--el-text-color-secondary, #909399);
 }
@@ -3974,6 +3991,8 @@ onMounted(async () => {
 .logs-tab-embed :deep(.stats-table-wrap) {
   max-height: 320px;
 }
+.logs-tab-embed :deep(.reqlogs) { height: auto; }
+.logs-tab-embed :deep(.rl-table-wrap) { max-height: 520px; flex: none; }
 
 /* 半圆菜单槽位：6 个下拉 + 恢复默认，窄屏自动换行 */
 .pet-slots {
@@ -4162,10 +4181,25 @@ onMounted(async () => {
 .platform-mobile .mps .settings-form .setting-row-content { width: 100%; }
 .platform-mobile .mps .settings-form .setting-row-content { min-height: 0; gap: 10px; }
 .platform-mobile .mps .settings-form .setting-row-tip { font-size: 12px; line-height: 1.55; color: var(--color-text-secondary); }
-.platform-mobile .mps .settings-form .setting-row-tip-block { margin-top: 6px; }
+.platform-mobile .mps .settings-form .setting-row-tip-block,
+.platform-mobile .mps .settings-form .setting-row-tip-block.is-tip-after { margin-top: 6px; }
+/* 分组标题与保存操作行：同属设置表单但不做成空壳卡片，避免「标题卡 / 按钮卡」割裂列表 */
+.platform-mobile .mps .settings-form .settings-subhead {
+  margin: 12px 4px 2px;
+  padding: 0;
+  border-bottom: none;
+  font-size: 12px;
+  color: var(--color-text-tertiary);
+}
+.platform-mobile .mps .settings-form .settings-subhead:first-child { margin-top: 2px; }
+.platform-mobile .mps .settings-form .settings-actions {
+  margin: 0 0 4px;
+  padding: 0 2px;
+}
+.platform-mobile .mps .settings-form .clip-subhead { margin-top: 18px; }
 
 /* 纯开关行：标题左、开关右，说明落下一行（避免标题/开关/说明三行堆叠） */
-.platform-mobile .mps .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch):not(.setting-row-tip))) {
+.platform-mobile .mps .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch))) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -4173,21 +4207,21 @@ onMounted(async () => {
   row-gap: 4px;
   padding: 12px 14px;
 }
-.platform-mobile .mps .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch):not(.setting-row-tip))) .setting-row-body,
-.platform-mobile .mps .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch):not(.setting-row-tip))) .setting-row-content {
+.platform-mobile .mps .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch))) .setting-row-body,
+.platform-mobile .mps .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch))) .setting-row-content {
   display: contents;
 }
-.platform-mobile .mps .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch):not(.setting-row-tip))) .setting-row-label {
+.platform-mobile .mps .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch))) .setting-row-label {
   grid-column: 1;
   grid-row: 1;
 }
-.platform-mobile .mps .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch):not(.setting-row-tip))) .setting-row-content > .el-switch {
+.platform-mobile .mps .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch))) .setting-row-content > .el-switch {
   grid-column: 2;
   grid-row: 1;
   justify-self: end;
   margin: 0;
 }
-.platform-mobile .mps .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch):not(.setting-row-tip))) .setting-row-tip {
+.platform-mobile .mps .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch))) .setting-row-tip {
   grid-column: 1 / -1;
   grid-row: 2;
   margin: 0;
@@ -4229,6 +4263,13 @@ onMounted(async () => {
 .platform-mobile .mps .server-base-row { flex-wrap: wrap; }
 .platform-mobile .mps .server-base-row .el-input { width: 100% !important; max-width: 100%; }
 .platform-mobile .mps .clip-actions { margin: 4px 0 14px; flex-wrap: wrap; gap: 8px; }
+/* 其余设置分区的窄屏防挤压：长地址 / 长网卡名不把操作按钮推出视口 */
+.platform-mobile .mps .shared-row,
+.platform-mobile .mps .lan-ip-preview-row,
+.platform-mobile .mps .sms-history-item { flex-wrap: wrap; }
+.platform-mobile .mps .shared-row-main,
+.platform-mobile .mps .sms-history-meta { min-width: 0; flex: 1 1 180px; }
+.platform-mobile .mps .lan-ip-preview-label { min-width: 0; flex: 0 0 auto; }
 
 /* 主题色：三列等宽网格，点按目标 ≥40px */
 .platform-mobile .mps .theme-grid {

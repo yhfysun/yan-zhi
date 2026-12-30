@@ -549,6 +549,9 @@ onMounted(reloadAll);
 
 .ml-body { display: flex; gap: 0; flex: 1; min-height: 0; border: 1px solid var(--el-border-color-lighter); border-radius: 12px; overflow: hidden; background: var(--el-bg-color); }
 .ml-list { width: 380px; flex: 0 0 auto; overflow-y: auto; border-right: 1px solid var(--el-border-color-lighter); display: flex; flex-direction: column; }
+/* 空态在列表列内垂直撑满居中（2026-12-29 空间审计：顶部一小坨+下方整列空白） */
+.ml-list > .el-empty { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+.ml-detail > .el-empty { min-height: 100%; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; }
 .ml-selbar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--el-bg-color); border-bottom: 1px solid var(--el-border-color-lighter); font-size: 12.5px; color: var(--el-text-color-secondary); }
 .ml-selall { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 .ml-selcount { margin-right: auto; }

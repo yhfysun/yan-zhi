@@ -16,22 +16,28 @@
       </el-tooltip>
     </div>
 
-    <!-- ===== 控制条 ===== -->
+    <!-- ===== 控制条（窄栏纯图标，文案走 title / tooltip） ===== -->
     <div class="rdp-ctrl">
-      <button class="rdp-run" :disabled="!current || busy" @click="doStart(false)">
-        <el-icon :size="12"><CaretRight /></el-icon>运行
-      </button>
-      <button
-        class="rdp-run debug"
-        :disabled="!current || busy || !debugSupported"
-        :title="debugHint"
-        @click="doStart(true)"
-      >
-        <el-icon :size="12"><Aim /></el-icon>调试
-      </button>
-      <button class="rdp-stop" :disabled="!sessionActive" @click="stopAll">
-        <el-icon :size="12"><SwitchButton /></el-icon>停止
-      </button>
+      <el-tooltip content="运行" placement="top" :show-after="400">
+        <button class="rdp-run" :disabled="!current || busy" title="运行" @click="doStart(false)">
+          <el-icon :size="14"><CaretRight /></el-icon>
+        </button>
+      </el-tooltip>
+      <el-tooltip :content="debugHint" placement="top" :show-after="400">
+        <button
+          class="rdp-run debug"
+          :disabled="!current || busy || !debugSupported"
+          :title="debugHint"
+          @click="doStart(true)"
+        >
+          <el-icon :size="14"><Aim /></el-icon>
+        </button>
+      </el-tooltip>
+      <el-tooltip content="停止" placement="top" :show-after="400">
+        <button class="rdp-stop" :disabled="!sessionActive" title="停止" @click="stopAll">
+          <el-icon :size="14"><SwitchButton /></el-icon>
+        </button>
+      </el-tooltip>
       <el-tooltip content="控制台 (Ctrl+`)" placement="top" :show-after="400">
         <button class="rdp-icon-btn" :class="{ on: code.consoleOpen }" @click="code.toggleConsole()">
           <el-icon :size="13"><Monitor /></el-icon>
@@ -407,12 +413,17 @@ onBeforeUnmount(() => { abort?.abort(); abort = null; });
 
 .rdp-ctrl { display: flex; gap: 6px; padding: 8px; flex-shrink: 0; align-items: center; }
 .rdp-icon-btn.on { color: var(--color-primary, #c2410c); background: color-mix(in srgb, var(--color-primary, #c2410c) 10%, transparent); }
-.rdp-run {
-  flex: 1; height: 28px; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+.rdp-run,
+.rdp-stop {
+  flex: 0 0 30px; width: 30px; height: 28px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
   font-size: 12px; font-family: inherit; cursor: pointer;
   border: 1px solid var(--glass-border-strong, #d8d5cc); border-radius: 8px;
+  transition: all 0.15s ease;
+}
+.rdp-run {
   background: color-mix(in srgb, var(--color-success, #2f6b4f) 10%, transparent);
-  color: var(--color-success, #2f6b4f); transition: all 0.15s ease;
+  color: var(--color-success, #2f6b4f);
 }
 .rdp-run:hover:not(:disabled) { border-color: var(--color-success, #2f6b4f); filter: brightness(0.96); }
 .rdp-run.debug {
@@ -422,10 +433,7 @@ onBeforeUnmount(() => { abort?.abort(); abort = null; });
 .rdp-run.debug:hover:not(:disabled) { border-color: var(--color-primary, #c2410c); }
 .rdp-run:disabled { opacity: 0.4; cursor: default; }
 .rdp-stop {
-  width: 66px; height: 28px; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-  font-size: 12px; font-family: inherit; cursor: pointer;
-  border: 1px solid var(--glass-border-strong, #d8d5cc); border-radius: 8px;
-  background: transparent; color: var(--el-color-danger); transition: all 0.15s ease; flex-shrink: 0;
+  background: transparent; color: var(--el-color-danger);
 }
 .rdp-stop:hover:not(:disabled) { border-color: var(--el-color-danger); }
 .rdp-stop:disabled { opacity: 0.35; cursor: default; }

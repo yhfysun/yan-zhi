@@ -4,6 +4,18 @@ import type { ApiModuleName } from './index';
 export function registerEnterpriseTools(m: Map<ApiModuleName, ToolDefinition[]>) {
   m.set('enterprise', [
     {
+      name: 'api_rule_read',
+      description: '按规则 id 或名称读取团队规则正文（系统提示词只给规则目录，需要完整条款时按需调用）。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: '规则 id' },
+          name: { type: 'string', description: '规则名称（与 id 二选一，id 优先）' },
+        },
+        required: [],
+      },
+    },
+    {
       name: 'api_enterprise_resources',
       description: '列出当前用户可见的团队模型、Skill、专家、工具、规则和 MCP 连接。',
       inputSchema: { type: 'object', properties: {}, required: [] },

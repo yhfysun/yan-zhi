@@ -20,7 +20,7 @@
   font-variant-numeric: tabular-nums;
 }
 .shop-side-desc {
-  margin: -2px 0 10px;
+  margin: -2px 0 6px;
   color: var(--el-text-color-secondary);
   font-size: 11px;
   line-height: 1.55;
@@ -204,7 +204,9 @@
 .shop-audit { margin-top: 4px; }
 
 /* ===== 项目列表（左栏）===== */
-.shop-projects { flex: 1; min-height: 0; overflow: auto; }
+/* 侧栏整体滚动：空态时两段内容紧挨，不再被 flex:1 撑出大片空白 */
+.shop-console .cs-aside { overflow-y: auto; }
+.shop-projects { flex: 0 0 auto; min-height: 0; overflow: visible; }
 .shop-project {
   display: flex; align-items: center; gap: 6px;
   min-width: 0;
@@ -251,28 +253,20 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 5px;
-  margin-top: 8px;
-  padding: 12px;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 8px 10px;
   border: 1px dashed var(--el-border-color);
   border-radius: 8px;
   background: var(--el-fill-color-lighter);
 }
-.shop-project-empty-icon {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  background: var(--shop-accent-soft);
-  color: var(--shop-accent);
-}
-.shop-project-empty strong { font-size: 12px; }
+.shop-project-empty-icon { display: none; }
+.shop-project-empty strong { font-size: 11.5px; }
 .shop-project-empty p {
-  margin: 0 0 3px;
+  margin: 0 0 2px;
   color: var(--el-text-color-secondary);
-  font-size: 11px;
-  line-height: 1.55;
+  font-size: 10.5px;
+  line-height: 1.45;
 }
 
 .shop-project-workspace {
@@ -394,7 +388,7 @@
 }
 
 /* ===== 店铺列表（左栏下半）===== */
-.shop-shops { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--el-border-color-lighter); }
+.shop-shops { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--el-border-color-lighter); }
 .shop-shops-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
 .shop-shop-row {
   display: flex; align-items: center; gap: 5px;
@@ -423,27 +417,18 @@
   align-items: flex-start;
   gap: 4px;
   margin-top: 6px;
-  padding: 11px 12px;
+  padding: 8px 10px;
   border: 1px dashed var(--el-border-color);
   border-radius: 8px;
   background: var(--el-fill-color-lighter);
 }
-.shop-resource-empty-icon {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  margin-bottom: 2px;
-  border-radius: 6px;
-  background: var(--shop-accent-soft);
-  color: var(--shop-accent);
-}
-.shop-resource-empty strong { font-size: 12px; }
+.shop-resource-empty-icon { display: none; }
+.shop-resource-empty strong { font-size: 11.5px; }
 .shop-resource-empty p {
-  margin: 0 0 5px;
+  margin: 0 0 2px;
   color: var(--el-text-color-secondary);
-  font-size: 10px;
-  line-height: 1.55;
+  font-size: 10.5px;
+  line-height: 1.45;
 }
 
 /* ===== 页签内表格与空态 ===== */
@@ -683,7 +668,7 @@
 
 /* 演示数据入口：贴在左栏底部 */
 .shop-demo {
-  margin-top: auto; padding-top: 8px;
+  margin-top: 8px; padding-top: 8px;
   border-top: 1px dashed var(--el-border-color-lighter);
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
 }

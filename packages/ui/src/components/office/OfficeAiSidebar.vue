@@ -56,10 +56,7 @@
     ></button>
 
     <div class="oai-directory">
-      <ChatSidebar
-        :show-tabs="false"
-        :show-page-conversation-toggle="false"
-      />
+      <ChatSidebar :show-page-conversation-toggle="false" />
     </div>
 
   </aside>
@@ -332,7 +329,19 @@ async function openConversation(id: string): Promise<void> {
   flex: 1 1 0;
   border-right: 0;
 }
-.oai-directory :deep(.sidebar-tabs) { display: none; }
+/* 入口回显（2026-12-30）：办公 AI 侧栏恢复任务/定时/文件/发布/看板/审计标签。
+   侧栏只有 204~240px，六个标签按容器宽度降级后仍可能挤，允许横向滚动且隐藏滚条。 */
+.oai-directory :deep(.sidebar-tabs) {
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 0 4px;
+}
+.oai-directory :deep(.sidebar-tabs::-webkit-scrollbar) { display: none; }
+.oai-directory :deep(.sidebar-tabs .sb-tab) {
+  flex: 0 0 auto;
+  min-width: 40px;
+  padding: 0 6px;
+}
 .oai-directory :deep(.conv-list) {
   height: 100%;
   min-height: 0;

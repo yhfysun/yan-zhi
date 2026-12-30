@@ -67,6 +67,7 @@ describe('DesignStudioQuickStart', () => {
 
     await vi.waitFor(() => expect(host.querySelectorAll('.qs-library-item')).toHaveLength(2));
     expect(host.textContent).toContain('本地模板');
+    expect(host.textContent).toContain('下载使用');
     expect(host.querySelector('.qs-source-switch')).toBeNull();
     host.querySelector<HTMLButtonElement>('.qs-library-item')!.click();
     await nextTick();
@@ -84,12 +85,12 @@ describe('DesignStudioQuickStart', () => {
       },
     }));
     await mountPanel();
-    await vi.waitFor(() => expect(host.querySelector('[aria-label="使用全部楼层模板"]')).toBeTruthy());
+    await vi.waitFor(() => expect(host.querySelector('[aria-label^="下载使用全部楼层模板"]')).toBeTruthy());
 
     const floorSelect = host.querySelectorAll<HTMLSelectElement>('.qs-pick-field select')[2];
     floorSelect.value = '1';
     floorSelect.dispatchEvent(new Event('change'));
-    await vi.waitFor(() => expect(host.querySelector('[aria-label="使用一层模板"]')).toBeTruthy());
+    await vi.waitFor(() => expect(host.querySelector('[aria-label^="下载使用一层模板"]')).toBeTruthy());
     expect(listMock).toHaveBeenLastCalledWith(expect.objectContaining({ floors: 1 }));
   });
 

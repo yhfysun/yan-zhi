@@ -56,7 +56,7 @@
             :class="{ 'is-selected': selectedSourceKey === item.sourceKey }"
             :disabled="busy"
             :aria-pressed="selectedSourceKey === item.sourceKey"
-            :aria-label="`使用${item.name}`"
+            :aria-label="`下载使用${item.name}，${item.floors}层，右侧生成未保存草稿`"
             @mouseenter="showPreview(item, $event.currentTarget)"
             @mouseleave="hidePreview"
             @focus="showPreview(item, $event.currentTarget)"
@@ -71,6 +71,10 @@
             <span v-else class="qs-library-placeholder"><ImageIcon :size="18" /></span>
             <span v-if="selectedSourceKey === item.sourceKey" class="qs-selected-mark" aria-hidden="true">
               <Check :size="13" />
+            </span>
+            <span class="qs-library-action">
+              <Download :size="12" />
+              下载使用 · {{ item.floors }} 层
             </span>
           </button>
         </div>
@@ -107,7 +111,7 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { Check, ChevronDown, Image as ImageIcon } from 'lucide-vue-next';
+import { Check, ChevronDown, Download, Image as ImageIcon } from 'lucide-vue-next';
 import type { DesignTemplateFloorplan } from '@yan-zhi/shared';
 import {
   fetchLocalTemplateImage,
@@ -258,6 +262,8 @@ onBeforeUnmount(() => {
 .qs-library-item.is-selected:hover, .qs-library-item.is-selected:focus-visible { border-color: var(--color-primary); }
 .qs-library-item:disabled { cursor: wait; opacity: .58; }
 .qs-library-item img, .qs-library-placeholder { width: 100%; height: 86px; display: grid; place-items: center; object-fit: contain; border-radius: 5px; color: var(--color-text-tertiary); background: var(--color-bg-secondary); }
+.qs-library-action { min-height: 26px; display: flex; align-items: center; justify-content: center; gap: 4px; margin-top: 5px; color: var(--color-text-secondary); font-size: 11px; font-weight: 650; }
+.qs-library-item:hover .qs-library-action, .qs-library-item:focus-visible .qs-library-action, .qs-library-item.is-selected .qs-library-action { color: var(--color-primary); }
 .qs-selected-mark { position: absolute; top: 7px; right: 7px; width: 22px; height: 22px; display: grid; place-items: center; border: 2px solid var(--color-surface); border-radius: 999px; color: #fff; background: var(--color-primary); box-shadow: 0 2px 8px rgb(0 0 0 / 20%); }
 .qs-load-more { width: 100%; min-height: 34px; border: 1px solid var(--color-border); border-radius: 8px; color: var(--color-text-secondary); background: var(--color-surface); font-size: 12px; cursor: pointer; }
 .qs-load-more:hover, .qs-load-more:focus-visible { color: var(--color-primary); border-color: var(--color-primary); outline: none; }

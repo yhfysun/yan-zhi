@@ -84,12 +84,12 @@ describe('移动设置 · 模型与智能管理入口', () => {
     expect(MOBILE_MAIN).toContain('current.meta?.mobileSettingsChild');
     expect(MOBILE_MAIN).toContain("new CustomEvent('yz:mobile-back', { cancelable: true })");
     expect(MOBILE_MAIN).toContain('ElMessageBox.confirm');
-    // 退出确认三选一：继续使用 / 后台运行（minimizeApp，保持被控与同步在线）/ 退出应用
-    expect(MOBILE_MAIN).toContain('后台运行');
-    expect(MOBILE_MAIN).toContain('退出应用');
-    expect(MOBILE_MAIN).toContain('继续使用');
-    expect(MOBILE_MAIN).toContain('CapApp.minimizeApp()');
-    expect(MOBILE_MAIN).toContain('CapApp.exitApp()');
+    // 首页直接后台运行（minimizeApp，保持被控与同步在线）：不弹窗、不提供主动退出，
+    // 避免误杀被控端保活与通讯连接
+    expect(MOBILE_MAIN).toMatch(/已在首页[\s\S]{0,200}直接后台运行/);
+    expect(MOBILE_MAIN).toContain('void CapApp.minimizeApp();');
+    expect(MOBILE_MAIN).not.toContain('CapApp.exitApp()');
+    expect(MOBILE_MAIN).not.toContain('继续使用');
   });
 
   it('模型卡片操作在移动端收为主操作 + 更多菜单，不再铺满彩色按钮', () => {

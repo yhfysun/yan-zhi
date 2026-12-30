@@ -37,6 +37,8 @@ import CalendarPopover from './CalendarPopover.vue';
 
 const SRC = readFileSync(resolve(__dirname, 'CalendarPopover.vue'), 'utf8');
 const CORE = readFileSync(resolve(__dirname, '../calendar/calendar-core.ts'), 'utf8');
+const HOLIDAYS = readFileSync(resolve(__dirname, '../calendar/useChinaHolidaySchedules.ts'), 'utf8');
+const ACTIVITY = readFileSync(resolve(__dirname, '../calendar/useCalendarActivity.ts'), 'utf8');
 
 /** 固定时刻：本地 2026-12-13 09:30 → 时钟应显示 09:30 */
 const NOW = new Date(2026, 11, 13, 9, 30).getTime();
@@ -98,6 +100,22 @@ describe('CalendarPopover · 挂载与渲染', () => {
     expect(yiji).toContain('忌');
     app.unmount();
   });
+
+  it('切到 2027 年 1 月后，日期格显示元旦休和春节调休班', async () => {
+    const { app, host } = await mount();
+    const opened = await openPopover(host);
+    if (!opened) { app.unmount(); return; }
+    const cal = document.body.querySelector('.cal') as HTMLElement;
+    const nav = cal.querySelectorAll('.cal-nav');
+    (nav[1] as HTMLButtonElement).click();
+    await settle();
+    const cells = [...cal.querySelectorAll('.cal-grid .cal-cell')] as HTMLElement[];
+    const jan1 = cells.find((cell) => cell.title.startsWith('1月1日'));
+    const jan31 = cells.find((cell) => cell.title.startsWith('1月31日'));
+    expect(jan1?.querySelector('.cal-holiday-badge')?.textContent).toContain('休');
+    expect(jan31?.querySelector('.cal-holiday-badge')?.textContent).toContain('班');
+    app.unmount();
+  });
 });
 
 describe('CalendarPopover · 源码契约（防退化）', () => {
@@ -116,6 +134,13 @@ describe('CalendarPopover · 源码契约（防退化）', () => {
     expect(CORE).toMatch(/getYearShengXiao\(\)/);
   });
 
+  it('国家放假安排通过共享服务同步，并在月格显示休/班角标', () => {
+    expect(SRC).toContain('useChinaHolidaySchedules');
+    expect(SRC).toContain('cal-holiday-badge');
+    expect(CORE).toContain('holidayBadge');
+    expect(HOLIDAYS).toContain('/calendar/holidays?years=');
+  });
+
   it('新建计划深链到效率任务页，不在弹层内重复那份表单', () => {
     expect(SRC).toMatch(/path: '\/efficiency', query: \{ tab: 'tasks' \}/);
     // 不应在弹层里塞一个完整的计划新建字段（title/时间输入等）——只做入口
@@ -126,5 +151,15 @@ describe('CalendarPopover · 源码契约（防退化）', () => {
     expect(SRC).toMatch(/'yz_calendar_birthday'/);
     expect(SRC).toContain('娱乐');
     expect(SRC).toMatch(/非决策依据|娱乐参考/);
+  });
+
+  it('接入按任务分类的当天活动：日期描边圈 + hover 气泡 + 点击详情卡', () => {
+    expect(SRC).toContain('CalendarDayPopover');
+    expect(SRC).toContain('useCalendarActivity');
+    expect(SRC).toContain('ring-double');
+    expect(SRC).toContain('openDetail');
+    expect(CORE).toContain('dayRingOf');
+    expect(CORE).toContain('dayRingTones');
+    expect(ACTIVITY).toContain('/calendar/activity?from=');
   });
 });

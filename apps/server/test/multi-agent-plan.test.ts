@@ -358,11 +358,11 @@ describe('接线守卫（三道：注册 / 暴露 / 权限清单）', () => {
   });
 
   it('⑥ 提示词注入「两条编排路径」（call_agent 与 plan_tasks 并列，不绑死 plan_tasks）', () => {
-    expect(LTM).toMatch(/长任务的编排/);
-    // ★ call_agent 也算编排路径（用户 2026-10-09 指出）：提示词必须点明"同轮多个 call_agent 会并发"
-    expect(LTM).toMatch(/路径一：`call_agent`/);
-    expect(LTM).toMatch(/同一轮/);
-    expect(LTM).toMatch(/路径二：`plan_tasks`/);
+    // ★ 2026-12-29 上下文瘦身后压成精简段，但两条路径仍并列写清、不绑死 plan_tasks
+    expect(LTM).toMatch(/## 长任务编排（按需）/);
+    expect(LTM).toMatch(/同轮并发多个 `call_agent`/);
+    expect(LTM).toMatch(/`plan_tasks` 提交 DAG/);
+    expect(LTM).toMatch(/子任务少且需边看边调/);
   });
 
   it('⑥b 权限不进入编排提示词（所有权限档共用同一套能力说明）', () => {

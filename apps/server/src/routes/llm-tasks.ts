@@ -4,6 +4,7 @@ import { authMiddleware, isLoopbackRequest } from '../auth.js';
 import { executionProfileForRequest } from '../execution-profile.js';
 import { db } from '../db.js';
 import { sseStream } from '../services/sse.js';
+import { resolveModeAgentIdByMode } from '../services/mode-agent.js';
 import {
   createTask, subscribe, subscribeConversation, abortTask, pauseTask, resumeTask, getActiveTasks, getTask, getTaskRow, getLatestTaskRowForConversation, resolveToolResult, injectUserMessage, findRunningTaskId, validateTaskModel,
 } from '../llm-task-manager.js';
@@ -133,8 +134,20 @@ router.post('/tasks', (req: Request, res: Response) => {
     const modelType = row.modelType === 'image' ? 'image' : 'llm';
     return connectorId ? { connectorId, connectorName, modelRowId, modelId, modelName, modelType } : undefined;
   })();
+  // ★ 2026-12-29：主智能体统一跟随会话模式，忽略前端/历史会话中指定的 agentId。
+  // 避免「小说推文助手发微信」这类智能体与任务不相干导致的找不到工具、token 爆炸。
+  // 网页 AI 连接器仍使用其专用 agent；其余专业工作由模式主智能体自动路由/委派完成。
+  const convRow = db.prepare('SELECT mode, agent_id FROM conversation WHERE id = ?').get(String(conversationId)) as
+    | { mode?: string | null; agent_id?: string | null }
+    | undefined;
+  const effectiveAgentId = webConnector
+    ? 'a_builtin_web_connector_agent'
+    : resolveModeAgentIdByMode(convRow?.mode);
+  if (convRow && convRow.agent_id !== effectiveAgentId) {
+    try { db.prepare('UPDATE conversation SET agent_id = ? WHERE id = ?').run(effectiveAgentId, String(conversationId)); } catch { /* 不阻断任务 */ }
+  }
   try {
-    taskId = createTask({ conversationId, userId, platformId, modelId, userContent, agentId: agentId ?? null, appGuide, systemPrompt, tools, options, modeFlags, maxSteps, memoryExtractPlatformId, memoryExtractModelId, ontologyIds: Array.isArray(ontologyIds) ? ontologyIds.map(String) : undefined, includeUiTools: true, workspaceDir: typeof workspaceDir === 'string' ? workspaceDir : undefined, webConnector,
+    taskId = createTask({ conversationId, userId, platformId, modelId, userContent, agentId: effectiveAgentId, appGuide, systemPrompt, tools, options, modeFlags, maxSteps, memoryExtractPlatformId, memoryExtractModelId, ontologyIds: Array.isArray(ontologyIds) ? ontologyIds.map(String) : undefined, includeUiTools: true, workspaceDir: typeof workspaceDir === 'string' ? workspaceDir : undefined, webConnector,
       // 越界守卫档位（2026-10-01）：与 workspaceDir 同一条下发通道（同一份设置来源）
       pathGuard: (pathGuard === 'strict' || pathGuard === 'off' || pathGuard === 'ask') ? pathGuard : undefined,
       toolEnv: Object.keys(toolEnv).length ? toolEnv : undefined,

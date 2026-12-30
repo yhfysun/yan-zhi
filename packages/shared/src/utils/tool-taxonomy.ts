@@ -430,6 +430,7 @@ export const TOOL_CATEGORY: Record<string, ToolCategory> = {
   api_chat_poll: 'peer',
   // ═══ 企业工作台 ═══
   api_enterprise_resources: 'enterprise',
+  api_rule_read: 'enterprise',
   api_enterprise_mcp_connectors: 'enterprise',
   api_enterprise_design_resources: 'enterprise',
   api_enterprise_mcp_tools: 'enterprise',

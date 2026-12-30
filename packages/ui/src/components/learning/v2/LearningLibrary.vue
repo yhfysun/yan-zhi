@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import {
-  BookMarked, BookOpen, Bookmark, BookmarkCheck, Check, ChevronRight, ExternalLink, Library,
+  BookMarked, BookOpen, Bookmark, BookmarkCheck, Check, ChevronRight, ExternalLink,
   LayoutGrid, List, LoaderCircle, Plus, Search, Trash2, TrendingUp, Upload, X,
   SlidersHorizontal,
 } from 'lucide-vue-next';
@@ -36,7 +36,6 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  close: [];
   openBook: [entry: LearningV2LibraryEntry];
   readBook: [book: LearningV2ReaderBook];
   gotoSubject: [key: string];
@@ -1086,17 +1085,9 @@ onMounted(async () => {
     class="ll-library"
     role="dialog"
     aria-modal="true"
-    aria-labelledby="learning-library-title"
+    aria-label="图书馆"
     :style="{ '--ll-accent': accent, '--ll-tint': tint }"
   >
-    <header class="ll-head">
-      <div>
-        <Library :size="19" />
-        <span><b id="learning-library-title">图书馆</b><small>{{ cards.length }} 个可发现条目 · {{ shelfCount }} 本在书架</small></span>
-      </div>
-      <button type="button" aria-label="关闭图书馆" @click="emit('close')"><X :size="17" /></button>
-    </header>
-
     <div class="ll-body">
       <aside class="ll-nav" aria-label="图书馆分区">
         <nav>

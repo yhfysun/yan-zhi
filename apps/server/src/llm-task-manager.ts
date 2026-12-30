@@ -151,7 +151,10 @@ import {
 } from './services/team-collaboration.js';
 import { loadBrowserFieldContext } from './services/browser-field.js';
 import { proposeSkillDraft, skillDraftNotifyText } from './services/skill-distill.js';
-import { insertSkillDraft } from './services/skill-draft-store.js';
+import { insertSkillDraft, listSkillDraftProvenance, updateSkillDraftOverview } from './services/skill-draft-store.js';
+import { withSopProvenance, makeSopProvenance, computeSopReuseUpdates } from './services/sop-reuse.js';
+import { TOOL_CATALOG_DEF } from './services/tool-catalog.js';
+import { takeTurnBudgetNudge } from './services/turn-budget.js';
 import {
   backendTaskPlan, backendTaskStep, appendEvidenceToRunningTaskStep, createInMemoryTaskPlanStore, loadPlanJson,
   loadTaskPlanFromFile, savePlanJson, type TaskPlan, type TaskPlanStore,
@@ -200,6 +203,7 @@ import { dirEntryFingerprint, makeFingerprintCache } from './services/fs-fingerp
 import { repoMapPromptSection, DEV_REPO_MAP_AGENT_IDS } from './services/repo-map.js';
 // 超大工具输出落盘（2026-10-19）：非 file_read 的大输出全文写中间产物目录，上下文只留首尾+路径
 import { spillOversizedToolOutput } from './services/tool-output-spill.js';
+import { selectImagesWithinBudget } from './services/image-inject-budget.js';
 // 会话提示词合成（2026-10-19）：会话里存的常是建会话时的 agent 提示词快照，
 // 不能让旧快照永久遮蔽 agent 表里的新提示词（见 services/conv-prompt.ts 头注释）
 import { composeConversationBasePrompt } from './services/conv-prompt.js';
@@ -229,6 +233,23 @@ import {
 } from './services/path-guard.js';
 import { modelSupportsTools } from './services/model-caps.js';
 import { dynamicToolRoute } from './services/tool-router.js';
+import {
+  applyPromptBudget,
+  buildCompactSubAgentLines,
+  buildCompactToolCatalog,
+  compactDescription,
+  ON_DEMAND_ENTRY,
+  SYSTEM_PROMPT_CHAR_BUDGET,
+} from './services/prompt-catalog.js';
+import { isComputerUseIntent, recallTopK } from './services/context-recall.js';
+import {
+  PROMPT_PRUNE_TOOL_DEF,
+  PROMPT_RESTORE_TOOL_DEF,
+  formatPrunablePrompt,
+  getPrunedPromptSections,
+  prunePromptSections,
+  restorePromptSections,
+} from './services/prompt-section-pruning.js';
 import {
   applyToolPresentation,
   namespaceOfTool,
@@ -2594,29 +2615,41 @@ async function attachImagesToMessages(messages: Message[], task?: LlmTask): Prom
     try { fs = getPlatformAdapter().fs; } catch { return; } // 无适配器（如纯 Web 端）→ 跳过，保持现状
     if (!fs?.readFileBase64) return;
 
-    let injected = 0;
+    // ★ B1-2（2026-12-30）：先把最近 N 条消息里的可读图片收集齐，再统一过字节预算。
+    //   超限图片不内联 base64，消息正文里的路径仍在，模型可用 file_read / image_analyze 按需取。
+    const collected: Array<{ m: Message; path: string; mime: string; base64: string }> = [];
+    const readableByMsg = new Map<Message, number>();
     for (const m of candidates) {
-      if (injected >= IMAGE_INJECT_MAX_TOTAL) break;
       // ★ C5：共享提取函数（认 `已存档:` 文本 与 JSON `file`/`keptTo` 字段）
       const paths = extractImagePaths(m.content || '');
       if (!paths.length) continue;
-      const parts: Array<{ mime: string; base64: string }> = [];
+      let readable = 0;
       for (const p of paths) {
-        if (injected + parts.length >= IMAGE_INJECT_MAX_TOTAL) break;
+        if (collected.length >= IMAGE_INJECT_MAX_TOTAL) break;
         try {
           const abs = resolveToolPath(p, baseDir);
           const exists = await fs.exists(abs).catch(() => false);
           if (!exists) continue; // 文件已清理/路径失效 → 跳过（不标记 tried，可能是别的工作目录）
           const base64 = await fs.readFileBase64(abs);
           if (!base64) continue;
-          parts.push({ mime: mimeOfPath(abs), base64 });
+          collected.push({ m, path: abs, mime: mimeOfPath(abs), base64 });
+          readable++;
         } catch { /* 单张失败不影响其它 */ }
       }
+      readableByMsg.set(m, readable);
+    }
+    const budget = selectImagesWithinBudget(collected);
+    if (budget.skipped.length) {
+      logger.warn(`[llm-task] 历史图片超预算未内联 ${budget.skipped.length} 张（保留路径按需读取）`);
+    }
+    for (const m of candidates) {
+      if (!readableByMsg.has(m)) continue;
+      const parts = budget.kept.filter((x) => x.m === m).map((x) => ({ mime: x.mime, base64: x.base64 }));
       if (parts.length) {
         m.imageParts = parts;
-        injected += parts.length;
       } else {
-        // ★ 一个都没读到 → 标记"已尝试"，避免每步重复 stat 同一批失效路径
+        // ★ 一个都没读到（或全部被预算跳过）→ 标记已尝试，避免每步重复 stat/读盘；
+        //   正文里的路径仍可被模型按需读取。
         m.imagePartsTried = true;
       }
     }
@@ -4714,16 +4747,17 @@ async function runReActLoop(task: LlmTask, params: {
       frequencyPenalty: undefined, presencePenalty: undefined, reasoningEffort: undefined, maxReActSteps: undefined, taskBudget: undefined as Partial<TaskBudgetConfig> | undefined }; }
   };
 
-  /** 合并出一轮的生效参数：显式传入 > 智能体现值 */
+  /** 合并出一轮的生效参数：显式传入 > 智能体显式设置 > 模型侧配置 > 厂商默认（不发字段） */
   const effectiveOptions = () => {
     const live = readLiveParams();
+    const modelDefaults = loadModelParamDefaults(userId, params.platformId, params.modelId);
     return {
       temperature: options?.temperature !== undefined ? options.temperature : live.temperature,
-      maxTokens: options?.maxTokens !== undefined ? options.maxTokens : live.maxTokens,
+      maxTokens: options?.maxTokens ?? live.maxTokens ?? modelDefaults.maxTokens,
       topP: options?.topP !== undefined ? options.topP : live.topP,
       frequencyPenalty: (options as any)?.frequencyPenalty !== undefined ? (options as any).frequencyPenalty : live.frequencyPenalty,
       presencePenalty: (options as any)?.presencePenalty !== undefined ? (options as any).presencePenalty : live.presencePenalty,
-      reasoningEffort: options?.reasoningEffort !== undefined ? options.reasoningEffort : live.reasoningEffort,
+      reasoningEffort: options?.reasoningEffort ?? live.reasoningEffort ?? modelDefaults.reasoningEffort,
     };
   };
   /** 每轮的步数预算：显式传入 > 智能体现值 > 500 */
@@ -4941,6 +4975,7 @@ async function runReActLoop(task: LlmTask, params: {
           // 避免"用 plan_tasks 编排"与只读权限**互相矛盾**（同一事实两处判定必须同源）。
           // 权限不进提示词；子体里的命令工具会在执行时单独确认。
           canDelegate: true,
+          supportsTools,
         });
     if (task.remoteWorkspace) {
       systemPromptBuilt += [
@@ -4957,22 +4992,9 @@ async function runReActLoop(task: LlmTask, params: {
     } else if (task.remoteWorkspaceError) {
       systemPromptBuilt += `\n\n## 远程任务目录不可用\n${task.remoteWorkspaceError}\n项目文件与命令工具已阻断，不得回退到本机目录。`;
     }
-    // 记忆注入拆成两段：稳定偏好/决策进 system 前缀；本轮相关事实作为后续 system 上下文。
-    // 这样用户每一轮改问题时，不会重写 system prompt 的稳定前缀，保住上游前缀缓存。
+    // ★ 2026-12-29：稳定记忆索引 / 记忆地图 L0 不再无条件进 system 前缀，
+    // 改为按需工具（api_memory_search / api_memory_outline）；本轮相关记忆仍按语义召回注入后续 system。
     const stableMemoryIds: string[] = [];
-    try {
-      const stableMems = getStableMemoryIndex(userId, params.agentId ?? null);
-      if (stableMems.length) {
-        stableMemoryIds.push(...stableMems.map((m) => m.id));
-        systemPromptBuilt += '\n\n' + formatStableMemoryContext(stableMems);
-      }
-    } catch { /* 稳定索引失败不影响任务 */ }
-    // 记忆地图 L0（2026-12-08）：节点标题 + 一句话摘要，与 query 无关，进稳定前缀。
-    // mapVersion 写在段头，节点/摘要变化时文本变化，上游前缀缓存自然失效。
-    try {
-      const mapIndex = getMemoryMapIndex(userId);
-      if (mapIndex) systemPromptBuilt += '\n\n' + mapIndex;
-    } catch { /* 地图索引失败不影响任务 */ }
     let dynamicMemoryContext = '';
     if (params.userContent) {
       try {
@@ -4997,97 +5019,35 @@ async function runReActLoop(task: LlmTask, params: {
         }
       } catch { /* 记忆注入失败不影响任务 */ }
     }
-    // 空间记忆文件注入：会话归属空间时，读取空间 MEMORY.md（跨会话、所有智能体共享同一份），失败不阻塞
-    try {
-      const spaceMem = loadSpaceMemoryForConversation(convId);
-      if (spaceMem) {
-        systemPromptBuilt += '\n\n' + formatSpaceMemoryContext(spaceMem.spaceName, spaceMem.content);
-      }
-    } catch { /* 空间记忆注入失败不影响任务 */ }
-    // 任务决策记录注入：用户历史上在 ask_user/confirm_user 确认过的内容（硬性验收项：
-    // 同目录新开会话模型不再重复询问已确认的人物/格式/风格等）
-    try {
-      const taskMem = loadTaskMemoryForConversation(convId);
-      if (taskMem) {
-        systemPromptBuilt += '\n\n' + formatTaskMemoryContext(taskMem);
-      }
-    } catch { /* 决策记录注入失败不影响任务 */ }
-    // ★★★ 任务进展「最近一批」注入（D5，2026-10-09）：progress.md 此前**完全不注入**，
-    //   而它是跨会话接力的**主要线索**（上一批做到哪、还剩什么）。按需读的设计导致
-    //   "长任务跑偏时模型不会主动去读"→ 换会话只能从头再来。
-    //   这里只注入**最近 3 条 / 1200 字**（是"接力棒"不是"流水账"），整份明细仍按需读。
-    try {
-      const prog = readTaskProgressForConversation(convId);
-      if (prog?.content) {
-        const block = formatProgressContext(prog.content);
-        if (block) systemPromptBuilt += '\n\n' + block;
-      }
-    } catch { /* 进展注入失败不影响任务 */ }
-    // 任务类型 SOP 注入（「目录即任务」）：目录绑定了类型时，把类型执行手册 + 资源目录现状
-    // 注入提示词，让模型按 SOP 分步引导用户，并知道 00-source 里已有哪些素材。
+    // ★ 2026-12-29：空间记忆 / 任务决策记录 / 任务进展 / 领域经验**不再全量自动注入**
+    // （实测 12,988 字符里塞满「快手发布《骨债阴阳》第9集」等无关流水，且每次任务变化
+    //  直接击穿上游前缀缓存）。改为一处按需指针，正文走 api_space_memory_read（含 progress）
+    //  / api_experience_read / file_read。当前任务计划（接力棒）仍单独回注。
+    // 任务类型 SOP 只给「类型名 + 精简摘要 + 资源目录现状」，正文按需查
     try {
       const convRow = db.prepare('SELECT space_id, task_type FROM conversation WHERE id = ?').get(convId) as
         | { space_id?: string | null; task_type?: string | null }
         | undefined;
       const spaceId = convRow?.space_id;
       if (spaceId) {
-        const tRow = db.prepare('SELECT task_type, task_config_json FROM space WHERE id = ?').get(spaceId) as
-          | { task_type?: string | null; task_config_json?: string | null }
-          | undefined;
-        // ★ 任务级优先于目录级（2026-10-14「父任务」层）：多任务目录（空间绑父类型）里
-        //   每条任务各选一条子线，选中的线落在 conversation.task_type。
-        //   顺序反了的后果：目录换了类型，老任务的线被悄悄改掉，且不报错。
+        const tRow = db.prepare('SELECT task_type FROM space WHERE id = ?').get(spaceId) as { task_type?: string | null } | undefined;
         const taskType = convRow?.task_type || tRow?.task_type || null;
         if (taskType) {
-          let batchSize = DEFAULT_CONFIRM_BATCH_SIZE;
-          try {
-            const cfg = tRow?.task_config_json ? JSON.parse(tRow.task_config_json) : null;
-            if (cfg && Number.isFinite(Number(cfg.confirmBatchSize))) batchSize = Number(cfg.confirmBatchSize);
-          } catch { /* 配置损坏按默认 */ }
-          // 父任务类型本身没有 SOP —— 注入「选线」引导，让模型先问用户本条任务走哪条子线。
-          // 不引导的后果：模型自己猜一条线一路跑完（用户想带货它给你做选题），且不报错。
-          // ★ 配置表化后：以**库行**为准（用户在库里新建/改过的类型必须进得了提示词），
-          //   库里没有的（首次启动未 seed / seed 失败）才退回内置 TASK_TYPES 补齐。
-          //   只查内置数组 = 用户自建类型形同虚设；只查库 = seed 失败时 SOP 整体消失。
           const effective = loadEffectiveTaskTypes(userId);
-          const hit = effective.find((t) => t.id === taskType) || null;
-          // 两种父（2026-10-17）：① 独立「父任务」类型（id=parent，容器语义，子线 = 全部具体类型）；
-          //   ② 业务父类型（douyin_ops 等，子线 = 注册在它下面的几条）。
-          const isConcrete = (t: { id: string }) =>
-            t.id !== 'parent' && !effective.some((c) => c.parentId === t.id);
-          const childTypes = taskType === 'parent'
-            ? effective.filter(isConcrete)
-            : effective.filter((t) => t.parentId === taskType);
-          const parent = hit && (taskType === 'parent' || childTypes.length > 0);
-          const ctx = parent && hit
-            ? formatParentTaskTypeSpecContext(hit, childTypes)
-            : hit
-              ? formatTaskTypeSpecContext(hit, batchSize)
-              // 库里查不到也不在内置清单里（如类型被删）：按 id 走内置薄壳，兜底为空串（不阻断）
-              : formatTaskTypeContext(taskType, batchSize);
-          if (ctx) {
-            systemPromptBuilt += '\n\n' + ctx;
-            // 资源目录现状：让模型知道用户已放了什么（有素材就直接开工，没有就引导上传）
-            const dirs = summarizeResourceDirsSync(spaceId);
-            const lines = dirs.map((d) => `- ${d.dir}（${d.label}）：${d.count} 项${d.names.length ? `，如 ${d.names.join('、')}` : ''}`);
-            systemPromptBuilt += '\n\n### 目录资源现状\n' + lines.join('\n');
+          const hit = effective.find((t) => t.id === taskType);
+          if (hit) {
+            const sop = String(hit.summary || (hit as any).guide || '');
+            systemPromptBuilt += '\n\n## 当前任务类型\n' + hit.label + ` (${taskType})`
+              + (sop ? '\n' + compactDescription(sop, 600) : '');
+          }
+          const dirs = summarizeResourceDirsSync(spaceId).slice(0, 6);
+          if (dirs.length) {
+            systemPromptBuilt += '\n### 目录资源现状\n'
+              + dirs.map((d) => `- ${d.dir}（${d.label}）：${d.count} 项`).join('\n');
           }
         }
       }
     } catch { /* 任务类型注入失败不影响任务 */ }
-    // 领域经验注入（自进化经验层）：按任务文本匹配 .yan-zhi/experience/ 档案（索引 + 命中正文）。
-    // 历史任务的坑/验证过的步骤在此进入上下文 —— 同主题任务不再从零摸索。失败不阻塞。
-    // ★ 店铺模式且没有有效目录时不注入：否则会读到全局工作目录下**别的项目**的经验档案。
-    try {
-      const effDir = resolveEffectiveWorkspaceDir(convId, params.workspaceDir);
-      const skipForShop = resolveConversationMode(convId) === 'shop' && !effDir;
-      if (!skipForShop) {
-        const expCtx = buildExperienceContextForConversation(convId, params.userContent, effDir);
-        if (expCtx) {
-          systemPromptBuilt += '\n\n' + expCtx;
-        }
-      }
-    } catch { /* 经验注入失败不影响任务 */ }
     // 浏览器记忆不做自动注入：按需召回模式，智能体需要时调用 api_browser_memory_read 工具拉取
     if (modePrompt.length) {
       systemPromptBuilt += '\n\n## 模式指令（用户在输入框开启，优先级高于默认行为）\n' + modePrompt.join('\n');
@@ -5308,6 +5268,12 @@ async function runReActLoop(task: LlmTask, params: {
         const budgetNow = liveMaxSteps();
         if (budgetNow !== stepBudget) stepBudget = budgetNow;
         task.step = step;
+        // B2-3：接近轮次预算时软提醒一次（不硬截断，每档每任务仅一次）
+        const budgetNudge = takeTurnBudgetNudge(task, step, stepBudget);
+        if (budgetNudge) {
+          insertMessage(convId, userId, 'user', budgetNudge);
+          emit(task, { type: 'message:added', message: { id: '', role: 'user', content: budgetNudge } } as any);
+        }
         if (shouldCheckpointEveryStep()) touchTaskRow(task.id, step);
         emit(task, { type: 'step', step: emittedStep, batch });
         await checkpointPressureBoundary(task, { phase: 'step_start', scope: 'main', scopeStep: step });
@@ -5414,7 +5380,9 @@ async function runReActLoop(task: LlmTask, params: {
         const systemPrompt = systemPromptBuilt;
         const llmMessages: Message[] = [];
         if (systemPrompt) {
-          llmMessages.push({ id: 'sys', conversationId: '', role: 'system', content: systemPrompt, createdAt: 0 });
+          // 2026-12-29：应用模型自裁剪结果（下一次请求起生效），并登记当前可裁剪段清单
+          const prunedPrompt = formatPrunablePrompt(systemPrompt, getPrunedPromptSections(convId), convId).text;
+          llmMessages.push({ id: 'sys', conversationId: '', role: 'system', content: prunedPrompt, createdAt: 0 });
         }
         if (dynamicMemoryContext) {
           llmMessages.push({
@@ -5476,6 +5444,8 @@ async function runReActLoop(task: LlmTask, params: {
             return `- ${t.function.name}: ${t.function.description || ''}\n  参数：\n${params}`;
           }).join('\n');
           llmMessages[0].content += `\n\n## 工具调用（文本模式）\n当要调用工具时，在回复中以下格式输出（可多次调用）：\n[TOOL_CALL]{"name":"工具名","arguments":{"参数名":"参数值"}}[/TOOL_CALL]\n可用工具：\n${toolList}\n调用后等待返回结果，再继续回复。${TEXT_MODE_NESTED_HINT}`;
+          // 追加文本模式工具协议后重新拆段，确保协议段受保护且新段号可用
+          llmMessages[0].content = formatPrunablePrompt(String(llmMessages[0].content || ''), getPrunedPromptSections(convId), convId).text;
         }
 
         // 本轮生效参数（显式传入 > 智能体现值），供快照展示与 LLM 调用共用
@@ -5567,8 +5537,16 @@ async function runReActLoop(task: LlmTask, params: {
         const runtimePlatformId = platform.id;
         const runtimeModelId = model.id;
         const runtimeEndpoint = String((platform as any).apiUrl || '');
+        // ★ 请求监控埋点（2026-12-29）：主链流式首字延迟与总耗时，只记真实到达的首个有效增量
+        const monitorState = { startedAt: 0, firstTokenMs: null as number | null };
         const consumeStream = async (opts: Parameters<typeof client.chatStream>[1], msgs: any[] = llmMessages) => {
+          monitorState.startedAt = Date.now();
+          monitorState.firstTokenMs = null;
           for await (const chunk of client.chatStream(msgs, opts)) {
+            if (monitorState.firstTokenMs === null
+              && (chunk.delta?.content || chunk.delta?.reasoningContent || chunk.delta?.toolCalls?.length)) {
+              monitorState.firstTokenMs = Date.now() - monitorState.startedAt;
+            }
             if (chunk.finishReason) streamFinish = chunk.finishReason;
             if (chunk.terminated !== undefined) streamFlag.terminated = chunk.terminated;
             if (chunk.usage) {
@@ -5616,7 +5594,13 @@ async function runReActLoop(task: LlmTask, params: {
         //   三条重试路径的 opts 都必须带上它，漏一条那笔钱就静默不进账本。
         const usageRecorder = (source: 'main' | 'sub_agent' | 'summary' | 'judge') =>
           (detail: TokenUsageDetail | undefined, meta: { platformId?: string; modelId?: string }) =>
-            recordTaskUsage(task, source, detail, meta, { messages: llmMessages, content: fullContent, reasoning: fullReasoning });
+            recordTaskUsage(task, source, detail, meta, {
+              messages: llmMessages, content: fullContent, reasoning: fullReasoning,
+              firstTokenMs: monitorState.firstTokenMs,
+              statusCode: 200,
+              app: '言智',
+              latencyMs: monitorState.startedAt ? Date.now() - monitorState.startedAt : null,
+            });
 
         const streamOpts = {
           tools: tools.length > 0 ? tools : undefined,
@@ -6990,6 +6974,15 @@ async function executeTool(
   planScopeId?: string,
 ): Promise<string> {
   toolName = canonicalToolName(toolName);
+  // 控制面：系统提示词自裁剪（模型自行剔除无关段，下一次请求起生效；零额外 LLM 调用）
+  if (toolName === 'prompt_prune_sections' || toolName === 'prompt_restore_sections') {
+    if (toolName === 'prompt_prune_sections') {
+      const r = prunePromptSections(task.conversationId, args?.ids);
+      return JSON.stringify({ ok: true, ...r, effect: '下一次请求起生效' });
+    }
+    const r = restorePromptSections(task.conversationId, { ids: args?.ids, all: !!args?.all });
+    return JSON.stringify({ ok: true, ...r, effect: '下一次请求起生效' });
+  }
   const hiddenToolNamespace = namespaceOfTool(toolName);
   if (
     hiddenToolNamespace
@@ -6997,7 +6990,7 @@ async function executeTool(
     && !getActiveToolNamespaceNames(task.conversationId).includes(hiddenToolNamespace)
   ) {
     return `工具 \`${toolName}\` 属于尚未激活的命名空间 \`${hiddenToolNamespace}\`。`
-      + `请先调用 tool_activate({ namespace: "${hiddenToolNamespace}" })，下一轮再调用该工具。`;
+      + `请先调用 tool_catalog({ action: "activate", namespace: "${hiddenToolNamespace}" })，下一轮再调用该工具。`;
   }
   // 会话级权限闸（readonly）：写类/不可控工具**不再硬拒**（2026-10-18 授权制语义升级）——
   // 命中即走 `_tool_authorize` 授权卡请求用户批准，批准后本任务内该工具放行；
@@ -9702,6 +9695,14 @@ async function runSubAgentImpl(
     }
     return '子智能体未配置平台/模型，无法执行';
   }
+  // 输出参数归属：智能体显式设置 > 模型侧配置 > 厂商默认（NULL → 请求不带该字段）
+  const subModelDefaults = loadModelParamDefaults(task.userId, model.platformId, model.id);
+  const subMaxTokens = (typeof agent.max_tokens === 'number' && agent.max_tokens > 0)
+    ? agent.max_tokens : subModelDefaults.maxTokens;
+  const subReasoningEffort = (() => {
+    try { return JSON.parse(agent.config_json || '{}')?.reasoningEffort || undefined; }
+    catch { return undefined; }
+  })() || subModelDefaults.reasoningEffort;
   // 智能体显式点名的模型必须是「可见」的：用户把模型/平台设为不可见后，list_models 已不再返回它，
   // 这里再兜一道，防止模型凭上下文记忆硬点一个已隐藏的模型。
   // 子智能体自身配置的模型（agent.model_id）不受此限 —— 那是用户在智能体配置里显式选过的。
@@ -9728,7 +9729,7 @@ async function runSubAgentImpl(
   const subTools: any[] = [];
   const seen = new Set<string>();
   for (const name of builtinIds) {
-    if (seen.has(name)) continue;
+    if (seen.has(name) || CONSOLIDATED_DISCOVERY_TOOLS.has(name)) continue;
     // 浏览器单入口：只有 pageAgent 子智能体能看到 browser_*；旧定义残留在这里统一摘掉。
     if (!canUseBrowserTools && name.startsWith('browser_')) continue;
     // 子智能体不能再派生（深度仅 1 层）：排除委派类工具。
@@ -9796,6 +9797,19 @@ async function runSubAgentImpl(
         break;
       }
     }
+  }
+
+  // B1-3：子智能体共用 tool_catalog 按功能分类查询工具（只读发现，不扩大执行权限）
+  if (!seen.has(TOOL_CATALOG_DEF.name)) {
+    seen.add(TOOL_CATALOG_DEF.name);
+    subTools.push({
+      type: 'function',
+      function: {
+        name: TOOL_CATALOG_DEF.name,
+        description: TOOL_CATALOG_DEF.description,
+        parameters: TOOL_CATALOG_DEF.inputSchema,
+      },
+    });
   }
 
   // 子智能体只要具备浏览器/命令执行能力，也必须看得见统一后台任务状态与控制入口；
@@ -9937,7 +9951,7 @@ async function runSubAgentImpl(
         rawMessages: loadSubAgentMessages(task.conversationId, parentToolCallId)
           .filter(m => m.content || m.toolCalls || m.role === 'tool' || (m as any).reasoningContent),
         model,
-        maxTokens: agent.max_tokens,
+        maxTokens: subMaxTokens,
         keepRecent: 6,
         keepFirst: 2,
         summaryCache: subCache,
@@ -10004,7 +10018,7 @@ async function runSubAgentImpl(
         platform: { id: platform.id, name: platform.name },
         parameters: {
           temperature: agent.temperature,
-          maxTokens: agent.max_tokens,
+          maxTokens: subMaxTokens,
           topP: agent.top_p,
           frequencyPenalty: agent.frequency_penalty,
           presencePenalty: agent.presence_penalty,
@@ -10036,25 +10050,39 @@ async function runSubAgentImpl(
       const toolCallAcc: DeltaToolCall[] = [];
       // ★ 费用记账回调（2026-10-17）：子智能体用量按**自己的**平台/模型单价计价，
       //   计进**同一会话账本**（source='sub_agent'）—— 与主循环同库不同源，对账时能分开看。
+      const subMonitor = { startedAt: 0, firstTokenMs: null as number | null };
       const subUsageRecorder = (detail: TokenUsageDetail | undefined, meta: { platformId?: string; modelId?: string }) =>
-        recordTaskUsage(task, 'sub_agent', detail, meta, { messages: llmMessages, content: fullContent, reasoning: fullReasoning });
+        recordTaskUsage(task, 'sub_agent', detail, meta, {
+          messages: llmMessages, content: fullContent, reasoning: fullReasoning,
+          firstTokenMs: subMonitor.firstTokenMs,
+          statusCode: 200,
+          app: '言智/子智能体',
+          latencyMs: subMonitor.startedAt ? Date.now() - subMonitor.startedAt : null,
+        });
 
       // 候选池故障转移（model-candidate-pools，2026-10-15 用户规则）：父模型失败才换候选
       let subStreamDone = false;
       while (!subStreamDone) {
         let streamOk = false;
+        subMonitor.startedAt = Date.now();
+        subMonitor.firstTokenMs = null;
         try {
           for await (const chunk of client.chatStream(llmMessages, {
           tools: tools.length > 0 ? tools : undefined,
           temperature: agent.temperature,
-          maxTokens: agent.max_tokens,
+          maxTokens: subMaxTokens,
           topP: agent.top_p,
           frequencyPenalty: agent.frequency_penalty,
           presencePenalty: agent.presence_penalty,
+          reasoningEffort: subReasoningEffort,
           signal: task.abortController.signal,
           sessionId: `${task.conversationId}:${resolvedId}`,
           onUsage: subUsageRecorder,
         })) {
+          if (subMonitor.firstTokenMs === null
+            && (chunk.delta?.content || chunk.delta?.reasoningContent || chunk.delta?.toolCalls?.length)) {
+            subMonitor.firstTokenMs = Date.now() - subMonitor.startedAt;
+          }
           if (chunk.usage) {
             usageTokens = (chunk.usage.promptTokens || 0) + (chunk.usage.completionTokens || 0);
             subPromptTokens = chunk.usage.promptTokens || 0;
@@ -10514,7 +10542,11 @@ export function recordTaskUsage(
   source: 'main' | 'sub_agent' | 'summary' | 'judge',
   detail: TokenUsageDetail | undefined,
   meta: { platformId?: string; modelId?: string },
-  ctx: { messages?: unknown[]; content?: string; reasoning?: string; inputText?: string; outputText?: string },
+  ctx: {
+    messages?: unknown[]; content?: string; reasoning?: string; inputText?: string; outputText?: string;
+    /** 请求监控埋点（2026-12-29） */
+    firstTokenMs?: number | null; statusCode?: number | null; app?: string | null; latencyMs?: number | null;
+  },
 ): void {
   try {
     const platformId = meta.platformId || task.platformId;
@@ -10546,6 +10578,10 @@ export function recordTaskUsage(
       // 美元平台按**调用当时**的汇率折算（改汇率不重算历史，见 CostBudgetConfig.usdToCny）
       usdToCny: getCostBudgetConfig().usdToCny,
       estimated,
+      firstTokenMs: ctx.firstTokenMs,
+      statusCode: ctx.statusCode ?? 200,
+      app: ctx.app ?? '言智',
+      latencyMs: ctx.latencyMs,
     });
     // 内存增量**仅用于展示与对账**；阈值判定读库（进程重启不归零，见 usage-ledger 注释）
     task.costCnyTotal = (task.costCnyTotal || 0) + costCny;
@@ -11066,6 +11102,7 @@ async function distillExperienceFromTask(
     if (!valid.length) return;
 
     let written = 0;
+    const writtenTopics: string[] = [];
     for (const it of valid) {
       try {
         const r = await appendExperienceEntry(base, {
@@ -11076,6 +11113,7 @@ async function distillExperienceFromTask(
           source: `任务收尾（${outcome}）`,
         });
         written++;
+        writtenTopics.push(r.topic);
         logger.info(`[experience] 提炼写入: ${r.topic}${r.deduped ? '（去重计数+1）' : '（新条目）'}`);
         // P1 自进化升级链：同一验证过的步骤**恰好第 2 次**成功 → 该流程值得固化，自动生成 skill 草稿
         // （===2 只触发一次，后续计数增长不再重复提炼；草稿不静默生效，会话内轻提示，用户确认后才启用）
@@ -11096,6 +11134,7 @@ async function distillExperienceFromTask(
                 title: draft.name || '自动蒸馏草稿',
                 status: 'draft',
                 sourceConvId: task.conversationId,
+                overview: withSopProvenance({}, makeSopProvenance(task.conversationId, { topic: r.topic })),
                 resultMd: draft.resultMd,
               });
             } catch (e: any) {
@@ -11113,6 +11152,20 @@ async function distillExperienceFromTask(
       }
     }
     if (written) logger.info(`[experience] 本轮提炼共写入 ${written} 条`);
+    // A2 L3：成功任务收尾回流一次 SOP 复用计数（幂等；仅标记 promoted，不自动发布技能）
+    if (outcome === 'completed' && writtenTopics.length) {
+      try {
+        const updates = computeSopReuseUpdates(listSkillDraftProvenance(), {
+          taskId: task.conversationId,
+          topics: writtenTopics,
+          savedTurns: 1,
+        });
+        for (const u of updates) updateSkillDraftOverview(u.id, u.overview);
+        if (updates.length) logger.info(`[sop-reuse] 回流 ${updates.length} 条草稿复用计数`);
+      } catch (e: any) {
+        logger.warn('[sop-reuse] 回流失败:', e?.message || e);
+      }
+    }
   } catch (e: any) {
     logger.error('[experience] 提炼失败:', e?.message || e);
   }
@@ -11213,8 +11266,9 @@ export function getMergedMcpServerIds(agentId: string | null, userId: string, co
 }
 
 /** 从 DB 加载 agent + 会话挂载，构建系统提示词（单一事实来源：前端交互/定时任务/IM 共用同一套规则）。
- *  提示词始终注入「## 可用工具」（带完整入参定义）；原生 function calling 模型同时拿到 tools schema，
- *  文本模式模型由 runReActLoop 追加 [TOOL_CALL] 调用格式说明。 */
+ *  ★ 2026-12-29 上下文瘦身：原生 function calling 模型**不再注入人类可读工具目录**（已有 JSON schema），
+ *  应用指引/空间记忆/Skill 正文/项目与团队规则一律改「薄目录 + 按需详情工具」，
+ *  详情走 api_kb_search / api_space_memory_read / api_skill_get / file_read / tool_detail。 */
 /** 运行中任务权限实时更新（2026-10-06）：会话权限下拉变更后，同会话的 running 任务
  *  立即按新模式执行运行时拦截（executeTool 的 checkToolPermission 读 task.permissionMode）。
  *  此前模式在任务创建时捕获、变更只写库 → 长任务期间改权限「不是实时的」。
@@ -11255,10 +11309,13 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
    * 模型会收到**相互矛盾**的指令（编排 vs 只读）并反复撞墙。默认 true（向后兼容其余调用点）。
    */
   canDelegate?: boolean;
+  /** 原生 function calling 模型不需要文本工具目录；默认按原生 tools 处理。 */
+  supportsTools?: boolean;
 }): string {
   const parts: string[] = [];
   const convMounts = loadConversationMounts(opts?.conversationId);
   const includeUiTools = !!opts?.includeUiTools;
+  const supportsTools = opts?.supportsTools !== false;
   // 工作目录（会话指定 > 会话绑定空间 > 非店铺模式的全局兜底）——项目技能目录与 AGENTS.md/rules 段共用同一取值口径
   // ★ 2026-10-12：与 createTask 同源插入「会话绑定空间」一级（修串工作目录，见该函数注释）
   // ★ 2026-10-21：店铺模式不再回退全局（否则提示词/项目规则会读到别的项目目录）
@@ -11268,10 +11325,9 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
     opts?.executionProfile || getExecutionProfile(),
   ) || '';
 
-  // 应用指引（用户在前端配置的全局上下文/行为约束）：无条件注入，保证三条入口行为一致
-  if (appGuide && appGuide.trim()) {
-    parts.push('---\n## 应用指引\n' + appGuide.trim());
-  }
+  // ★ 2026-12-29：应用指引**完全不进系统提示词**（正文 18,801 字符 + 章节目录 + 入口提示都省掉）。
+  // 多数任务与言智应用本身无关，不为它常驻任何提示；appGuide 仅保留入参兼容，不再消费。
+  void appGuide;
 
   // 系统提示词：会话级优先，其次 agent 级（与前端 conv.systemPrompt || agent.systemPrompt 一致）
   // ★ 2026-10-19：改为合成而非覆盖 —— 前端建会话时会写一份 agent+场景的快照，
@@ -11279,7 +11335,7 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
   //   （实测开发模式新提示词完全没生效）。合成规则见 composeConversationBasePrompt。
   let basePrompt = '';
   if (agentId) {
-    const agent = db.prepare('SELECT system_prompt, type, skill_ids, rule_ids_json FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)').get(agentId, userId) as any;
+    const agent = db.prepare('SELECT name, system_prompt, type, skill_ids, rule_ids_json FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)').get(agentId, userId) as any;
     basePrompt = composeConversationBasePrompt(convMounts.systemPrompt, agent?.system_prompt);
     // 学习模式上下文注入（docs/英语学习模式方案-2026-11-08.md §3.6 第 1 层）：
     // 教学智能体的会话在合成基座提示词后追加学习档案摘要（CEFR/最近关卡/到期词/薄弱点/自定义词单）。
@@ -11331,120 +11387,26 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
       basePrompt += (basePrompt ? '\n\n' : '') + BROWSER_DELEGATION_PROMPT;
     }
 
-    // 工具描述（提示词模式才注入；原生 tools 模型走 schema）
-    {
+    // ★ 2026-12-29：原生 tools 模型已有 JSON schema，不再注入人类可读全参数目录
+    // （实测 25,728 字符与 48 个 schema 内容完全重复）；纯文本模型只给「工具名 + 一句话」薄目录，
+    // 完整参数统一走 tool_detail / tool_list / tool_search。
+    if (!supportsTools) {
+      const denied = denyOnlyToolNames(userId);
       const registry = getToolRegistry();
-      const toolLines: string[] = [];
-
-      // 内置工具：agent ∪ 会话挂载（与 buildToolsForBackend 同一套合并规则）
-      let toolIds: string[] = [];
       const agentRow = db.prepare('SELECT builtin_tool_ids FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)').get(agentId, userId) as any;
-      const agentToolIds: string[] = agentRow?.builtin_tool_ids
-        ? (() => {
-            try {
-              const raw = JSON.parse(agentRow.builtin_tool_ids);
-              return Array.isArray(raw) ? raw.map((name) => canonicalToolName(String(name))) : [];
-            } catch {
-              return [];
-            }
-          })()
-        : [];
-      toolIds = [...new Set([...agentToolIds, ...convMounts.builtinToolIds])]
-        .filter((name) => agentId === PAGE_AGENT_ID || !name.startsWith('browser_'));
-      for (const name of toolIds) {
-        if (!includeUiTools && UI_TOOL_NAMES.has(name)) continue;
-        const tool = registry.get(name);
-        if (!tool) continue;
-        toolLines.push(`- \`${name}\`: ${tool.description}${formatSchemaParams(tool.inputSchema)}`);
-      }
-
-      // MCP 工具（按 server 分组，暴露名与执行路由一致：mcp_{shortId}__{toolName}）
-      const mergedMcp = mergeMcpMounts((() => {
-        const row = db.prepare('SELECT mcp_tool_mounts FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)').get(agentId, userId) as any;
-        try { return JSON.parse(row?.mcp_tool_mounts || '[]'); } catch { return []; }
-      })(), convMounts.mcpMounts);
-      for (const m of mergedMcp) {
-        const serverName = (db.prepare('SELECT name FROM mcp_server WHERE id = ?').get(m.serverId) as any)?.name || m.serverId;
-        toolLines.push(`### ${serverName}`);
-        const tools = m.toolName === '*'
-          ? getToolsFromDb(m.serverId).filter((t: any) => t.enabled !== false)
-          : getToolsFromDb(m.serverId).filter((t: any) => t.name === m.toolName && t.enabled !== false);
-        for (const t of tools) {
-          toolLines.push(`- \`mcp_${mcpShortIdOf(m.serverId)}__${t.name}\`: ${t.alias || t.description || t.name}${formatSchemaParams(t.inputSchema)}`);
-        }
-      }
-
-      // 自定义工具（与 buildToolsForBackend 同一过滤规则）
-      toolLines.push(...buildCustomToolDescLines(agentId, userId, includeUiTools, convMounts.customToolIds));
-
-      // 多智能体编排工具（2026-10-08）：与 buildToolsForBackend 的 1.5 段同口径 —— 提示词模式
-      // 模型也要知道这些工具存在。★ 权限感知（2026-10-09）：plan_tasks/reassign_task 是委派类，
-      // 只读会话会被裁掉 —— 此处的文本清单也必须同步（否则提示词模式模型看到"可用"却调不动）。
-      // get_plan_status 是纯读，只读会话仍可用。
-      // ★ team_connect 必须同步进文本清单（2026-12-16）：原生 tools 侧它在「团队协作」段广播
-      //   （见 buildToolsForBackend），此前只在那一处 → 文本模式模型知道有团队、却想不到能把
-      //   专家/刚造的智能体拉进当前会话 = 「一句话建群」在文本模型上必然缺一步。
-      //   它与 plan_tasks/reassign_task 同属委派/写类，只读会话同样不给。
-      const orchestrationTools = ['team_list', 'agent_search', 'build_team', 'list_sub_agents', 'route_agent', 'team_connect', 'plan_tasks', 'get_plan_status', 'reassign_task'];
-      for (const name of orchestrationTools) {
-        const t = registry.get(name);
-        if (t) toolLines.push(`- \`${name}\`: ${t.description}${formatSchemaParams(t.inputSchema)}`);
-      }
-
-      // 笔记四件套（docs/笔记功能方案-2026-11-14.md §3）：与 buildToolsForBackend 1.55 段
-      // 同口径 —— 提示词模式模型也要看得到（否则照 db.ts:1198 铁律「提示词推荐了却没挂 =
-      // 白跑一轮」的反面：挂了却没进提示词，文本模式模型看不到 = 白挂）。
-      if (agentId !== PAGE_AGENT_ID) {
-        for (const name of NOTE_TOOL_NAMES) {
-          const t = registry.get(name);
-          if (t) toolLines.push(`- \`${name}\`: ${t.description}${formatSchemaParams(t.inputSchema)}`);
-        }
-        for (const name of NEWS_TOOL_NAMES) {
-          if (toolLines.some((line) => line.startsWith(`- \`${name}\``))) continue;
-          const t = registry.get(name);
-          if (t) toolLines.push(`- \`${name}\`: ${t.description}${formatSchemaParams(t.inputSchema)}`);
-        }
-        // 对比中心 diff_paths：与 buildToolsForBackend 的广播段同口径 —— 挂了却没进提示词，
-        // 文本模式模型看不到 = 白挂。
-        for (const name of DIFF_TOOL_NAMES) {
-          if (toolLines.some((line) => line.startsWith(`- \`${name}\``))) continue;
-          const t = registry.get(name);
-          if (t) toolLines.push(`- \`${name}\`: ${t.description}${formatSchemaParams(t.inputSchema)}`);
-        }
-        // 办公·邮件/通讯录 agent 工具（2026-12-15）：同广播范式，pageAgent 除外
-        for (const name of OFFICE_TOOL_NAMES) {
-          if (toolLines.some((line) => line.startsWith(`- \`${name}\``))) continue;
-          const t = registry.get(name);
-          if (t) toolLines.push(`- \`${name}\`: ${t.description}${formatSchemaParams(t.inputSchema)}`);
-        }
-      }
-
-      // 页面资产维护工具对 prompt-mode 模型同样可见。原生 tools 模型走
-      // buildToolsForBackend 的同一组常量；这里只是把同一能力投影成文本。
-      for (const name of PAGE_ASSET_ALWAYS_API_TOOLS) {
-        if (toolLines.some((line) => line.startsWith(`- \`${name}\``))) continue;
-        for (const tools of getApiToolRegistry().values()) {
-          const def = tools.find((tool) => tool.name === name);
-          if (def) {
-            toolLines.push(`- \`${name}\`: ${def.description}${formatSchemaParams(def.inputSchema)}`);
-            break;
-          }
-        }
-      }
-
-      // ★ deny 预过滤（2026-10-18）：与 buildToolsForBackend 的 6.5 段同源 ——
-      //   提示词模式的工具清单也必须摘掉用户 deny 的工具，否则提示词模型看到"可用"
-      //   却调不动（同一事实两处判定必须一致，canDelegate 教训的同类）。
-      //   行格式统一为 `- \`工具名\`: 描述`，按行首反引号名提取比对；`### 分组头` 保留。
-      const deniedNamesForPrompt = denyOnlyToolNames(userId);
-      const sectionLines = toolLines.filter((l) => l.trim().length > 0).filter((l) => {
-        if (deniedNamesForPrompt.size === 0) return true;
-        const m = /^-\s*`([^`]+)`/.exec(l);
-        return !(m && deniedNamesForPrompt.has(m[1]));
-      });
-      if (sectionLines.length > 0) {
-        parts.push('---\n## 可用工具\n' + sectionLines.join('\n'));
-      }
+      let agentToolIds: string[] = [];
+      try {
+        const raw = JSON.parse(agentRow?.builtin_tool_ids || '[]');
+        if (Array.isArray(raw)) agentToolIds = raw.map((n) => canonicalToolName(String(n)));
+      } catch { /* 挂载损坏按空处理 */ }
+      const names = [...new Set([...agentToolIds, ...convMounts.builtinToolIds])]
+        .filter((name) => agentId === PAGE_AGENT_ID || !name.startsWith('browser_'))
+        .filter((name) => includeUiTools || !UI_TOOL_NAMES.has(name))
+        .filter((name) => registry.has(name) && !denied.has(name));
+      const catalog = buildCompactToolCatalog(
+        names.map((name) => `- \`${name}\`: ${registry.get(name)!.description || ''}`),
+      );
+      if (catalog) parts.push('---\n' + catalog);
     }
 
     // 子智能体描述：父智能体声明 ∪ 当前模式团队（统一向模型展示，不靠用户选择角色）
@@ -11466,19 +11428,32 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
     const teamRoleById = new Map(modeTeam.members.map((member) => [member.agentId, member.roleLabel]));
     const subAgentIds = [...new Set([...declaredSubIds, ...modeTeam.members.map((member) => member.agentId)])];
     if (subAgentIds.length > 0) {
-      const subLines: string[] = [];
+      const entries: Array<{ id: string; name: string; roleNote?: string; description?: string }> = [];
       for (const sid of subAgentIds) {
         const sub = db.prepare('SELECT name, description FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)').get(sid, userId) as any;
         if (!sub) continue;
-        const roleNote = teamRoleById.has(sid) ? `[模式团队·${teamRoleById.get(sid)}] ` : '';
-        subLines.push(`- ${roleNote}**${sub.name}** (id: \`${sid}\`): ${sub.description || ''}`);
+        entries.push({
+          id: sid,
+          name: sub.name,
+          roleNote: teamRoleById.has(sid) ? `[模式团队·${teamRoleById.get(sid)}] ` : '',
+          description: sub.description || '',
+        });
       }
-      if (subLines.length > 0) {
-        parts.push(
-          '---\n## 可调用子智能体\n'
-          + '> 当前模式团队已预装；主智能体负责最终结果，按任务调用最合适的专家。缺少角色时可用 agent_search 搜索系统内可见专家，不要为了“用了团队”强行委派。\n'
-          + subLines.join('\n'),
+      if (entries.length > 0) {
+        const recalled = recallTopK(
+          entries.map((e) => ({ ...e, key: e.id, title: e.name, description: compactDescription(e.description, 80) })),
+          opts?.userContent,
+          { topK: 5, maxChars: 900 },
         );
+        const hint = '> 按任务相关性召回；更多专家或调用参数用 `agent_search` / `list_sub_agents` / `tool_detail`。';
+        if (recalled.hits.length > 0) {
+          parts.push(
+            '---\n## 可调用子智能体（召回）\n' + hint + '\n'
+            + buildCompactSubAgentLines(recalled.hits).join('\n'),
+          );
+        } else {
+          parts.push('---\n## 可调用子智能体\n' + hint + `（当前共 ${entries.length} 个，按需搜索）`);
+        }
       }
     }
 
@@ -11490,184 +11465,70 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
     // ★ 也要写清"什么时候**不要**用"：否则会滥用（每件小事都开一个子智能体，烧 token 且更慢）。
     const hasSpawnTool = (() => { try { const r = db.prepare('SELECT builtin_tool_ids FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)').get(agentId, userId) as any; const ids: string[] = r?.builtin_tool_ids ? JSON.parse(r.builtin_tool_ids) : []; return ids.includes('spawn_subagent') || convMounts.builtinToolIds.includes('spawn_subagent'); } catch { return false; } })();
     if (hasSpawnTool) {
-      parts.push(
-        [
-          '---',
-          '## 缺少合适执行者时：现场生成子智能体（spawn_subagent）',
-          '你不必只用「已有」的子智能体。当发现手头没有对口的执行能力时，可以**现场定制**一个专项子智能体去干这件事。',
-          '',
-          '**适合用的场景**（满足其一即值得考虑）：',
-          '- 子任务需要的能力组合与现有角色都不对口（如"按错误类型聚类这批日志"、"逐个核验这 12 条链接是否失效"）；',
-          '- 子任务上下文高度独立（只需要少量输入、产出一段结论）—— 交给子智能体可避免把大量中间过程塞进你的上下文；',
-          '- 子任务可批量并行（同类活分给多个子智能体，比你自己串行做快得多）；',
-          '- 子任务简单且重复（用轻量模型跑，省成本）。',
-          '',
-          '**不要用的场景**（滥用会变慢变贵）：',
-          '- 你一两步就能做完的事；',
-          '- 已经有现成子智能体能干的活 —— 那用 `call_agent`（更省，且它有预设的专业提示词）；',
-          '- 需要边做边和用户确认的活（子智能体看不到用户，`ask_user` 也不会转给它）。',
-          '',
-          '**你现场要填四个要素**：',
-          '- `instruction`：做什么 + 什么算完成（**必须自包含**，它看不到你们的对话历史）；',
-          '- `context`：**只给相关背景**（关键数据/路径/URL/约束）。别粘贴整段历史 —— 无关信息会分散它的注意力；',
-          '- `tools`：**只开需要的工具**（支持 `browser_*` 这类通配）。★ 只能是**你已挂载工具的子集**，多要会被拒绝并告诉你原因；',
-          '- `platformId`/`modelId`：可选。简单活用轻量模型更划算（可先 `list_models` 查）。',
-          '',
-          '它返回一段结构化结论（做了什么 / 关键结果 / 未完成部分），你据此继续。',
-        ].join('\n'),
-      );
+      parts.push([
+        '---',
+        '## 现场生成子智能体',
+        '适合用的场景：缺对口执行者、需定制工具子集与模型时，用 `spawn_subagent` 现场生成（参数与限制见 `tool_detail`）。',
+        '不要用的场景：一两步能做完的事、或现有 `call_agent` 能解决的，不要生成子智能体（滥用会烧 token 且更慢）。',
+        '工具边界：`requested` 只能是**你已挂载工具的子集**，越权项会被自动剔除。',
+      ].join('\n'));
     }
 
-    // Skills 描述 + 流程指引：agent ∪ 会话挂载
-    //
-    // ★ 两级注入（用户 2026-09-28 诉求「发现没有对应 skill 会去下载？」的配套改造）：
-    //   · **命中触发词**（triggers 与当前输入有交集）→ 注入完整 body（流程指引），模型照做；
-    //   · **未命中** → 只注入 name+description（"我有这个技能，需要时可让我用"）。
-    //   此前是**无差别全量注入 body**（每个截断 2000 字）：挂 8 个 skill ≈ 硬塞 16000 字，
-    //   既把上下文预算吃光、又让模型在无关流程上分心 —— 而 `triggers` 字段**后端从未被消费**。
+    // Skills 目录（2026-12-29）：只注入「名称 + 一句话描述」，正文**绝不自动注入**。
+    // 命中触发词也不再灌完整 body —— 需要流程时用 `api_skill_get(id)` 按需读取，
+    // 避免 8 个 skill × 2000 字把上下文吃光（此前 userContent 为空时甚至全量注入）。
     const agentSkillIds: string[] = agent?.skill_ids ? JSON.parse(agent.skill_ids) : [];
     if (agentId !== PAGE_AGENT_ID) agentSkillIds.push(WEB_PAGE_OPERATION_SKILL_ID);
     const skillIds = [...new Set([...agentSkillIds, ...convMounts.skillIds])];
-    // 项目技能目录（.yan-zhi/skills 下的 .md，P2-8）：优先级**高于**同名挂载技能 ——
-    // 项目自带的 SOP 是团队为这个仓库定制的，比通用/商城技能更贴近当前工作区。
+    // 项目技能目录（.yan-zhi/skills 下的 .md，P2-8）：优先级**高于**同名挂载技能
     const projectSkills = effectiveWorkspaceDir ? loadProjectSkills(effectiveWorkspaceDir) : [];
     const projectSkillNames = new Set(projectSkills.map((s) => s.name.toLowerCase()));
     if (skillIds.length > 0 || projectSkills.length > 0) {
-      const userQuery = String(opts?.userContent || '');
-      const skillLines: string[] = [];
-      const flowParts: string[] = [];
-      const describePageAssets = (refs: string[], capabilities: string[]): string => {
-        const selected = new Map<string, { id: string; title: string; status: string; capabilities: string[] }>();
-        const missing: string[] = [];
-        for (const ref of refs) {
-          const asset = getPageAsset(userId, ref);
-          if (asset) {
-            selected.set(asset.id, {
-              id: asset.id,
-              title: asset.title,
-              status: asset.status,
-              capabilities: asset.capabilities,
-            });
-          } else {
-            missing.push(ref);
-          }
-        }
-        for (const capability of capabilities) {
-          for (const asset of resolvePageAssets(userId, { capability })) {
-            selected.set(asset.id, {
-              id: asset.id,
-              title: asset.title,
-              status: asset.status,
-              capabilities: asset.capabilities,
-            });
-          }
-        }
-        if (!selected.size && !missing.length) return '';
-        const lines: string[] = [];
-        for (const asset of selected.values()) {
-          lines.push(`- ${asset.title} (\`${asset.id}\`) · ${asset.status} · ${asset.capabilities.join(' / ')}`);
-        }
-        if (missing.length) lines.push(`- 未找到的引用：${missing.join('、')}`);
-        return [
-          '### 页面资产引用',
-          ...lines,
-          '页面操作必须走 `browser_run_page_operation`：先确认 operationId 与 inputSchema，禁止用 `browser_run_recipe`、临时选择器或自由脚本替代已声明 operation。',
-        ].join('\n');
-      };
+      const candidates: Array<{ key: string; title: string; description: string; keywords?: string[]; line: string }> = [];
       for (const skId of skillIds) {
-        const sk = db.prepare('SELECT name, description, body, triggers_json, enabled, always_inject, files_json, page_asset_refs_json, asset_capabilities_json FROM skill WHERE id = ? AND (user_id = ? OR user_id IS NULL OR is_public = 1)').get(skId, userId) as any;
+        const sk = db.prepare('SELECT name, description, enabled, triggers_json FROM skill WHERE id = ? AND (user_id = ? OR user_id IS NULL OR is_public = 1)').get(skId, userId) as any;
         if (!sk || !sk.enabled) continue;
-        // 项目技能目录里有同名技能 → 跳过 DB 版（项目 SOP 覆盖通用技能）
         if (projectSkillNames.has(String(sk.name || '').toLowerCase())) continue;
         let triggers: string[] = [];
         try { triggers = JSON.parse(sk.triggers_json || '[]'); } catch { triggers = []; }
-        const hit = matchSkillTriggers(triggers, userQuery);
-        skillLines.push(`- **${sk.name}**: ${sk.description || ''}${hit ? ' ← **本次命中，按它的流程执行**' : ''}`);
-        // 命中 → 注入完整流程；未命中 → 不注入 body（省预算，也避免模型被无关流程带偏）。
-        // 用户输入为空（定时任务/IM 无正文）时退化为全量注入：没有触发词可判，宁多勿漏。
-        const shouldInjectBody = shouldInjectSkillBody({
-          triggerHit: hit,
-          userQuery,
-          alwaysInject: Number(sk.always_inject) === 1,
+        const desc = compactDescription(sk.description, 90);
+        candidates.push({
+          key: skId, title: String(sk.name || skId), description: desc,
+          keywords: triggers.map(String),
+          line: `- **${sk.name}** (\`${skId}\`): ${desc}`,
         });
-        // ★ 截断走 truncateSkillBody 单点（口径/文案与项目技能共用）——此前内联 2000
-        //   与项目技能各自的常量/文案已出现半角-全角漂移，不再各写一份。
-        const body = truncateSkillBody(sk.body || '');
-        if (body && shouldInjectBody) {
-          // ★ 子目录文件落盘（2026-10-06）：skill 支持层级目录（references/ 等），
-          //   DB files_json 是真相源，这里同步到 <工作目录>/.yan-zhi/skills/<名>/，
-          //   模型按 SKILL.md 里的引用用 file_read 按需读取（幂等：内容一致跳过写）。
-          const refFiles = parseSkillFiles(sk.files_json);
-          logger.info(`[skill-files] 注入 ${sk.name}: files=${refFiles.length} ws=${effectiveWorkspaceDir}`);
-          if (effectiveWorkspaceDir) syncSkillsToWorkspace(effectiveWorkspaceDir, [{ name: sk.name, body: sk.body || '', filesJson: sk.files_json }]);
-          const refNote = refFiles.length
-            ? `\n> 📁 参考资料（按需 file_read，别一次全读）：<工作目录>/.yan-zhi/skills/${skillDirName(sk.name)}/ 下的 ${refFiles.map((f) => f.path).join('、')}`
-            : '';
-          flowParts.push(`### Skill 流程指引：${sk.name}\n${body}${refNote}`);
-          const refs = (() => { try { return JSON.parse(sk.page_asset_refs_json || '[]').map(String); } catch { return []; } })();
-          const caps = (() => { try { return JSON.parse(sk.asset_capabilities_json || '[]').map(String); } catch { return []; } })();
-          const assetBlock = describePageAssets(refs, caps);
-          if (assetBlock) flowParts.push(assetBlock);
-        }
       }
-      // 项目技能（.yan-zhi/skills 下的 .md）：与 DB skill 同一份注入格式与触发词口径，
-      // 仅多一个来源标注（让模型知道可以从工作目录直接读到完整文件）。
       for (const ps of projectSkills) {
-        const hit = matchSkillTriggers(ps.triggers, userQuery);
-        skillLines.push(`- **${ps.name}**（项目技能，来自 ${ps.source}）: ${ps.description || ''}${hit ? ' ← **本次命中，按它的流程执行**' : ''}`);
-        if (ps.body && (hit || !userQuery.trim())) {
-          flowParts.push(`### Skill 流程指引：${ps.name}\n${ps.body}`);
-          const assetBlock = describePageAssets(ps.pageAssets || [], ps.capabilities || []);
-          if (assetBlock) flowParts.push(assetBlock);
-        }
+        const desc = compactDescription(ps.description, 90);
+        candidates.push({
+          key: `project:${ps.source}:${ps.name}`,
+          title: ps.name,
+          description: desc,
+          keywords: ps.triggers || [],
+          line: `- **${ps.name}**（项目技能，来自 ${ps.source}）: ${desc}`,
+        });
       }
-      if (skillLines.length > 0) parts.push('---\n## 可用 Skills\n' + skillLines.join('\n'));
-      // 缺技能时的"自己去找"指引：让模型知道没有对应方法论时可以先去商城找装，
-      // 而不是硬编一套流程或干脆放弃（`api_marketplace_browse` / `api_skill_install` 已挂载）。
-      parts.push(
-        '---\n## 技能缺失时的处理\n' +
-        '做任务前先看上面的「可用 Skills」：若任务的**方法论/规范**明显缺失（例如要做某领域的专项评审、' +
-        '某类文档的固定格式、某平台的接口约定，但没有任何 Skill 覆盖），按这个顺序处理：\n' +
-        '1. 先用 `api_marketplace_sources` + `api_marketplace_browse` 去商城搜有没有现成 Skill；\n' +
-        '2. 找到匹配的用 `api_skill_install` 装上，再用 `api_conversation_setup` 把它挂到当前会话（下轮生效）；\n' +
-        '3. 商城没有、但这类工作你会反复做 → 用 `api_skill_create` 把这次的做法沉淀成本地 Skill（含 triggers），下次自动命中；\n' +
-        '3.5. 团队级规范（整个项目都会用到的评审/部署/接口约定）→ 建议让用户放进工作目录 `.yan-zhi/skills`（放 .md 文件，自动发现，所有会话生效，优先级高于商城技能）；\n' +
-        '4. 都没有且不值得沉淀 → 按通用最佳实践做，并在回复里说明"这一步没有专门规范，我按 X 处理"。\n' +
-        '不要因为"没有对应 Skill"就降低产出质量或停下来问用户。',
-      );
-      // ★★ 当前会话身份：模型得知道自己"现在是谁、挂了什么、在哪个模式"。
-      //   不注入的后果（2026-09-27 用户要求「智能体可以自己设置当前会话的智能体和 skill 和工作流程」）：
-      //     · 用户问"你现在是什么智能体" → 模型只能照系统提示词猜，答不出会话里实际挂的 agent；
-      //     · 模型用 api_conversation_setup 换了智能体后，**自己不知道已经换了**，
-      //       下一轮仍按旧身份说话（换了等于没换）。
-      //   放在 Skills 之后：先给"我是谁"，再给"我有哪些技能与流程"。
-      const sessionIdentity: string[] = [];
-      const sidForIdentity = opts?.conversationId || '';
-      if (agentId) {
-        // 该作用域此前只查了 system_prompt/type，名字要另取（用于"你现在是谁"）
-        const idRow = db.prepare('SELECT name FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)').get(agentId, userId) as any;
-        if (idRow?.name) sessionIdentity.push(`- 当前智能体：**${idRow.name}**（${agentId}）`);
+      // 按任务文本召回 Top-5；正文绝不自动注入，需要流程时 api_skill_get(id) / file_read
+      const recalled = recallTopK(candidates, opts?.userContent, { topK: 5, maxChars: 900 });
+      const hint = '> 按任务相关性召回；需要流程正文用 `api_skill_get(id)`，找更多技能用 `api_skill_list` / `api_marketplace_browse`。';
+      if (recalled.hits.length > 0) {
+        parts.push('---\n## 可用 Skills（召回）\n' + hint + '\n' + recalled.hits.map((c) => c.line).join('\n'));
+      } else {
+        parts.push('---\n## 可用 Skills\n' + hint + `（当前共 ${candidates.length} 个，按需查询）`);
       }
-      if (convMounts.skillIds.length > 0) {
-        const convSkillNames = convMounts.skillIds
-          .map((id) => (db.prepare('SELECT name FROM skill WHERE id = ?').get(id) as any)?.name || id)
-          .filter(Boolean);
-        sessionIdentity.push(`- 本会话额外挂载的技能：${convSkillNames.join('、')}`);
-      }
-      if (sidForIdentity) {
-        const convMode = (db.prepare('SELECT mode FROM conversation WHERE id = ?').get(sidForIdentity) as any)?.mode;
-        if (convMode) sessionIdentity.push(`- 工作模式：${convMode === 'wf' ? '工作流模式' : convMode}`);
-      }
-      if (sessionIdentity.length > 0) {
-        parts.push(
-          '---\n## 当前会话身份（回答"你是谁/你挂了什么"时按这里说，不要凭系统提示词猜）\n' +
-          sessionIdentity.join('\n') +
-          '\n\n用户要求你换身份 / 改技能 / 切模式时，用 api_conversation_setup 直接落地（默认作用于当前会话），改完如实告知已生效。',
-        );
-      }
-      if (flowParts.length > 0) {
-        parts.push('---\n## 当前任务流程指引（按 Skill 流程执行：该 ask_user 时 ask_user，该委派 pageAgent 时委派 pageAgent 并在 input 中传入流程要求）\n' + flowParts.join('\n\n'));
-      }
+    }
+
+    // 当前会话身份（精简版 2026-12-29）：只留「我是谁 + 在哪个模式」两行，约 120 字符。
+    // 会话额外技能与流程正文不再在此列举 —— 已由上方「可用 Skills（召回）」与按需详情工具覆盖。
+    const identityLines: string[] = [];
+    if (agent?.name) identityLines.push(`- 当前智能体：**${agent.name}**（${agentId}）`);
+    const convModeRow = opts?.conversationId
+      ? db.prepare('SELECT mode FROM conversation WHERE id = ?').get(opts.conversationId) as { mode?: string } | undefined
+      : undefined;
+    if (convModeRow?.mode) identityLines.push(`- 工作模式：${convModeRow.mode === 'wf' ? '工作流模式' : convModeRow.mode}`);
+    if (identityLines.length > 0) {
+      parts.push('---\n## 当前会话身份\n' + identityLines.join('\n')
+        + '\n用户要求换身份/切模式时用 `api_conversation_setup`（默认作用于当前会话）。');
     }
 
     // 文件产出分类规范
@@ -11725,46 +11586,15 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
     parts.push(`---\n## 工作目录\n当前工作目录：${effectiveWorkspaceDir}`);
   }
 
-  // ★★★ 项目规则文件（AGENTS.md）—— 对齐 WorkBuddy / Trae 的「项目规则」能力。
-  //
-  // 为什么补（2026-09-29）：此前 `grep AGENTS.md` 在 apps/server + packages **零命中** ——
-  //   用户在项目里写好的规则（编码规范、目录约定、禁止事项）模型完全看不到，
-  //   每次都得在会话里重复交代，或写进 appGuide 变成全局污染。
-  //
-  // 读取范围（按优先级，先读到的先注入）：
-  //   1) <workspaceDir>/AGENTS.md
-  //   2) <workspaceDir>/.yan-zhi/rules/ 下的 .md   （本项目的约定目录，可放多条规则）
-  // 只读工作目录根一层（不做递归）：递归扫全仓库既慢又会把 node_modules 里的说明文档吸进来。
-  if (effectiveWorkspaceDir && effectiveWorkspaceDir.trim()) {
-    try {
-      const rules = loadProjectRules(effectiveWorkspaceDir, opts?.executionProfile || getExecutionProfile());
-      if (rules.length) {
-        parts.push([
-          '---',
-          '## 项目规则（自动读取自工作目录，优先级高于默认行为；source 是相对路径，目录越深范围越窄，与上层冲突时以更深的为准）',
-          '> 以下是本项目**用户自己写下的规则**。与默认做法冲突时以本节为准；',
-          '> 若某条规则与用户当前明确要求冲突，以用户当前要求为准并说明你偏离了哪条规则。',
-          '',
-          ...rules.map((r) => `### ${r.source}\n${r.content}`),
-        ].join('\n'));
-      }
-    } catch { /* 规则读取失败不影响任务（缺文件是常态） */ }
-  }
-
-  // 团队规则：系统强制规则 + 专家绑定规则。项目规则在前，团队规则在后，
-  // 冲突时由更靠后的团队规则覆盖默认行为。
-  try {
-    const teamRules = listRulePromptForAgent(agentId, userId);
-    if (teamRules.length) {
-      parts.push([
-        '---',
-        '## 团队规则（由管理员或专家绑定，优先于默认行为）',
-        ...teamRules.map((r) => `### ${r.name}\n来源：${r.source}\n${r.content}`),
-      ].join('\n'));
-    }
-  } catch {
-    /* 规则读取失败不影响任务 */
-  }
+  // ★ 2026-12-29：项目规则与团队规则不列清单、不注入正文，只给按需入口。
+  // 规则属于约束型知识，漏召回会踩坑；常驻全文又太贵（代码模式 AGENTS.md 动辄上万字）。
+  // 模型真正需要时主动 file_read / api_rule_read，工具本身即可发现。
+  parts.push(
+    '---\n## 规则与历史上下文（按需）\n'
+    + '项目规则用 `file_read` 读取工作目录 AGENTS.md 与 `.yan-zhi/rules/`；'
+    + '团队规则用 `api_rule_read`；空间记忆/已确认决策/往期进展/任务类型完整 SOP 用 `api_space_memory_read`；'
+    + '领域经验用 `api_experience_read`；个人记忆用 `api_memory_search`。',
+  );
 
   // ★★★ 开发模式（/code，绑定代码编写助手）专属：工程记忆的读写约定。
   //
@@ -11915,39 +11745,12 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
   //   call_agent → 真并发）；② 它走的就是 runSubAgent 包装版，**工件协议一样生效**。
   //   所以"没有 plan_tasks 就不能并行编排"是错的 —— 两条路径都要写清楚。
   // 权限只在运行时处理，提示词不区分权限档位（2026-12-24）。
-  {
-    parts.push(
-      [
-        '---',
-        '## 长任务的编排（两条路径，按需选）',
-        '子智能体有两个用途截然不同的入口，**都支持并行**：',
-        '',
-        '**路径一：`call_agent`（你自己充当调度器）**',
-        '- 你亲手安排任务、自己读结果、自己决定下一步 —— 适合步骤不多、需要边走边看结果调整的活。',
-        '- **并行**：把多个互相独立、不依赖彼此结果的 `call_agent` **放在同一轮里一起发出**，会被并发执行（默认上限 2，超出的按序执行），比一个个等快得多。',
-        '- 例：同时委派 A 查资料、B 写初稿（两者互不依赖）→ 同一轮发两个 call_agent。',
-        '- 需要"先把活派下来、不等它、继续干别的"时，用 `call_agent` 的 `async:true`（后台跑，完成后结果注入本会话）。',
-        '',
-        '**路径二：`plan_tasks`（交给调度器）**',
-        '- 当任务步骤多、依赖关系明确、或你想把"选模型/重试/失败重派"交给调度器统一兜底时用它 —— 一次提交整张 DAG。',
-        '- **无依赖的任务 = 并行**：同一批提交、不写 `dependsOn`，调度器并发跑（默认上限 4）；',
-        '- **有依赖的**用 `dependsOn:["上游id"]`；下游指令里引用上游产物写 `{{artifact:上游id}}` 或 `{{artifact:LAST}}`（调度器替换成真实文件路径）；',
-        '- **按任务特质选模型**：机械活（格式转换/分词/取数）在任务项里指定 `modelId` 用小模型省配额，难的用强模型；抓取类把 `maxSteps` 设小（如 10）避免跑飞。',
-        '- 失败会自动重试 2 次；仍失败在返回汇总里列出（附原因）→ 用 `reassign_task` **换执行者/改指令/调步数** 重派（不要原样重试）。',
-        '- **`plan_tasks` 是同步阻塞的**：你会一等到底拿到「完成/失败汇总」，计划内部仍并行；不需要轮询、不要重复提交。',
-        '',
-        '**共同点（关键）**：无论走哪条路，子智能体产出的大文件**都不会回到你的上下文** —— 只回报「结论摘要 + 文件路径」。你据此推进即可，需要细节时用 `file_read` 按路径读。',
-        '**怎么选**：步骤少 / 要亲手调度 / 边走边看 → `call_agent`（记得同轮并发）；步骤多 / 依赖复杂 / 要自动重试重派 → `plan_tasks`。',
-        '**找执行者**：先看当前模式团队（`team_list` / `list_sub_agents`）；团队里没有合适角色时用 `agent_search` / `api_agent_list` 搜索系统内可见专家；临时缺一个执行位用 `spawn_subagent` 现场定制。',
-        '**用户要的是"一个团队/一个工作群"时（长期协作，不是这一次干活）**，按这条链交付，别让用户自己去面板里一个个建：',
-        '1. 逐个角色先查现成的（`agent_search`，命中就复用，不要重复造）；',
-        '2. 没有的角色用 `api_agent_create` 造：`name` 用岗位名、`description` 写清擅长什么、**`systemPrompt` 你必须自己写实**（岗位职责、边界、交付形态、与该岗位匹配的专业方法论，不要留"你是一个助手"这种空话）；可顺带传 `skillIds` / `builtinToolIds` 把能力挂好；',
-        '3. 造好 / 选好的成员用 `team_connect({targetAgentId, accessMode:"interactive"})` 拉进当前会话团队；',
-        '4. 向用户回报「团队名单 + 各自职责」，并问一句要不要把反复做的流程配成循环（`plan_tasks` / 工作流）。',
-        '★ 建团队是低危可回退动作（随时可删），不需要逐条确认；但把成果**发到群/外部**仍须用户点头。',
-      ].join('\n'),
-    );
-  }
+  parts.push([
+    '---',
+    '## 长任务编排（按需）',
+    '子任务少且需边看边调 → 同轮并发多个 `call_agent`；步骤多/依赖复杂/要自动重试 → `plan_tasks` 提交 DAG。',
+    '找执行者用 `team_list` / `agent_search`；查编排参数用 `tool_detail`。子智能体产出只回结论与文件路径，不进主上下文。',
+  ].join('\n'));
 
   // 团队共享黑板：主智能体每轮构建提示词时带走当前会话关键记录；
   // 子智能体在 runSubAgentImpl 中也会收到同一份黑板上下文。
@@ -11956,14 +11759,7 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
     if (boardContext) parts.push('---\n' + boardContext);
   }
 
-  // 自孵化扩展：现有功能装不下时，可生成隔离插件草稿；草稿永远不直接运行，必须人工在插件管理页审核启用。
-  parts.push([
-    '---',
-    '## 自孵化扩展',
-    '当用户的扩展需求无法由现有模式解决、且适合做成独立工具/页面/模式时，可以用 `create_plugin_draft` 生成 `.yzp` 隔离草稿。',
-    '草稿写入 `plugins/drafts`，不会自动运行或启用；完成后明确告诉用户到「插件管理」审核代码与权限，再人工通过。',
-    '能用现有 Skill、工具或工作流完成的，不另造插件。',
-  ].join('\n'));
+  parts.push('---\n## 自孵化扩展\n现有能力装不下时可 `create_plugin_draft` 生成隔离草稿（必须人工审核启用）；参数见 `tool_detail`。');
 
   // ★★★ 2026-10-09 删（D1，成本修复，重要）：
   //   此前这里 `parts.push('---\n当前时间：' + new Date().toLocaleString('zh-CN'))`。
@@ -11986,7 +11782,8 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
   //   ★ 副作用补救：若确实需要时间感知，应放在**首条 user 消息**（不参与前缀缓存），
   //     而不是 system prompt 尾部。当前没有这种需求，故不引入。
 
-  return parts.join('\n\n');
+  // 预算兜底：任何单点异常膨胀都不允许把系统提示词撑爆（≈10k tokens 上限）
+  return applyPromptBudget(parts, SYSTEM_PROMPT_CHAR_BUDGET).text;
 }
 
 /** 读会话任务计划（供提示词回注 / 自动接力判定）。读不到或结构非法返回 null。
@@ -12222,6 +12019,9 @@ const PAGE_ASSET_ALWAYS_API_TOOLS = [
   // 页面数据集（2026-12-19）：list/get 只读、create/append/delete 受权限模式约束
   'api_dataset_list', 'api_dataset_get', 'api_dataset_create', 'api_dataset_append', 'api_dataset_delete',
 ];
+
+/** B1-3：这 4 个元工具由 tool_catalog 单一入口替代常驻，执行面仍保留兼容旧调用 */
+const CONSOLIDATED_DISCOVERY_TOOLS = new Set(['tool_list', 'tool_search', 'tool_detail', 'tool_activate']);
 
 export function buildToolsForBackend(agentId: string | null, userId: string, opts?: {
   conversationId?: string | null;
@@ -12499,12 +12299,22 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
     .filter((n) => isApiExecutableTool(n));
   // 已挂载专属 api_* 工具链的（数据查询智能体等）只暴露它挂载的工具：记忆/知识库这类通用工具
   // 对它属于干扰源 —— 实测会先去搜知识库扑空、再乱调子智能体工具，最终编造答案。
+  // ★ 2026-12-29 上下文瘦身：系统提示词改为「薄目录 + 按需详情」后，详情入口属于基础设施，
+  // 必须常驻工具面（不随 mountedApiTools 替换、也不被命名空间分页隐藏）。
+  // B1-3：4 个发现/详情元工具收口为 tool_catalog 单一常驻入口；执行面仍保留旧名兼容
+  const onDemandCatalogTools = [
+    'tool_catalog',
+    'api_kb_search', 'api_kb_chunks',
+    'api_space_memory_read', 'api_skill_get', 'api_experience_read',
+    'api_rule_read',
+  ];
   const apiToolNames = [
     ...new Set([
       ...(mountedApiTools.length ? mountedApiTools : alwaysApiTools),
       ...PAGE_ASSET_ALWAYS_API_TOOLS,
       // 工具分页与短时工作事实属于运行时控制面：不随挂载替换，也不允许被分页隐藏。
       ...TOOL_PRESENTATION_CONTROL_TOOLS,
+      ...onDemandCatalogTools,
     ]),
   ];
   for (const tName of apiToolNames) {
@@ -12517,6 +12327,12 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
         break;
       }
     }
+  }
+  // 提示词自裁剪控制面：常驻，模型可主动剔除与当前任务无关的系统提示词段
+  for (const def of [PROMPT_PRUNE_TOOL_DEF, PROMPT_RESTORE_TOOL_DEF, TOOL_CATALOG_DEF]) {
+    if (seen.has(def.name)) continue;
+    seen.add(def.name);
+    tools.push({ type: 'function', function: { name: def.name, description: def.description, parameters: def.inputSchema } });
   }
 
   // 4) 自定义工具（后端沙箱直接执行）：agent 挂载 ∪ 会话级挂载（二者取并集）
@@ -12572,8 +12388,11 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
     tools.push({ type: 'function', function: { name: 'get_sub_task_detail', description: def.description, parameters: def.inputSchema } });
   }
 
+  // 5.8) B1-3：4 个元工具收口进 tool_catalog 单一常驻入口（执行面保留旧名，兼容外部/历史调用）
+  const consolidatedTools = tools.filter((t) => !CONSOLIDATED_DISCOVERY_TOOLS.has(String(t?.function?.name || '')));
+
   // 5.9) 工具命名空间分页：先按会话已激活命名空间收掉重工具族，再做相关性裁剪。
-  const presentedTools = applyToolPresentation(tools, {
+  const presentedTools = applyToolPresentation(consolidatedTools, {
     mode: toolPresentationModeFromEnv(),
     activatedNamespaces: opts?.conversationId
       ? getActiveToolNamespaceNames(opts.conversationId)
@@ -12615,6 +12434,27 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
     enumerable: false,
   });
   return routed.tools;
+}
+
+/**
+ * 从 DB 加载模型侧的可选输出参数（2026-12-29）。
+ * 输出上限 / 思考强度属于模型与厂商能力，不放 agent 侧硬编码：
+ *   NULL → 请求体不序列化该字段，由厂商默认决定；用户可在模型设置里针对小模型单独填上限。
+ */
+export function loadModelParamDefaults(userId: string, platformId?: string | null, modelId?: string | null): {
+  maxTokens?: number; reasoningEffort?: string;
+} {
+  if (!modelId) return {};
+  try {
+    const row = (platformId
+      ? db.prepare('SELECT max_tokens, reasoning_effort FROM model WHERE id = ? AND platform_id = ? AND user_id = ?').get(modelId, platformId, userId)
+      : db.prepare('SELECT max_tokens, reasoning_effort FROM model WHERE id = ? AND user_id = ?').get(modelId, userId)) as any;
+    if (!row) return {};
+    return {
+      maxTokens: typeof row.max_tokens === 'number' && row.max_tokens > 0 ? row.max_tokens : undefined,
+      reasoningEffort: typeof row.reasoning_effort === 'string' && row.reasoning_effort.trim() ? row.reasoning_effort.trim() : undefined,
+    };
+  } catch { return {}; }
 }
 
 /** 从 DB 加载 agent 的模型参数 */

@@ -16,8 +16,10 @@ describe('modeAgent', () => {
     })).toBe('a_builtin_code_agent');
   });
 
-  it('普通对话模式可以恢复用户上次选择', () => {
-    expect(resolveModeAgentIdsafe('office', 'custom_agent')).toBe('custom_agent');
+  it('★★★ 办公等所有模式忽略存档/上次选择的串台智能体（2026-12-30 全链路收口）', () => {
+    expect(resolveModeAgentIdsafe('office', 'a_builtin_learning_subject_coach')).toBe('a_default_assistant');
+    expect(resolveModeAgentIdsafe('office', 'a_builtin_novel_tuiwen_agent')).toBe('a_default_assistant');
+    expect(resolveModeAgentIdsafe('career', 'a_builtin_clip_agent')).toBe('a_default_assistant');
   });
 
   it('学习模式保留学科级动态助手，不被通用兜底覆盖', () => {

@@ -19,6 +19,7 @@ const MODE_TASK_VIEWS = {
 const CHAT_SIDEBAR = readFileSync(resolve(__dirname, '../chat/ChatSidebar.vue'), 'utf8');
 const COMMAND_PALETTE = readFileSync(resolve(__dirname, '../common/CommandPalette.vue'), 'utf8');
 const CHAT_STORE = readFileSync(resolve(__dirname, '../../stores/chat.ts'), 'utf8');
+const OPS_CONSOLE = readFileSync(resolve(__dirname, '../../views/plugin/OpsConsole.vue'), 'utf8');
 const SPACE_TREE = readFileSync(resolve(__dirname, '../../../../../apps/server/src/services/space-tree.ts'), 'utf8');
 const CONVERSATIONS_ROUTE = readFileSync(resolve(__dirname, '../../../../../apps/server/src/routes/conversations.ts'), 'utf8');
 
@@ -29,6 +30,8 @@ describe('多模式任务树与目录隔离', () => {
     expect(TASK_LIST).toContain('visibleRootSpaces.value');
     expect(TASK_LIST).toContain('visibleChildSpacesOf(sp.id)');
     expect(TASK_LIST).not.toContain('v-for="sp in spaceStore.spaces"');
+    expect(OPS_CONSOLE).toContain('conversationVisibleInMode(conv, activeMode.value)');
+    expect(OPS_CONSOLE).toContain('visibleTaskSpaceIds(spaceStore.spaces');
   });
 
   it('任务列表按父目录 → 子目录 → 任务渲染树形层级', () => {

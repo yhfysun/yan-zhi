@@ -883,11 +883,23 @@ function scrollImToBottom() {
   min-height: 60vh;
 }
 
+/* 页面主体纵向填满（2026-12-29 空间审计：桌面底部 3/4 空白）：
+   根 .page 是滚动容器但不拉伸子级 → 头固定、两栏区 flex:1 撑到可视底部，
+   空态在面板内居中（.chat-empty margin:auto 已备），整屏不再"上半有内容下半空白"。 */
+.im-hub-page {
+  display: flex;
+  flex-direction: column;
+}
+.im-hub-page > .page-header {
+  flex: 0 0 auto;
+}
+
 .peer-layout,
 .im-layout {
   display: grid;
   grid-template-columns: 300px 1fr;
   gap: 16px;
+  flex: 1;
   min-height: 0;
 }
 

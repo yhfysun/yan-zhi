@@ -198,24 +198,28 @@ describe('端到端注入（真实提示词构建）', () => {
     ).toBe(GAMEDEV_SKILL_SEEDS.length);
   });
 
-  it('用户问「three.js 场景一片黑」时，对应技能正文真的进系统提示词', () => {
-    // 该岗位挂的是工程师技能集；跳跃手感的正文来自设计岗 —— 这里按**当前岗位应命中**的问法验证
+  it('用户问「three.js 场景一片黑」时，按相关性召回对应技能名称与一句话描述（正文不常驻）', () => {
+    // ★ 2026-12-29 上下文瘦身后：Skills 只召回「名称 + 一句话描述」，
+    //   流程正文改由模型按需调用 `api_skill_get(id)` 读取，不再全量注入系统提示词。
     const prompt = buildSystemPromptForBackend(AGENT_ID, USER_ID, undefined, {
       conversationId: CONV_ID,
       userContent: 'three.js 场景一片黑，什么也不动，帮我查',
     });
     expect(prompt).toContain('可用 Skills');
     expect(prompt).toContain('three.js 场景与渲染循环');
-    expect(prompt).toContain('Skill 流程指引：three.js 场景与渲染循环');
-    expect(prompt).toContain(FOOTER_MARKER);
+    expect(prompt).toContain('api_skill_get');
+    expect(prompt).not.toContain('Skill 流程指引：three.js 场景与渲染循环');
+    // 正文里的收口句不常驻（按需 api_skill_get 才拿到，种子完整性由上方用例守门）
+    expect(prompt).not.toContain(FOOTER_MARKER);
   });
 
-  it('未命中触发词时只进索引、不注入正文（省上下文预算）', () => {
+  it('未命中触发词时不占召回位（省上下文预算）', () => {
     const prompt = buildSystemPromptForBackend(AGENT_ID, USER_ID, undefined, {
       conversationId: CONV_ID,
       userContent: '帮我把封面图换一张',
     });
     expect(prompt).toContain('可用 Skills');
+    expect(prompt).not.toContain('three.js 场景与渲染循环');
     expect(prompt).not.toContain('Skill 流程指引：three.js 场景与渲染循环');
   });
 });

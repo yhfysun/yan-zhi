@@ -68,6 +68,12 @@ export interface DesignLocalTemplateEditableResult {
   sourceKey: string;
   floorCount: number;
   floors: string[];
+  override?: {
+    plan: unknown;
+    furniture: unknown;
+    updatedAt: number;
+    updatedBy: string;
+  };
 }
 
 export async function listLocalDesignTemplates(
@@ -101,6 +107,36 @@ export async function getLocalTemplateEditable(query: {
     message: error?.error || '读取模板可编辑数据失败',
     ...(typeof error?.status === 'number' ? { status: error.status } : {}),
   };
+}
+
+export async function saveLocalTemplateOverride(payload: {
+  sourceKey: string;
+  floorCount: number;
+  widthMm: number;
+  depthMm: number;
+  plan: unknown;
+  furniture: unknown;
+}): Promise<
+  { ok: true; data: NonNullable<DesignLocalTemplateEditableResult['override']> }
+  | { ok: false; message: string }
+> {
+  const res = await api.put<NonNullable<DesignLocalTemplateEditableResult['override']>>(
+    '/design/local-floorplans/override',
+    payload,
+  );
+  return unwrap<NonNullable<DesignLocalTemplateEditableResult['override']>>(
+    res,
+    '保存模板修订失败',
+  );
+}
+
+export async function resetLocalTemplateOverride(
+  sourceKey: string,
+): Promise<{ ok: true; removed: boolean } | { ok: false; message: string }> {
+  const params = new URLSearchParams({ sourceKey });
+  const res = await api.delete<{ removed: boolean }>(`/design/local-floorplans/override?${params}`);
+  const result = unwrap<{ removed: boolean }>(res, '还原源模板失败');
+  return result.ok ? { ok: true, removed: result.data.removed } : result;
 }
 
 export function localTemplateImageUrl(assetPath: string): string {

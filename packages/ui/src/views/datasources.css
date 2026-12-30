@@ -285,6 +285,14 @@
   color: var(--dw-ink-3);
   font-size: 12.5px;
 }
+/* 空态单独成屏时填满内容区居中，而非顶部一条字 + 整屏空白（2026-12-29 审计） */
+.dw-root .dw-empty {
+  min-height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
 .dw-root .dw-empty-err {
   color: var(--dw-danger);
 }

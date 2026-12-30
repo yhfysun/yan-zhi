@@ -152,6 +152,7 @@ import {
   allModeDefs,
   formOf,
   modeRoute,
+  requestModeReset,
   setMode,
   visibleModeDefs,
   type AppMode,
@@ -272,7 +273,10 @@ function closeMenu(): void {
 function goCurrentMode(): void {
   if (isTouchLike) return;
   suppress();
-  if (isOnModeRoute(activeMode.value)) return;
+  if (isOnModeRoute(activeMode.value)) {
+    requestModeReset();
+    return;
+  }
   if (activeMode.value === 'office') {
     void router.push(officeRouteForForm());
     return;
@@ -288,7 +292,10 @@ function selectMode(option: ModeOption): void {
   if (option.disabled) return;
   const key = option.def.key;
   suppress();
-  if (isOnModeRoute(key)) return;
+  if (isOnModeRoute(key)) {
+    requestModeReset();
+    return;
+  }
   setMode(key);
   if (key === 'office') {
     void router.push(officeRouteForForm());

@@ -48,7 +48,7 @@ describe('模式切换 · 助手不得回写进旧模式会话', () => {
   it('会话回写被 syncConv 守卫（否则参数是摆设）', () => {
     const body = fnBody(USE_CHAT, 'function onAgentSwitch(');
     expect(body).toMatch(/if \(syncConv && store\.currentConvId\)/);
-    expect(body).toMatch(/updateConversation\(store\.currentConvId, \{ agentId: id \}\)/);
+    expect(body).toMatch(/updateConversation\(store\.currentConvId, \{ agentId: effectiveId \}\)/);
   });
 
   it('App.vue 模式切换的智能体恢复必须传 syncConv=false', () => {

@@ -1,7 +1,12 @@
 <template>
   <div class="page logs-page">
+    <div class="logs-view-switch">
+      <button :class="{ active: viewMode === 'requests' }" @click="viewMode = 'requests'">请求日志</button>
+      <button :class="{ active: viewMode === 'interactions' }" @click="viewMode = 'interactions'">交互日志</button>
+    </div>
+    <RequestLogsPanel v-if="viewMode === 'requests'" />
     <!-- 轨迹下钻视图 -->
-    <TrajectoryView v-if="activeConvId" :conversation-id="activeConvId" @back="activeConvId = ''" />
+    <TrajectoryView v-else-if="activeConvId" :conversation-id="activeConvId" @back="activeConvId = ''" />
     <template v-else>
     <!-- 顶栏 -->
     <div class="logs-header">
@@ -189,7 +194,9 @@ import {
 } from '@element-plus/icons-vue';
 import { api } from '../api/client';
 import TrajectoryView from './TrajectoryView.vue';
+import RequestLogsPanel from './RequestLogsPanel.vue';
 
+const viewMode = ref<'requests' | 'interactions'>('requests');
 const activeConvId = ref('');
 function openTrajectory(convId: string) { activeConvId.value = convId; }
 
@@ -352,6 +359,27 @@ onMounted(() => {
   overflow: hidden;
   padding: 24px 32px;
 }
+.logs-view-switch {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-bottom: 12px;
+}
+.logs-view-switch button {
+  border: 1px solid var(--glass-border);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  padding: 5px 14px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.logs-view-switch button.active {
+  color: var(--color-text);
+  font-weight: 600;
+  background: var(--el-fill-color-light, rgba(128,128,128,.08));
+}
+.logs-page > .reqlogs { flex: 1; min-height: 0; }
 
 .logs-header {
   display: flex;

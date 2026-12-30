@@ -107,28 +107,12 @@ export function hasDualForms(m: AppMode): boolean {
 /** 对话位置排布：center = 居中主视觉；right = 右栏；inline = 与控制台同区（折叠条/步骤卡） */
 export type ChatPlacement = 'center' | 'right' | 'inline';
 
-/** 这些模式由业务工作台绑定固定角色智能体，不允许在会话输入区临时换人。 */
-const FIXED_AGENT_MODE_KEYS = new Set<AppMode>([
-  'dev',
-  'embedded',
-  'ops',
-  'sec',
-  'wf',
-  'rpa',
-  'clip',
-  'director',
-  'live',
-  'design-studio',
-  'modeling-studio',
-  'cnc-studio',
-  'electronics-studio',
-  'novel',
-  'shop',
-  'learning',
-  'career',
-  'game-studio',
-  'qa',
-]);
+/**
+ * 2026-12-30 全链路收口：所有模式的主智能体都完全跟随模式（@yan-zhi/shared 的 MODE_AGENT_IDS），
+ * 输入区不再提供跨模式手动指定智能体。此集合仅保留历史语义兼容，不再作为判据。
+ * 此前 office 不在集合内 → 历史存档/场景预设能把「全科学习陪练」等无关智能体带进办公会话，
+ * 与后端「主智能体跟随模式、禁指定」口径冲突，导致卡片头显示 A、实际执行 B。
+ */
 
 export interface ModeDef {
   key: AppMode;
@@ -397,6 +381,8 @@ function readStoredLeads(): Record<string, LeadMode | null> {
 
 // 模块级单例（router guard 在 pinia 就绪前也要读，与 code.ts 的 CODE_MODE_KEY 同思路，不依赖 pinia）
 export const activeMode: Ref<AppMode> = ref(readStoredMode());
+// 顶栏再次点击当前模式时递增；工作台据此回到该模式根视图，而不是因为路由相同而静默无反应。
+export const modeResetToken = ref(0);
 const leads: Ref<Record<string, LeadMode | null>> = ref(readStoredLeads());
 
 // Web 从宽屏切到手机宽度时，当前模式可能正好被平台白名单隐藏：自动回落到第一个可用模式。
@@ -404,8 +390,9 @@ watch(webMobileViewport, () => {
   if (!isModeAvailable(activeMode.value)) activeMode.value = firstAvailableMode();
 });
 
-export function isFixedAgentMode(mode: AppMode = activeMode.value): boolean {
-  return FIXED_AGENT_MODE_KEYS.has(mode);
+export function isFixedAgentMode(_mode: AppMode = activeMode.value): boolean {
+  // 所有模式主智能体跟随模式，输入区禁手动指定（与后端 services/mode-agent.ts 同源）
+  return true;
 }
 
 // 持久化（模块级 watch，导入即生效，无需组件挂载）
@@ -432,6 +419,10 @@ export function setMode(m: AppMode): void {
   // 未编译/未贡献的模式不切换：调用方若来自历史持久化/外部链接，切过去只会得到空工作台。
   if (!isModeBuilt(m)) return;
   activeMode.value = m;
+}
+
+export function requestModeReset(): void {
+  modeResetToken.value += 1;
 }
 
 export function modeDefOf(m: AppMode): ModeDef {

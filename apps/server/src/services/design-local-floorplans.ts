@@ -1,8 +1,9 @@
 // 智造设计 · 本地模板库。
-// 只读取本机静态资源目录（默认：<server-data>/design-templates，可用 YZ_DESIGN_TEMPLATE_DIR 覆盖）。
+// 源模板只读取本机静态资源目录（默认：<server-data>/design-templates，可用 YZ_DESIGN_TEMPLATE_DIR 覆盖）；
+// 管理员修订另存独立 design-template-overrides 目录，不覆盖源站下载的原始文件。
 // 目录结构：<root>/<面宽>x<进深>/index.json + plan/*.jpg + 3d/*.jpg。
 
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { dataDir } from '../db.js';
 import type { DesignTemplateFloorplan, DesignTemplateIndexEntry } from '@yan-zhi/shared';
@@ -27,13 +28,37 @@ export interface DesignLocalTemplateEditable {
   sourceKey: string;
   floorCount: number;
   floors: string[];
+  override?: DesignLocalTemplateOverride;
 }
 
 export type DesignLocalTemplateEditableResult =
   | { ok: true; data: DesignLocalTemplateEditable }
   | { ok: false; message: string; missing?: boolean };
 
+export interface DesignLocalTemplateOverride {
+  plan: Record<string, unknown>;
+  furniture: Record<string, unknown>;
+  updatedAt: number;
+  updatedBy: string;
+}
+
+export interface SaveLocalTemplateOverrideInput {
+  sourceKey: string;
+  floorCount: number;
+  widthMm: number;
+  depthMm: number;
+  plan: Record<string, unknown>;
+  furniture: Record<string, unknown>;
+  updatedBy: string;
+}
+
+export type SaveLocalTemplateOverrideResult =
+  | { ok: true; data: DesignLocalTemplateOverride }
+  | { ok: false; message: string; status?: number };
+
 const DEFAULT_ROOT_NAME = 'design-templates';
+const DEFAULT_OVERRIDE_ROOT_NAME = 'design-template-overrides';
+const MAX_OVERRIDE_BYTES = 5 * 1024 * 1024;
 const IMAGE_TYPES: Record<string, string> = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -52,6 +77,11 @@ const folderCache = new Map<string, FolderCache>();
 export function localTemplateRoot(): string {
   const configured = String(process.env.YZ_DESIGN_TEMPLATE_DIR || '').trim();
   return configured ? path.resolve(configured) : path.join(dataDir, DEFAULT_ROOT_NAME);
+}
+
+export function localTemplateOverrideRoot(): string {
+  const configured = String(process.env.YZ_DESIGN_TEMPLATE_OVERRIDE_DIR || '').trim();
+  return configured ? path.resolve(configured) : path.join(dataDir, DEFAULT_OVERRIDE_ROOT_NAME);
 }
 
 /** 测试或设置变更后清空内存索引缓存 */
@@ -248,6 +278,18 @@ export function getLocalTemplateEditable(sourceKey: string): DesignLocalTemplate
   if (!/^[A-Za-z0-9_-]{4,64}$/.test(key)) {
     return { ok: false, message: '模板编号非法' };
   }
+  const override = readLocalTemplateOverride(key);
+  if (override) {
+    return {
+      ok: true,
+      data: {
+        sourceKey: key,
+        floorCount: override.floorCount,
+        floors: [],
+        override: override.data,
+      },
+    };
+  }
   const editableDir = String(process.env.YZ_DESIGN_TEMPLATE_EDITABLE_DIR || '').trim()
     ? path.resolve(String(process.env.YZ_DESIGN_TEMPLATE_EDITABLE_DIR))
     : path.join(dataDir, 'design-template-editable');
@@ -273,5 +315,146 @@ export function getLocalTemplateEditable(sourceKey: string): DesignLocalTemplate
     return { ok: true, data: { sourceKey: key, floorCount, floors: floors.slice(0, floorCount) } };
   } catch {
     return { ok: false, message: '模板可编辑侧车数据无法解析' };
+  }
+}
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function validTemplateKey(value: string): string {
+  const key = String(value || '').trim();
+  return /^[A-Za-z0-9_-]{4,64}$/.test(key) ? key : '';
+}
+
+function overrideFile(sourceKey: string): string {
+  return path.join(localTemplateOverrideRoot(), `${sourceKey}.json`);
+}
+
+function validSnapshotFloors(
+  plan: Record<string, unknown>,
+  furniture: Record<string, unknown>,
+  floorCount: number,
+): boolean {
+  const planFloors = record(plan.floors);
+  const furnitureFloors = record(furniture.floors);
+  if (!planFloors) return false;
+  for (let level = 1; level <= floorCount; level += 1) {
+    const floorId = `floor${level}`;
+    const floor = record(planFloors[floorId]);
+    if (!floor || !Array.isArray(floor.walls) || !Array.isArray(floor.openings)) return false;
+    if (furnitureFloors && furnitureFloors[floorId] != null && !Array.isArray(furnitureFloors[floorId])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function readLocalTemplateOverride(sourceKey: string): {
+  floorCount: number;
+  widthMm: number;
+  depthMm: number;
+  data: DesignLocalTemplateOverride;
+} | null {
+  const key = validTemplateKey(sourceKey);
+  if (!key) return null;
+  const file = overrideFile(key);
+  if (!existsSync(file)) return null;
+  try {
+    const raw = record(JSON.parse(readFileSync(file, 'utf8')));
+    if (!raw || raw.version !== 1 || raw.sourceKey !== key) return null;
+    const floorCount = Math.floor(Number(raw.floorCount));
+    const widthMm = Math.round(Number(raw.widthMm));
+    const depthMm = Math.round(Number(raw.depthMm));
+    const plan = record(raw.plan);
+    const furniture = record(raw.furniture);
+    if (
+      !Number.isInteger(floorCount) || floorCount < 1 || floorCount > 6
+      || !Number.isFinite(widthMm) || widthMm < 3000 || widthMm > 30000
+      || !Number.isFinite(depthMm) || depthMm < 3000 || depthMm > 30000
+      || !plan || !furniture || !validSnapshotFloors(plan, furniture, floorCount)
+    ) return null;
+    const updatedAt = Number(raw.updatedAt);
+    return {
+      floorCount,
+      widthMm,
+      depthMm,
+      data: {
+        plan,
+        furniture,
+        updatedAt: Number.isFinite(updatedAt) ? updatedAt : 0,
+        updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : '',
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveLocalTemplateOverride(input: SaveLocalTemplateOverrideInput): SaveLocalTemplateOverrideResult {
+  const sourceKey = validTemplateKey(input.sourceKey);
+  if (!sourceKey) return { ok: false, message: '模板编号非法', status: 400 };
+  const floorCount = Math.floor(Number(input.floorCount));
+  const widthMm = Math.round(Number(input.widthMm));
+  const depthMm = Math.round(Number(input.depthMm));
+  if (!Number.isInteger(floorCount) || floorCount < 1 || floorCount > 6) {
+    return { ok: false, message: '模板层数必须为 1~6 的整数', status: 400 };
+  }
+  if (!Number.isFinite(widthMm) || widthMm < 3000 || widthMm > 30000
+    || !Number.isFinite(depthMm) || depthMm < 3000 || depthMm > 30000) {
+    return { ok: false, message: '模板尺寸必须在 3~30 米之间', status: 400 };
+  }
+  if (!validSnapshotFloors(input.plan, input.furniture, floorCount)) {
+    return { ok: false, message: '模板修订数据缺少完整楼层、墙体或门窗', status: 400 };
+  }
+  const updatedAt = Date.now();
+  const updatedBy = String(input.updatedBy || '').trim().slice(0, 128) || 'admin';
+  const data: DesignLocalTemplateOverride = {
+    plan: input.plan,
+    furniture: input.furniture,
+    updatedAt,
+    updatedBy,
+  };
+  const payload = JSON.stringify({
+    version: 1,
+    sourceKey,
+    floorCount,
+    widthMm,
+    depthMm,
+    ...data,
+  });
+  if (Buffer.byteLength(payload, 'utf8') > MAX_OVERRIDE_BYTES) {
+    return { ok: false, message: '模板修订数据超过 5MB 上限', status: 413 };
+  }
+  const root = localTemplateOverrideRoot();
+  const file = overrideFile(sourceKey);
+  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    mkdirSync(root, { recursive: true });
+    writeFileSync(temp, payload, 'utf8');
+    renameSync(temp, file);
+    return { ok: true, data };
+  } catch {
+    try {
+      if (existsSync(temp)) unlinkSync(temp);
+    } catch { /* 清理临时文件失败不覆盖原始错误 */ }
+    return { ok: false, message: '保存模板修订失败', status: 500 };
+  }
+}
+
+export function deleteLocalTemplateOverride(
+  sourceKey: string,
+): { ok: true; removed: boolean } | { ok: false; message: string; status: number } {
+  const key = validTemplateKey(sourceKey);
+  if (!key) return { ok: false, message: '模板编号非法', status: 400 };
+  const file = overrideFile(key);
+  if (!existsSync(file)) return { ok: true, removed: false };
+  try {
+    unlinkSync(file);
+    return { ok: true, removed: true };
+  } catch {
+    return { ok: false, message: '还原源模板失败', status: 500 };
   }
 }

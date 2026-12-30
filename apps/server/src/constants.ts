@@ -25,7 +25,7 @@
  *   ⇒ 这里**重导出** shared 的定义，保持 server 侧既有 import 路径不变（零迁移成本）。
  *   与 `DEFAULT_CONTEXT_WINDOW` 的两处同值约定相比，这里是更强的一步：**同一份定义**。
  */
-export { DEFAULT_AGENT_PARAMS, LEGACY_AGENT_MAX_TOKENS } from '@yan-zhi/shared';
+export { DEFAULT_AGENT_PARAMS, LEGACY_AGENT_MAX_TOKENS, LEGACY_AGENT_MAX_TOKENS_64K } from '@yan-zhi/shared';
 
 /**
  * 浏览器连续导航硬上限：自上次真实交互后，连续 navigate 到本值仍无进展 → 强制收口。

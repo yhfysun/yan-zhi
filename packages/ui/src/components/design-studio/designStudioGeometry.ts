@@ -38,6 +38,8 @@ export interface PlanOpening {
   width: number;
   /** 门扇开启侧：1 = 行进方向左侧，-1 = 右侧；窗/洞口忽略 */
   swing?: 1 | -1;
+  /** 单扇门铰链位于墙轴线起点或终点；缺省为起点 */
+  hinge?: 'start' | 'end';
   /** 双扇门（主入口 / 堂屋大门 / 庭院门） */
   double?: boolean;
   /** 窗台高（窗默认 900，落地窗 0，卫浴窗 1500）；门为 0 */
@@ -691,7 +693,9 @@ export function doorSymbols(wall: PlanWall, opening: PlanOpening): DoorSymbol[] 
       leaf([span.bx, span.by], half, true),
     ];
   }
-  return [leaf([span.ax, span.ay], opening.width)];
+  return opening.hinge === 'end'
+    ? [leaf([span.bx, span.by], opening.width, true)]
+    : [leaf([span.ax, span.ay], opening.width)];
 }
 
 export interface WindowLines {

@@ -540,14 +540,16 @@ describe('LearningLibrary', () => {
 
   it('uses compact mobile reading chrome instead of oversized tabs and search fields', () => {
     const css = readFileSync(resolve(__dirname, 'learning-library.css'), 'utf8');
-    expect(css).toMatch(/@media \(max-width: 900px\)[\s\S]*?\.ll-head\s*\{\s*min-height:\s*44px;/);
-    expect(css).toMatch(/@media \(max-width: 900px\)[\s\S]*?\.ll-head span small\s*\{\s*display:\s*none;/);
+    const source = readFileSync(resolve(__dirname, 'LearningLibrary.vue'), 'utf8');
+    expect(css).toMatch(/\.ll-library \{[^}]*grid-template-rows:\s*minmax\(0, 1fr\);/s);
+    expect(css).not.toContain('.ll-head');
+    expect(source).not.toContain('class="ll-head"');
+    expect(source).not.toContain('learning-library-title');
     expect(css).toMatch(/@media \(max-width: 900px\)[\s\S]*?\.ll-nav nav svg\s*\{\s*display:\s*none;/);
     expect(css).toMatch(/\.ll-nav nav button\.active::after\s*\{[\s\S]*?background:\s*var\(--ll-accent\)/);
     expect(css).toMatch(/\.ll-toolbar label\s*\{[\s\S]*?border-radius:\s*999px;[\s\S]*?background:\s*var\(--el-fill-color-light/);
     expect(css).toMatch(/\.ll-toolbar label:focus-within\s*\{[\s\S]*?box-shadow:/);
     expect(css).toMatch(/\.ll-toolbar label\s*\{[\s\S]*?min-width:\s*0;/);
-    const source = readFileSync(resolve(__dirname, 'LearningLibrary.vue'), 'utf8');
     expect(source).toContain("if (!window.matchMedia('(max-width: 900px)').matches) searchInput.value?.focus();");
   });
 

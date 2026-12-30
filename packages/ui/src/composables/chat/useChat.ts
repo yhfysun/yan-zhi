@@ -12,6 +12,7 @@ import {
   type ResearchSource,
 } from '../../utils/research-sources';
 import { waitForChatWsOpen } from '../../utils/chat-ws';
+import { notifyLlmFault } from '../../utils/llm-fault-notify';
 import { downloadStamp } from '../../utils/download-name';
 import { splitUserContent } from '../../utils/user-attachments';
 import { BoundedLruCache } from '../../utils/bounded-lru';
@@ -77,6 +78,7 @@ import {
 } from '@yan-zhi/shared/utils/task-types';
 import { effectiveContextLimit, contextUsagePercent } from '@yan-zhi/shared/utils/context-policy';
 import { computeCost, normalizePricing, formatCny } from '@yan-zhi/shared/utils/model-cost';
+import { resolveAllowedModeAgentId, resolveModeAgentIdByMode } from '@yan-zhi/shared/mode-agents';
 import {
   selectMedia,
   openMediaViewer,
@@ -922,9 +924,18 @@ function createChat() {  const router = useRouter();
    *   `onAgentSwitch(默认助手)` 并把挂载还原成默认助手的 skill —— 任务模式刚把智能体
    *   切到「有声小说助手」，紧接着就被它顶回默认助手，**等于白切**。
    *   所以这里只清标记 + 重算计数，智能体与挂载交给 applyTaskTypeAgent 统一收口。
+   *
+   * ★ 2026-12-29 复用范围扩展：模式切换（App.vue watch(activeMode)）与 startNewChat
+   *   的非模式场景分支也调它清 `yz_scene_mode` 全局键。shop/wf/code 三个模式由
+   *   startNewChat 主动 setScene 挂回自己的场景；其余模式（含办公）必须归零，
+   *   否则从店铺运营切回办公，草稿态仍显示「店铺运营」chip，并把店铺场景提示词
+   *   + 选品/Listing 技能注进办公新会话。
    */
   function resetSceneForTaskMode() {
-    if (!sceneMode.value) return;
+    if (!sceneMode.value) {
+      sceneSkillCount.value = 0;
+      return;
+    }
     sceneMode.value = '';
     sceneSkillCount.value = 0;
     persistScene();
@@ -2778,18 +2789,14 @@ async function healStalePlatform() {
     }
   });
 
-  /** 打开历史会话时还原其绑定的智能体（会话未绑定则保持当前选择） */
+  /** 打开历史会话时按模式归位主智能体（存量会话可能带串台 agentId，绝不还原出来） */
   function applyConvAgent(conv?: Conversation) {
-    const bindId = conv?.agentId;
-    if (!bindId) return;
-    if (!agentStore.agents.some((a) => a.id === bindId)) return;
-    // 历史会话可能绑定的是 workflow 型智能体（旧版选择器未过滤时选上的，如「龙珠里面打斗名场面」那条）。
-    // 那种绑定已由后端硬拦截兜住并给出指引，这里不该把选择器也拉回它 ——
-    // 否则用户打开会话就看到一个不可对话的智能体被选中，点发送只会反复吃拦截提示。
-    // 保持当前选择，让用户自行切到可对话的智能体（如「AI 短剧导演」）。
-    const bound = agentStore.agents.find((a) => a.id === bindId);
+    const mode = conv?.mode || activeMode.value;
+    const effectiveId = resolveAllowedModeAgentId(mode, conv?.agentId);
+    if (!effectiveId || !agentStore.agents.some((a) => a.id === effectiveId)) return;
+    const bound = agentStore.agents.find((a) => a.id === effectiveId);
     if (!isChatSelectableAgent(bound)) return;
-    if (agentStore.selectedId !== bindId) agentStore.selectAgent(bindId);
+    if (agentStore.selectedId !== effectiveId) agentStore.selectAgent(effectiveId);
   }
 
   /** 会话未指定模型时，回落到当前智能体绑定的模型 */
@@ -2808,18 +2815,23 @@ async function healStalePlatform() {
    *  模式自己设计好的角色卡——2026-12-15 实测：dev 模式点「读懂项目」等卡片
    *  被这条闸拦死，弹「已绑定固定助手」，模式内卡片全不可用。 */
   function onAgentSwitch(id: string, syncConv = true, fromModePreset = false) {
+    // ★ 2026-12-30 全链路收口：所有切换入口统一按模式归位（含场景预设/任务类型/会话恢复），
+    //   与后端 services/mode-agent.ts 同源，杜绝「卡片显示 A、实际执行 B」。
+    const effectiveId = id === 'a_builtin_web_connector_agent'
+      ? id
+      : resolveAllowedModeAgentId(activeMode.value, id);
     if (syncConv && !fromModePreset && isFixedAgentMode(activeMode.value)) {
       ElMessage.info('当前工作台已绑定固定助手，不能切换智能体');
       return;
     }
-    agentStore.selectAgent(id);
-    const agent = agentStore.agents.find((a) => a.id === id);
+    agentStore.selectAgent(effectiveId);
+    const agent = agentStore.agents.find((a) => a.id === effectiveId);
     if (agent?.modelId && chatModels.value.find((m) => m.id === agent.modelId)) {
       selectedModelId.value = agent.modelId;
     }
     // 同步更新当前会话的 agent_id，确保后端 list_sub_agents/call_agent 能查到正确的子智能体
     if (syncConv && store.currentConvId) {
-      void store.updateConversation(store.currentConvId, { agentId: id });
+      void store.updateConversation(store.currentConvId, { agentId: effectiveId });
     }
   }
 
@@ -3148,6 +3160,13 @@ async function healStalePlatform() {
       // 店铺运营模式的新会话自动挂「店铺运营」场景（选品/经营人格 + 选品技能关键词匹配），
       // 与开发模式挂 code、工作流挂 wf 同一套机制。缺了它则场景定义了却从不激活。
       setScene('shop');
+    } else {
+      // ★★★ 非模式场景（办公及其余固定角色模式）必须清掉全局场景标记。
+      //   sceneMode 是 localStorage 单键 yz_scene_mode（不带模式前缀）：进过店铺运营后
+      //   切回办公点「新建任务」，若不清，草稿态仍显示「店铺运营」chip，首条消息
+      //   还会把店铺场景提示词注入新会话 system_prompt（见 useChat.ts:3868）。
+      //   只清标记，不动智能体和挂载（挂载由下方 applyTaskTypeAgent 接管）。
+      resetSceneForTaskMode();
     }
     // ★★★ 目标目录绑了任务模式 → 新任务必须按该模式对齐「智能体 + 技能挂载 + 场景」。
     //
@@ -4153,6 +4172,8 @@ ${q.text}
       // 引导用户修正配置；400（请求格式错误，如 tool_calls 配对）/429（频率超限）与配置无关，
       // 不再展示「平台无法访问」提示与 PLATFORM_CONFIG 配置卡片，避免误导用户改配置。
       const statusMatch = /^LLM 请求失败: (\d{3})/.exec(reason);
+      // 平台级故障（404 / 5xx / 429 / 额度耗尽）补桌面弹窗通知，去重节流；界面提示照旧
+      void notifyLlmFault(reason, platform?.name || '');
       const isConfigIssue = statusMatch
         ? ['401', '404'].includes(statusMatch[1])
         : /代理或网络不通/.test(reason);
@@ -5554,7 +5575,7 @@ ${q.text}
     copyAssistantMd, downloadAssistantMd,
     quotedUrls, pinnedQuotedUrls, allQuotedUrls, addQuotedUrl, removeQuotedUrl, toggleUrlPin,
     quotedMessages, removeQuotedMessage, toggleQuotePin, LONG_INPUT_THRESHOLD,
-    sceneMode, currentScene, sceneSkillCount, setScene, clearScene,
+    sceneMode, currentScene, sceneSkillCount, setScene, clearScene, resetSceneForTaskMode,
     saveMountToDb, saveMount, saveSkills, toggleSkillMountLive,
   };
 }

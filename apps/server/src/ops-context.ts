@@ -63,6 +63,14 @@ export interface OpsReleaseProjectInfo {
 }
 
 const TYPE_LABELS: Record<string, string> = { ssh: 'SSH', docker: 'Docker', database: '数据库' };
+const DB_LABELS: Record<string, string> = {
+  mysql: 'MySQL',
+  mariadb: 'MariaDB',
+  postgres: 'PostgreSQL',
+  oracle: 'Oracle',
+  dm: '达梦 DM',
+  sqlite: 'SQLite',
+};
 
 /** 终端输出尾部上限（字符）：再长对模型无益，只会挤占上下文 */
 const TERMINAL_TAIL_MAX = 1200;
@@ -87,8 +95,11 @@ export function buildOpsFieldContext(args: {
 
   if (connection) {
     const type = connection.type === 'docker' || connection.type === 'database' ? connection.type : 'ssh';
+    const dbType = connection.dbType || 'mysql';
     const addr = type === 'database'
-      ? `${connection.dbType === 'postgres' ? 'PostgreSQL' : 'MySQL'} · ${connection.username || ''}@${connection.host || ''}:${connection.port || ''}/${connection.database || ''}`
+      ? (dbType === 'sqlite'
+        ? `SQLite · ${connection.database || ''}`
+        : `${DB_LABELS[dbType] || dbType} · ${connection.username || ''}@${connection.host || ''}:${connection.port || ''}/${connection.database || ''}`)
       : `${connection.username || ''}@${connection.host || ''}:${connection.port || ''}`;
     lines.push(`- 当前连接：${connection.name}（${TYPE_LABELS[type]}，${addr}${connection.tag ? `，标签 ${connection.tag}` : ''}）`);
     lines.push('  调用 ssh_*/docker_*/db_query/sftp_* 时 connection 参数填上面这个连接名；用户明确指定其他连接时以用户为准。');

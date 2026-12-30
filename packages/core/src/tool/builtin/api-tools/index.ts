@@ -32,6 +32,7 @@ import { registerDiscoveryTools } from './discovery';
 import { registerEnterpriseTools } from './enterprise';
 import { registerWebConnectorTools } from './web-connector';
 import { registerSubscriptionTools } from './subscription';
+import { registerVideoLearningTools } from './video-learning';
 
 export type ApiModuleName =
   | 'agent'
@@ -63,6 +64,7 @@ export type ApiModuleName =
   | 'enterprise'
   | 'web-connector'
   | 'subscription'
+  | 'video-learning'
   | 'discovery';
 
 export const API_MODULES: ApiModuleName[] = [
@@ -95,6 +97,7 @@ export const API_MODULES: ApiModuleName[] = [
   'enterprise',
   'web-connector',
   'subscription',
+  'video-learning',
   'discovery',
 ];
 
@@ -144,6 +147,7 @@ export function initApiToolRegistry(): void {
   registerEnterpriseTools(registry);
   registerWebConnectorTools(registry);
   registerSubscriptionTools(registry);
+  registerVideoLearningTools(registry);
   // 发现工具最后注册：它描述的是「其它工具」，放最后读起来顺
   registerDiscoveryTools(registry);
   _instance = registry;

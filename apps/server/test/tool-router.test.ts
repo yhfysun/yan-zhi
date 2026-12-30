@@ -70,9 +70,10 @@ describe('dynamicToolRoute', () => {
     expect(r.dropped).toEqual([]);
   });
 
-  it('核心集已超阈值 → 不硬裁', () => {
+  it('核心集已超阈值 → 核心/custom 全保留，仅裁非核心噪声', () => {
     const coreTools = [...TOOL_ROUTE_CORE, ...Array.from({ length: 30 }, (_, i) => `custom_x${i}`)].map((n) => t(n));
     const r = dynamicToolRoute([...coreTools, t('noise_a', '无关')], '随便');
-    expect(r.dropped).toEqual([]);
+    for (const c of coreTools) expect(r.tools).toContainEqual(c);
+    expect(r.dropped).toEqual(['noise_a']);
   });
 });

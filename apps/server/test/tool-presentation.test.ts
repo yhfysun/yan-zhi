@@ -23,6 +23,9 @@ describe('tool namespace mapping', () => {
     expect(namespaceOfTool('news_get_feed')).toBe('news');
     expect(namespaceOfTool('api_board_issue_list')).toBe('task-board');
     expect(namespaceOfTool('custom_abcd1234_lookup')).toBe('custom');
+    // 插件按插件 id 分命名空间；computer-use 常驻不分页
+    expect(namespaceOfTool('plugin_ops-shell__ssh_exec')).toBe('plugin:ops-shell');
+    expect(namespaceOfTool('plugin_computer-use__computer_screenshot')).toBeNull();
     expect(namespaceOfTool('tool_activate')).toBeNull();
     expect(namespaceOfTool('fact_register')).toBeNull();
     expect(namespaceOfTool('file_read')).toBeNull();

@@ -96,6 +96,46 @@ describe('juiceToolOutput', () => {
     expect(r.rulesApplied).toContain('dedup-lines');
     expect(r.juiced).toContain('×50');
   });
+
+  it('测试输出折叠通过记录，失败堆栈/期望/实际完整保留', () => {
+    const lines: string[] = [];
+    for (let i = 0; i < 120; i++) lines.push(` ✓ src/case-${i}.test.ts > passes (${i}ms)`);
+    lines.push(' FAIL src/foo.test.ts > should match');
+    lines.push('AssertionError: expected 1 to be 2');
+    lines.push('   at Object.<anonymous> (src/foo.test.ts:12:5)');
+    lines.push(' Test Files  1 failed | 3 passed (4)');
+    const output = lines.join('\n');
+    const r = juiceToolOutput('cmd_exec', JSON.stringify({ command: 'node ./node_modules/vitest/vitest.mjs run' }), output);
+    expect(r.rulesApplied).toContain('test-output');
+    expect(r.juiced.length).toBeLessThan(output.length);
+    expect(r.juiced).toContain('120 条通过记录已折叠');
+    expect(r.juiced).toContain('FAIL src/foo.test.ts');
+    expect(r.juiced).toContain('AssertionError: expected 1 to be 2');
+    expect(r.juiced).toContain('at Object.<anonymous> (src/foo.test.ts:12:5)');
+    expect(r.juiced).toContain('Test Files  1 failed | 3 passed (4)');
+    // 幂等
+    expect(juiceToolOutput('cmd_exec', JSON.stringify({ command: 'vitest run' }), r.juiced).juiced).toBe(r.juiced);
+  });
+
+  it('python_exec 跑 pytest 同样命中测试输出规则', () => {
+    const output = Array(80).fill(' ✓ test_ok').concat(['2 passed in 0.3s']).join('\n');
+    const r = juiceToolOutput('python_exec', JSON.stringify({ script: 'pytest -q' }), output);
+    expect(r.rulesApplied).toContain('test-output');
+    expect(r.juiced).toContain('80 条通过记录已折叠');
+  });
+
+  it('eslint / tsc：error 完整保留、warning 折叠', () => {
+    const lines: string[] = ['src/a.ts:1:1  error  Unexpected token  @typescript-eslint/parser'];
+    for (let i = 0; i < 60; i++) lines.push(`src/f${i}.ts:1:1  warning  Unused var ${i}  no-unused-vars`);
+    lines.push('✖ 1 problem (1 error, 60 warnings)');
+    const output = lines.join('\n');
+    const r = juiceToolOutput('cmd_exec', JSON.stringify({ command: 'npx eslint src' }), output);
+    expect(r.rulesApplied).toContain('lint-output');
+    expect(r.juiced).toContain('error  Unexpected token');
+    expect(r.juiced).toContain('60 条 warning 已折叠');
+    expect(r.juiced).toContain('✖ 1 problem');
+    expect(juiceToolOutput('cmd_exec', JSON.stringify({ command: 'npx eslint src' }), r.juiced).juiced).toBe(r.juiced);
+  });
 });
 
 describe('juiceMessages', () => {

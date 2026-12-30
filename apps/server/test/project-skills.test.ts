@@ -111,10 +111,13 @@ describe('truncateSkillBody（DB 技能与项目技能共用的单点）', () =>
     expect(truncateSkillBody('abcdef', 3)).toBe('abc\n…（流程过长已截断）');
   });
 
-  it('提示词装配两处都走单点：DB 技能分支不再内联 2000/旧文案（防口径再漂移）', () => {
+  it('技能正文注入统一走单点：运行时上下文仍用 truncateSkillBody，系统提示词不再内联正文', () => {
+    const rt = readFileSync(resolve(REPO, 'apps/server/src/routes/runtime-context.ts'), 'utf8');
+    expect(rt, '★ 运行时上下文未走 truncateSkillBody 单点').toContain('truncateSkillBody(skill.body');
     const ltm = readFileSync(resolve(REPO, 'apps/server/src/llm-task-manager.ts'), 'utf8');
-    expect(ltm, '★ DB 技能分支未用 truncateSkillBody').toContain('truncateSkillBody(sk.body');
+    // ★ 2026-12-29：系统提示词只召回名称+描述，不再注入任何技能正文/内联 2000 截断
     expect(ltm, '★ 半角旧文案仍在（与项目技能全角文案漂移）').not.toContain('...(流程过长已截断)');
     expect(ltm, '★ 内联 2000 截断仍在（与常量双份）').not.toMatch(/body\.length > 2000/);
+    expect(ltm, '★ 系统提示词又内联了技能正文').not.toContain('truncateSkillBody(sk.body');
   });
 });

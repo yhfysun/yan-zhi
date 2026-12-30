@@ -244,6 +244,17 @@
                 </div>
                 <div class="form-hint">留空 = 未声明；1M 档按 1048576 tokens 保存。</div>
               </el-form-item>
+              <el-form-item label="输出上限">
+                <el-input-number v-model="form.maxTokens" :min="256" :step="1024" :precision="0" controls-position="right" placeholder="跟随厂商默认" />
+                <div class="form-hint">留空 = 按模型厂商默认（不向请求发 max_tokens）；本地小模型可在此填实际支持的上限。</div>
+              </el-form-item>
+              <el-form-item label="思考强度">
+                <el-select v-model="form.reasoningEffort" placeholder="跟随厂商默认" clearable>
+                  <el-option label="最小" value="minimal" /><el-option label="低" value="low" />
+                  <el-option label="中" value="medium" /><el-option label="高" value="high" />
+                  <el-option label="超高" value="xhigh" />
+                </el-select>
+              </el-form-item>
               <el-form-item label="描述" class="span-2">
                 <el-input v-model="form.description" type="textarea" :rows="2" placeholder="模型描述：用途、专长、适用场景等（供智能体选型时参考）" />
               </el-form-item>
@@ -613,6 +624,8 @@ const capTesting = ref('');
 const form = ref({
   modelId: '', alias: '', type: 'llm',
   contextWindowK: undefined as number | undefined,
+  maxTokens: undefined as number | undefined,
+  reasoningEffort: '' as string,
   priority: 0,
   capabilities: ['reasoning'] as string[],
   description: '',
@@ -711,6 +724,8 @@ function editModel(m: any) {
   form.value = {
     modelId: m.modelId, alias: m.alias || '', type: m.type || 'llm',
     contextWindowK: Math.max(1, Math.round((m.contextWindow || 1048576) / 1024)),
+    maxTokens: m.maxTokens ?? undefined,
+    reasoningEffort: m.reasoningEffort || '',
     priority: Number(m.priority) || 0,
     // 历史模型未标能力且是 llm → 预勾「推理」（能问答即具备），其它能力仍以数据库为准
     capabilities: (m.capabilities || []).length
@@ -759,6 +774,8 @@ async function addOrEditModel() {
         type: form.value.type as any,
         // ★ D7：留空 → null（"未声明"），让后端按保守窗口估算；不再兜成 1M
         contextWindow: form.value.contextWindowK ? form.value.contextWindowK * 1024 : null,
+        maxTokens: form.value.maxTokens ?? null,
+        reasoningEffort: form.value.reasoningEffort || null,
         priority: form.value.priority,
         capabilities: form.value.capabilities,
         description: form.value.description,
@@ -794,7 +811,7 @@ function resetModelForm() {
   modelTab.value = 'basic';
   capTesting.value = '';
   modelSaving.value = false;
-  form.value = { modelId: '', alias: '', type: 'llm', contextWindowK: 1024, priority: 0, capabilities: ['reasoning'], description: '', pricingInput: 0, pricingCacheRead: 0, pricingCacheWrite: 0, pricingOutput: 0, pricingCurrency: 'CNY' };
+  form.value = { modelId: '', alias: '', type: 'llm', contextWindowK: 1024, maxTokens: undefined, reasoningEffort: '', priority: 0, capabilities: ['reasoning'], description: '', pricingInput: 0, pricingCacheRead: 0, pricingCacheWrite: 0, pricingOutput: 0, pricingCurrency: 'CNY' };
 }
 
 function priorityOf(m: any): number {

@@ -87,6 +87,34 @@ export const TOOL_FAIL_STREAK_LIMIT = 3;
  */
 export const TOOL_FAIL_STREAK_HARD_LIMIT = 5;
 
+/**
+ * D 线（2026-12-30，B2）：**发现型工具调用密度熔断**。
+ *
+ * ★ 实测根因（12-29 发微信任务 2.42M tokens / 33 步失败）：44 次工具调用里
+ *   18 次耗在 `tool_list`/`tool_search`/`tool_detail`/`tool_activate`，11 次手写
+ *   Win32 ctypes 绕过（agent 的 `builtin_tool_ids` 零个 computer-use 工具）。
+ *   A 线（同参重复）因每次查询词不同而失效；B 线（严格连续）被其他工具打断；
+ *   C 线（连续失败）因发现型调用本身"成功"而永不触发 ⇒ 预算全烧在找工具上。
+ *   ⇒ 补一条只看**近期调用密度**的线：最近 24 次调用里发现型 ≥12 次（≥50%）时
+ *   明确告知模型停止盲搜、使用已挂载工具或如实说明能力缺口。
+ *   ★ 刻意**不**带 FORCE_STOP_MARKER、不累加拦截计数：它是改策略提示，不是硬停，
+ *     避免把"正在合理做完一整轮工具盘点"的任务误杀。
+ */
+export const DISCOVERY_WINDOW = 24;
+export const DISCOVERY_THRASH_LIMIT = 12;
+export const DISCOVERY_TOOL_NAMES = new Set([
+  'tool_list', 'tool_search', 'tool_detail', 'tool_activate',
+]);
+
+/** 每任务最近 N 次工具名（供 D 线密度判定） */
+const taskRecentCalls = new WeakMap<object, string[]>();
+
+/** 观测用：最近窗口内发现型工具调用次数 */
+export function discoveryThrashCount(task: object): number {
+  const recent = taskRecentCalls.get(task) || [];
+  return recent.filter((name) => DISCOVERY_TOOL_NAMES.has(name)).length;
+}
+
 /** 每任务、每工具的**连续失败次数**（成功即清零） */
 const taskFailStreak = new WeakMap<object, Map<string, number>>();
 
@@ -216,6 +244,19 @@ export function checkToolLoop(
   let consec = 0;
   for (let i = hist.length - 1; i >= 0 && hist[i].name === toolName; i--) consec++;
   taskToolHistory.set(task, [...hist, { name: toolName, key }].slice(-TOOL_HISTORY_WINDOW));
+
+  // D 线：近期发现型调用密度（先记录本次调用，再判定）
+  const recent = [...(taskRecentCalls.get(task) || []), toolName].slice(-DISCOVERY_WINDOW);
+  taskRecentCalls.set(task, recent);
+  if (DISCOVERY_TOOL_NAMES.has(toolName)) {
+    const discoveries = recent.filter((n) => DISCOVERY_TOOL_NAMES.has(n)).length;
+    if (discoveries >= DISCOVERY_THRASH_LIMIT && discoveries * 2 >= recent.length) {
+      return `⛔ 工具发现密度过高：最近 ${recent.length} 次调用里有 ${discoveries} 次在查工具目录/参数/激活命名空间，`
+        + '预算正烧在「找工具」而非「做事」。请立即停止继续检索：'
+        + '① 用当前已挂载的工具直接完成或换可行路径；② 若确实缺能力，直接向用户说明缺哪个工具/权限并停下，'
+        + '不要用 python_exec / cmd_exec 手写底层脚本硬绕，也不要反复 tool_list / tool_search。';
+    }
+  }
 
   const bump = () => {
     const m = taskBlockCounts.get(task) || new Map<string, number>();

@@ -189,7 +189,11 @@ onMounted(reload);
 </script>
 
 <style scoped>
-.admin-page { padding: 20px 24px; height: 100%; overflow: auto; }
+/* 表格吃满剩余高度（2026-12-29 空间审计：行数少时页面下方 3/4 空白）。
+   空 tbody 区域呈现为表格自身表面，比整块页面背景更像"在用的管理台"。 */
+.admin-page { padding: 20px 24px; height: 100%; overflow: auto; display: flex; flex-direction: column; }
+.admin-page :deep(.el-table) { flex: 1; min-height: 240px; }
+.admin-page :deep(.el-table__inner-wrapper) { height: 100%; }
 .admin-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
 .admin-header h2 { margin: 0; font-size: 18px; }
 .tag { margin-right: 4px; }

@@ -127,6 +127,17 @@ withDefaults(
 .pf-body.no-scroll { overflow: hidden; }
 .pf-body.no-pad { padding: 0; }
 
+/* 内容只有一个空态时填满整个内容区居中（2026-12-29 空间审计：通讯录/审计等
+   空态顶部贴一小坨、下方 3/4 全空）。el-empty 自带水平居中，这里补垂直。
+   ★ 必须 :deep：插槽内容属于父组件，不带 PageFrame 的 scope 属性，普通 scoped 命不中。 */
+:deep(.pf-body > .el-empty) {
+  min-height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
 @media (max-width: 900px) {
   .pf-header { padding: 9px 16px 6px; flex-direction: row; align-items: center; gap: 8px; }
   .pf-heading { flex: 1 1 auto; align-items: center; }

@@ -11,8 +11,6 @@ import {
   CalendarDays,
   Check,
   Clock3,
-  Columns2,
-  Eye,
   FileText,
   FolderTree,
   ImagePlus,
@@ -33,6 +31,8 @@ import {
   Star,
   Trash2,
   X,
+  BookOpen,
+  Film,
 } from 'lucide-vue-next';
 import {
   NOTE_BUILTIN_DICTIONARIES,
@@ -45,6 +45,7 @@ import {
 import { ElMessage } from 'element-plus';
 import { api, apiFetch } from '../api/client';
 import MarkdownPreview from '../components/code/MarkdownPreview.vue';
+import BlockNoteEditor from '../components/notes/BlockNoteEditor.vue';
 import NoteQuickCreate from '../components/notes/NoteQuickCreate.vue';
 import NoteTemplateStudio from '../components/notes/NoteTemplateStudio.vue';
 import NoteTemplateForm from '../components/notes/NoteTemplateForm.vue';
@@ -152,9 +153,8 @@ const archaeologyOpen = ref(false);
 
 // 主区编辑副本（保存时才落库）
 const draft = ref<NoteItem | null>(null);
-// ★ 主区形态三态（2026-11-15 用户定调）：编辑（满宽写）/ 双栏（左写右预览）/ 查看（满宽读）
-const viewMode = ref<'edit' | 'split' | 'view'>('view');
-// editing 仅表示「有未落库的编辑会话」；形态由 viewMode 决定
+// ★ 单一渲染态（2026-12-30 收口）：正文统一 BlockNoteEditor，渲染样式上直接改，
+// 不再有「编辑 / 双栏 / 查看」三态；editing 只表示「有未落库的编辑会话」。
 const editing = ref(false);
 const saving = ref(false);
 const newCategoryName = ref('');
@@ -182,13 +182,9 @@ watch(immersive, (active) => {
 }, { flush: 'sync' });
 watch(() => draft.value?.id, () => hydrateMeetingReviewFromDraft());
 
-// ── 双栏分隔拖拽：编辑/预览宽度比例可调（20%-80%）──
-const splitRatio = ref(50); // 编辑区占 body 宽度百分比
-const mainBodyRef = ref<HTMLElement | null>(null);
-
 // ── 笔记插图（docs/音乐双方向重构方案-2026-11-15.md §3.5）：按钮 / 粘贴 / 拖拽三入口 ──
 // 统一走 POST /notes/media（落 /api/generated/images），光标处插 Markdown 图片。
-const editorRef = ref<HTMLTextAreaElement | null>(null);
+const bneRef = ref<InstanceType<typeof BlockNoteEditor> | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const scanInputRef = ref<HTMLInputElement | null>(null);
 const uploadingImg = ref(false);
@@ -373,7 +369,6 @@ function responseError(response: unknown): string {
 async function ensureRecordingDraft(): Promise<boolean> {
   if (draft.value) {
     editing.value = true;
-    viewMode.value = 'split';
     return true;
   }
   const created = unwrap<NoteItem>(await api.post('/notes/notes', {
@@ -386,7 +381,6 @@ async function ensureRecordingDraft(): Promise<boolean> {
   await loadNotes();
   draft.value = { ...created };
   editing.value = true;
-  viewMode.value = 'split';
   return true;
 }
 
@@ -420,7 +414,6 @@ function appendLiveTranscript(text: string): void {
   if (!draft.value) return;
   draft.value.content = [draft.value.content.trim(), clean].filter(Boolean).join('\n\n');
   editing.value = true;
-  viewMode.value = 'split';
   persistRecordingDraft();
   void setRecordingRecoveryMarker(draft.value.id, recoveryMarker(segmentIndex));
 }
@@ -832,16 +825,17 @@ async function setupTranscriptionEngine(): Promise<void> {
   }
 }
 
+/** 正文改动统一入口：块编辑器回写草稿并标记编辑中 */
+function onBodyChange(md: string) {
+  if (!draft.value) return;
+  draft.value.content = md;
+  editing.value = true;
+}
+
 function insertAtCursor(text: string): void {
-  const el = editorRef.value;
-  if (!el || !draft.value) {
-    if (draft.value) draft.value.content += text;
-    return;
-  }
-  const s = el.selectionStart ?? el.value.length;
-  const e = el.selectionEnd ?? s;
-  draft.value.content = el.value.slice(0, s) + text + el.value.slice(e);
-  requestAnimationFrame(() => { el.focus(); el.selectionStart = el.selectionEnd = s + text.length; });
+  // 单一渲染态：走块编辑器 insert（文本段光标处 / 无文本段则追加），不静默丢内容
+  if (bneRef.value?.insert?.(text)) return;
+  if (draft.value) draft.value.content += text;
 }
 
 async function uploadAndInsertImage(file: File): Promise<void> {
@@ -979,44 +973,10 @@ async function exportDraft(): Promise<void> {
   }
 }
 
-function onEditorPaste(ev: ClipboardEvent): void {
-  const file = [...(ev.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'));
-  if (!file) return;
-  ev.preventDefault();
-  void uploadAndInsertImage(file);
-}
-
-function onEditorDrop(ev: DragEvent): void {
-  const file = [...(ev.dataTransfer?.files ?? [])].find((f) => f.type.startsWith('image/'));
-  if (!file) return;
-  ev.preventDefault();
-  void uploadAndInsertImage(file);
-}
-
 function onPickImage(ev: Event): void {
   const file = (ev.target as HTMLInputElement).files?.[0];
   if (file) void uploadAndInsertImage(file);
   (ev.target as HTMLInputElement).value = '';
-}
-let stopSplitResize: (() => void) | null = null;
-function startSplitResize(event: PointerEvent) {
-  if (event.button !== 0) return;
-  event.preventDefault();
-  stopSplitResize?.();
-  const body = mainBodyRef.value;
-  if (!body) return;
-  const onMove = (moveEvent: PointerEvent) => {
-    const rect = body.getBoundingClientRect();
-    splitRatio.value = clamp(((moveEvent.clientX - rect.left) / rect.width) * 100, 20, 80);
-  };
-  const onUp = () => stopSplitResize?.();
-  stopSplitResize = () => {
-    window.removeEventListener('pointermove', onMove);
-    window.removeEventListener('pointerup', onUp);
-    stopSplitResize = null;
-  };
-  window.addEventListener('pointermove', onMove);
-  window.addEventListener('pointerup', onUp, { once: true });
 }
 
 // ── 栏宽拖拽：左导航可拖，主区 minmax(0,1fr) 吃满剩余 ──
@@ -1303,7 +1263,6 @@ async function removeCategory(c: CategoryItem) {
 // ── 列表 ──
 async function selectNote(n: NoteItem) {
   editing.value = false;
-  viewMode.value = 'view';
   draft.value = { ...n };
   hydrateMeetingReviewFromDraft();
 }
@@ -1327,7 +1286,6 @@ async function createNew(kind: 'note' | 'plan') {
   await selectNote(created);
   // 新建直接进双栏记录形态（写 + 实时预览）
   editing.value = true;
-  viewMode.value = 'split';
 }
 
 /**
@@ -1349,32 +1307,6 @@ async function createPlanOnDate(dateStr: string) {
   await loadNotes();
   await selectNote(created);
   editing.value = true;
-  viewMode.value = 'split';
-}
-
-// ── 主区形态三态切换 ──
-/** 有未落库改动才真写库（切查看态自动保存时避免无谓 PATCH） */
-function hasDraftChanges(): boolean {
-  if (!draft.value) return false;
-  const origin = notes.value.find((n) => n.id === draft.value!.id);
-  if (!origin) return true;
-  return origin.title !== draft.value.title
-    || origin.content !== draft.value.content
-    || (origin.categoryName || '') !== (draft.value.categoryName || '')
-    || (origin.planAt ?? null) !== (draft.value.planAt ?? null)
-    || (origin.remindAt ?? null) !== (draft.value.remindAt ?? null);
-}
-
-async function setViewMode(mode: 'edit' | 'split' | 'view') {
-  if (!draft.value || mode === viewMode.value) return;
-  if (mode === 'view') {
-    // 切查看：未落库改动自动保存（记录不打断，也不丢字）
-    if (editing.value && hasDraftChanges()) await saveDraft();
-    editing.value = false;
-  } else {
-    editing.value = true;
-  }
-  viewMode.value = mode;
 }
 
 /** 取消编辑：丢弃未保存改动，回到该笔记已落库内容 */
@@ -1383,7 +1315,6 @@ function cancelEdit() {
   const origin = notes.value.find((n) => n.id === draft.value!.id);
   if (origin) draft.value = { ...origin };
   editing.value = false;
-  viewMode.value = 'view';
 }
 
 function rowClass(n: NoteItem): string {
@@ -1427,8 +1358,7 @@ async function saveDraft() {
     }
     await loadCategories();
     editing.value = false;
-    viewMode.value = 'view';
-  } finally {
+    } finally {
     saving.value = false;
   }
 }
@@ -1522,7 +1452,6 @@ onBeforeUnmount(() => {
   document.documentElement.classList.remove('yz-notes-immersive');
   offOpen?.();
   stopColumnResize?.();
-  stopSplitResize?.();
 });
 
 // 未登录（guest 路由防御）：页面仍渲染骨架，接口由 authMiddleware 拦
@@ -1682,6 +1611,11 @@ const isGuest = computed(() => !auth.isLoggedIn);
           <small>{{ trashMode ? trashNotes.length : notes.length }} 条</small>
           <button v-if="trashMode" class="np-mini" type="button" @click="trashMode = false">返回笔记</button>
         </div>
+        <!-- 内容馆入口（问题账本 #22）：图书馆/视频馆独立页，与学习模式共用数据 -->
+        <div v-if="!trashMode" class="np-halls">
+          <button type="button" class="np-hall" @click="router.push('/library')"><BookOpen :size="13" />图书馆</button>
+          <button type="button" class="np-hall" @click="router.push('/video-hub')"><Film :size="13" />视频馆</button>
+        </div>
       </div>
       <div v-if="dueItems.length" class="np-due-bar">
         <span class="np-due-dot"></span>{{ dueItems.length }} 条到期提醒
@@ -1761,18 +1695,7 @@ const isGuest = computed(() => !auth.isLoggedIn);
           <span v-if="draft" class="np-save-state" :class="{ editing }">{{ editing ? '编辑中' : '已保存' }}</span>
         </div>
         <div v-if="draft" class="np-detail-ops">
-          <div class="np-mode-switch" role="group" aria-label="笔记显示模式">
-            <button class="np-mode-btn" :class="{ on: viewMode === 'edit' }" @click="setViewMode('edit')">
-              <Pencil :size="13" /><span>编辑</span>
-            </button>
-            <button class="np-mode-btn" :class="{ on: viewMode === 'split' }" @click="setViewMode('split')">
-              <Columns2 :size="13" /><span>双栏</span>
-            </button>
-            <button class="np-mode-btn" :class="{ on: viewMode === 'view' }" @click="setViewMode('view')">
-              <Eye :size="13" /><span>查看</span>
-            </button>
-          </div>
-          <template v-if="viewMode !== 'view'">
+          <template v-if="editing">
             <button class="np-primary np-save-button" :disabled="saving" @click="saveDraft">
               <Check :size="14" />{{ saving ? '保存中…' : '保存' }}
             </button>
@@ -1834,17 +1757,16 @@ const isGuest = computed(() => !auth.isLoggedIn);
       </template>
       <template v-else-if="draft">
         <div class="np-doc-stage">
-          <article class="np-doc-paper" :class="`view-mode-${viewMode}`">
+          <article class="np-doc-paper">
             <header class="np-doc-titlebar">
               <div class="np-title-row">
                 <input
-                  v-if="viewMode !== 'view'"
                   v-model="draft.title"
                   class="np-title-input"
                   aria-label="笔记标题"
                   placeholder="无标题笔记"
+                  @input="editing = true"
                 />
-                <h1 v-else class="np-title-view">{{ draft.title || '无标题笔记' }}</h1>
               </div>
               <div class="np-doc-byline">
                 <span><Clock3 :size="12" />更新于 {{ noteTimeLabel(draft.updatedAt) }}</span>
@@ -1860,54 +1782,32 @@ const isGuest = computed(() => !auth.isLoggedIn);
                 list="np-category-options"
                 aria-label="笔记分类"
                 placeholder="未分类（输入即建）"
-                :disabled="!editing"
+                @input="editing = true"
               />
               <datalist id="np-category-options">
                 <option v-for="c in realCategories" :key="c.id" :value="c.name"></option>
               </datalist>
               <template v-if="draft.kind === 'plan'">
                 <span class="np-meta-label">计划时间</span>
-                <input v-model="planInput" type="datetime-local" class="np-cat-input" aria-label="计划时间" :disabled="!editing" />
-                <label class="np-remind"><input v-model="remindOn" type="checkbox" :disabled="!editing" /> 到点提醒</label>
+                <input v-model="planInput" type="datetime-local" class="np-cat-input" aria-label="计划时间" @input="editing = true" />
+                <label class="np-remind"><input v-model="remindOn" type="checkbox" @change="editing = true" /> 到点提醒</label>
               </template>
               <span v-if="draft.source && draft.source !== 'manual'" class="np-chip np-chip-src">
                 来自 {{ draft.source.startsWith('learning') ? '学习' : draft.source === 'chat' ? '对话' : draft.source }}
               </span>
-              <button v-if="editing" class="np-mini np-image-btn" :disabled="uploadingImg" @click="fileInputRef?.click()">
+              <button class="np-mini np-image-btn" :disabled="uploadingImg" @click="fileInputRef?.click()">
                 <ImagePlus :size="14" />{{ uploadingImg ? '上传中…' : '插入图片' }}
               </button>
               <input ref="fileInputRef" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="np-img-input" @change="onPickImage" />
             </div>
 
-            <div
-              ref="mainBodyRef"
-              class="np-main-body"
-              :class="'mode-' + viewMode"
-              :style="viewMode === 'split' ? { gridTemplateColumns: `minmax(0, ${splitRatio}fr) 8px minmax(0, ${100 - splitRatio}fr)` } : undefined"
-            >
-              <div v-if="viewMode !== 'view'" class="np-editor-pane">
-                <div v-if="viewMode === 'split'" class="np-pane-head">
-                  <span>Markdown</span>
-                  <small>支持粘贴图片</small>
-                </div>
-                <textarea
-                  ref="editorRef"
-                  v-model="draft.content"
-                  class="np-editor"
-                  :placeholder="viewMode === 'split' ? '在这里写下想法，右侧会实时预览…' : '开始写笔记…'"
-                  @paste="onEditorPaste"
-                  @drop="onEditorDrop"
-                  @dragover.prevent
-                ></textarea>
-              </div>
-              <div v-if="viewMode === 'split'" class="np-split-resizer" role="separator" aria-label="拖动调整编辑和预览宽度" @pointerdown="startSplitResize($event)"></div>
-              <div v-if="viewMode !== 'edit'" class="np-preview-pane">
-                <div v-if="viewMode === 'split'" class="np-pane-head">
-                  <span>预览</span>
-                  <small>实时渲染</small>
-                </div>
-                <MarkdownPreview :content="draft.content" class="np-editor-preview" />
-              </div>
+            <div class="np-main-body">
+              <BlockNoteEditor
+                ref="bneRef"
+                :model-value="draft.content"
+                placeholder="直接写笔记…（渲染样式上就地改，截图 Ctrl+V 直接贴，思维导图与正文同画布）"
+                @update:model-value="onBodyChange"
+              />
             </div>
           </article>
         </div>
@@ -2123,10 +2023,14 @@ const isGuest = computed(() => !auth.isLoggedIn);
               <input v-model="mobileDetailTitle" type="text" placeholder="标题" />
             </label>
 
-            <label v-if="mobileDetailTemplate?.contentField" class="nmd-field">
+            <div v-if="mobileDetailTemplate?.contentField" class="nmd-field nmd-body-field">
               <span>{{ mobileDetailTemplate.fields.find((field) => field.key === mobileDetailTemplate?.contentField)?.label || '正文' }}</span>
-              <textarea v-model="mobileDetailContent" rows="7" placeholder="正文"></textarea>
-            </label>
+              <BlockNoteEditor
+                :model-value="mobileDetailContent"
+                placeholder="正文"
+                @update:model-value="mobileDetailContent = $event"
+              />
+            </div>
 
             <NoteTemplateForm
               v-if="mobileDetailTemplate"
@@ -2320,7 +2224,6 @@ const isGuest = computed(() => !auth.isLoggedIn);
 .np-primary,
 .np-mini,
 .np-side-tool,
-.np-mode-btn,
 .np-new-note {
   display: inline-flex;
   align-items: center;
@@ -2641,6 +2544,13 @@ const isGuest = computed(() => !auth.isLoggedIn);
   font-size: 11px;
   font-weight: 650;
 }
+.np-halls { display: flex; gap: 6px; padding: 0 2px 8px; }
+.np-hall {
+  display: inline-flex; gap: 4px; align-items: center;
+  padding: 4px 10px; border: 1px solid var(--np-line, #e2e6e0); border-radius: 999px;
+  background: transparent; color: var(--np-muted, #74807a); font-size: 10px; cursor: pointer;
+}
+.np-hall:hover { border-color: #2f6d54; color: #2f6d54; }
 
 .np-list-heading small {
   color: var(--np-faint);
@@ -2930,40 +2840,6 @@ const isGuest = computed(() => !auth.isLoggedIn);
   gap: 5px;
 }
 
-.np-mode-switch {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  overflow: hidden;
-  border: 1px solid var(--np-line);
-  border-radius: 7px;
-  background: var(--np-paper);
-}
-
-.np-mode-btn {
-  min-height: 30px;
-  padding: 0 9px;
-  border: 0;
-  background: transparent;
-  color: var(--np-muted);
-  font-size: 10.5px;
-}
-
-.np-mode-btn + .np-mode-btn {
-  border-left: 1px solid var(--np-line);
-}
-
-.np-mode-btn:hover {
-  background: var(--np-hover);
-  color: var(--np-ink);
-}
-
-.np-mode-btn.on {
-  background: var(--np-selected);
-  color: var(--np-accent);
-  font-weight: 650;
-}
-
 .np-save-button {
   min-width: 70px;
 }
@@ -3001,18 +2877,18 @@ const isGuest = computed(() => !auth.isLoggedIn);
   box-shadow: 0 8px 24px color-mix(in srgb, var(--np-ink) 7%, transparent);
 }
 
-.np-doc-paper.view-mode-view {
+.np-doc-paper {
   width: min(100%, 980px);
 }
 
 .np-doc-titlebar {
   flex: none;
-  padding: 24px 30px 12px;
+  padding: 12px 22px 2px;
 }
 
 .np-title-row {
   display: flex;
-  min-height: 44px;
+  min-height: 32px;
   align-items: center;
 }
 
@@ -3027,10 +2903,10 @@ const isGuest = computed(() => !auth.isLoggedIn);
   outline: none;
   background: transparent;
   color: var(--np-ink);
-  font-size: clamp(28px, 2.3vw, 36px);
-  font-weight: 720;
-  line-height: 1.18;
-  letter-spacing: -.015em;
+  font-size: clamp(17px, 1.4vw, 21px);
+  font-weight: 680;
+  line-height: 1.3;
+  letter-spacing: -.01em;
   overflow-wrap: anywhere;
 }
 
@@ -3044,10 +2920,10 @@ const isGuest = computed(() => !auth.isLoggedIn);
 
 .np-doc-byline {
   display: flex;
-  min-height: 22px;
+  min-height: 16px;
   align-items: center;
   gap: 12px;
-  margin-top: 4px;
+  margin-top: 0;
   color: var(--np-faint);
   font-size: 10px;
 }
@@ -3060,11 +2936,11 @@ const isGuest = computed(() => !auth.isLoggedIn);
 
 .np-main-meta {
   display: flex;
-  min-height: 42px;
+  min-height: 32px;
   flex-shrink: 0;
   align-items: center;
   gap: 7px;
-  padding: 0 30px 12px;
+  padding: 0 22px 8px;
   border-bottom: 1px solid var(--np-line);
   flex-wrap: wrap;
 }
@@ -3105,112 +2981,16 @@ const isGuest = computed(() => !auth.isLoggedIn);
 }
 
 .np-main-body {
-  display: grid;
+  display: flex;
   min-height: 0;
   flex: 1;
-  grid-template-rows: minmax(0, 1fr);
-  margin: 0 28px 24px;
+  margin: 0 32px 28px;
   overflow: hidden;
-  border: 1px solid var(--np-line);
-  border-radius: 8px;
   background: var(--np-paper);
 }
 
-.np-main-body.mode-edit {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.np-main-body.mode-split {
-  grid-template-columns: minmax(0, 1fr) 8px minmax(0, 1fr);
-}
-
-.np-main-body.mode-view {
-  grid-template-columns: minmax(0, 1fr);
-  margin: 0 32px 28px;
-  border: 0;
-}
-
-.np-editor-pane,
-.np-preview-pane {
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  flex-direction: column;
-}
-
-.np-pane-head {
-  display: flex;
-  min-height: 34px;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--np-line);
-  background: color-mix(in srgb, var(--np-paper) 88%, var(--np-canvas));
-  color: var(--np-muted);
-  font-size: 9px;
-  font-weight: 650;
-  letter-spacing: .04em;
-  text-transform: uppercase;
-}
-
-.np-pane-head small {
-  color: var(--np-faint);
-  font-size: 9px;
-  font-weight: 400;
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-.np-split-resizer {
-  position: relative;
-  cursor: col-resize;
-  touch-action: none;
-  background: color-mix(in srgb, var(--np-paper) 88%, var(--np-canvas));
-}
-
-.np-split-resizer::after {
-  content: "";
-  position: absolute;
-  top: 8px;
-  bottom: 8px;
-  left: 3px;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--np-line);
-  transition: background 150ms ease;
-}
-
-.np-split-resizer:hover::after,
-.np-split-resizer:active::after {
-  background: var(--np-accent);
-}
-
-.np-editor {
-  display: block;
-  width: 100%;
-  min-height: 0;
-  flex: 1;
-  resize: none;
-  padding: 22px 24px 60px;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--np-ink);
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
-  font-size: 13px;
-  line-height: 1.78;
-}
-
-.np-editor::placeholder {
-  color: var(--np-faint);
-}
-
-.np-editor-preview {
-  min-height: 0;
-  flex: 1;
-  overflow-y: auto;
-  padding: 26px 32px 60px;
+.np-main-body .bne {
+  padding: 18px 26px 60px;
   font-size: 14px;
   line-height: 1.78;
 }
@@ -3288,9 +3068,8 @@ const isGuest = computed(() => !auth.isLoggedIn);
   width: min(100%, 1320px);
 }
 
-.np-main.immersive .np-editor,
-.np-main.immersive .np-editor-preview {
-  font-size: 14px;
+.np-main.immersive .np-main-body .bne {
+  font-size: 15px;
 }
 
 .note-recorder {
@@ -3702,6 +3481,15 @@ const isGuest = computed(() => !auth.isLoggedIn);
 .nmd-field select:focus,
 .nmd-field textarea:focus {
   border-color: var(--color-primary);
+}
+
+.nmd-body-field .bne {
+  height: 180px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 14px;
 }
 
 .nmd-error {

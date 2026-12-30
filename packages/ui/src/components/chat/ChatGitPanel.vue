@@ -1838,12 +1838,13 @@ onUnmounted(() => { document.removeEventListener('click', onDocClick); });
 /* 非 Git 目录的空态：居中一列「说明 + 出口」。刻意做成整块面板的样子（而不是一行灰字），
    否则用户会以为只是"这里暂时没数据"，而实际是"这个目录还没有仓库"。 */
 .git-nonrepo {
-  display: flex; flex-direction: column; align-items: center; gap: 8px;
-  padding: 28px 20px; text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 12px 10px; text-align: center;
 }
 .git-nonrepo-ico { color: var(--color-text-tertiary, #bbb); }
-.git-nonrepo-title { font-size: 13px; font-weight: 600; color: var(--color-text, #1a1a1a); }
-.git-nonrepo-desc { font-size: 12px; line-height: 1.6; color: var(--color-text-soft, #6b6b6b); }
+.git-nonrepo-ico svg { width: 14px; height: 14px; }
+.git-nonrepo-title { font-size: 11px; font-weight: 600; color: var(--color-text, #1a1a1a); }
+.git-nonrepo-desc { font-size: 10.5px; line-height: 1.45; color: var(--color-text-soft, #6b6b6b); }
 .git-nonrepo-path {
   max-width: 100%; font-family: "JetBrains Mono", monospace; font-size: 11px;
   color: var(--color-text-tertiary, #999); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -1851,13 +1852,13 @@ onUnmounted(() => { document.removeEventListener('click', onDocClick); });
 }
 .git-nonrepo-btn {
   display: inline-flex; align-items: center; gap: 4px; margin-top: 2px;
-  padding: 5px 14px; font-size: 13px; cursor: pointer;
+  padding: 4px 10px; font-size: 11px; cursor: pointer;
   border: 1px solid var(--color-primary, #c2410c); border-radius: 6px;
   background: var(--color-primary, #c2410c); color: #fff;
 }
 .git-nonrepo-btn:hover:not(:disabled) { filter: brightness(1.06); }
 .git-nonrepo-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.git-nonrepo-hint { font-size: 11px; color: var(--color-text-tertiary, #999); }
+.git-nonrepo-hint { font-size: 10px; color: var(--color-text-tertiary, #999); }
 
 /* ===== 储存库 ===== */
 .git-sub { margin: 0 4px; }

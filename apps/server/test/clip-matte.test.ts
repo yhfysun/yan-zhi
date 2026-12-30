@@ -30,6 +30,7 @@ vi.mock('@yan-zhi/core', () => ({
   // 2026-12 补：tool-juice（juiceMessages）进主链路；白名单 mock 不同步 →
   //   `No "juiceMessages" export is defined on the "@yan-zhi/core" mock`。透传实现。
   juiceMessages: (ms: any[]) => ({ messages: ms, stats: [] }),
+  capStaleReasoning: (ms: any[]) => ms,
   findPython: vi.fn(async () => 'python'),
   getPythonScript: vi.fn(() => null),
   runPythonScript: vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 1 })),

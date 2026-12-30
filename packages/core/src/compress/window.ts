@@ -318,6 +318,58 @@ export function capStaleToolResults(
   return changed ? out : messages;                  // 无变化返回原引用（避免无谓的响应式/比对开销）
 }
 
+/** 次新区 assistant 推理过程上限（字符） */
+export const COMPRESS_REASONING_CAP_CHARS = 2 * 1024;
+/** 陈旧区 assistant 推理过程上限（字符） */
+export const COMPRESS_STALE_REASONING_CAP_CHARS = 512;
+/** 推理压缩标记（幂等判据） */
+export const REASONING_CAP_MARKER = '…[推理过程已压缩：原文 ';
+
+/**
+ * 常态压缩「保留窗口之外」的老 assistant 推理过程（`reasoning_content`）。
+ *
+ * 背景：tokenCount 把 reasoningContent 计入上下文（window.ts:420），而
+ * `capStaleToolResults` / `juiceMessages` 只处理 `role === 'tool'` —— 老推理过程
+ * 从未被裁剪，长任务里每轮重发的历史思考成为隐性常驻成本。
+ * 对齐 GenericAgent `compress_history_tags`（旧 thinking 标签压成头尾节选）与
+ * `omit_thinking` 思路，但**不删字段**：DeepSeek 系要求历史 assistant 带
+ * `reasoning_content`（见 `resolveReasoningField`），所以只压短、保留非空字符串。
+ *
+ * 安全性：① 只改 `reasoningContent` 字段，不增删消息 → tool_calls 配对不可能破坏；
+ * ② 按 assistant 消息从末尾排名，最近 `keepRecent` 条保持原文；
+ * ③ 与 `capStaleToolResults` 同款两档分级（次新 2KB / 陈旧 512 字符）；
+ * ④ 幂等（已含标记不再处理）。
+ */
+export function capStaleReasoning(
+  messages: Message[],
+  keepRecent = 6,
+  maxChars: number = COMPRESS_REASONING_CAP_CHARS,
+  staleMaxChars: number = COMPRESS_STALE_REASONING_CAP_CHARS,
+): Message[] {
+  if (!messages.length || keepRecent < 0) return messages;
+  const assistantRank = new Map<number, number>();
+  let rank = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === 'assistant') { assistantRank.set(i, rank++); }
+  }
+  let changed = false;
+  const out = messages.map((m, i) => {
+    const r = assistantRank.get(i);
+    if (r === undefined || r < keepRecent) return m;
+    const text = m.reasoningContent || '';
+    if (!text || text.includes(REASONING_CAP_MARKER)) return m;
+    const cap = Math.min(r < keepRecent * 3 ? maxChars : staleMaxChars, maxChars);
+    if (text.length <= cap || cap < 64) return m;
+    const marker = `\n${REASONING_CAP_MARKER}${text.length} 字符，取首尾节选]…\n`;
+    const head = Math.max(Math.floor((cap - marker.length) * 0.6), 0);
+    const tail = Math.max(cap - head - marker.length, 0);
+    if (head + tail <= 0) return m;
+    changed = true;
+    return { ...m, reasoningContent: text.slice(0, head) + marker + (tail > 0 ? text.slice(-tail) : '') };
+  });
+  return changed ? out : messages;
+}
+
 export class ContextWindow {
   private summaryClient: LlmClient | null = null;
 

@@ -35,26 +35,13 @@ describe('① 注入接线', () => {
       .toMatch(/export function formatProgressContext/);
   });
 
-  it('★★ 提示词构建必须真的调用它（否则是死代码）', () => {
-    expect(LTM, '★ 进展注入实现了却没人调用').toMatch(/formatProgressContext\(/);
-    // ★ 注意锚点：记忆段（空间记忆/决策记录/进展）是**每轮注入**的，位置在
-    //   `runReActLoop` 内（紧跟 formatTaskMemoryContext 之后），**不在**
-    //   `buildSystemPromptForBackend`（那是"基础提示词"，只产 agent 人格/工具说明）。
-    //   第一版锚错了函数 → 假红。锚点必须打在**真实注入点所在的那个函数**里。
-    const i = LTM.indexOf('function runReActLoop');
-    expect(i, '★ 锚点不存在').toBeGreaterThan(-1);
-    const body = LTM.slice(i, i + 40000);
-    expect(body, '★ 未在每轮提示词注入里加进展段（换会话接力链缺失）').toMatch(/formatProgressContext/);
-    // 且必须紧跟决策记录注入之后（与空间记忆/决策记录同组，别散落）
-    const memIdx = body.indexOf('formatTaskMemoryContext');
-    const progIdx = body.indexOf('formatProgressContext');
-    expect(memIdx, '★ 决策记录注入消失').toBeGreaterThan(-1);
-    expect(progIdx, '★ 进展注入未与其它记忆段放在同一组').toBeGreaterThan(memIdx);
-  });
-
-  it('★★ 必须用异步读取出口 readTaskProgressForConversation（它不是同步读盘）', () => {
-    expect(LTM, '★ 未用统一读取出口（会绕过 selectMemoryLines 的"取最新"逻辑）')
-      .toMatch(/readTaskProgressForConversation\(/);
+  it('★★ 2026-12-29 起进展不再每轮常驻注入，改由 api_space_memory_read 按需取', () => {
+    // 老实现每轮把 progress.md 拼进 system prompt，导致前缀缓存击穿 + 无关流水占预算；
+    // 现在 api_space_memory_read 一并返回 progressContent，formatProgressContext 仍保留供按需格式化。
+    expect(LTM).not.toMatch(/formatProgressContext\(/);
+    expect(LTM, '★ 未给空间记忆按需入口').toMatch(/api_space_memory_read/);
+    const EXEC = read('apps/server/src/mcp/api-tool-executor.ts');
+    expect(EXEC, '★ api_space_memory_read 未附带进展明细').toMatch(/readTaskProgressForConversation/);
   });
 });
 

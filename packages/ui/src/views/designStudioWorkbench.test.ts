@@ -747,14 +747,15 @@ describe('智造设计独立模式', () => {
     expect(format).toContain('parseDesignLineArt');
   });
 
-  it('本地模板套用后只生成用户草稿副本，可恢复模板，导出始终读取当前修改稿', () => {
+  it('本地模板下载使用后只生成未保存草稿，管理员可修订公共模板而普通用户不能', () => {
     const source = read('./DesignStudioWorkbench.vue');
     const api = read('../components/design-studio/designStudioFloorplanApi.ts');
+    const quickStart = read('../components/design-studio/DesignStudioQuickStart.vue');
 
     expect(source).toContain('templateOrigin?: TemplateOrigin');
     expect(source).toContain('function startTemplateDraft');
-    expect(source).toContain('已创建「${record.name}」模板副本');
-    expect(source).toContain('原模板保持不变');
+    expect(source).toContain('已下载使用「${record.name}」：右侧进入未保存草稿');
+    expect(source).toContain('公共模板保持不变');
     expect(source).toContain('async function restoreTemplateOrigin');
     expect(source).toContain('已恢复模板「${origin.name}」');
     expect(source).toContain('本次恢复可撤销');
@@ -765,8 +766,18 @@ describe('智造设计独立模式', () => {
     expect(source).toContain('gallery?.svg || currentRenderedPlanSvg()');
     expect(source).toContain('currentRenderedPlanSvg()');
     expect(source).toContain("runExport(command)");
+    expect(source).toContain('const canEditTemplates = computed');
+    expect(source).toContain('v-if="canEditTemplates && state.templateOrigin.editable"');
+    expect(source).toContain('v-if="canEditTemplates && state.templateOrigin.hasOverride"');
+    expect(source).toContain('async function saveTemplateOverride');
+    expect(source).toContain('async function resetTemplateToSource');
+    expect(source).toContain('const built = editable.override');
+    expect(source).toContain('editable.override.plan as PlanSnapshot');
     expect(api).toContain('getLocalTemplateEditable');
-    expect(api).not.toMatch(/updateLocalTemplate|saveLocalTemplate|deleteLocalTemplate/i);
+    expect(api).toContain('saveLocalTemplateOverride');
+    expect(api).toContain('resetLocalTemplateOverride');
+    expect(quickStart).toContain('下载使用');
+    expect(quickStart).toContain('右侧生成未保存草稿');
   });
 
   it('左侧模板列表回传当前模板来源并高亮选中的卡片', () => {

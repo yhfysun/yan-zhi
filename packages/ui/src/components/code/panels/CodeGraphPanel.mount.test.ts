@@ -126,4 +126,16 @@ describe('CodeGraphPanel', () => {
     await vi.waitFor(() => expect(root.querySelector('.cg-error')?.textContent).toContain('codegraph 索引被占用'));
     expect(postMock).toHaveBeenCalledWith('/codegraph/sync', { dir: ROOT });
   });
+
+  it('调用图谱支持全屏切换与 ESC 退出', async () => {
+    const root = await mountPanel();
+    const fsButton = Array.from(root.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.getAttribute('aria-label') === '全屏查看调用图谱');
+    expect(fsButton).toBeTruthy();
+    fsButton!.click();
+    await vi.waitFor(() => expect(root.querySelector('.cg-flow-shell.is-fullscreen')).toBeTruthy());
+    expect(root.querySelector('.cg-fs-close')).toBeTruthy();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await vi.waitFor(() => expect(root.querySelector('.cg-flow-shell.is-fullscreen')).toBeNull());
+  });
 });

@@ -5,7 +5,7 @@ import { createPinia } from 'pinia';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import LearningV2 from './LearningV2.vue';
-import { setLead, setMode } from '../stores/mode';
+import { requestModeReset, setLead, setMode } from '../stores/mode';
 import { toggleRegisteredWorkspaceSidebar } from '../stores/workspaceSidebar';
 import { SORTING_KNOWLEDGE_GAME } from '@yan-zhi/shared';
 
@@ -13,19 +13,29 @@ const apiState = vi.hoisted(() => ({
   get: vi.fn(async (_url: string): Promise<any> => ({ data: { lessonIds: [] } })),
   post: vi.fn(async (_url: string, _body?: unknown): Promise<any> => ({ data: { ok: true } })),
 }));
+const childWindowState = vi.hoisted(() => ({
+  openChildWindow: vi.fn(async () => true),
+}));
 
 vi.mock('../api/client', () => ({
   api: {
     get: apiState.get,
     post: apiState.post,
   },
+  isElectron: false,
+  isCapacitor: false,
 }));
 
-vi.mock('../components/notes/NoteQuickCreateDialog.vue', () => ({
+vi.mock('../utils/childWindow', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../utils/childWindow')>()),
+  openChildWindow: childWindowState.openChildWindow,
+}));
+
+vi.mock('../components/notes/NoteFloatingEditor.vue', () => ({
   default: {
-    name: 'NoteQuickCreateDialog',
+    name: 'NoteFloatingEditor',
     props: ['visible', 'title', 'content', 'categoryName'],
-    template: '<div data-test="note-dialog"></div>',
+    template: '<div v-if="visible" data-test="note-dialog"></div>',
   },
 }));
 
@@ -62,6 +72,8 @@ beforeEach(() => {
   document.body.style.overflow = '';
   apiState.get.mockClear();
   apiState.post.mockClear();
+  childWindowState.openChildWindow.mockReset();
+  childWindowState.openChildWindow.mockResolvedValue(true);
   apiState.get.mockImplementation(async (url: string) => {
     if (url === '/research/status') {
       return {
@@ -191,11 +203,13 @@ describe('LearningV2', () => {
     expect(css).toMatch(/\.lv2-studio-immersive-body \{[^}]*min-height: 0;[^}]*overflow-y: auto;/);
     expect(css).toMatch(/\.lv2-specialized-study \{[^}]*background: var\(--skin-panel-bg-strong/);
     expect(css).not.toMatch(/\.lv2-specialized-study-surface \{[^}]*backdrop-filter/);
-    expect(css).toMatch(/\.lv2-subject-list \{[^}]*scrollbar-width: thin;/);
-    expect(css).toMatch(/\.lv2-subject-list::-webkit-scrollbar \{[^}]*width: 8px;/);
+    expect(css).toMatch(/\.lv2-subject-list \{[^}]*scrollbar-width: none;/);
+    expect(css).not.toMatch(/\.lv2-subject-list::-webkit-scrollbar \{ width: 8px;/);
     expect(css).toMatch(/\.lv2-library-shell \{[^}]*width: 100%;[^}]*align-items: stretch;/);
     expect(libraryCss).toMatch(/\.ll-library \{[^}]*width: 100%;[^}]*height: 100%;/);
-    // 学习态（尤其移动端）隐藏滚动条，保留滚动能力但不显示亮色轨道
+    // 学习总览、课程、陪练、实践和移动端统一隐藏原生滚动条，保留滚动能力。
+    expect(css).toMatch(/\.lv2, \.lv2 \* \{[^}]*scrollbar-width: none !important;/);
+    expect(css).toMatch(/\.lv2 \*::-webkit-scrollbar \{[^}]*display: none !important/);
     expect(css).toMatch(/html\.yz-learning-study \.lv2 \*::-webkit-scrollbar \{[^}]*display: none/);
     expect(css).toMatch(/@media \(max-width: 900px\) \{[\s\S]*?\.lv2 \*::-webkit-scrollbar \{[^}]*display: none/);
     expect(css).toMatch(/@media \(max-width: 900px\) \{[\s\S]*?\.lv2-lesson-body > \.rpane \{ display: none; \}/);
@@ -226,7 +240,7 @@ describe('LearningV2', () => {
     const mobile = shell.match(/@media \(max-width: 900px\) \{[\s\S]*?@media \(max-width: 370px\)/)
       ?.[0] || '';
 
-    expect(mobile).toMatch(/\.learning-session \{[^}]*grid-template-rows: auto auto auto minmax\(0, 1fr\);/);
+    expect(mobile).toMatch(/\.learning-session \{[^}]*grid-template-rows: auto auto minmax\(0, 1fr\);/);
     expect(mobile).toMatch(/\.session-surface \{[^}]*min-height: 0;[^}]*overflow-y: auto;[^}]*touch-action: pan-y;/s);
     // 移动端学习正文不能退回 block：article 会随内容无限撑高，而父级 overflow:hidden
     // 直接裁掉正文，表现为学习页完全滑不动（练习/实践不经过这层，所以不受影响）。
@@ -466,6 +480,7 @@ describe('LearningV2', () => {
     expect([...shell!.querySelectorAll('[data-session-stage] .session-stage-name')].map((item) => item.textContent?.trim()))
       .toEqual(['学习', '练习', '实践']);
     expect(shell!.querySelector('[data-session-stage="learn"]')?.getAttribute('aria-current')).toBe('step');
+    expect(shell!.querySelector('.session-context')).toBeNull();
 
     (shell!.querySelector('[data-session-stage="practice"]') as HTMLButtonElement).click();
     await nextTick();
@@ -485,6 +500,17 @@ describe('LearningV2', () => {
     expect(host.querySelector('.lv2-studio-immersive')).toBeTruthy();
     expect(host.querySelector('.lv2-studio-immersive')?.textContent).toContain('本课实践 ·');
     expect(host.querySelector('.lv2-session-apply-rail')?.textContent).toContain('验收产出');
+  });
+
+  it('keeps only the clickable stage tabs instead of a duplicate context row', () => {
+    const shell = readFileSync(
+      resolve(__dirname, '../components/learning/v2/LearningSessionShell.vue'),
+      'utf8',
+    );
+    expect(shell).toMatch(/\.session-top \{[^}]*min-height:\s*52px;/s);
+    expect(shell).toMatch(/\.session-stages \{[^}]*grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\);/s);
+    expect(shell).toMatch(/\.learning-session \{[^}]*grid-template-rows:\s*auto auto minmax\(0, 1fr\);/s);
+    expect(shell).not.toContain('class="session-context"');
   });
 
   it('pins practice to the current course instead of exposing a second course context', async () => {
@@ -1285,9 +1311,10 @@ describe('LearningV2', () => {
     expect(host.querySelector('.lv2-library-page')?.parentElement).toBe(host.querySelector('.lv2'));
     expect(document.body.style.overflow).not.toBe('hidden');
 
-    (host.querySelector('[aria-label="关闭图书馆"]') as HTMLButtonElement).click();
+    requestModeReset();
     await nextTick();
     expect(host.querySelector('.lv2-library-page')).toBeNull();
+    expect(host.querySelector('.lv2-workspace')).toBeTruthy();
     expect(host.querySelector('.lv2-subjects')).toBeTruthy();
   });
 
@@ -1938,5 +1965,35 @@ describe('LearningV2', () => {
       expect(block).toMatch(/padding-left:\s*24px/);
       expect(block).toMatch(/padding-right:\s*24px/);
     }
+  });
+
+  it('★ 写一条笔记：桌面端直接开独立 OS 窗口，不弹内嵌浮动窗', async () => {
+    const host = await mountPage();
+    (host.querySelector('.lv2-upnext button') as HTMLButtonElement).click();
+    await nextTick();
+    const btn = host.querySelector('.ln-write') as HTMLButtonElement;
+    expect(btn).toBeTruthy();
+    btn.click();
+    await vi.waitFor(() => {
+      expect(childWindowState.openChildWindow).toHaveBeenCalled();
+    });
+    expect(childWindowState.openChildWindow).toHaveBeenCalledWith(expect.objectContaining({
+      key: 'note-window',
+      route: '/standalone/note',
+      payload: expect.objectContaining({ categoryName: '学习' }),
+      rememberBounds: true,
+    }));
+    expect(host.querySelector('[data-test="note-dialog"]')).toBeNull();
+  });
+
+  it('★ 非桌面端降级：独立窗口不可用才显示内嵌弹窗', async () => {
+    childWindowState.openChildWindow.mockResolvedValue(false);
+    const host = await mountPage();
+    (host.querySelector('.lv2-upnext button') as HTMLButtonElement).click();
+    await nextTick();
+    (host.querySelector('.ln-write') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-test="note-dialog"]')).toBeTruthy();
+    });
   });
 });

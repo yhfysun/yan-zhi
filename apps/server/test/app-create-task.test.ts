@@ -12,7 +12,7 @@ import { resolve } from 'node:path';
 import { db } from '../src/db.js';
 import { appCreateTask, appGetTaskStatus, publishEnqueue, publishMarkPublished, publishRecordStats } from '../src/llm-task-manager.js';
 import { checkToolPermission } from '../src/tool-permission.js';
-import { TOOL_ROUTE_CORE, TOOL_ROUTE_THRESHOLD } from '../src/services/tool-router.js';
+import { TOOL_ROUTE_CORE, TOOL_ROUTE_THRESHOLD, dynamicToolRoute } from '../src/services/tool-router.js';
 
 const SERVER_SRC = resolve(__dirname, '..');
 const REPO = resolve(SERVER_SRC, '..', '..');
@@ -217,7 +217,7 @@ describe('接线守卫（源码四道，漏一道即静默失效）', () => {
       //   改由「言智代言官」builtin-yanzhi-agent.ts 声明挂载 —— 谁用谁挂，其余不占上下文。
       expect(loop).not.toContain(`'${name}'`);
       expect(LTM).toMatch(new RegExp(`ALWAYS_ALLOWED_BUILTINS[\\s\\S]{0,400}'${name}'`));
-      expect(TOOL_ROUTE_CORE.has(name)).toBe(true);
+      // ★ 2026-12-29：内容生产工具不进常驻核心集，交由按任务文本召回（见下方「路由核心集覆盖」用例）
     }
     expect(TOOL_ROUTE_THRESHOLD).toBeGreaterThan(TOOL_ROUTE_CORE.size);
   });
@@ -247,11 +247,21 @@ describe('接线守卫（源码四道，漏一道即静默失效）', () => {
     expect(checkToolPermission('readonly', 'app_get_task_status').allowed).toBe(true);
   });
 
-  it('路由核心集覆盖 + 阈值大于核心集规模', () => {
-    for (const name of ['app_create_task', 'app_get_task_status', 'app_open_window', 'screen_record']) {
-      expect(TOOL_ROUTE_CORE.has(name)).toBe(true);
-    }
+  it('路由核心集覆盖 + 阈值大于核心集规模 + 应用编排工具按文本召回', () => {
+    // 2026-12-30 B1-3 收口：4 个元工具合成 tool_catalog 单一常驻入口，业务工具靠名/描述文本匹配召回
+    expect(TOOL_ROUTE_CORE.has('tool_catalog')).toBe(true);
+    expect(TOOL_ROUTE_CORE.has('tool_search')).toBe(false);
+    expect(TOOL_ROUTE_CORE.has('tool_activate')).toBe(false);
     expect(TOOL_ROUTE_THRESHOLD).toBeGreaterThan(TOOL_ROUTE_CORE.size);
+    for (const name of ['app_create_task', 'app_get_task_status', 'app_open_window', 'screen_record']) {
+      const tools = [
+        ...[...TOOL_ROUTE_CORE].map((n) => ({ function: { name: n, description: n } })),
+        ...Array.from({ length: 20 }, (_, i) => ({ function: { name: `noise_tool_${i}`, description: '无关工具' } })),
+        { function: { name, description: `${name} 应用编排能力` } },
+      ];
+      const routed = dynamicToolRoute(tools, `请调用 ${name} 完成操作`);
+      expect(routed.tools.some((t) => t.function.name === name), `${name} 必须能被文本召回保留`).toBe(true);
+    }
   });
 
   it('言智代言官内置定义挂载了应用编排四件套', async () => {
