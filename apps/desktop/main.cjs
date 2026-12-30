@@ -84,6 +84,7 @@ const { collectLanIps, exportShell } = require('./export-shell.cjs');
 // 在线更新：默认官方域名 + 设置页可覆盖基址；渠道由 edition.json 固化。
 const { DEFAULT_UPDATE_SERVER_URL } = require('./desktop-update-config.cjs');
 const { createDesktopUpdaterController } = require('./desktop-updater.cjs');
+const { createDesktopUpdateNotice } = require('./desktop-update-notice.cjs');
 // ★ privileged scheme 注册必须在 app ready 之前（模块顶层即执行）。
 protocol.registerSchemesAsPrivileged([YZ_SCHEME_PRIVILEGES]);
 const WEB_DIST_DIR = resolveWebDistDir({
@@ -2065,6 +2066,17 @@ function updaterUnavailableState() {
   };
 }
 
+let desktopUpdateNotice = null;
+
+function ensureDesktopUpdateNotice() {
+  if (desktopUpdateNotice) return desktopUpdateNotice;
+  desktopUpdateNotice = createDesktopUpdateNotice({
+    getMainWindow: () => mainWindow,
+    screen: electronScreen,
+  });
+  return desktopUpdateNotice;
+}
+
 function ensureDesktopUpdater() {
   if (desktopUpdaterController) return desktopUpdaterController;
   let autoUpdater = null;
@@ -2086,6 +2098,12 @@ function ensureDesktopUpdater() {
       arch: process.arch,
       broadcast: (channel, payload) => broadcastToAllWindows(channel, payload),
       getMainWindow: () => mainWindow,
+      showUpdateNotice: (options) => ensureDesktopUpdateNotice().show(options),
+      onUpdateDetails: () => {
+        const url = 'https://vigorduovex.xyz/promo/';
+        if (!isSafeExternalUrl(url)) return;
+        shell.openExternal(url).catch(() => {});
+      },
       logger: console,
     });
     desktopUpdaterController.initialize();
@@ -20323,6 +20341,7 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   isQuitting = true;
   try { desktopUpdaterController?.dispose(); } catch { /* ignore */ }
+  try { desktopUpdateNotice?.dispose(); } catch { /* ignore */ }
   try { globalShortcut.unregisterAll(); } catch {}
   try { browserBridge.close(); } catch { /* 端口自动分配，异常退出也无需处理残留 */ }
   try { computerControlOverlay?.dispose(); } catch { /* overlay may already be gone */ }

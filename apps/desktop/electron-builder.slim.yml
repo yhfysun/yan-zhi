@@ -59,6 +59,7 @@ files:
   # 在线更新配置/控制器（main.cjs 顶层 require；漏登记会让安装版启动即崩）
   - desktop-update-config.cjs
   - desktop-updater.cjs
+  - desktop-update-notice.cjs
   - instance.cjs
   - url-guard.cjs
   - bookmarks-import.cjs

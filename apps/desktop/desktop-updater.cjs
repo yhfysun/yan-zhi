@@ -38,6 +38,8 @@ function createDesktopUpdaterController(deps) {
   const log = deps.logger || console;
   const broadcast = typeof deps.broadcast === 'function' ? deps.broadcast : () => {};
   const getMainWindow = typeof deps.getMainWindow === 'function' ? deps.getMainWindow : () => null;
+  const showUpdateNotice = typeof deps.showUpdateNotice === 'function' ? deps.showUpdateNotice : null;
+  const onUpdateDetails = typeof deps.onUpdateDetails === 'function' ? deps.onUpdateDetails : null;
 
   const supported = !!(autoUpdater && app && app.isPackaged && platform === 'win32');
   const channel = resolveDesktopReleaseChannel({
@@ -154,41 +156,67 @@ function createDesktopUpdaterController(deps) {
     }
   }
 
+  async function noticeOrMessageBox(noticeOptions, messageOptions, fallbackActions) {
+    if (showUpdateNotice) {
+      try {
+        const action = await showUpdateNotice(noticeOptions);
+        if (action === 'primary' || action === 'secondary' || action === 'dismiss') return action;
+      } catch (e) {
+        try { log.warn('[updater] 应用内更新提示失败，回退系统对话框:', safeErrorMessage(e)); } catch { /* ignore */ }
+      }
+    }
+    const result = await messageBox(messageOptions);
+    return fallbackActions[result.response] || 'dismiss';
+  }
+
   async function showAvailableDialog(info) {
     const version = String(info && info.version || '');
     if (!version || promptedVersions.has(version)) return;
     promptedVersions.add(version);
     const notes = shortReleaseNotes(info && info.releaseNotes);
-    const result = await messageBox({
-      type: 'info',
-      title: '发现新版本',
-      message: `言智 ${version} 已发布`,
-      detail: notes || '新版本已经准备好，可以下载并在确认后安装。',
-      buttons: ['下载更新', '稍后'],
-      defaultId: 0,
-      cancelId: 1,
-      noLink: true,
-    });
-    if (result.response === 0) await downloadUpdate({ promptOnDownloaded: true });
+    const action = await noticeOrMessageBox(
+      { title: '发现新版本', version, secondaryText: '稍后', primaryText: '下载更新', notes },
+      {
+        type: 'info',
+        title: '发现新版本',
+        message: `言智 ${version} 已发布`,
+        detail: notes || '新版本已经准备好，可以下载并在确认后安装。',
+        buttons: ['下载更新', '稍后'],
+        defaultId: 0,
+        cancelId: 1,
+        noLink: true,
+      },
+      { 0: 'primary', 1: 'dismiss' },
+    );
+    if (action === 'primary') await downloadUpdate({ promptOnDownloaded: true });
+    else if (action === 'secondary' && onUpdateDetails) onUpdateDetails();
   }
 
   async function showInstallDialog() {
-    const result = await messageBox({
-      type: 'info',
-      title: '更新已下载',
-      message: `言智 ${updateInfo && updateInfo.version ? updateInfo.version : '新版本'} 已准备就绪`,
-      detail: '现在重启会关闭当前窗口并安装更新；也可以退出时再安装。',
-      buttons: ['立即重启安装', '退出时安装', '稍后'],
-      defaultId: 0,
-      cancelId: 2,
-      noLink: true,
-    });
-    if (result.response === 0) {
+    const version = updateInfo && updateInfo.version ? String(updateInfo.version) : '';
+    const action = await noticeOrMessageBox(
+      { title: '新版本已就绪', version, secondaryText: '查看详情', primaryText: '开始更新' },
+      {
+        type: 'info',
+        title: '更新已下载',
+        message: `言智 ${version || '新版本'} 已准备就绪`,
+        detail: '现在重启会关闭当前窗口并安装更新；也可以退出时再安装。',
+        buttons: ['立即重启安装', '退出时安装', '稍后'],
+        defaultId: 0,
+        cancelId: 2,
+        noLink: true,
+      },
+      { 0: 'primary', 1: 'secondary', 2: 'dismiss' },
+    );
+    if (action === 'primary') {
       installUpdate();
-    } else if (result.response === 1) {
-      installPendingOnQuit = true;
-      if (autoUpdater) autoUpdater.autoInstallOnAppQuit = true;
-      emitState();
+    } else if (action === 'secondary') {
+      if (onUpdateDetails) onUpdateDetails();
+      else {
+        installPendingOnQuit = true;
+        if (autoUpdater) autoUpdater.autoInstallOnAppQuit = true;
+        emitState();
+      }
     }
   }
 

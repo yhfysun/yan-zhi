@@ -47,6 +47,7 @@ files:
   - keyring-crypto.cjs
   - desktop-update-config.cjs
   - desktop-updater.cjs
+  - desktop-update-notice.cjs
   - instance.cjs
   - url-guard.cjs
   - bookmarks-import.cjs
