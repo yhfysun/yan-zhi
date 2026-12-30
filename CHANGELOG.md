@@ -29,6 +29,7 @@
 - 语音任务动作前会重新观察目标窗口，界面变化时丢弃旧计划；Drive 默认关闭，需在插件配置中显式设置 `voiceAllowDrive=true`。
 
 ### Fixed
+- **0.1.3 全渠道打包与发布链路（2026-12-30）**：修复前端 30 处 `vue-tsc` 类型错误并强制跟踪被 `.gitignore` 忽略的 `simple-mind-map` 声明 shim、Web tsconfig 纳入 UI `.d.ts`；部署脚本在 `NODE_OPTIONS` 已存在时追加 8GB 堆参数、Windows 下把 tar 路径转 `/c/...` POSIX 形式；桌面 Python 归档显式指向 System32 bsdtar；`meeting-archaeology` 与 `news-digest` 的 `\p{...}` 正则改为运行时构造并降级，解除 nodejs-mobile 老 V8 解析硬闸；移动端内嵌后端 lockfile 版本同步至 0.1.3。
 - **模式 ↔ 主智能体显示与执行不一致（2026-12-30）**：根因是前后端两套冲突口径与两份映射表并存，front 允许 office 模式存档/手动选人覆盖，POST /api/conversations 直接落前端 agentId，直到 POST /api/llm/tasks 才强制回写 → 卡片头显示 A、实际执行 B。统一到 shared 映射后，所有模式隐藏 AgentPicker、禁手动换人，会话创建/更新/fork 与任务入口同源归位，启动时归一存量本地模式智能体存档。
 - **学习独立窗口与图片排版（2026-12-30）**：修复 `StandaloneWindow.vue` 导入不存在的 `VideoPlay` 导致路由 chunk 加载失败白壳；修复 `VideoLessonPane.vue` 在 webview 未 dom-ready 时调 `getURL()` 抛错中断合窗载荷导致关窗不合窗；修复图片工具条残留与 × 按钮失效（删除分支与 watch/modelValue 未清工具条），以及左栏缩放不随容器适配。
 - **推广页 0.1.3 全渠道安装包（2026-12-30）**：构建并上传 0.1.3 全部安装包，推广页 Windows 个人版/企业版/网络版、Android 32/64 位、Linux 后端下载链接与 SHA-256 校验值统一更新至 0.1.3。
