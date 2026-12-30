@@ -1,5 +1,6 @@
 // P2-1 测试：动态工具路由（services/tool-router.ts，纯函数零 DB 依赖）
 import { describe, it, expect } from 'vitest';
+import { estimateCompactToolSchemaTokens } from '../src/services/tool-schema-diet.js';
 import {
   extractTaskKeywords,
   scoreToolRelevance,
@@ -63,6 +64,15 @@ describe('dynamicToolRoute', () => {
     expect(r.dropped.every((n) => n.startsWith('plugin_misc_'))).toBe(true);
   });
 
+  it('桌面操作族不再无条件豁免，按相关性/预算参与裁剪', () => {
+    const coreTools = [...TOOL_ROUTE_CORE].map((n) => t(n));
+    const desktop = Array.from({ length: 14 }, (_, i) => t(`plugin_computer-use__tool_${i}`, '桌面元素操作'));
+    const r = dynamicToolRoute([...coreTools, ...desktop], '帮我发微信给张三');
+    expect(r.tools.length).toBeLessThanOrEqual(TOOL_ROUTE_THRESHOLD);
+    expect(r.dropped.length).toBeGreaterThan(0);
+    expect(r.dropped.some((n) => n.startsWith('plugin_computer-use__'))).toBe(true);
+  });
+
   it('无任务文本 → 不裁（无信号不做主观决策）', () => {
     const tools = Array.from({ length: 60 }, (_, i) => t(`tool_${i}`));
     const r = dynamicToolRoute(tools, undefined);
@@ -75,5 +85,57 @@ describe('dynamicToolRoute', () => {
     const r = dynamicToolRoute([...coreTools, t('noise_a', '无关')], '随便');
     for (const c of coreTools) expect(r.tools).toContainEqual(c);
     expect(r.dropped).toEqual(['noise_a']);
+  });
+
+  it('中文长 schema 超 token 预算时继续裁低相关非核心工具，核心集不丢', () => {
+    const coreTools = [...TOOL_ROUTE_CORE].map((n) => ({
+      function: { name: n, description: '核心工具', parameters: { type: 'object', properties: { p: { type: 'string', description: '参数' } } } },
+    }));
+    const heavy = (name: string, kw: string) => ({
+      function: {
+        name,
+        description: `${kw} 执行复杂操作`.repeat(40),
+        parameters: { type: 'object', properties: { path: { type: 'string', description: '文件路径'.repeat(40) } } },
+      },
+    });
+    const hot = heavy('hot_task', '报价');
+    const cold = heavy('cold_task', '报价');
+    const noise = Array.from({ length: 10 }, (_, i) => t(`unrelated_${i}`, '与任务无关'));
+    const tools = [...coreTools, hot, cold, ...noise];
+    const resident = coreTools.reduce((s, item) => s + estimateCompactToolSchemaTokens(item), 0);
+    const oneHeavy = estimateCompactToolSchemaTokens(hot);
+    const r = dynamicToolRoute(tools, '帮我做报价', { tokenBudget: resident + oneHeavy + 10 });
+    for (const c of coreTools) expect(r.tools).toContainEqual(c);
+    expect(r.tools.filter((x) => x.function.name === 'hot_task' || x.function.name === 'cold_task')).toHaveLength(1);
+    expect(r.dropped.some((n) => n === 'hot_task' || n === 'cold_task')).toBe(true);
+  });
+
+  it('低信号泛化文本不再塞满非核心工具（相关性门槛 ≥2）', () => {
+    const coreTools = [...TOOL_ROUTE_CORE].map((n) => t(n));
+    // 描述与任务文本零重合（得分 0 < 门槛 2）；过往「处理任务相关事项」会被 CJK 单字命中刷分
+    const vague = Array.from({ length: 30 }, (_, i) => t(`misc_${i}`, '执行标准化内部校验'));
+    const r = dynamicToolRoute([...coreTools, ...vague], '帮我处理一个任务');
+    expect(r.tools).toHaveLength(TOOL_ROUTE_CORE.size);
+    expect(r.dropped).toHaveLength(30);
+  });
+
+  it('角色主能力 minimumTools 保底优先占位，且仍受阈值与 token 预算约束', () => {
+    const coreTools = [...TOOL_ROUTE_CORE].map((n) => t(n));
+    const primary = ['browser_click', 'browser_type', 'browser_get_tabs'].map((n) => t(n, '浏览器操作'));
+    const filler = Array.from({ length: 20 }, (_, i) => t(`filler_${i}`, '浏览器操作 浏览器操作'));
+    const tools = [...coreTools, ...primary, ...filler];
+    const r = dynamicToolRoute(tools, '帮我处理一个任务', { minimumTools: ['browser_click', 'browser_type', 'browser_get_tabs'] });
+    for (const n of ['browser_click', 'browser_type', 'browser_get_tabs']) {
+      expect(r.tools.map((x) => x.function.name), n).toContain(n);
+    }
+    expect(r.tools.length).toBeLessThanOrEqual(TOOL_ROUTE_THRESHOLD);
+    // 保底项占掉预算后，多余的同分 filler 仍被裁掉
+    expect(r.dropped.length).toBeGreaterThan(0);
+    // 预算耗尽时保底项也跳过，不突破 tokenBudget
+    const tiny = dynamicToolRoute(tools, '帮我处理一个任务', {
+      minimumTools: ['browser_click', 'browser_type', 'browser_get_tabs'],
+      tokenBudget: 10,
+    });
+    expect(tiny.tools.map((x) => x.function.name)).toEqual([...TOOL_ROUTE_CORE]);
   });
 });

@@ -73,7 +73,7 @@ describe('conversation-tool-state persistence', () => {
       undefined,
       conv,
     );
-    expect(JSON.parse(activated.content?.[0]?.text || '{}').activated).toBe('browser');
+    expect(JSON.parse(activated.content?.[0]?.text || '{}').activated).toEqual(['browser']);
 
     const fact = await executeApiTool(
       'fact_register',
@@ -85,6 +85,23 @@ describe('conversation-tool-state persistence', () => {
     );
     expect(JSON.parse(fact.content?.[0]?.text || '{}').registered).toBe('language');
     expect(getConversationWorkingContext(conv)).toContain('language: 回答用中文');
+  });
+
+  it('tool_catalog activate 回显已激活工具名并说明执行面本轮可直调', async () => {
+    const conv = conversationId('catalog-activate');
+    const res = await executeApiTool(
+      'tool_catalog',
+      { action: 'activate', namespace: 'browser' },
+      'guest',
+      undefined,
+      undefined,
+      conv,
+    );
+    const body = JSON.parse(res.content?.[0]?.text || '{}');
+    expect(body.activated).toEqual(['browser']);
+    expect(body.availableTools.length).toBeGreaterThan(0);
+    expect(body.availableTools).toContain('browser_click');
+    expect(body.hint).toContain('本轮即可直接调用');
   });
 });
 

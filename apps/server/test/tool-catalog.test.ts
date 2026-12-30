@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  TOOL_CATEGORIES, classifyToolCategory, buildToolCatalog, TOOL_CATALOG_DEF,
+  TOOL_CATEGORIES, classifyToolCategory, buildToolCatalog, filterCatalogByMounts, TOOL_CATALOG_DEF,
 } from '../src/services/tool-catalog.js';
 import { TOOL_ROUTE_CORE, TOOL_ROUTE_THRESHOLD, dynamicToolRoute } from '../src/services/tool-router.js';
 
@@ -50,6 +50,16 @@ describe('B1-3 · 单一功能分类工具目录', () => {
   it('detail 返回单工具说明，缺名给可恢复提示', () => {
     expect(buildToolCatalog(sample, { action: 'detail', toolName: 'file_read' }).text).toContain('读取本地文件');
     expect(buildToolCatalog(sample, { action: 'detail', toolName: 'nope' }).text).toContain('action=search');
+  });
+
+  it('挂载即边界：分类目录与激活只暴露当前智能体挂载的工具', () => {
+    const mounted = new Set(['file_read', 'mail_send', 'call_agent']);
+    const rows = filterCatalogByMounts(sample, mounted);
+    expect(rows.map((x) => x.name)).toEqual(['file_read', 'mail_send', 'call_agent']);
+    const r = buildToolCatalog(rows, { action: 'list', category: 'office' });
+    expect(r.text).toContain('mail_send');
+    expect(r.text).not.toContain('plugin_computer-use__click');
+    expect(r.text).not.toContain('api_memory_search');
   });
 
   it('固定 schema：单一常驻入口含 categories/list/search/detail/activate', () => {

@@ -19,7 +19,6 @@ import { builtinWebAgentDefs } from './builtin-web-agents.js';
 import {
   RPA_BUILDER_ID,
   RPA_DELEGATION_PROMPT,
-  RPA_RUNTIME_TOOLS,
   builtinAutomationAgentDefs,
 } from './builtin-automation-agent.js';
 // 费用账本的建表/读写 SQL（纯字符串，不 import db，便于单测用真 SQLite 跑一遍）
@@ -49,6 +48,7 @@ import { createRequire } from 'node:module';
 import { openSqlite, detectFts5, type YzSqliteDb } from './services/sqlite-driver.js';
 import { migrateGameRuntimeConstraints } from './services/sqlite-game-migration.js';
 import { createLogger } from './services/logger.js';
+import { dedupeRepeatedPromptBlocks } from './services/prompt-dedup.js';
 import { BROWSER_NAV_STREAK_LIMIT } from './constants.js';
 import { productDataDirectoryName, productDatabaseFileName } from './product-mode.js';
 // 剪映剪辑 skill 的参考文件（由 scripts/sync-jianying-skill-seed.cjs 从 .claude/skills 生成）
@@ -2334,59 +2334,30 @@ try {
 // 否则会出现「已注册但智能体调不到」的断链（典型：内置 skill 里写了 compare_products，默认助手却没挂它）。
 // 挂载只决定工具进不进提示词（2026-10-25 语义定版）：未挂载的系统工具 LLM 仍可按名调用，
 // 但模型看不到 schema 时只能瞎猜参数 —— 同步本清单是为了让默认助手的工具面完整、调用靠谱。
+/**
+ * 默认办公助手挂载清单（2026-12-30 分类收敛，99 → 71）。
+ * ★ 挂载即边界：这是 a_default_assistant 工具面的单一事实来源（upsertAgentDefs 每次启动同步）。
+ *   首轮只常驻 L0 12 个（tool-presentation.RESIDENT_TOOL_NAMES），其余按 8 个功能分类分页，
+ *   由 tool_catalog({ action:'list'/'activate', category }) 按需查询/激活一批；自举类保留挂载但落
+ *   cat:admin 分类，不占首轮 token，能力不丢。
+ */
 const DEFAULT_AGENT_BUILTIN_TOOLS = [
-  // 文件读写
-  'file_read', 'file_write', 'file_list', 'api_artifact_save',
-  // 办公三件套（Word/Excel/PPT 的新建与结构化读取；与办公工作台同源）
+  // L0 常驻底座（12）
+  'tool_catalog', 'fact_register', 'fact_resolve',
+  'file_read', 'file_list', 'file_write', 'file_edit',
+  'cmd_exec', 'python_exec',
+  'call_agent', 'ask_user', 'confirm_user',
+  // 办公（cat:office）
   'office_create', 'office_read', 'office_write', 'office_search',
   'office_template_list', 'office_template_render', 'office_template_save',
-  // 代码工具
-  'code_search', 'code_outline', 'code_diagnostics', 'js_exec', 'python_exec',
-  // 命令执行
-  'cmd_exec',
-  // 联网搜索
-  // web_search / web_fetch 工具已从项目移除；公开网页、视频与社区检索走 research_* 只读适配器。
-  'research_search', 'research_read', 'research_transcript', 'research_channel_status',
-  // ChatGPT/Codex 订阅托管搜索与生图（有订阅账号时复用账号池；无账号时工具会给出明确提示）
-  'api_codex_web_search', 'api_codex_image_generate',
-  // 网络安全
-  'http_request', 'dns_lookup', 'port_scan', 'tcp_send', 'udp_send',
-  // 子智能体（委派 / 列表 / 运行时现场生成）
-  'call_agent', 'route_agent', 'list_sub_agents', 'spawn_subagent',
-  // 模型查询（列出可用平台/模型/能力/描述，供选型与 call_agent 指定模型）
-  'list_models',
-  // 用户交互
-  'ask_user', 'confirm_user',
-  // 空间与任务模式：让模型能"把这个目录按 XX 模式做"（会同步建资源目录骨架）
-  'api_space_list', 'api_space_set_task_type',
-  // 空间记忆文件：跨会话、该空间下所有智能体共享的长期记忆（MEMORY.md）
-  // ★ 这两个工具此前**只注册了 schema 与 executor，却没有挂给任何智能体** ——
-  //   模型看不到工具，但系统提示词里空间记忆段还写着"可调用 api_space_memory_append 追加"
-  //   → 空指令、静默失效。长任务结论因此永远沉淀不进空间记忆（2026-09-27 修）。
-  'api_space_memory_read', 'api_space_memory_append',
-  // 短信验证码中继：用户手机上的移动端收到短信后转发到本节点，模型可直接取用
-  // （否则遇到需要验证码的登录/校验流程只能停下来问用户，而验证码正好在用户手机上）
-  'api_verification_code_latest', 'api_verification_code_list',
-  // 会话自配置：模型可设当前会话的智能体 / 技能 / 工作模式
-  // ★ 用户要求「智能体可以自己设置当前会话的智能体和 skill 和工作流程」
-  'api_conversation_setup',
-  // 自动化脚本：办公助手可直接查找与运行固定流程；创作统一委派 RPA Builder
-  ...RPA_RUNTIME_TOOLS,
-  // 任务规划
-  'task_plan', 'task_step',
-  // 模型配置
-  'configure_model_platform',
-  // 多模态 / 商品对比
-  'image_analyze', 'compare_products',
-  // AI 媒体生成（文生图/文生视频，agnes 平台）+ 文字转语音（模型层 + 系统语音兜底）+ 合成
-  'api_image_generate', 'api_video_generate', 'api_video_status', 'code_video_render', 'api_tts_speak', 'api_tts_voices', 'api_srt_generate', 'media_compose', 'media_edit', 'api_media_audio_sync', 'media_install_ffmpeg', 'media_install_ytdlp',
-  // 网络素材获取 + 竖屏规格统一（用户诉求：让模型自己下载公开素材、拼成长视频）
-  'api_media_fetch', 'api_media_normalize',
-  // 有声小说推文视频生成（章节txt + 背景视频 → 标题/字幕/配音 4:3 成片）
-  'novel_tuiwen',
-  // 浏览器操作不在任何非 pageAgent 智能体上直接挂载。
-  // 页面能力统一由 pageAgent 持有；这里只保留 call_agent 作为唯一入口。
-  // 电脑使用（computer-use 内置插件，默认启用；本机 GUI 自动化：截屏/鼠标/键盘/窗口）
+  // 记忆·知识·技能（cat:memory）
+  'api_memory_search', 'api_memory_create', 'api_kb_list',
+  'api_skill_list', 'api_skill_get', 'api_space_memory_append',
+  // 编排（cat:orchestration）
+  'task_plan', 'task_step', 'list_sub_agents',
+  // 提示词自裁剪与工件
+  'prompt_prune_sections', 'prompt_restore_sections', 'api_artifact_save',
+  // 桌面操作（plugin:computer-use，按分类激活，不首轮常驻）
   'plugin_computer-use__computer_screenshot',
   'plugin_computer-use__computer_get_ui_tree',
   'plugin_computer-use__computer_click_element',
@@ -2401,37 +2372,19 @@ const DEFAULT_AGENT_BUILTIN_TOOLS = [
   'plugin_computer-use__computer_type',
   'plugin_computer-use__computer_press_key',
   'plugin_computer-use__computer_open_app',
-  // ── 自举能力：让模型能"发现 / 造 / 装 / 挂"工具与技能 ──
-  //
-  // ★★★ 为什么必须挂（用户 2026-09-28 问「大模型发现没有对应工具，会不会自己用 Python/Node
-  //   写个自定义工具再挂上去调用？发现没有对应 skill 会去下载？」）：
-  //   这些工具**实现全都在**（`api-tool-executor.ts` / `management.ts`），但**一个都没挂**给
-  //   任何智能体 → 模型根本看不到 → 全部空转。实测：162 个 API 工具里只有 26 个出现在挂载清单，
-  //   自举类 **0 个**。根因是 `buildToolsForBackend` 的 `alwaysApiTools` 兜底**只在
-  //   mountedApiTools 为空时才触发**，而默认助手挂了别的 api_* 工具 → 兜底永不生效。
-  //
-  // ★ `tool_list` 是这套机制的**总入口**：模型按模块名发现 API 工具（返回 name/description/
-  //   inputSchema），不需要把 136 个工具全塞进上下文。它此前也没挂 → 整套"按需发现"架构空转。
-  'tool_list',
-  // 看有哪些内置工具 / 自定义工具可挂
-  'api_builtin_tool_list',
+  // 自举能力（cat:admin，按需激活，不占首轮 token）
+  'tool_list', 'api_builtin_tool_list',
   'api_custom_tool_list', 'api_custom_tool_get',
-  // 造工具（Node 沙箱 / Python 子进程）并立即调用
   'api_custom_tool_create', 'api_custom_tool_update', 'api_custom_tool_execute',
-  // 技能：查 / 造 / 改 / 从商城装
-  'api_skill_list', 'api_skill_get',
   'api_skill_create', 'api_skill_update',
-  // 商城：逛源 / 浏览 / 装工具 / 装技能
   'api_marketplace_sources', 'api_marketplace_browse',
   'api_tool_install', 'api_skill_install',
-  // 把造出来的东西挂到智能体（customToolIds / builtinToolIds / skillIds）
-  'api_agent_mount',
-  // 造智能体 + 查现成角色（2026-12-16）：用户说"建个工作群，要营销经理/市场研究/程序员"，
-  // 模型必须能「先查现成的（api_agent_list / agent_search）→ 没有就自己造（api_agent_create）
-  // → team_connect 拉进当前会话 → call_agent 开工」。此前 `api_agent_create` 只在
-  // `llm-task-manager` 的 spawn_subagent 回执里被**推荐**，却没进本清单 → 模型看不到工具
-  // = 白跑一轮（同上「提示词推荐了却没挂」铁律，也同 1995 行那段历史教训的复刻）。
-  'api_agent_list', 'api_agent_create',
+  'api_agent_mount', 'api_agent_list', 'api_agent_create',
+  // 产品硬约束（全链路可达守门测试钉住）：保留挂载但按分类按需激活，不占首轮 token
+  'api_conversation_setup',
+  'api_space_list', 'api_space_set_task_type', 'api_space_memory_read',
+  'api_verification_code_latest', 'api_verification_code_list',
+  'api_media_fetch', 'api_media_normalize', 'media_edit', 'media_install_ytdlp',
 ];
 // ⚠️ 上面这批**写类**工具已同步登记进 `apps/server/src/tool-permission.ts` 的 WRITE_TOOLS
 //    （api_custom_tool_create/update、api_skill_create/update/install、api_tool_install、
@@ -4355,6 +4308,20 @@ try {
   if (row && !(row.system_prompt || '').includes(MARKER)) {
     const next = (row.system_prompt || DEFAULT_AGENT_SYSTEM_PROMPT) + '\n\n' + WEB_PAGE_OPERATION_PROMPT_BLOCK;
     db.prepare("UPDATE agent SET system_prompt = ? WHERE id = 'a_default_assistant'").run(next);
+  }
+} catch {}
+
+// 旧库增量迁移：清理两代迁移重复追加的浏览器委派指引块（只保留最后一次，最新版）。
+try {
+  const MARKER = '【网页登录与页面操作 · 委派 pageAgent】';
+  const row = db.prepare("SELECT system_prompt FROM agent WHERE id = 'a_default_assistant'").get() as
+    | { system_prompt?: string | null }
+    | undefined;
+  if (row?.system_prompt) {
+    const result = dedupeRepeatedPromptBlocks(row.system_prompt, MARKER);
+    if (result.removed > 0) {
+      db.prepare("UPDATE agent SET system_prompt = ? WHERE id = 'a_default_assistant'").run(result.text);
+    }
   }
 } catch {}
 

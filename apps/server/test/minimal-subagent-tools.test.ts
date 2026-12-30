@@ -51,7 +51,9 @@ describe('子智能体最小工具注入', () => {
     expect(LTM).toMatch(/toolName === 'agent_search'/);
     expect(LTM).toMatch(/task\.discoveredAgents/);
     expect(LTM).toMatch(/listModeTeamAgentIds\(/);
-    expect(LTM).toMatch(/for \(const name of \['team_list', 'agent_search'\]\)/);
+    // ★ 2026-12-30 挂载即边界：团队/搜索工具不再无条件广播，改由 agent.builtin_tool_ids 挂载决定
+    expect(LTM).toMatch(/SELECT builtin_tool_ids FROM agent/);
+    expect(LTM).not.toMatch(/for \(const name of \['team_list', 'agent_search'\]\)/);
     expect(PERM).toMatch(/'list_sub_agents',\s*'team_list',\s*'agent_search'/);
   });
 });

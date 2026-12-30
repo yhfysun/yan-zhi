@@ -4,7 +4,7 @@
  * 钉四件事：
  *   ① 拆段稳定编号 + 身份/工具协议段受保护；
  *   ② 剔除后下一次请求不再发送该段，恢复后回来，重复调用幂等；
- *   ③ 裁剪/恢复工具常驻工具面且不被动态路由裁掉；
+ *   ③ 裁剪/恢复工具不无条件常驻，改由智能体挂载 + 分类按需激活；
  *   ④ 受保护段与不存在段号一律忽略，不会剪掉执行协议。
  */
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -19,6 +19,7 @@ import {
   PROMPT_RESTORE_TOOL_DEF,
 } from '../src/services/prompt-section-pruning.js';
 import { TOOL_ROUTE_CORE } from '../src/services/tool-router.js';
+import { namespaceOfTool } from '../src/services/tool-presentation.js';
 
 const SAMPLE = [
   '你是言智智能助手。',
@@ -99,10 +100,11 @@ describe('formatPrunablePrompt + 会话裁剪状态', () => {
   });
 });
 
-describe('工具面常驻接线', () => {
-  it('裁剪/恢复工具进入核心集，不会被动态路由裁掉', () => {
-    expect(TOOL_ROUTE_CORE.has(PROMPT_PRUNE_TOOL_DEF.name)).toBe(true);
-    expect(TOOL_ROUTE_CORE.has(PROMPT_RESTORE_TOOL_DEF.name)).toBe(true);
+describe('工具面挂载接线', () => {
+  it('裁剪/恢复工具不再无条件常驻，改由智能体挂载 + 分类激活', () => {
+    expect(TOOL_ROUTE_CORE.has(PROMPT_PRUNE_TOOL_DEF.name)).toBe(false);
+    expect(TOOL_ROUTE_CORE.has(PROMPT_RESTORE_TOOL_DEF.name)).toBe(false);
+    expect(namespaceOfTool(PROMPT_PRUNE_TOOL_DEF.name)).toBe('cat:admin');
     expect(PROMPT_PRUNE_TOOL_DEF.inputSchema.required).toEqual(['ids']);
   });
 });

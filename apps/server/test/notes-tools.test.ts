@@ -173,8 +173,8 @@ describe('笔记工具 · 用户态与读写行为', () => {
   });
 });
 
-describe('★ 笔记四件套无条件广播（buildToolsForBackend 1.55 段，方案 §3「挂全部聊天智能体」）', () => {
-  it('agent builtin_tool_ids 为空数组（没手工挂）时，工具面仍含四个 notes_* —— 注册≠挂载，必须真跑钉住', () => {
+describe('★ 笔记四件套挂载即边界（2026-12-30 收口，不再无条件广播）', () => {
+  it('agent builtin_tool_ids 为空数组（没手工挂）时，工具面不含任何 notes_*', () => {
     const userId = `broadcast-user-${Date.now()}`;
     const agentId = `a_broadcast_${Date.now().toString(36)}`;
     db.prepare(
@@ -182,7 +182,7 @@ describe('★ 笔记四件套无条件广播（buildToolsForBackend 1.55 段，�
     ).run(agentId, userId, '广播验证智能体', '[]', 'harness', Date.now(), Date.now());
     const tools = buildToolsForBackend(agentId, userId) as Array<{ function: { name: string } }>;
     const names = tools.map((t) => t.function.name);
-    for (const n of NOTE_TOOL_NAMES) expect(names, `广播段漏 ${n}`).toContain(n);
+    for (const n of NOTE_TOOL_NAMES) expect(names, `不应广播 ${n}`).not.toContain(n);
   });
 
   it('pageAgent 不广播（浏览器操作助手不聊天，纯噪音）', () => {

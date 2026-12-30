@@ -20,6 +20,7 @@
 - **语音电脑操控**：语音胶囊支持指南、预演、后台执行和需显式授权的 Drive 模式，复用本地 Whisper、`computer-use` 控制面与现有安全护栏；新增应用授权确认、真实键鼠接管自动停止、本地即时导航命令、活动任务诊断与停止、语音任务保存为 RPA 自动化草稿。
 
 ### Changed
+- **工具面按智能体挂载分类收敛（2026-12-30）**：根因是首轮 19.6k 输入里 50 个工具 JSON schema 占 80.5%，且 `buildToolsForBackend` 存在多处无条件广播（规划/笔记/资讯/办公/团队/RPA/`alwaysApiTools`/页面资产/编排 5 件套），把「挂载即边界」冲掉。现改为工具面 = `agent.builtin_tool_ids ∪ convMounts` + 唯一基础设施例外（`tool_catalog` 与薄目录按需详情），默认办公助手挂载从 99 收敛至 71 并与 `db.ts:DEFAULT_AGENT_BUILTIN_TOOLS` 同源；L0 常驻底座 12 个，其余按 8 类经 `tool_catalog({ action: 'list'/'activate', category })` 一次查询/激活一批，已激活类回显工具名且执行面本轮即可直调。工具 schema 统一剔除参数级冗余说明（type/enum/required 与工具级规则全保留，完整参数文档经 `action=detail` 按需取回），并用中文感知 token 估算替代 `chars/4`。实测真实首轮快照：50 工具 / 9,573 tok → 具体任务 12 工具 / ~2,970 tok，首轮输入 19.6k → 约 5.5k。配套正式测试与变异验证。
 - **桌面在线更新提示卡片（2026-12-30）**：「发现新版本 / 新版本已就绪」由系统原生 messageBox 改为应用内无边框悬浮卡片（圆形图标、版本号、查看详情 / 开始更新主次按钮、关闭 ×），贴在父窗口右下角并受显示工作区裁剪；卡片异常自动回退原生对话框，「查看详情」按外链白名单打开推广页；五份 electron-builder 清单同步登记，配套 7 项单测。
 - **全端笔记正文编辑器统一（2026-12-30）**：效率页笔记、浮动写笔记、视频课笔记三处统一为 `BlockNoteEditor` 单一渲染态，移除三态切换、edit/preview 双态、编辑预览分栏与裸 textarea；浮动写笔记修复贴图 URL 未解包导致的贴图失效与初始 visible 时标题/内容未初始化。
 - **办公模式入口与定时任务页（2026-12-30）**：恢复办公模式侧栏 6 个标签（任务/定时/文件/发布/看板/审计）与顶栏「更多」的定时任务、宠物入口；定时任务页合并双层页头、220px 空侧栏改顶部横排分类 tab 并去掉限宽。
@@ -30,6 +31,8 @@
 - 语音任务动作前会重新观察目标窗口，界面变化时丢弃旧计划；Drive 默认关闭，需在插件配置中显式设置 `voiceAllowDrive=true`。
 
 ### Fixed
+- **pageAgent 浏览器主能力被泛化任务文本裁光（2026-12-30）**：挂载收口后 pageAgent 虽跳过命名空间分页，但 66 个挂载在动态路由阶段按任务相关性裁剪，实测「帮我处理一个任务」时 `browser_*` 归零、专用智能体主工作面消失。现仅对 pageAgent 传入最小浏览器工具保底名单（点击/输入/读页/标签/等待/截图/新标签/页面操作配方）与独立 6000 token 预算，不广播、不扩工具数阈值；同时动态路由非核心入选门槛提至 ≥2 分，泛化单字命中不再塞满预算。实测 pageAgent 泛化文本保留 10 个 `browser_*`（20 工具 / 5779 tok），办公助手泛化文本从 18 工具 / 4965 tok 降至 12 工具 / 2975 tok。
+- **系统提示词重复段落（2026-12-30）**：`a_default_assistant.system_prompt` 被两代迁移重复追加「【网页登录与页面操作 · 委派 pageAgent】」，新增 `prompt-dedup.ts` 并在启动时只保留最新版（7,423 → 6,673 字符，生产库当前 2,537 字符、仅 1 处）。
 - **0.1.3 全渠道打包与发布链路（2026-12-30）**：修复前端 30 处 `vue-tsc` 类型错误并强制跟踪被 `.gitignore` 忽略的 `simple-mind-map` 声明 shim、Web tsconfig 纳入 UI `.d.ts`；部署脚本在 `NODE_OPTIONS` 已存在时追加 8GB 堆参数、Windows 下把 tar 路径转 `/c/...` POSIX 形式；桌面 Python 归档显式指向 System32 bsdtar；`meeting-archaeology` 与 `news-digest` 的 `\p{...}` 正则改为运行时构造并降级，解除 nodejs-mobile 老 V8 解析硬闸；移动端内嵌后端 lockfile 版本同步至 0.1.3。
 - **模式 ↔ 主智能体显示与执行不一致（2026-12-30）**：根因是前后端两套冲突口径与两份映射表并存，front 允许 office 模式存档/手动选人覆盖，POST /api/conversations 直接落前端 agentId，直到 POST /api/llm/tasks 才强制回写 → 卡片头显示 A、实际执行 B。统一到 shared 映射后，所有模式隐藏 AgentPicker、禁手动换人，会话创建/更新/fork 与任务入口同源归位，启动时归一存量本地模式智能体存档。
 - **学习独立窗口与图片排版（2026-12-30）**：修复 `StandaloneWindow.vue` 导入不存在的 `VideoPlay` 导致路由 chunk 加载失败白壳；修复 `VideoLessonPane.vue` 在 webview 未 dom-ready 时调 `getURL()` 抛错中断合窗载荷导致关窗不合窗；修复图片工具条残留与 × 按钮失效（删除分支与 watch/modelValue 未清工具条），以及左栏缩放不随容器适配。

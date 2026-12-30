@@ -596,16 +596,20 @@ describe('ReActLoopHistoryReplay', () => {
       expect(exposed).toBeDefined();
       expect(exposed.function.name).toBe('custom_ctweathe_weather');
       expect(exposed.function.description).toBe('查询城市天气');
-      // parameters 必须透传 input_schema_json 的内容（而非裸 input_schema 列名拼接）
-      expect(exposed.function.parameters).toEqual(schema);
+      // parameters 透传 input_schema_json 的调用必需结构；参数级说明按需由 tool_catalog(detail) 取回
+      expect(exposed.function.parameters).toEqual({
+        type: 'object',
+        properties: { city: { type: 'string' } },
+        required: ['city'],
+      });
 
       // 反向验证：agent 未挂载该工具时不暴露（allowedCustom 过滤生效）
       agent.custom_tool_ids = null;
       const toolsNoMount = buildToolsForBackend(AGENT_ID, USER_ID);
       expect(toolsNoMount.some((t: any) => t.function?.name?.endsWith('_weather'))).toBe(false);
-      // 提示词自裁剪控制面常驻（模型可自行剔除与任务无关的系统提示词段）
-      expect(toolsNoMount.some((t: any) => t.function?.name === 'prompt_prune_sections')).toBe(true);
-      expect(toolsNoMount.some((t: any) => t.function?.name === 'prompt_restore_sections')).toBe(true);
+      // 提示词自裁剪控制面不再无条件常驻，改由挂载决定
+      expect(toolsNoMount.some((t: any) => t.function?.name === 'prompt_prune_sections')).toBe(false);
+      expect(toolsNoMount.some((t: any) => t.function?.name === 'prompt_restore_sections')).toBe(false);
     } finally {
       agent.custom_tool_ids = prevCustomIds;
       hoisted.customTools.length = 0;

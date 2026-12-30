@@ -1,10 +1,11 @@
-import { isComputerUseIntent } from './context-recall.js';
+import { RESIDENT_TOOL_NAMES } from './tool-presentation.js';
+import { estimateCompactToolSchemaTokens } from './tool-schema-diet.js';
 
 /**
  * 动态工具路由（P2-1，2026-10-07）—— 工具面超过阈值时按任务相关性裁剪。
  *
- * ★ 2026-12-29 召回收口：核心集从 54 瘦到 31、阈值 55→40，让动态文本召回真正生效；
- *   桌面操作意图命中时整族保留 plugin_computer-use__，避免需要电脑操控时被裁掉。
+ * ★ 2026-12-30 挂载收口：核心集与 L0 常驻底座同源（12 个），阈值 36→20；
+ *   桌面操作族不再无条件豁免，改为按智能体挂载 + tool_catalog 分类激活。
  *
  * ═══ 为什么要有 ═══
  * 2026 共识（多项生产实测一致）：模型可用的工具超过 ~20-30 个后，误选率显著上升，
@@ -31,28 +32,28 @@ import { isComputerUseIntent } from './context-recall.js';
  *   测试抓出这个 bug；2026-10-17 两度随核心集扩张 30→36→42，本轮 42→46）。
  *   超出部分仍按相关性裁；核心集再膨胀时应考虑收敛清单而不是继续抬阈值。
  */
-export const TOOL_ROUTE_THRESHOLD = 36;
+export const TOOL_ROUTE_THRESHOLD = 20;
 
 /**
- * 常驻核心集：无论打分高低都不裁。
- * 判据：缺了任务就跑不通 / 属于编排与安全底座。
+ * 非核心工具 schema 的中文感知 token 预算（2026-12-30）。
+ * 仅约束通过相关性打分入选的非核心工具；L0 常驻底座不受影响。
  */
-export const TOOL_ROUTE_CORE = new Set<string>([
-  // 编排与交互底座
-  'call_agent', 'route_agent', 'list_sub_agents', 'team_list', 'agent_search', 'spawn_subagent',
-  'task_plan', 'task_step', 'ask_user', 'confirm_user',
-  // B1-3：4 个发现/详情元工具收口为 tool_catalog 单一常驻入口（任何被裁工具都能找回）
-  'tool_catalog', 'fact_register', 'fact_resolve',
-  // 系统提示词自裁剪控制面（模型自行剔除无关段，不随相关性裁剪丢失）
-  'prompt_prune_sections', 'prompt_restore_sections',
-  // 文件与执行底座
-  'file_read', 'file_list', 'file_write', 'file_edit',
-  'cmd_exec', 'python_exec', 'job_status', 'job_control',
-  // 历史上下文与知识库按需入口
-  'api_memory_search', 'api_memory_create',
-  'api_kb_list', 'api_kb_search', 'api_space_memory_read',
-  'api_skill_get', 'api_rule_read', 'api_experience_read',
-]);
+export const TOOL_ROUTE_TOKEN_BUDGET = 3000;
+
+/**
+ * 非核心工具入选门槛（2026-12-30 收敛）：
+ * 名字命中 1 个关键词 = +5，描述命中 ≥2 个关键词 = +2；
+ * 仅命中 1 个泛化描述字（如「帮我处理一个任务」里的「任务」）不够格，
+ * 避免低信号文本把预算塞满无关工具。
+ */
+export const TOOL_ROUTE_MIN_RELEVANCE_SCORE = 2;
+
+/**
+ * 常驻核心集与 L0 常驻底座同源（tool-presentation.ts:RESIDENT_TOOL_NAMES）：
+ * 只有「发现 + 文件执行 + 委派 + 交互」最小集免裁剪，其余已挂载工具一律按相关性/预算裁。
+ * ★ 2026-12-30：桌面操作族不再无条件豁免，改由 tool_catalog 按分类激活。
+ */
+export const TOOL_ROUTE_CORE = new Set<string>(RESIDENT_TOOL_NAMES);
 
 /**
  * 从任务文本提取关键词（小写、去重）。
@@ -98,35 +99,66 @@ function descScore(description: string, keywords: string[]): number {
  *          被裁工具模型看不到自然不会调；即使调了 registry 仍能执行，不炸）。
  */
 export function dynamicToolRoute(
-  tools: Array<{ function: { name: string; description?: string } }>,
+  tools: Array<{ function: { name: string; description?: string; parameters?: unknown } }>,
   taskText: string | undefined | null,
-  opts?: { threshold?: number },
+  opts?: {
+    threshold?: number;
+    tokenBudget?: number;
+    minRelevanceScore?: number;
+    /** 角色主能力保底名单：仅在候选池中存在且相关性未选中时补入，仍受 token 预算约束 */
+    minimumTools?: readonly string[];
+  },
 ): { tools: typeof tools; dropped: string[] } {
   const threshold = opts?.threshold ?? TOOL_ROUTE_THRESHOLD;
+  const tokenBudget = opts?.tokenBudget ?? TOOL_ROUTE_TOKEN_BUDGET;
+  const minScore = opts?.minRelevanceScore ?? TOOL_ROUTE_MIN_RELEVANCE_SCORE;
   if (!Array.isArray(tools) || tools.length <= threshold) return { tools, dropped: [] };
   const keywords = extractTaskKeywords(taskText);
   // 无任务文本 → 无打分信号，不裁（宁可多给，不做无信号的主观决策）
   if (keywords.length === 0) return { tools, dropped: [] };
 
-  const desktopIntent = isComputerUseIntent(taskText);
   const isCore = (n: string) => TOOL_ROUTE_CORE.has(n) || n.startsWith('custom_') || n.startsWith('mcp_');
   const coreKept: typeof tools = [];
-  const desktopKept: typeof tools = [];
   const scored: Array<{ t: typeof tools[number]; s: number }> = [];
   for (const t of tools) {
     const n = t?.function?.name || '';
     if (isCore(n)) { coreKept.push(t); continue; }
-    // 桌面操作意图命中 → computer-use 工具族整族豁免，不受预算挤占
-    if (desktopIntent && n.startsWith('plugin_computer-use__')) { desktopKept.push(t); continue; }
     scored.push({ t, s: scoreToolRelevance(n, t?.function?.description || '', keywords) });
   }
   const budget = Math.max(0, threshold - coreKept.length);
-  // 只召回「文本匹配得分 > 0」的工具，0 分不占预算（无匹配不主观塞工具）
+  // 常驻核心集已占用的瘦身 schema token
+  const residentTokens = coreKept
+    .reduce((sum, item) => sum + estimateCompactToolSchemaTokens(item), 0);
+  let remainingTokens = Math.max(0, tokenBudget - residentTokens);
+  // 角色主能力保底（如 pageAgent 的 browser_*）优先占位：任务文本没带关键词时
+  // 仍保证最小可操作工具面；受数量阈值与 token 预算双重约束，不额外扩容。
+  const chosen: Array<(typeof tools)[number]> = [];
+  const chosenNames = new Set<string>();
+  if (opts?.minimumTools?.length && budget > 0) {
+    const byName = new Map(scored.map((x) => [x.t.function.name, x.t] as const));
+    for (const name of opts.minimumTools) {
+      if (chosen.length >= budget) break;
+      const item = byName.get(name);
+      if (!item || chosenNames.has(name)) continue;
+      const cost = estimateCompactToolSchemaTokens(item);
+      if (cost > remainingTokens) continue;
+      remainingTokens -= cost;
+      chosen.push(item);
+      chosenNames.add(name);
+    }
+  }
+  // 只召回「相关性达到门槛」的工具，泛化单字命中不占预算
   scored.sort((x, y) => y.s - x.s);
-  const matched = scored.filter((x) => x.s > 0);
-  const chosen = matched.slice(0, budget);
-  const chosenSet = new Set(chosen.map((x) => x.t));
-  const drop = scored.filter((x) => !chosenSet.has(x.t)).map((x) => x.t);
+  for (const item of scored) {
+    const n = item.t.function.name;
+    if (item.s < minScore || chosen.length >= budget || chosenNames.has(n)) continue;
+    const cost = estimateCompactToolSchemaTokens(item.t);
+    if (cost > remainingTokens) continue;
+    remainingTokens -= cost;
+    chosen.push(item.t);
+    chosenNames.add(n);
+  }
+  const drop = scored.filter((x) => !chosenNames.has(x.t.function.name)).map((x) => x.t);
   // 保持原有相对顺序（prompt cache 前缀稳定 + tool 消息回填顺序无关此处，纯整洁）
   const rank = new Map(drop.map((t) => [t, 1] as const));
   const out = tools.filter((t) => !rank.has(t));

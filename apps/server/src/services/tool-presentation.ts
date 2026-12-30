@@ -5,6 +5,9 @@
  * 好处是分页、LRU 和事实覆盖规则可以脱离 SQLite 做穷举测试。
  */
 
+import { estimateTextTokens } from './tool-schema-diet.js';
+import { classifyToolCategory, TOOL_CATEGORIES } from './tool-catalog.js';
+
 export type ToolPresentationMode = 'full' | 'auto' | 'paged';
 export type WorkingFactKind = 'constraint' | 'decision' | 'failed';
 
@@ -71,22 +74,19 @@ const PREFIX_RULES: readonly NamespaceRule[] = [
   { prefix: 'custom_', namespace: 'custom' },
 ];
 
-const NEVER_PAGED = new Set<string>([
-  ...TOOL_PRESENTATION_CONTROL_TOOLS,
-  'tool_catalog',
-  'tool_list',
-  'tool_search',
-  'tool_detail',
-  'install_resource',
-  'task_plan',
-  'task_step',
-  'ask_user',
-  'confirm_user',
-  // ★ 2026-12-29 上下文瘦身：系统提示词只留薄目录，下列「按需详情」入口必须常驻，
-  // 否则模型看到目录却拿不到正文（api_skill_get 原本落在 skill-admin 命名空间会被分页隐藏）。
-  'api_kb_search', 'api_kb_chunks',
-  'api_space_memory_read', 'api_skill_get', 'api_experience_read', 'api_rule_read',
+/**
+ * L0 常驻底座：只保留「发现 + 文件执行 + 委派 + 交互」最小集。
+ * 只有当智能体真的挂载了它们才会出现在工具面；其余已挂载工具一律按分类分页，
+ * 由 tool_catalog({ action: 'list'/'activate', category }) 按需查询和激活。
+ */
+export const RESIDENT_TOOL_NAMES = new Set<string>([
+  'tool_catalog', 'fact_register', 'fact_resolve',
+  'file_read', 'file_list', 'file_write', 'file_edit',
+  'cmd_exec', 'python_exec',
+  'call_agent', 'ask_user', 'confirm_user',
 ]);
+
+const NEVER_PAGED = RESIDENT_TOOL_NAMES;
 
 export function toolNameOf(tool: FunctionToolLike): string {
   return String(tool.function?.name || tool.name || '').trim();
@@ -99,24 +99,39 @@ export function namespaceOfTool(name: string): string | null {
   const mcp = clean.match(/^mcp_([a-z0-9]{1,16})__/i);
   if (mcp) return `mcp:${mcp[1].toLowerCase()}`;
 
-  // 插件工具按插件 id 分命名空间（plugin_<id>__<tool>），让 tool_activate 目录能发现并按需激活。
-  // ★ computer-use 是桌面主能力：常驻不分页，避免「发微信/桌面操作」任务在激活前就看不见工具面。
+  // 插件工具按插件 id 分命名空间（plugin_<id>__<tool>）；computer-use 同样按需激活，不无条件常驻。
   const plugin = clean.match(/^plugin_([a-z0-9-]+)__/i);
-  if (plugin) {
-    const pluginId = plugin[1].toLowerCase();
-    return pluginId === 'computer-use' ? null : `plugin:${pluginId}`;
-  }
+  if (plugin) return `plugin:${plugin[1].toLowerCase()}`;
 
   for (const rule of PREFIX_RULES) {
     if (clean.startsWith(rule.prefix)) return rule.namespace;
   }
-  return null;
+  // 裸名工具按功能分类归属命名空间，保证「分类查询一批 → 分类激活一批」闭环，
+  // 且 tool_catalog(activate) 能找回任何已挂载工具。
+  return `cat:${classifyToolCategory(clean).id}`;
+}
+
+/** 某个功能分类覆盖的命名空间集合（顺序稳定，供 tool_catalog 按分类一次激活一批）。 */
+export function namespacesForCategory(
+  category: string,
+  tools: readonly { name?: string; function?: { name?: string } }[],
+): string[] {
+  const cat = TOOL_CATEGORIES.find((c) => c.id === category || c.label === category);
+  if (!cat) return [];
+  const found = new Set<string>();
+  for (const tool of tools) {
+    const name = toolNameOf(tool);
+    if (classifyToolCategory(name).id !== cat.id) continue;
+    const ns = namespaceOfTool(name);
+    if (ns) found.add(ns);
+  }
+  return [...found].sort();
 }
 
 export function estimateToolSchemaTokens(tool: FunctionToolLike): number {
   const value = tool.function || tool;
   try {
-    return Math.ceil(JSON.stringify(value).length / 4);
+    return estimateTextTokens(JSON.stringify(value));
   } catch {
     return 0;
   }

@@ -46,20 +46,21 @@ describe('上下文文本匹配召回', () => {
   });
 });
 
-describe('工具面召回与桌面意图保护', () => {
-  it('核心集瘦身且阈值大于核心集（动态召回真正生效）', () => {
+describe('工具面召回与挂载边界', () => {
+  it('核心集收敛到 L0 底座且阈值大于核心集（动态召回真正生效）', () => {
     expect(TOOL_ROUTE_THRESHOLD).toBeGreaterThan(TOOL_ROUTE_CORE.size);
-    expect(TOOL_ROUTE_CORE.size).toBeLessThan(36);
-    // 按需详情入口常驻，保证被裁工具可找回（B1-3：4 个元工具收口为 tool_catalog）
-    for (const n of ['tool_catalog', 'api_kb_search', 'api_skill_get', 'api_rule_read']) {
-      expect(TOOL_ROUTE_CORE.has(n), n).toBe(true);
+    expect(TOOL_ROUTE_CORE.size).toBeLessThan(20);
+    expect(TOOL_ROUTE_CORE.has('tool_catalog')).toBe(true);
+    // 按需详情入口不再常驻核心集：由挂载 + tool_catalog 分类激活按需取得
+    for (const n of ['api_kb_search', 'api_skill_get', 'api_rule_read', 'prompt_prune_sections']) {
+      expect(TOOL_ROUTE_CORE.has(n), n).toBe(false);
     }
     for (const n of ['tool_list', 'tool_search', 'tool_detail', 'tool_activate']) {
       expect(TOOL_ROUTE_CORE.has(n), n).toBe(false);
     }
   });
 
-  it('桌面操作意图命中时 computer-use 工具族整族豁免', () => {
+  it('桌面操作族不再按意图无条件豁免，统一受分类激活/预算约束', () => {
     const t = (name: string, description = '') => ({ function: { name, description } });
     const tools = [
       ...[...TOOL_ROUTE_CORE].map((n) => t(n)),
@@ -68,10 +69,9 @@ describe('工具面召回与桌面意图保护', () => {
     ];
     expect(isComputerUseIntent('帮我在微信发条消息')).toBe(true);
     const r = dynamicToolRoute(tools, '帮我在微信发条消息');
-    for (const tool of tools.filter((x) => x.function.name.startsWith('plugin_computer-use__'))) {
-      expect(r.tools, tool.function.name).toContainEqual(tool);
-    }
-    expect(r.dropped.every((n) => n.startsWith('plugin_misc_'))).toBe(true);
+    expect(r.tools.length).toBeLessThanOrEqual(TOOL_ROUTE_THRESHOLD);
+    expect(r.dropped.length).toBeGreaterThan(0);
+    expect(r.dropped.some((n) => n.startsWith('plugin_computer-use__'))).toBe(true);
   });
 
   it('非桌面任务不保留无关 computer-use 工具', () => {

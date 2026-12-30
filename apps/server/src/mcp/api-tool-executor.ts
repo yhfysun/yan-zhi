@@ -71,6 +71,7 @@ import {
 import {
   isWorkingFactKind,
   namespaceOfTool,
+  namespacesForCategory,
   normalizeNamespace,
   type WorkingFactKind,
 } from '../services/tool-presentation.js';
@@ -100,7 +101,7 @@ import {
   appendExperienceEntry, type ExperienceKind,
 } from '../services/experience.js';
 import { buildSopIndex, experiencesToSopEntries } from '../services/sop-index.js';
-import { buildToolCatalog, type ToolCatalogAction } from '../services/tool-catalog.js';
+import { buildToolCatalog, filterCatalogByMounts, type ToolCatalogAction } from '../services/tool-catalog.js';
 import { listVerificationCodes } from '../services/verification-codes.js';
 import { ensureArtifactDirFor, resolveArtifactDirFor } from '../services/artifact-dir.js';
 import { composeMusic } from '../services/music-render.js';
@@ -6744,12 +6745,19 @@ export async function executeApiTool(
         return await toolDetail(str(args, 'name'), userId);
       case 'tool_search':
         return await toolSearch(args, userId, conversationId);
-      case 'tool_activate': {
-        const state = getConversationToolState(conversationId);
-        if (!state.conversationId) return fail('当前任务缺少 conversationId，无法激活工具命名空间');
+      // B1-3：单一功能分类目录；挂载即边界，支持按分类一次查询/激活一批工具族
+      case 'tool_activate':
+      case 'tool_catalog': {
+        const action: ToolCatalogAction = name === 'tool_activate'
+          ? 'activate'
+          : ((str(args, 'action') || 'categories') as ToolCatalogAction);
+        const mounted = mountedToolNamesForCatalog(userId, agentId, conversationId);
+        const rows = filterCatalogByMounts(collectSearchableTools(userId), mounted);
+        if (action === 'detail') {
+          return await toolDetail(str(args, 'toolName') || str(args, 'name'), userId);
+        }
         const catalog = new Map<string, { namespace: string; toolCount: number; examples: string[] }>();
-        for (const row of collectSearchableTools(userId)) {
-          if (!row.executable) continue;
+        for (const row of rows) {
           const namespace = namespaceOfTool(row.name);
           if (!namespace) continue;
           const item = catalog.get(namespace) || { namespace, toolCount: 0, examples: [] };
@@ -6757,70 +6765,48 @@ export async function executeApiTool(
           if (item.examples.length < 3) item.examples.push(row.name);
           catalog.set(namespace, item);
         }
-        const requested = normalizeNamespace(str(args, 'namespace'));
-        if (!requested) {
-          return ok({
-            activeNamespaces: state.activeNamespaces.map((item) => item.namespace),
-            namespaces: [...catalog.values()].sort((a, b) => a.namespace.localeCompare(b.namespace)),
-            hint: '传 namespace 激活对应工具族；激活后从下一次模型请求起可用，最多同时保留 3 个。',
-          });
-        }
-        if (!catalog.has(requested)) {
-          return fail(
-            `未知命名空间：${requested}。可用：${[...catalog.keys()].sort().join('、') || '当前没有可分页工具族'}`,
-          );
-        }
-        const result = activateConversationToolNamespace(conversationId, requested);
-        return ok({
-          activated: requested,
-          evicted: result.evicted,
-          activeNamespaces: result.state.activeNamespaces.map((item) => item.namespace),
-          availableNextRequest: true,
-          hint: `命名空间 ${requested} 已激活；从现在开始调用其它工具，下一轮模型请求会看到该工具族。`,
-        });
-      }
-      // B1-3：主智能体与子智能体共用的单一功能分类查询入口（替代 4 个常驻元工具）
-      case 'tool_catalog': {
-        const action = str(args, 'action') || 'categories';
         if (action === 'activate') {
-          const catalog = new Map<string, { namespace: string; toolCount: number; examples: string[] }>();
-          for (const row of collectSearchableTools(userId)) {
-            if (!row.executable) continue;
-            const namespace = namespaceOfTool(row.name);
-            if (!namespace) continue;
-            const item = catalog.get(namespace) || { namespace, toolCount: 0, examples: [] };
-            item.toolCount++;
-            if (item.examples.length < 3) item.examples.push(row.name);
-            catalog.set(namespace, item);
-          }
+          const state = getConversationToolState(conversationId);
+          if (!state.conversationId) return fail('当前任务缺少 conversationId，无法激活工具命名空间');
           const requested = normalizeNamespace(str(args, 'namespace'));
-          if (!requested) {
+          const category = str(args, 'category');
+          const targets = category
+            ? namespacesForCategory(category, rows)
+            : requested ? [requested] : [];
+          if (!targets.length) {
+            if (requested && !catalog.has(requested)) {
+              return fail(`命名空间不在当前智能体挂载内：${requested}。可用：${[...catalog.keys()].sort().join('、') || '无'}`);
+            }
             return ok({
               action,
-              activeNamespaces: getConversationToolState(conversationId).activeNamespaces.map((item) => item.namespace),
+              activeNamespaces: state.activeNamespaces.map((item) => item.namespace),
               namespaces: [...catalog.values()].sort((a, b) => a.namespace.localeCompare(b.namespace)),
-              hint: '传 namespace 激活对应工具族；激活后从下一次模型请求起可用，最多同时保留 3 个。',
-            });
-          }
-          if (!catalog.has(requested)) {
-            return fail(`未知命名空间：${requested}。可用：${[...catalog.keys()].sort().join('、') || '当前没有可分页工具族'}`);
-          }
-          const result = activateConversationToolNamespace(conversationId, requested);
-          return ok({
-            action, activated: requested, evicted: result.evicted,
-            activeNamespaces: result.state.activeNamespaces.map((item) => item.namespace),
-            availableNextRequest: true,
-            hint: `命名空间 ${requested} 已激活；从现在开始调用其它工具，下一轮模型请求会看到该工具族。`,
+            hint: '传 category=<分类> 一次激活该分类工具族，或传 namespace=<命名空间>；激活后下一轮模型请求生效，最多同时保留 3 个。',
           });
         }
-        if (action === 'detail') {
-          return await toolDetail(str(args, 'toolName') || str(args, 'name'), userId);
+        const activated: string[] = [];
+        const evicted: string[] = [];
+        let lastState = state;
+        for (const ns of targets) {
+          const result = activateConversationToolNamespace(conversationId, ns);
+          activated.push(ns);
+          if (result.evicted) evicted.push(result.evicted);
+          lastState = result.state;
         }
-        const rows = collectSearchableTools(userId)
-          .filter((r) => r.executable)
-          .map((r) => ({ name: r.name, description: r.summary }));
+        const activatedSet = new Set(activated);
+        const availableTools = rows
+          .filter((row) => activatedSet.has(namespaceOfTool(row.name) || ''))
+          .map((row) => row.name);
+        return ok({
+          action, activated, category: category || undefined, evicted,
+          activeNamespaces: lastState.activeNamespaces.map((item) => item.namespace),
+          availableTools,
+          availableNextRequest: true,
+          hint: `已激活 ${activated.join('、')}（${availableTools.length} 个工具：${availableTools.slice(0, 12).join('、')}${availableTools.length > 12 ? '…' : ''}）。执行面本轮即可直接调用；完整 schema 从下一轮模型请求起可见。`,
+        });
+        }
         const r = buildToolCatalog(rows, {
-          action: action as ToolCatalogAction,
+          action,
           category: str(args, 'category') || undefined,
           query: str(args, 'query') || undefined,
         });
@@ -8793,6 +8779,75 @@ function collectSearchableTools(userId?: string): SearchableToolRow[] {
     }
   } catch { /* 同上 */ }
   return rows;
+}
+
+/**
+ * 当前智能体/会话挂载的工具名集合 —— 分类目录与按需激活的唯一边界。
+ * 与 llm-task-manager.buildToolsForBackend 的挂载口径同源；未挂载工具不进目录、不可激活。
+ */
+function mountedToolNamesForCatalog(
+  userId?: string,
+  agentId?: string,
+  conversationId?: string | null,
+): Set<string> {
+  const names = new Set<string>(['tool_catalog', 'tool_activate', 'fact_register', 'fact_resolve']);
+  const builtin: string[] = [];
+  const mcpMounts: Array<{ serverId: string; toolName: string }> = [];
+  const customIds: string[] = [];
+  if (agentId) {
+    try {
+      const row = db.prepare('SELECT builtin_tool_ids, mcp_tool_mounts FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)')
+        .get(agentId, userId || '') as any;
+      builtin.push(...JSON.parse(row?.builtin_tool_ids || '[]'));
+      for (const m of JSON.parse(row?.mcp_tool_mounts || '[]')) {
+        if (m?.serverId) mcpMounts.push({ serverId: m.serverId, toolName: m.toolName || '*' });
+      }
+    } catch { /* 坏数据按无挂载处理 */ }
+  }
+  if (conversationId) {
+    try {
+      const conv = db.prepare('SELECT builtin_tool_ids_json, custom_tool_ids_json, mcp_servers_json FROM conversation WHERE id = ?')
+        .get(conversationId) as any;
+      builtin.push(...JSON.parse(conv?.builtin_tool_ids_json || '[]'));
+      customIds.push(...JSON.parse(conv?.custom_tool_ids_json || '[]'));
+      const parsed = JSON.parse(conv?.mcp_servers_json || '[]');
+      if (Array.isArray(parsed)) {
+        for (const x of parsed) {
+          const sid = typeof x === 'string' ? x : (x?.serverId || x?.id || '');
+          if (!sid) continue;
+          const disabled: string[] = typeof x === 'object' && x ? (x.disabledTools || []) : [];
+          for (const t of getToolsFromDb(sid)) {
+            if (t.enabled === false || disabled.includes(t.name)) continue;
+            mcpMounts.push({ serverId: sid, toolName: t.name });
+          }
+        }
+      }
+    } catch { /* 同上 */ }
+  }
+  // 无 agent 且无会话挂载的兜底场景与 buildToolsForBackend 一致：目录覆盖全量可执行工具
+  if (!agentId && builtin.length === 0 && mcpMounts.length === 0) {
+    for (const r of collectSearchableTools(userId)) {
+      if (r.executable) names.add(r.name);
+    }
+    return names;
+  }
+  for (const name of builtin) names.add(canonicalToolName(String(name)));
+  for (const id of customIds) {
+    try {
+      const row = db.prepare('SELECT id, name FROM custom_tool WHERE id = ? AND enabled = 1').get(id) as any;
+      if (row) names.add('custom_' + String(row.id || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) + '_' + row.name);
+    } catch { /* 忽略单条损坏 */ }
+  }
+  for (const m of mcpMounts) {
+    const shortId = mcpShortIdOf(m.serverId);
+    if (!shortId) continue;
+    for (const t of getToolsFromDb(m.serverId)) {
+      if (t.enabled === false) continue;
+      if (m.toolName !== '*' && m.toolName !== t.name) continue;
+      names.add(`mcp_${shortId}__${t.name}`);
+    }
+  }
+  return names;
 }
 
 /**

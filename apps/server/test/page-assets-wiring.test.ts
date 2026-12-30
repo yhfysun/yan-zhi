@@ -21,7 +21,7 @@ describe('PageAsset server wiring', () => {
     expect(index).toContain("app.use('/api/page-assets', pageAssetRoutes)");
     expect(manager).toContain('page_asset_refs_json');
     expect(manager).toContain('browser_run_page_operation');
-    expect(manager).toContain('PAGE_ASSET_ALWAYS_API_TOOLS');
+    expect(manager).toContain('mountedApiTools');
     expect(database).toContain('builtinSkillOwnerId');
     expect(database).toContain("source = 'builtin', is_public = 0");
     expect(database).toContain('submit-current');

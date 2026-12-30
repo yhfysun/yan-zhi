@@ -23,7 +23,7 @@ export const TOOL_CATEGORIES: readonly ToolCategoryDef[] = [
   { id: 'files', label: '文件与执行', prefixes: ['file_', 'cmd_exec', 'python_exec', 'job_', 'diff_', 'apply_patch', 'file_patch'] },
   { id: 'memory', label: '记忆·知识·技能', prefixes: ['api_memory_', 'api_kb_', 'api_space_memory_', 'api_experience_', 'api_skill_', 'api_rule_', 'api_browser_memory_', 'api_project_skill_'] },
   { id: 'browser', label: '浏览器与桌面', prefixes: ['browser_', 'plugin_computer-use__', 'rpa_', 'news_', 'api_page_asset_'] },
-  { id: 'office', label: '办公与内容创作', prefixes: ['mail_', 'contact_', 'notes_', 'publish_', 'api_im_', 'api_marketplace_', 'api_media_', 'api_artifact_', 'api_calendar_', 'api_dataset_'] },
+  { id: 'office', label: '办公与内容创作', prefixes: ['office_', 'mail_', 'contact_', 'notes_', 'publish_', 'api_im_', 'api_marketplace_', 'api_media_', 'api_artifact_', 'api_calendar_', 'api_dataset_'] },
   { id: 'data', label: '数据与本体', prefixes: ['api_data_', 'api_ontology_', 'api_sql_', 'api_datasource_'] },
   { id: 'admin', label: '工具·系统与配置', prefixes: ['tool_', 'fact_', 'install_resource', 'api_custom_tool_', 'api_scheduled_task_', 'api_board_', 'api_enterprise_', 'api_platform_', 'api_model_', 'api_conversation_', 'api_mcp_', 'prompt_', 'api_code_'] },
   { id: 'other', label: '其他', prefixes: [] },
@@ -77,7 +77,7 @@ export function buildToolCatalog(
       const n = grouped.get(c.id)?.length || 0;
       if (n) lines.push(`- ${c.id}（${c.label}）：${n} 个`);
     }
-    lines.push('用 action=list&category=<id> 或 action=search&query=<关键词> 按需查看；action=detail&toolName=<名称> 查完整参数。');
+    lines.push('用 action=list&category=<id> 一次查看该类工具，action=search&query=<关键词> 按词查找，action=detail&toolName=<名称> 查完整参数；action=activate&category=<id> 一次激活该类工具族（下一轮生效）。');
     return { action, text: lines.join('\n'), count: TOOL_CATEGORIES.filter((c) => grouped.get(c.id)?.length).length };
   }
 
@@ -117,6 +117,14 @@ export function buildToolCatalog(
   return { action, text: lines.join('\n'), count: pool.length };
 }
 
+/** 分类目录只暴露当前智能体挂载的工具（挂载即边界，未挂载的工具不进目录/不可激活） */
+export function filterCatalogByMounts<T extends CatalogToolLike>(
+  rows: readonly T[],
+  mounted: ReadonlySet<string>,
+): T[] {
+  return rows.filter((row) => mounted.has(row.name));
+}
+
 /** 唯一常驻的发现工具 schema（替代 tool_list / tool_search / tool_detail / tool_activate 四条常驻） */
 export const TOOL_CATALOG_DEF = {
   name: 'tool_catalog',
@@ -125,10 +133,10 @@ export const TOOL_CATALOG_DEF = {
     type: 'object',
     properties: {
       action: { type: 'string', enum: ['categories', 'list', 'search', 'detail', 'activate'], description: '默认 categories' },
-      category: { type: 'string', description: 'list 时的功能分类 id（categories 输出里给出）' },
+      category: { type: 'string', description: 'list / activate 时的功能分类 id（categories 输出里给出）' },
       query: { type: 'string', description: 'search 时的关键词' },
       toolName: { type: 'string', description: 'detail 时的工具名' },
-      namespace: { type: 'string', description: 'activate 时的命名空间；省略则列出可激活命名空间' },
+      namespace: { type: 'string', description: 'activate 时的命名空间；与 category 二选一，均省略则列出可激活命名空间' },
     },
   },
 } as const;

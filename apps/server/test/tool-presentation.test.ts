@@ -5,6 +5,7 @@ import {
   containsSensitiveFactValue,
   formatWorkingContext,
   namespaceOfTool,
+  namespacesForCategory,
   removeWorkingFact,
   touchToolNamespace,
   upsertWorkingFact,
@@ -23,12 +24,29 @@ describe('tool namespace mapping', () => {
     expect(namespaceOfTool('news_get_feed')).toBe('news');
     expect(namespaceOfTool('api_board_issue_list')).toBe('task-board');
     expect(namespaceOfTool('custom_abcd1234_lookup')).toBe('custom');
-    // 插件按插件 id 分命名空间；computer-use 常驻不分页
+    // 插件按插件 id 分命名空间；computer-use 同样按需激活，不无条件常驻
     expect(namespaceOfTool('plugin_ops-shell__ssh_exec')).toBe('plugin:ops-shell');
-    expect(namespaceOfTool('plugin_computer-use__computer_screenshot')).toBeNull();
-    expect(namespaceOfTool('tool_activate')).toBeNull();
+    expect(namespaceOfTool('plugin_computer-use__computer_screenshot')).toBe('plugin:computer-use');
+    expect(namespaceOfTool('tool_activate')).toBe('cat:admin');
+    expect(namespaceOfTool('tool_catalog')).toBeNull();
     expect(namespaceOfTool('fact_register')).toBeNull();
+    // L0 常驻底座不分页；其余裸名按功能分类归属命名空间
     expect(namespaceOfTool('file_read')).toBeNull();
+    expect(namespaceOfTool('call_agent')).toBeNull();
+    expect(namespaceOfTool('task_plan')).toBe('cat:orchestration');
+    expect(namespaceOfTool('office_create')).toBe('cat:office');
+    expect(namespaceOfTool('api_memory_search')).toBe('cat:memory');
+  });
+
+  it('按功能分类映射出可一次激活的命名空间集合', () => {
+    const tools = [
+      { name: 'office_create' }, { name: 'office_read' },
+      { name: 'mail_send' }, { name: 'file_read' },
+      { name: 'plugin_computer-use__computer_screenshot' },
+    ];
+    expect(namespacesForCategory('office', tools)).toEqual(['cat:office', 'office']);
+    expect(namespacesForCategory('browser', tools)).toEqual(['plugin:computer-use']);
+    expect(namespacesForCategory('不存在', tools)).toEqual([]);
   });
 });
 
@@ -51,15 +69,33 @@ describe('tool namespace paging', () => {
   });
 
   it('pages inactive namespaces in auto mode once the surface is heavy enough', () => {
-    const result = applyToolPresentation([...noise, ...browser, t('tool_activate')], {
+    const result = applyToolPresentation([...noise, ...browser, t('tool_catalog')], {
       mode: 'auto',
       activatedNamespaces: [],
     });
     expect(result.pageApplied).toBe(true);
-    expect(result.hiddenNamespaces).toEqual(['browser']);
+    expect(result.hiddenNamespaces).toContain('browser');
     expect(result.tools.map((item) => item.function.name)).not.toContain('browser_click');
-    expect(result.tools.map((item) => item.function.name)).toContain('tool_activate');
+    expect(result.tools.map((item) => item.function.name)).toContain('tool_catalog');
     expect(result.estimatedTokensAfter).toBeLessThan(result.estimatedTokensBefore);
+  });
+
+  it('中文长 schema 在工具数未超 40 时也能触发 token 阈值自动分页', () => {
+    const heavy = Array.from({ length: 8 }, (_, i) => ({
+      function: { name: `resident_heavy_${i}`, description: '读取文件内容并自动识别编码'.repeat(120) },
+    }));
+    const lazy = [
+      { function: { name: 'browser_click', description: '点击页面元素'.repeat(20) } },
+      { function: { name: 'browser_type', description: '输入文本'.repeat(20) } },
+      { function: { name: 'browser_screenshot', description: '截取当前页'.repeat(20) } },
+    ];
+    const result = applyToolPresentation([...heavy, ...lazy], {
+      mode: 'auto',
+      activatedNamespaces: [],
+    });
+    expect(result.tools.length).toBeLessThanOrEqual(40);
+    expect(result.pageApplied).toBe(true);
+    expect(result.hiddenNamespaces).toContain('browser');
   });
 
   it('restores only activated namespace tools', () => {
@@ -70,7 +106,25 @@ describe('tool namespace paging', () => {
     const names = result.tools.map((item) => item.function.name);
     expect(names).toContain('browser_click');
     expect(names).not.toContain('news_get_feed');
-    expect(result.hiddenNamespaces).toEqual(['news']);
+    expect(result.hiddenNamespaces).toContain('news');
+    expect(result.hiddenNamespaces).not.toContain('browser');
+  });
+
+  it('L0 常驻底座不被分页隐藏，激活分类后整批恢复', () => {
+    const tools = [
+      t('tool_catalog'), t('file_read'), t('call_agent'),
+      t('office_create'), t('office_read'), t('office_write'),
+      t('plugin_computer-use__computer_screenshot'),
+    ];
+    const hidden = applyToolPresentation(tools, { mode: 'paged', activatedNamespaces: [] });
+    expect(hidden.tools.map((x) => x.function.name)).toEqual(['tool_catalog', 'file_read', 'call_agent']);
+    const opened = applyToolPresentation(tools, {
+      mode: 'paged',
+      activatedNamespaces: [...namespacesForCategory('office', tools)],
+    });
+    expect(opened.tools.map((x) => x.function.name)).toContain('office_create');
+    expect(opened.tools.map((x) => x.function.name)).toContain('office_write');
+    expect(opened.tools.map((x) => x.function.name)).not.toContain('plugin_computer-use__computer_screenshot');
   });
 });
 

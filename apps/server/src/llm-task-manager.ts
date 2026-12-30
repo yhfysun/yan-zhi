@@ -128,10 +128,8 @@ import { getLearningContext } from './learning/service.js';
 import { getSceneCard, renderScenePrompt } from './learning/curriculum.js';
 // 学习查询工具的用户态注入（§3.6 第 2 层）+ 错误本自动抽取（对话收尾钩子）
 import { setLearningToolUser, setLearningToolSubject } from './learning/tools.js';
-import { setNoteToolUser, NOTE_TOOL_NAMES } from './notes/tools.js';
-import { NEWS_TOOL_NAMES } from './news/tools.js';
-import { DIFF_TOOL_NAMES } from './services/diff-tools.js';
-import { setOfficeToolUser, OFFICE_TOOL_NAMES } from './office/tools.js';
+import { setNoteToolUser } from './notes/tools.js';
+import { setOfficeToolUser } from './office/tools.js';
 import { setVaultToolUser } from './services/vault-tools.js';
 import { recordAuditEvent } from './services/audit-timeline.js';
 import { extractLearningErrorsFromTask } from './learning/extract.js';
@@ -193,7 +191,6 @@ import {
 // 子任务执行详情（2026-10-09）：get_sub_task_detail 的查询与排版（编排者分析子任务失败用）
 import { loadSubTaskTrace, formatSubTaskTrace } from './services/sub-task-detail.js';
 import { registerArtifactHooks } from './services/artifact-hooks.js';
-import { RPA_RUNTIME_TOOLS } from './builtin-automation-agent.js';
 // 工件协议 + 任务计划调度（2026-10-08 多智能体协同）
 import { runWithArtifactCollector, formatSubAgentReturn, collectArtifact } from './services/artifacts.js';
 import { createPlan, runPlanToCompletion, getPlanStatusText, reassignPlanItem, registerPlanRunnerDeps } from './services/plan-runner.js';
@@ -233,6 +230,7 @@ import {
 } from './services/path-guard.js';
 import { modelSupportsTools } from './services/model-caps.js';
 import { dynamicToolRoute } from './services/tool-router.js';
+import { compactToolSchemas } from './services/tool-schema-diet.js';
 import {
   applyPromptBudget,
   buildCompactSubAgentLines,
@@ -241,10 +239,8 @@ import {
   ON_DEMAND_ENTRY,
   SYSTEM_PROMPT_CHAR_BUDGET,
 } from './services/prompt-catalog.js';
-import { isComputerUseIntent, recallTopK } from './services/context-recall.js';
+import { recallTopK } from './services/context-recall.js';
 import {
-  PROMPT_PRUNE_TOOL_DEF,
-  PROMPT_RESTORE_TOOL_DEF,
   formatPrunablePrompt,
   getPrunedPromptSections,
   prunePromptSections,
@@ -12005,23 +12001,14 @@ function buildCustomToolDescLines(agentId: string | null, userId: string, includ
 
 /** 从 DB 加载 agent + 会话挂载，构建工具 schema（三条入口共用的单一事实来源，与前端 getMergedMounts 同规则）。
  *  opts.includeUiTools：交互式任务（前端在线）纳入 UI 工具；定时/IM 等无人值守任务排除。 */
-/**
- * 页面资产维护工具（2026-11-05）：主智能体默认可发现，真正写入仍由权限模式与
- * expectedVersion/activate 门禁约束。这样模型能自己把一次验证过的页面流程沉淀成资产，
- * 不需要先改代码或让用户手工进后台。
- */
-const PAGE_ASSET_ALWAYS_API_TOOLS = [
-  'api_page_asset_list', 'api_page_asset_get', 'api_page_asset_resolve',
-  'api_page_asset_create_draft', 'api_page_asset_update_draft',
-  'api_page_asset_validate', 'api_page_asset_activate',
-  'api_page_asset_archive', 'api_page_asset_versions',
-  'api_page_asset_probe', 'api_page_asset_rollback',
-  // 页面数据集（2026-12-19）：list/get 只读、create/append/delete 受权限模式约束
-  'api_dataset_list', 'api_dataset_get', 'api_dataset_create', 'api_dataset_append', 'api_dataset_delete',
-];
-
 /** B1-3：这 4 个元工具由 tool_catalog 单一入口替代常驻，执行面仍保留兼容旧调用 */
 const CONSOLIDATED_DISCOVERY_TOOLS = new Set(['tool_list', 'tool_search', 'tool_detail', 'tool_activate']);
+
+/** pageAgent 主能力保底：低信号任务文本下仍能完成「看页 → 操作 → 等待 → 验证」最小闭环。 */
+const PAGE_AGENT_MINIMUM_BROWSER_TOOLS = [
+  'browser_click', 'browser_type', 'browser_get_page_content', 'browser_get_tabs',
+  'browser_wait_for', 'browser_screenshot', 'browser_new_tab', 'browser_run_page_operation',
+] as const;
 
 export function buildToolsForBackend(agentId: string | null, userId: string, opts?: {
   conversationId?: string | null;
@@ -12055,20 +12042,6 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
       type: 'function',
       function: { name, description: def.description, parameters: def.inputSchema },
     });
-  }
-
-  // 所有主智能体默认可发现固定脚本运行面。脚本编辑/发布工具仍只由 RPA Builder
-  // 或会话显式挂载，避免任意聊天智能体直接改正式资产。
-  if (agentId && agentId !== PAGE_AGENT_ID) {
-    for (const name of RPA_RUNTIME_TOOLS) {
-      if (skipUi(name) || seen.has(name) || !registry.has(name)) continue;
-      const def = registry.get(name)!;
-      seen.add(name);
-      tools.push({
-        type: 'function',
-        function: { name, description: def.description, parameters: def.inputSchema },
-      });
-    }
   }
 
   // Skill 引用 PageAsset 时，自动暴露唯一执行入口。资产定义仍由 skill 引用/悬挂关系决定，
@@ -12121,90 +12094,8 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
     }
   }
 
-  // 1.5) 多智能体规划工具（2026-10-08 收窄 2026-10-20）：只无条件暴露「规划三件套」——
-  //      plan_tasks / get_plan_status / reassign_task 是主智能体长任务编排的通用能力，
-  //      不随挂载变化（子智能体侧由 runSubAgent 的工具裁剪 + depth>=1 拦截双重排除）。
-  // ★★★ 2026-10-20 收敛（用户实测：内容生产工具被无条件广播到所有智能体，编码助手/
-  //    pageAgent 都背着 publish_enqueue / anim_compose / screen_record 等纯噪音）：
-  //    应用编排（app_create_task / app_open_window / screen_record）、后期合成
-  //    （demo_compose / anim_compose）、发布队列（publish_*）、设计素材（design_asset_sites）
-  //    这套工具**已由「言智代言官」在 builtin-yanzhi-agent.ts 声明**，谁用谁挂，
-  //    不再无条件广播（发布执行员走 browser_run_recipe，根本不碰 publish_*）。
-  for (const name of ['plan_tasks', 'get_plan_status', 'reassign_task']) {
-    if (seen.has(name) || !registry.has(name)) continue;
-    const def = registry.get(name)!;
-    seen.add(name);
-    tools.push({
-      type: 'function',
-      function: { name, description: def.description, parameters: def.inputSchema },
-    });
-  }
-
-  // 1.55) 笔记四件套（docs/笔记功能方案-2026-11-14.md §3）：无条件广播给全部聊天智能体。
-  //       与规划三件套同一广播范式 —— 存量智能体的 builtin_tool_ids 改不动，逐个补必然漏。
-  //       pageAgent 除外（浏览器操作助手，不聊天，挂了是纯噪音 —— RPA 广播段同款排除）。
-  //       调用边界由工具 description 自约束：仅用户明确要求记录/查询/修改笔记时使用，
-  //       不做 system prompt 摘要注入（token 零开销）。
-  if (agentId !== PAGE_AGENT_ID) {
-    for (const name of NOTE_TOOL_NAMES) {
-      if (seen.has(name) || !registry.has(name)) continue;
-      const def = registry.get(name)!;
-      seen.add(name);
-      tools.push({
-        type: 'function',
-        function: { name, description: def.description, parameters: def.inputSchema },
-      });
-    }
-    for (const name of NEWS_TOOL_NAMES) {
-      if (seen.has(name) || !registry.has(name)) continue;
-      const def = registry.get(name)!;
-      seen.add(name);
-      tools.push({
-        type: 'function',
-        function: { name, description: def.description, parameters: def.inputSchema },
-      });
-    }
-    // 对比中心 diff_paths（2026-12-14）：只读、与编码/审阅强相关。存量智能体的
-    // builtin_tool_ids 改不动，逐个补必然漏 —— 与笔记/资讯同一「无条件广播」范式；
-    // pageAgent 不聊天，挂上是纯噪音，故排除。
-    for (const name of DIFF_TOOL_NAMES) {
-      if (seen.has(name) || !registry.has(name)) continue;
-      const def = registry.get(name)!;
-      seen.add(name);
-      tools.push({
-        type: 'function',
-        function: { name, description: def.description, parameters: def.inputSchema },
-      });
-    }
-    // 办公·邮件/通讯录 agent 工具（2026-12-15）：与笔记/资讯同一「无条件广播」范式；
-    // pageAgent 不聊天故排除。写/发/退订类由工具内部 confirm 闸门守「不可逆动作必人审」。
-    for (const name of OFFICE_TOOL_NAMES) {
-      if (seen.has(name) || !registry.has(name)) continue;
-      const def = registry.get(name)!;
-      seen.add(name);
-      tools.push({
-        type: 'function',
-        function: { name, description: def.description, parameters: def.inputSchema },
-      });
-    }
-    // 团队协作 + 自孵化扩展：所有对话型智能体都可读取共享黑板、写回关键结论、
-    // 临时连接专家或创建隔离插件草稿（草稿仍必须在插件管理页人工审核后启用）。
-    for (const name of [
-      'team_blackboard_read',
-      'team_blackboard_write',
-      'team_connect',
-      'build_team',
-      'create_plugin_draft',
-    ]) {
-      if (seen.has(name) || !registry.has(name)) continue;
-      const def = registry.get(name)!;
-      seen.add(name);
-      tools.push({
-        type: 'function',
-        function: { name, description: def.description, parameters: def.inputSchema },
-      });
-    }
-  }
+  // ★ 2026-12-30 挂载即边界：笔记/资讯/diff/办公/协作/规划/RPA 等全部改为智能体自行挂载，
+  //   不再无条件广播给所有智能体。缺底座的按分类一次性补挂载基线，不靠运行时广播兜底。
 
   // 手机操作仅随移动端运行时暴露；模型只能通过前端原生桥执行。
   if (process.env.MOBILE_MODE && includeUiTools && agentId !== PAGE_AGENT_ID) {
@@ -12271,37 +12162,13 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
     }
   }
 
-  // 3) API 工具（后端直查类：记忆/知识库/数据查询，后端直接执行）
-  // 固定暴露记忆四件套 + 知识库两个通用工具；其余 api_*（如 api_data_query）按 agent 挂载 + 会话挂载动态暴露，
-  // 保证「挂载即可调用」与「没挂就不占上下文」。
+  // 3) API 工具（后端直查类）：只取 agent 挂载 ∪ 会话挂载，不再无条件广播 alwaysApiTools。
+  // ★ 2026-12-30：系统提示词薄目录的「按需详情」入口作为唯一基础设施例外保留，
+  //   但它们已归属分类命名空间，受分页/激活管理，不会首轮常驻。
   const apiRegistry = getApiToolRegistry();
-  const alwaysApiTools = [
-    'api_memory_search', 'api_memory_list', 'api_memory_create', 'api_memory_delete',
-    'api_memory_outline', 'api_memory_read',
-    'api_kb_search', 'api_kb_list',
-    // 语义代码检索（P1，2026-10-03）：只读、有工作目录才有意义，默认暴露给所有智能体
-    //（mountedApiTools 非空时本组被整组替换 —— 挂载了专属 api 工具链的智能体按需自行加挂）
-    'api_code_semantic_search',
-    // 精确跳转定义（P2-5，tsserver）：只读、re-export 场景补 AST 的短板，默认暴露
-    'api_code_definition',
-    // AI 媒体生成：文生图/文生视频（agnes 平台专用端点），默认暴露让所有智能体都能直接出图/出片
-    'api_image_generate', 'api_video_generate', 'api_video_status',
-    // ChatGPT/Codex 订阅通道：复用已登录的订阅账号池，默认暴露给所有智能体
-    'api_codex_web_search', 'api_codex_image_generate',
-    // 短信验证码中继：手机上收到验证码后自动转发到本节点，默认暴露让所有智能体都能直接取用
-    'api_verification_code_latest', 'api_verification_code_list',
-    // 领域经验档案（自进化经验层，2026-10-09）：读=查历史坑/步骤/事实；写=当场沉淀经验。
-    // 默认暴露给所有智能体 —— 自进化要求"任何任务都能记经验、都能查经验"，不随挂载变化。
-    'api_experience_read', 'api_experience_write',
-  ];
   const mountedApiTools = [...toolIds, ...convMounts.builtinToolIds]
     .map((name) => canonicalToolName(String(name)))
     .filter((n) => isApiExecutableTool(n));
-  // 已挂载专属 api_* 工具链的（数据查询智能体等）只暴露它挂载的工具：记忆/知识库这类通用工具
-  // 对它属于干扰源 —— 实测会先去搜知识库扑空、再乱调子智能体工具，最终编造答案。
-  // ★ 2026-12-29 上下文瘦身：系统提示词改为「薄目录 + 按需详情」后，详情入口属于基础设施，
-  // 必须常驻工具面（不随 mountedApiTools 替换、也不被命名空间分页隐藏）。
-  // B1-3：4 个发现/详情元工具收口为 tool_catalog 单一常驻入口；执行面仍保留旧名兼容
   const onDemandCatalogTools = [
     'tool_catalog',
     'api_kb_search', 'api_kb_chunks',
@@ -12310,8 +12177,7 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
   ];
   const apiToolNames = [
     ...new Set([
-      ...(mountedApiTools.length ? mountedApiTools : alwaysApiTools),
-      ...PAGE_ASSET_ALWAYS_API_TOOLS,
+      ...mountedApiTools,
       // 工具分页与短时工作事实属于运行时控制面：不随挂载替换，也不允许被分页隐藏。
       ...TOOL_PRESENTATION_CONTROL_TOOLS,
       ...onDemandCatalogTools,
@@ -12328,11 +12194,10 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
       }
     }
   }
-  // 提示词自裁剪控制面：常驻，模型可主动剔除与当前任务无关的系统提示词段
-  for (const def of [PROMPT_PRUNE_TOOL_DEF, PROMPT_RESTORE_TOOL_DEF, TOOL_CATALOG_DEF]) {
-    if (seen.has(def.name)) continue;
-    seen.add(def.name);
-    tools.push({ type: 'function', function: { name: def.name, description: def.description, parameters: def.inputSchema } });
+  // 唯一常驻的发现入口：tool_catalog；提示词自裁剪控制面改为挂载驱动
+  if (!seen.has(TOOL_CATALOG_DEF.name)) {
+    seen.add(TOOL_CATALOG_DEF.name);
+    tools.push({ type: 'function', function: { name: TOOL_CATALOG_DEF.name, description: TOOL_CATALOG_DEF.description, parameters: TOOL_CATALOG_DEF.inputSchema } });
   }
 
   // 4) 自定义工具（后端沙箱直接执行）：agent 挂载 ∪ 会话级挂载（二者取并集）
@@ -12360,32 +12225,6 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
         parameters: ct.input_schema_json ? JSON.parse(ct.input_schema_json) : { type: 'object', properties: {} },
       },
     });
-  }
-
-  // 5) 主智能体编排与能力发现（后端直接执行）
-  if (!seen.has('call_agent') && registry.has('call_agent')) {
-    const def = registry.get('call_agent')!;
-    tools.push({ type: 'function', function: { name: 'call_agent', description: def.description, parameters: def.inputSchema } });
-  }
-  for (const name of ['team_list', 'agent_search']) {
-    if (seen.has(name) || !registry.has(name)) continue;
-    const def = registry.get(name)!;
-    seen.add(name);
-    tools.push({ type: 'function', function: { name, description: def.description, parameters: def.inputSchema } });
-  }
-  if (!seen.has('route_agent') && registry.has('route_agent')) {
-    const def = registry.get('route_agent')!;
-    tools.push({ type: 'function', function: { name: 'route_agent', description: def.description, parameters: def.inputSchema } });
-  }
-  if (!seen.has('list_sub_agents') && registry.has('list_sub_agents')) {
-    const def = registry.get('list_sub_agents')!;
-    tools.push({ type: 'function', function: { name: 'list_sub_agents', description: def.description, parameters: def.inputSchema } });
-  }
-  // 5b) get_sub_task_detail（2026-10-09）：与 list_sub_agents 同族挂载——编排者必备，
-  //     不依赖各 agent 手动挂载；子任务失败后据此查执行轨迹做根因分析。
-  if (!seen.has('get_sub_task_detail') && registry.has('get_sub_task_detail')) {
-    const def = registry.get('get_sub_task_detail')!;
-    tools.push({ type: 'function', function: { name: 'get_sub_task_detail', description: def.description, parameters: def.inputSchema } });
   }
 
   // 5.8) B1-3：4 个元工具收口进 tool_catalog 单一常驻入口（执行面保留旧名，兼容外部/历史调用）
@@ -12422,18 +12261,27 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
         return !(typeof n === 'string' && deniedByHook.has(n));
       })
     : presentedTools.tools;
-  const routed = dynamicToolRoute(routedPool, opts?.userContent);
+  const routed = dynamicToolRoute(routedPool, opts?.userContent, {
+    // pageAgent 已跳过命名空间分页，且主能力不能被泛化任务文本裁光（2026-12-30 实测
+    // 「帮我处理一个任务」时 browser_* 归零）。保底最小浏览器操作面，不扩阈值。
+    minimumTools: agentId === PAGE_AGENT_ID ? PAGE_AGENT_MINIMUM_BROWSER_TOOLS : undefined,
+    // pageAgent 的 12 个 L0 底座 + 8 个浏览器主能力需要独立预算，避免被通用 3000 截断操作类工具
+    tokenBudget: agentId === PAGE_AGENT_ID ? 6000 : undefined,
+  });
   if (routed.dropped.length) {
     logger.info(`[tool-router] 工具面 ${routedPool.length} > 阈值，按任务相关性裁剪 ${routed.dropped.length} 个: ${routed.dropped.join('、')}`);
   }
-  Object.defineProperty(routed.tools, TOOL_PRESENTATION_META, {
+  // 7) 模型侧 schema 瘦身：剔除参数级冗余说明（type/enum/required 等调用必需结构全保留），
+  //    完整参数文档仍可经 tool_catalog({ action: 'detail' }) 按需取回；执行面 registry 不动。
+  const compacted = compactToolSchemas(routed.tools);
+  Object.defineProperty(compacted, TOOL_PRESENTATION_META, {
     value: {
       pageApplied: presentedTools.pageApplied,
       hiddenNamespaces: presentedTools.hiddenNamespaces,
     } satisfies ToolPresentationMeta,
     enumerable: false,
   });
-  return routed.tools;
+  return compacted;
 }
 
 /**
