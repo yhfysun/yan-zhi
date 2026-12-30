@@ -49,6 +49,13 @@ import { openSqlite, detectFts5, type YzSqliteDb } from './services/sqlite-drive
 import { migrateGameRuntimeConstraints } from './services/sqlite-game-migration.js';
 import { createLogger } from './services/logger.js';
 import { dedupeRepeatedPromptBlocks } from './services/prompt-dedup.js';
+import { convergeAgentToolMounts, deriveConvergedToolAccess } from './services/agent-tool-mounts.js';
+import {
+  TOOL_ACCESS_CONFIG_KEY,
+  isEmptyToolAccess,
+  normalizeToolAccess,
+  parseDeclaredToolCategories,
+} from './services/agent-tool-access.js';
 import { BROWSER_NAV_STREAK_LIMIT } from './constants.js';
 import { productDataDirectoryName, productDatabaseFileName } from './product-mode.js';
 // 剪映剪辑 skill 的参考文件（由 scripts/sync-jianying-skill-seed.cjs 从 .claude/skills 生成）
@@ -4117,17 +4124,37 @@ function normalizeAgentDefinitionForBrowserEntry(
   };
   const tools = parseIds(input.builtin_tool_ids);
   const skills = parseIds(input.skill_ids);
-  if (id === PAGE_AGENT_ID) {
-    return {
-      ...input,
-      builtin_tool_ids: JSON.stringify([...PAGE_AGENT_BROWSER_TOOLS, ...PAGE_AGENT_SUPPORT_TOOLS]),
-      skill_ids: JSON.stringify([...new Set([...skills, ...PAGE_AGENT_SKILL_IDS])]),
-    };
+  let config: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(String(input.config_json || '{}'));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) config = parsed as Record<string, unknown>;
+  } catch { /* 坏配置按空对象处理 */ }
+  const existingAccess = normalizeToolAccess(config[TOOL_ACCESS_CONFIG_KEY]);
+  const declaredAccess = parseDeclaredToolCategories(String(input.system_prompt || ''));
+  const effectiveTools = id === PAGE_AGENT_ID
+    ? [...PAGE_AGENT_BROWSER_TOOLS, ...PAGE_AGENT_SUPPORT_TOOLS]
+    : tools.filter((name) => !name.startsWith('browser_'));
+  const converged = convergeAgentToolMounts(id, effectiveTools);
+  const access = deriveConvergedToolAccess(id, effectiveTools, existingAccess);
+  if (access) {
+    for (const cat of declaredAccess.categories) {
+      if (!access.categories.includes(cat)) access.categories.push(cat);
+    }
+    for (const ns of declaredAccess.namespaces) {
+      if (!access.namespaces.includes(ns)) access.namespaces.push(ns);
+    }
   }
+  const nextConfig = !isEmptyToolAccess(access || { categories: [], namespaces: [] })
+    ? JSON.stringify({ ...config, [TOOL_ACCESS_CONFIG_KEY]: access })
+    : input.config_json;
   return {
     ...input,
-    builtin_tool_ids: JSON.stringify(tools.filter((name) => !name.startsWith('browser_'))),
-    skill_ids: JSON.stringify([...new Set([...skills, WEB_PAGE_OPERATION_SKILL_ID])]),
+    builtin_tool_ids: JSON.stringify(converged),
+    skill_ids: JSON.stringify([...new Set([
+      ...skills,
+      ...(id === PAGE_AGENT_ID ? PAGE_AGENT_SKILL_IDS : [WEB_PAGE_OPERATION_SKILL_ID]),
+    ])]),
+    config_json: nextConfig,
   };
 }
 
@@ -4170,22 +4197,29 @@ function upsertAgentDefs(list: Array<Record<string, unknown>>): void {
  */
 function normalizeExistingAgentBrowserAccess(): void {
   try {
-    const rows = db.prepare('SELECT id, builtin_tool_ids, skill_ids FROM agent').all() as Array<{
+    const rows = db.prepare('SELECT id, builtin_tool_ids, skill_ids, config_json, system_prompt FROM agent').all() as Array<{
       id: string;
       builtin_tool_ids?: string | null;
       skill_ids?: string | null;
+      config_json?: string | null;
+      system_prompt?: string | null;
     }>;
-    const update = db.prepare('UPDATE agent SET builtin_tool_ids = ?, skill_ids = ? WHERE id = ?');
+    const update = db.prepare('UPDATE agent SET builtin_tool_ids = ?, skill_ids = ?, config_json = ? WHERE id = ?');
     for (const row of rows) {
       const normalized = normalizeAgentDefinitionForBrowserEntry({
         id: row.id,
         builtin_tool_ids: row.builtin_tool_ids || '[]',
         skill_ids: row.skill_ids || '[]',
+        config_json: row.config_json || '{}',
+        system_prompt: row.system_prompt || '',
       });
       const nextTools = String(normalized.builtin_tool_ids || '[]');
       const nextSkills = String(normalized.skill_ids || '[]');
-      if (nextTools !== (row.builtin_tool_ids || '[]') || nextSkills !== (row.skill_ids || '[]')) {
-        update.run(nextTools, nextSkills, row.id);
+      const nextConfig = String(normalized.config_json ?? row.config_json ?? '{}');
+      if (nextTools !== (row.builtin_tool_ids || '[]')
+        || nextSkills !== (row.skill_ids || '[]')
+        || nextConfig !== (row.config_json || '{}')) {
+        update.run(nextTools, nextSkills, nextConfig, row.id);
       }
     }
   } catch (e) {
@@ -4381,8 +4415,11 @@ try {
     if (Array.isArray(ids)) {
       const missing = NEED.filter((t) => !ids.includes(t));
       if (missing.length) {
+        // 2026-12-30 第三轮：追加后必须再过统一瘦挂载入口，避免绕过 ≤16 常驻上限；
+        // 两件工具归属 admin 分类，已在 config_json.toolAccess 中按需激活。
+        const next = convergeAgentToolMounts('a_default_assistant', [...ids, ...missing]);
         db.prepare("UPDATE agent SET builtin_tool_ids = ? WHERE id = 'a_default_assistant'")
-          .run(JSON.stringify([...ids, ...missing]));
+          .run(JSON.stringify(next));
       }
     }
   }

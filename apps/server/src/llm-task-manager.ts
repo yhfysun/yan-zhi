@@ -231,6 +231,8 @@ import {
 import { modelSupportsTools } from './services/model-caps.js';
 import { dynamicToolRoute } from './services/tool-router.js';
 import { compactToolSchemas } from './services/tool-schema-diet.js';
+import { expandToolAccess, formatToolCategoryGuidance } from './services/agent-tool-access.js';
+import { hasAgentToolAccess, loadAgentToolAccess } from './services/agent-tool-access-store.js';
 import {
   applyPromptBudget,
   buildCompactSubAgentLines,
@@ -11527,6 +11529,13 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
         + '\n用户要求换身份/切模式时用 `api_conversation_setup`（默认作用于当前会话）。');
     }
 
+    // 分类授权指引（2026-12-30 第三轮）：只列角色声明/授权的工具分类与用途，不列工具名。
+    // 模型需要某类能力时用 tool_catalog 整批激活，而不是首轮常驻几十个工具 schema。
+    if (agentId) {
+      const guidance = formatToolCategoryGuidance(loadAgentToolAccess(userId, agentId, opts?.conversationId));
+      if (guidance) parts.push(guidance);
+    }
+
     // 文件产出分类规范
     if (isHarness) {
       parts.push([
@@ -12044,6 +12053,35 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
     });
   }
 
+  // 1.5) 分类授权（2026-12-30 第三轮）：常驻挂载 ≤16，其余能力通过 config_json.toolAccess
+  //   与提示词/skill 里的「可用工具分类」声明授权；展开进候选池后由命名空间分页隐藏，
+  //   tool_catalog({ action:'activate', category }) 激活一次即可整批进入后续轮次的工具面。
+  const toolAccess = loadAgentToolAccess(userId, agentId, opts?.conversationId);
+  const hasAccess = hasAgentToolAccess(toolAccess);
+  if (hasAccess) {
+    const apiRegistry = getApiToolRegistry();
+    const allNames = new Set<string>(registry.names());
+    for (const list of apiRegistry.values()) for (const def of list) allNames.add(def.name);
+    for (const name of expandToolAccess(toolAccess, [...allNames])) {
+      if (seen.has(name) || skipUi(name)) continue;
+      if (agentId !== PAGE_AGENT_ID && name.startsWith('browser_')) continue;
+      const def = registry.get(name);
+      if (def) {
+        seen.add(name);
+        tools.push({ type: 'function', function: { name, description: def.description, parameters: def.inputSchema } });
+        continue;
+      }
+      for (const apiTools of apiRegistry.values()) {
+        const apiDef = apiTools.find((t) => t.name === name);
+        if (apiDef) {
+          seen.add(name);
+          tools.push({ type: 'function', function: { name, description: apiDef.description, parameters: apiDef.inputSchema } });
+          break;
+        }
+      }
+    }
+  }
+
   // Skill 引用 PageAsset 时，自动暴露唯一执行入口。资产定义仍由 skill 引用/悬挂关系决定，
   // 这里只补工具面，避免“流程里写了 page asset、模型却看不到执行工具”的断链。
   if (agentId === PAGE_AGENT_ID && !seen.has('browser_run_page_operation') && registry.has('browser_run_page_operation')) {
@@ -12232,7 +12270,11 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
 
   // 5.9) 工具命名空间分页：先按会话已激活命名空间收掉重工具族，再做相关性裁剪。
   const presentedTools = applyToolPresentation(consolidatedTools, {
-    mode: toolPresentationModeFromEnv(),
+    // 有分类授权的内置角色强制分页：首轮只给 L0 + 角色常驻 + 已激活分类，
+    // 否则 auto 模式在工具数未超 40 时会把授权分类全部放出（违背「最多十几个」）。
+    mode: toolPresentationModeFromEnv() === 'full'
+      ? 'full'
+      : (hasAccess ? 'paged' : toolPresentationModeFromEnv()),
     activatedNamespaces: opts?.conversationId
       ? getActiveToolNamespaceNames(opts.conversationId)
       : [],

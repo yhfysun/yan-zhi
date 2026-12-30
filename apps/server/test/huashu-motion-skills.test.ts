@@ -15,6 +15,8 @@ import {
 } from '../src/skills/huashu-motion-skills.generated';
 import { PROJECT_SKILL_BODY_MAX_CHARS } from '../src/services/project-skills';
 import { parseSkillFiles } from '../src/services/skill-files';
+import { expandToolAccess } from '../src/services/agent-tool-access';
+import { loadAgentToolAccess } from '../src/services/agent-tool-access-store';
 
 const byId = new Map(builtinSkillDefaults.map((s) => [s.id, s]));
 const SEED = HUASHU_MOTION_SKILL_SEEDS.find((s) => s.id === 'skill_huashu_motion');
@@ -91,7 +93,7 @@ describe('huashu 代码艺术动画技能种子', () => {
 
   it('新建「代码动画导演」内置 agent：已入库、公开、挂 skill + code_video_render + 边界产线', () => {
     const agent = db
-      .prepare("SELECT id,name,is_builtin,is_public,skill_ids,builtin_tool_ids FROM agent WHERE id = ?")
+      .prepare("SELECT id,name,is_builtin,is_public,skill_ids,builtin_tool_ids,config_json FROM agent WHERE id = ?")
       .get('a_builtin_motion_agent') as any;
     expect(agent, 'motion agent 未入库').toBeTruthy();
     expect(agent.is_builtin).toBe(1);
@@ -101,10 +103,15 @@ describe('huashu 代码艺术动画技能种子', () => {
     const tools: string[] = JSON.parse(agent.builtin_tool_ids || '[]');
     expect(skills.includes('skill_huashu_motion')).toBe(true);
     expect(skills.includes('skill_video_shot_review')).toBe(true);
-    // 核心渲染 + 边界产线 + 声音字幕齐备
+    // 常驻最小工具面 ≤16；其余能力经分类授权按需激活，同样保证「技能有腿可用」
+    expect(tools.length).toBeLessThanOrEqual(16);
+    let config: Record<string, unknown> = {};
+    try { config = JSON.parse(agent.config_json || '{}'); } catch { /* ignore */ }
+    const authorized = expandToolAccess(loadAgentToolAccess('guest', 'a_builtin_motion_agent'), tools);
     for (const t of ['code_video_render', 'api_video_generate', 'media_compose', 'api_tts_speak', 'music_sing']) {
-      expect(tools.includes(t), `缺工具 ${t}`).toBe(true);
+      expect(tools.includes(t) || authorized.has(t), `缺工具 ${t}`).toBe(true);
     }
+    expect(config.toolAccess).toBeTruthy();
   });
 
   it('生成物带真实上游版本/commit（非 unknown，证明真相源存在）', () => {

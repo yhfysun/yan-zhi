@@ -17,17 +17,48 @@ export interface ToolCategoryDef {
   prefixes: readonly string[];
 }
 
-/** 功能分类：顺序固定，保证目录文本逐字节稳定（前缀缓存友好） */
+/** 分类用途一句话提示，注入系统提示词的「可用工具分类」薄目录（不列工具名） */
+export const TOOL_CATEGORY_HINTS: Readonly<Record<string, string>> = {
+  orchestration: '委派子智能体、任务规划与向用户确认',
+  files: '读写检索本地文件、执行命令与脚本',
+  memory: '检索记忆、知识库、技能正文与工作事实',
+  browser: '真实浏览器、桌面操作与网页自动化',
+  media: '音视频剪辑、配音、字幕、生图与媒体处理',
+  creative: '剪辑工程、短剧/小说推文、店铺与品牌业务',
+  engineering: '代码检索、结构分析、调试与设备预览',
+  model: '模型评测与几何/规格内核',
+  automation: 'RPA 脚本录制与回放',
+  office: 'Office 文档、邮件、联系人、工件与日程',
+  data: '数据源、本体语义层与只读取数',
+  admin: '工具/技能/智能体自举与会话配置',
+  other: '其他已挂载工具',
+};
+
+/**
+ * 功能分类（2026-12-30 第三轮：8 → 12 个语义分类）。
+ * 顺序固定，保证目录文本逐字节稳定（前缀缓存友好）；新增分类必须排在 office/admin/other 之前。
+ * 细分目的：角色只声明自己需要的分类，避免 `other` 变成把所有角色裸名工具混在一起的垃圾桶。
+ */
 export const TOOL_CATEGORIES: readonly ToolCategoryDef[] = [
-  { id: 'orchestration', label: '编排与子智能体', prefixes: ['call_agent', 'route_agent', 'spawn_subagent', 'team_', 'agent_', 'build_team', 'task_plan', 'task_step', 'ask_user', 'confirm_user', 'plan_tasks'] },
+  { id: 'orchestration', label: '编排与子智能体', prefixes: ['call_agent', 'route_agent', 'spawn_subagent', 'team_', 'agent_', 'build_team', 'task_plan', 'task_step', 'ask_user', 'confirm_user', 'plan_tasks', 'list_sub_agents'] },
   { id: 'files', label: '文件与执行', prefixes: ['file_', 'cmd_exec', 'python_exec', 'job_', 'diff_', 'apply_patch', 'file_patch'] },
-  { id: 'memory', label: '记忆·知识·技能', prefixes: ['api_memory_', 'api_kb_', 'api_space_memory_', 'api_experience_', 'api_skill_', 'api_rule_', 'api_browser_memory_', 'api_project_skill_'] },
-  { id: 'browser', label: '浏览器与桌面', prefixes: ['browser_', 'plugin_computer-use__', 'rpa_', 'news_', 'api_page_asset_'] },
-  { id: 'office', label: '办公与内容创作', prefixes: ['office_', 'mail_', 'contact_', 'notes_', 'publish_', 'api_im_', 'api_marketplace_', 'api_media_', 'api_artifact_', 'api_calendar_', 'api_dataset_'] },
-  { id: 'data', label: '数据与本体', prefixes: ['api_data_', 'api_ontology_', 'api_sql_', 'api_datasource_'] },
-  { id: 'admin', label: '工具·系统与配置', prefixes: ['tool_', 'fact_', 'install_resource', 'api_custom_tool_', 'api_scheduled_task_', 'api_board_', 'api_enterprise_', 'api_platform_', 'api_model_', 'api_conversation_', 'api_mcp_', 'prompt_', 'api_code_'] },
+  { id: 'memory', label: '记忆·知识·技能', prefixes: ['api_memory_', 'api_kb_', 'api_space_memory_', 'api_experience_', 'api_skill_', 'api_rule_', 'api_browser_memory_', 'api_project_skill_', 'learning_', 'research_'] },
+  { id: 'browser', label: '浏览器与桌面', prefixes: ['browser_', 'plugin_computer-use__', 'computer_', 'news_', 'api_page_asset_'] },
+  { id: 'media', label: '媒体·音视频·图像', prefixes: ['api_media_', 'media_', 'media_install_', 'whisper_', 'api_tts_', 'api_srt_', 'music_', 'api_sfx', 'api_image_', 'api_video_', 'image_analyze', 'code_video_render', 'api_codex_image_generate'] },
+  { id: 'creative', label: '内容创作与业务', prefixes: ['clip_', 'drama_', 'novel_tuiwen', 'publish_', 'brand_', 'shop_', 'compare_products', 'app_', 'demo_compose', 'anim_compose', 'screen_record', 'design_asset_sites', 'py_save_exec', 'data_save', 'build_chart_dsl', 'build_dashboard_dsl', 'data_query_view'] },
+  { id: 'engineering', label: '代码与研发', prefixes: ['code_', 'git_', 'js_exec', 'device_', 'ui_design_'] },
+  { id: 'model', label: '模型与几何内核', prefixes: ['model_', 'list_models'] },
+  { id: 'automation', label: '自动化脚本', prefixes: ['rpa_script_', 'rpa_run_', 'rpa_get_', 'rpa_cancel_'] },
+  { id: 'office', label: '办公与内容创作', prefixes: ['office_', 'mail_', 'contact_', 'notes_', 'api_im_', 'api_marketplace_', 'api_artifact_', 'api_calendar_', 'api_dataset_', 'api_tool_ocr'] },
+  { id: 'data', label: '数据与本体', prefixes: ['api_data_', 'api_ontology_', 'api_sql_', 'api_datasource_', 'api_document_type_'] },
+  { id: 'admin', label: '工具·系统与配置', prefixes: ['tool_', 'fact_', 'install_resource', 'api_custom_tool_', 'api_scheduled_task_', 'api_board_', 'api_enterprise_', 'api_platform_', 'api_model_', 'api_conversation_', 'api_mcp_', 'prompt_', 'api_code_', 'api_builtin_tool_', 'api_tool_install', 'api_agent_', 'api_space_list', 'api_space_set_task_type', 'api_verification_code_', 'api_codex_web_search', 'conn_'] },
   { id: 'other', label: '其他', prefixes: [] },
 ];
+
+/** 可按分类整批授权展开的分类（other 太宽泛，只允许按命名空间精确授权） */
+export const EXPANDABLE_TOOL_CATEGORIES = new Set(
+  TOOL_CATEGORIES.filter((c) => c.id !== 'other').map((c) => c.id),
+);
 
 export interface CatalogToolLike {
   name: string;

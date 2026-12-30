@@ -35,11 +35,17 @@ describe('短信验证码工具链 · 三段核验', () => {
     for (const t of TOOLS) expect(SUPPORTED_API_TOOLS.has(t), `执行清单缺 ${t}`).toBe(true);
   });
 
-  it('② 挂载：默认助手 builtin_tool_ids 含这两个工具', async () => {
+  it('② 授权：默认助手常驻挂载或分类授权覆盖这两个工具', async () => {
     const { db } = await import('../src/db.js');
+    const { loadAgentToolAccess } = await import('../src/services/agent-tool-access-store.js');
+    const { expandToolAccess } = await import('../src/services/agent-tool-access.js');
     const row = db.prepare('SELECT builtin_tool_ids FROM agent WHERE id = ?').get('a_default_assistant') as any;
     const ids: string[] = JSON.parse(row?.builtin_tool_ids || '[]');
-    for (const t of TOOLS) expect(ids, `默认助手未挂载 ${t}`).toContain(t);
+    const access = loadAgentToolAccess('guest', 'a_default_assistant');
+    const authorized = expandToolAccess(access, TOOLS);
+    for (const t of TOOLS) {
+      expect(ids.includes(t) || authorized.has(t), `默认助手未授权 ${t}`).toBe(true);
+    }
   });
 
   it('③ 模型实际收到的 tool list ← 唯一作数的判据', async () => {

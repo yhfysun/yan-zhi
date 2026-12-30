@@ -102,6 +102,8 @@ import {
 } from '../services/experience.js';
 import { buildSopIndex, experiencesToSopEntries } from '../services/sop-index.js';
 import { buildToolCatalog, filterCatalogByMounts, type ToolCatalogAction } from '../services/tool-catalog.js';
+import { expandToolAccess } from '../services/agent-tool-access.js';
+import { hasAgentToolAccess, loadAgentToolAccess } from '../services/agent-tool-access-store.js';
 import { listVerificationCodes } from '../services/verification-codes.js';
 import { ensureArtifactDirFor, resolveArtifactDirFor } from '../services/artifact-dir.js';
 import { composeMusic } from '../services/music-render.js';
@@ -6752,7 +6754,15 @@ export async function executeApiTool(
           ? 'activate'
           : ((str(args, 'action') || 'categories') as ToolCatalogAction);
         const mounted = mountedToolNamesForCatalog(userId, agentId, conversationId);
-        const rows = filterCatalogByMounts(collectSearchableTools(userId), mounted);
+        const searchable = collectSearchableTools(userId);
+        const access = loadAgentToolAccess(userId || '', agentId, conversationId);
+        const authorized = hasAgentToolAccess(access)
+          ? expandToolAccess(access, searchable.map((r) => r.name))
+          : new Set<string>();
+        const rows = filterCatalogByMounts(
+          searchable,
+          new Set<string>([...mounted, ...authorized]),
+        );
         if (action === 'detail') {
           return await toolDetail(str(args, 'toolName') || str(args, 'name'), userId);
         }
