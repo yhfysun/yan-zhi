@@ -136,12 +136,15 @@ jobs:
         run: |
           echo "=== dist-release 树 ==="; find dist-release -type f 2>/dev/null || echo "(空)"
 
-      - name: 上传 macOS DMG（${{ matrix.target }}）
+      - name: 上传 macOS DMG / ZIP（${{ matrix.target }}）
         uses: actions/upload-artifact@v7
         with:
           name: macOS-${{ matrix.target }}-DMG
           # 统一产物树：dist-release/desktop/<mode|all>/<版本>/
-          path: dist-release/desktop/${{ matrix.target }}/*/*.dmg
+          # zip 供 MacUpdater（Squirrel.Mac）自动更新；仅有 dmg 会报 ZIP file not provided。
+          path: |
+            dist-release/desktop/${{ matrix.target }}/*/*.dmg
+            dist-release/desktop/${{ matrix.target }}/*/*.zip
           if-no-files-found: error
 
   build-windows:
