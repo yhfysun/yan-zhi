@@ -77,7 +77,8 @@ function defaultSender(title: string, body: string): void | Promise<unknown> {
   const api = (window as any).electronAPI;
   if (api?.rcNotify) return api.rcNotify(title, body);
   if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-    return new Notification(title, { body });
+    new Notification(title, { body });
+    return;
   }
 }
 

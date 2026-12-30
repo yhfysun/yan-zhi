@@ -25,9 +25,15 @@ const videoPayload = ref<{ video: LearningV2VideoRef; storageKey: string; defaul
 
 onMounted(async () => {
   try {
-    const p = await takeChildWindowPayload(kind.value === 'video' ? 'learning-video' : 'note-window');
-    if (kind.value === 'video') videoPayload.value = p || null;
-    else notePayload.value = p || { title: '', content: '', categoryName: '' };
+    if (kind.value === 'video') {
+      videoPayload.value = await takeChildWindowPayload<{
+        video: LearningV2VideoRef; storageKey: string; defaultTitle?: string;
+      }>('learning-video');
+    } else {
+      notePayload.value = await takeChildWindowPayload<{
+        title: string; content: string; categoryName: string;
+      }>('note-window') || { title: '', content: '', categoryName: '' };
+    }
   } catch { /* 无载荷：按空笔记兜底 */ }
   ready.value = true;
 });

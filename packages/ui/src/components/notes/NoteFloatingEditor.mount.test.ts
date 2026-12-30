@@ -109,7 +109,7 @@ describe('浮动笔记编辑器 · 单一渲染态', () => {
     await vi.waitFor(() => {
       expect(apiPost).toHaveBeenCalled();
     });
-    const [url, body] = apiPost.mock.calls[0];
+    const [url, body] = apiPost.mock.calls[0] as unknown as [string, Record<string, unknown>];
     expect(url).toBe('/notes/notes');
     expect(body).toMatchObject({ title: '课程心得', content: '# 课堂笔记\n- 第一条', categoryName: '学习', source: 'learning' });
   });

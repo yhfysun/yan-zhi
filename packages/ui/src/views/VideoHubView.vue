@@ -13,7 +13,7 @@ const active = ref<LearningV2VideoRef | null>(null);
 const paneKey = ref('');
 
 function openVideo(video: LearningV2VideoRef) {
-  let host = video.platform;
+  let host: string = video.platform;
   try { host = new URL(video.url).hostname; } catch { /* 保留 platform 兜底 */ }
   paneKey.value = `hub:${host}`;
   active.value = video;

@@ -65,7 +65,7 @@ async function init() {
           if (!file) return null;
           try {
             const base64 = await fileToBase64(file);
-            const r = await api.post<{ url: string }>('/notes/media', { name: file.name || 'image.png', base64 });
+            const r = await api.post<{ url: string }>('/notes/media', { name: file.name || 'image.png', base64 }) as { url?: string; data?: { url?: string } } | undefined;
             const url = r?.url || r?.data?.url || '';
             if (url) {
               v.insertValue(`\n![${file.name || '图片'}](${url})\n`);
@@ -110,7 +110,7 @@ function onPasteCapture(ev: ClipboardEvent) {
   void (async () => {
     try {
       const b64 = await fileToBase64(file);
-      const r = await api.post<{ url?: string; data?: { url?: string } }>('/notes/media', { name: file.name || 'paste.png', base64: b64 });
+      const r = await api.post<{ url?: string; data?: { url?: string } }>('/notes/media', { name: file.name || 'paste.png', base64: b64 }) as { url?: string; data?: { url?: string } } | undefined;
       const url = r?.url || r?.data?.url || '';
       if (!url) return;
       const md = `\n![${file.name || '图片'}](${url})\n`;

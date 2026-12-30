@@ -50,7 +50,7 @@ describe('modeAgent', () => {
   });
 });
 
-function resolveModeAgentIdsafe(mode: 'office', savedAgent: string): string {
+function resolveModeAgentIdsafe(mode: string, savedAgent: string): string {
   return resolveModeAgentId({
     mode,
     savedAgent,

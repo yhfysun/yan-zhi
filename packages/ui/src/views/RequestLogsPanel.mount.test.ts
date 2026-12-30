@@ -30,7 +30,7 @@ const get = vi.fn(async (url: string) => {
       }],
     } };
   }
-  return { data: { items: [], total: 0, users: [], conversations: [], models: [], calls: 0, tokens: 0, users: 0 } };
+  return { data: { items: [], total: 0, users: [], conversations: [], models: [], calls: 0, tokens: 0 } };
 });
 
 vi.mock('../api/client', () => ({ api: { get: (...args: any[]) => get(args[0] as string) } }));

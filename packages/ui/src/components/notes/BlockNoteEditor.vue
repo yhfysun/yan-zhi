@@ -175,8 +175,8 @@ function selectImageBox(box: HTMLElement) {
       ev.preventDefault();
       ev.stopPropagation();
       const dir = (handle as HTMLElement).dataset.dir || 'se';
-      const startX = ev.clientX;
-      const startY = ev.clientY;
+      const startX = (ev as PointerEvent).clientX;
+      const startY = (ev as PointerEvent).clientY;
       const rect = box.getBoundingClientRect();
       const startW = rect.width;
       const startH = rect.height;

@@ -240,7 +240,7 @@ describe('VideoLessonPane', () => {
     // 编辑态直接渲染导图块，围栏源码不露出，也不强制切预览
     expect(container.querySelector('[data-block-type="mind"]')).toBeTruthy();
     expect(container.querySelector('.lvp-preview')).toBeNull();
-    expect([...container.querySelectorAll('.lvp-editor')].map((e) => e.value).join('')).not.toContain('```mind');
+    expect([...container.querySelectorAll('.lvp-editor')].map((e) => (e as HTMLTextAreaElement).value).join('')).not.toContain('```mind');
     expect([...container.querySelectorAll('.lvp-rail-tabs button')].some((b) => b.textContent?.includes('导图'))).toBe(false);
   });
 

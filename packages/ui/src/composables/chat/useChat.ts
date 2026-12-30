@@ -4112,11 +4112,11 @@ ${q.text}
         return;
       }
       const sendOnce = () => store.sendMessage(userContent, platform, model, undefined, {
-        temperature: agent?.temperature,
-        maxTokens: agent?.maxTokens,
-        topP: agent?.topP,
-        frequencyPenalty: agent?.frequencyPenalty,
-        presencePenalty: agent?.presencePenalty,
+        temperature: agent?.temperature ?? undefined,
+        maxTokens: agent?.maxTokens ?? undefined,
+        topP: agent?.topP ?? undefined,
+        frequencyPenalty: agent?.frequencyPenalty ?? undefined,
+        presencePenalty: agent?.presencePenalty ?? undefined,
         reasoningEffort: resolveReasoningEffort(agent),
         clientMsgId,
         webConnector: agent?.id === 'a_builtin_web_connector_agent'
@@ -4293,11 +4293,11 @@ ${q.text}
     flushingConvs.set(convId, Date.now());
     try {
       await store.sendMessage(text, pm.platform, pm.model, undefined, {
-        temperature: agent?.temperature,
-        maxTokens: agent?.maxTokens,
-        topP: agent?.topP,
-        frequencyPenalty: agent?.frequencyPenalty,
-        presencePenalty: agent?.presencePenalty,
+        temperature: agent?.temperature ?? undefined,
+        maxTokens: agent?.maxTokens ?? undefined,
+        topP: agent?.topP ?? undefined,
+        frequencyPenalty: agent?.frequencyPenalty ?? undefined,
+        presencePenalty: agent?.presencePenalty ?? undefined,
         reasoningEffort: resolveReasoningEffort(agent),
         webConnector: agent?.id === 'a_builtin_web_connector_agent'
           ? webConnectorSelection.value || undefined
@@ -4372,11 +4372,11 @@ ${q.text}
     try {
       const agent = agentStore.selectedAgent;
       await store.regenerate(platform, model, undefined, {
-        temperature: agent?.temperature,
-        maxTokens: agent?.maxTokens,
-        topP: agent?.topP,
-        frequencyPenalty: agent?.frequencyPenalty,
-        presencePenalty: agent?.presencePenalty,
+        temperature: agent?.temperature ?? undefined,
+        maxTokens: agent?.maxTokens ?? undefined,
+        topP: agent?.topP ?? undefined,
+        frequencyPenalty: agent?.frequencyPenalty ?? undefined,
+        presencePenalty: agent?.presencePenalty ?? undefined,
         reasoningEffort: (agent?.config as any)?.reasoningEffort || undefined,
       }, convId);
     } catch (e: any) {
