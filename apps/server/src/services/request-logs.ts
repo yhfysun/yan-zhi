@@ -44,7 +44,7 @@ export interface RequestLogRow {
   uncachedInputRatio: number;
   /** 缓存读取 / (未缓存输入 + 缓存读取)，0~1 */
   cacheHitRatio: number;
-  source: 'usage_event' | 'gateway_usage';
+  source: 'usage_event' | 'gateway_usage' | 'external_usage';
 }
 
 export interface RequestCostMetrics {
@@ -169,6 +169,25 @@ export const REQUEST_LOG_UNION_SQL = `
     LEFT JOIN gateway_client_key k ON k.id = g.key_id
     LEFT JOIN platform p ON p.id = g.platform_id
     LEFT JOIN model mo ON mo.id = g.model_id
+  UNION ALL
+  SELECT e.id AS id, e.created_at AS created_at,
+         e.app AS app,
+         '' AS platform_id,
+         '会话日志' AS platform_name,
+         COALESCE(e.model, '') AS model_id,
+         COALESCE(e.model, '') AS model_name,
+         'ok' AS status,
+         NULL AS status_code,
+         1 AS unpriced,
+         0 AS cost_cny,
+         COALESCE(e.input_tokens, 0) AS input_tokens,
+         COALESCE(e.output_tokens, 0) AS output_tokens,
+         COALESCE(e.cache_read_tokens, 0) AS cache_read_tokens,
+         COALESCE(e.cache_write_tokens, 0) AS cache_write_tokens,
+         NULL AS first_token_ms,
+         NULL AS latency_ms,
+         'external_usage' AS source
+    FROM external_usage_log e
 `;
 
 /** 构建筛选 WHERE 条件（白名单，不接受任意列名） */
@@ -257,6 +276,6 @@ export function mapRequestLogRow(raw: RawRequestLogRow): RequestLogRow {
     latencyMs,
     speedTps: computeSpeedTps({ outputTokens, latencyMs, firstTokenMs }),
     ...deriveCacheRatios(inputTokens, cacheReadTokens),
-    source: raw.source === 'gateway_usage' ? 'gateway_usage' : 'usage_event',
+    source: raw.source === 'gateway_usage' ? 'gateway_usage' : raw.source === 'external_usage' ? 'external_usage' : 'usage_event',
   };
 }

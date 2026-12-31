@@ -10390,3 +10390,27 @@ db.exec(`
   );
   CREATE UNIQUE INDEX IF NOT EXISTS idx_news_digest_day ON news_digest(user_id, day);
 `);
+
+// ═══ 外部应用会话日志用量（2027-01-01，对标 ccswitch「CLI 会话日志」数据源）═══════
+// 扫描 Claude Code / Codex / WorkBuddy 本地 JSONL 得到的逐次调用用量；只读统计，不入账本。
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS external_usage_log (
+      id TEXT PRIMARY KEY,
+      app TEXT NOT NULL,
+      model TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL DEFAULT 0,
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+      cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+      imported_at INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_external_usage_created ON external_usage_log(created_at DESC);
+    CREATE TABLE IF NOT EXISTS external_usage_scan (
+      file_path TEXT PRIMARY KEY,
+      offset INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+} catch { /* 旧库/表已存在等：忽略 */ }

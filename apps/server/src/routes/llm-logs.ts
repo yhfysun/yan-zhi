@@ -15,6 +15,7 @@ import {
   mapRequestLogRow,
   type RequestLogFilters,
 } from '../services/request-logs.js';
+import { importExternalUsageIfDue } from '../services/external-usage-import.js';
 import { REQUEST_LOG_RETENTION_DAYS } from '../services/request-log-retention.js';
 
 const router = Router();
@@ -245,6 +246,8 @@ function parseRequestLogFilters(query: any): RequestLogFilters {
 
 // GET /api/llm/request-logs  统一请求日志明细分页
 router.get('/request-logs', requireAdminLogs, (req: Request, res: Response) => {
+  // 外部应用会话日志（Claude Code / Codex / WorkBuddy）：60s 节流增量导入，失败静默
+  importExternalUsageIfDue();
   const filters = parseRequestLogFilters(req.query || {});
   const { sql, args } = buildRequestLogQuery(filters);
   const { where, args: whereArgs } = buildRequestLogWhere(filters);
@@ -265,6 +268,8 @@ router.get('/request-logs', requireAdminLogs, (req: Request, res: Response) => {
 
 // GET /api/llm/request-logs/overview  顶部汇总（请求数 / 应用 / 供应商 / 模型 / token / 成本）
 router.get('/request-logs/overview', requireAdminLogs, (req: Request, res: Response) => {
+  // 外部应用会话日志（Claude Code / Codex / WorkBuddy）：60s 节流增量导入，失败静默
+  importExternalUsageIfDue();
   const { sql, args } = buildRequestLogOverviewQuery(parseRequestLogFilters(req.query || {}));
   const row = db.prepare(sql).get(...args) as any;
   res.json({
@@ -286,6 +291,8 @@ router.get('/request-logs/overview', requireAdminLogs, (req: Request, res: Respo
 
 // GET /api/llm/request-logs/options  筛选选项（应用 / 供应商 / 模型 / 状态码）
 router.get('/request-logs/options', requireAdminLogs, (req: Request, res: Response) => {
+  // 外部应用会话日志（Claude Code / Codex / WorkBuddy）：60s 节流增量导入，失败静默
+  importExternalUsageIfDue();
   const filters = parseRequestLogFilters(req.query || {});
   const { where, args } = buildRequestLogWhere({ from: filters.from, to: filters.to });
   const base = `FROM (${REQUEST_LOG_UNION_SQL}) t ${where}`;

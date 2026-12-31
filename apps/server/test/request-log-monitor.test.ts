@@ -48,6 +48,12 @@ async function mkDb(): Promise<YzSqliteDb> {
       cost_cny REAL NOT NULL DEFAULT 0, upstream_cost_cny REAL NOT NULL DEFAULT 0,
       updated_at INTEGER NOT NULL, PRIMARY KEY (key_id, month)
     );
+    CREATE TABLE external_usage_log (
+      id TEXT PRIMARY KEY, app TEXT NOT NULL, model TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0, cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+      cache_write_tokens INTEGER NOT NULL DEFAULT 0, imported_at INTEGER NOT NULL DEFAULT 0
+    );
   `);
   db.prepare('INSERT INTO platform VALUES (?, ?)').run('p1', '会话日志');
   db.prepare('INSERT INTO model VALUES (?, ?, ?)').run('m1', 'hy4.1-flash', 'hy4.1-flash');
