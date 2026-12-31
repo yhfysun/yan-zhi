@@ -5432,7 +5432,7 @@ async function runReActLoop(task: LlmTask, params: {
         //   之后的全部历史都进不了 provider 前缀缓存（实测命中 9%）。
         //   现在：system + 任务内静态层（动态记忆）放最前；每轮会变的块挪到历史**之后**。
         //   回退开关：YZ_PROMPT_CACHE_MODE=legacy（恢复旧顺序）。
-        const systemLayer: Message | null = systemPrompt
+        const systemLayer: Message | null = frozenSystemPrompt
           ? { id: 'sys', conversationId: '', role: 'system', content: frozenSystemPrompt, createdAt: 0 }
           : null;
         const stableLayers: Message[] = dynamicMemoryContext
