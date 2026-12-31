@@ -338,4 +338,22 @@ describe('CareerWorkbench 双端模式', () => {
     expect(all).toContain('由你确认');
     expect(all).toContain('不会自动投递');
   });
+
+  it('ships mock-interview studio on desktop grid and mobile single column (2026-12-31)', () => {
+    const STUDIO = readFileSync(resolve(__dirname, '../components/career/CareerInterviewStudio.vue'), 'utf8');
+    // 桌面三栏；移动单列 + 44px 触控 + 安全区让位（career-page 口径）
+    expect(CSS).toContain('.career-interview-layout');
+    expect(CSS).toContain('grid-template-columns: minmax(280px, 340px) minmax(0, 1fr) minmax(260px, 320px)');
+    expect(CSS).toContain('@media (max-width: 900px)');
+    const mobileIdx = CSS.indexOf('@media (max-width: 900px)', CSS.indexOf('.career-interview-layout'));
+    expect(mobileIdx, '★ 面试组件缺 900px 移动断点').toBeGreaterThan(-1);
+    const mobileBlock = CSS.slice(mobileIdx);
+    expect(mobileBlock).toContain('.career-interview-layout');
+    expect(mobileBlock).toContain('grid-template-columns: 1fr');
+    expect(mobileBlock).toContain('min-height: 44px');
+    expect(STUDIO).toContain('career-interview-answer');
+    expect(STUDIO).toContain('career-interview-retro');
+    expect(WORKBENCH).toContain('CareerInterviewStudio');
+    expect(WORKBENCH).toContain("activeTab === 'interview'");
+  });
 });

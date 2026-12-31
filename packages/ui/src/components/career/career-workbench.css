@@ -7196,3 +7196,56 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* 移动端：模拟面试单列 + 触控目标 + 安全区（对齐 career-page 900px 口径） */
+@media (max-width: 900px) {
+  .career-interview-layout {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .career-interview-start {
+    padding: 0 12px 10px;
+    flex-wrap: wrap;
+  }
+
+  .career-interview-select {
+    flex: 1 1 100%;
+    min-height: 44px;
+  }
+
+  .career-interview-start .career-button {
+    flex: 1;
+    min-height: 44px;
+  }
+
+  .career-interview-list {
+    padding: 0 12px 12px;
+    max-height: none;
+  }
+
+  .career-interview-item {
+    padding: 12px;
+    min-height: 56px;
+  }
+
+  .career-interview-answer {
+    min-height: 120px;
+    font-size: 16px; /* 防 iOS 聚焦自动放大 */
+  }
+
+  .career-interview-note {
+    min-height: 44px;
+  }
+
+  .career-interview-actions .career-button,
+  .career-interview-actions button {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .career-interview-main,
+  .career-interview-retro {
+    min-height: 0;
+  }
+}
