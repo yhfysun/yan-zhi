@@ -54,6 +54,15 @@ import {
   isCareerFeedSourceId,
 } from './public-job-feeds.js';
 import { revalidateCareerJob } from './job-revalidation.js';
+import {
+  careerInterviewRetroSummary,
+  finishCareerInterview,
+  getCareerInterview,
+  listCareerInterviews,
+  recordCareerInterviewAnswer,
+  startCareerInterview,
+} from './interview-service.js';
+import type { CareerInterviewQuestion } from './interview-practice.js';
 import type { CareerAiRecommendationResult, CareerAutoSyncResult } from '@yan-zhi/shared';
 
 function sendError(res: Response, status: number, code: string, message: string, details?: unknown): void {
@@ -94,6 +103,11 @@ export interface CareerRouterOptions {
   startBatchJob?: (userId: string, ids: string[]) => BackgroundJob;
   autoSyncJobs?: typeof autoSyncCareerJobs;
   recommendJobs?: (userId: string, options?: CareerRecommendationOptions) => Promise<CareerAiRecommendationResult>;
+  /** 模拟面试题库 AI 生成器（不传 = 确定性题库；返回非法/失败由 service 回退） */
+  generateInterview?: (
+    userId: string,
+    input: { jobTitle: string; company?: string; requirements: string[]; resumeHighlights: string[] },
+  ) => Promise<CareerInterviewQuestion[]>;
 }
 
 function publicJob(job: BackgroundJob): Record<string, unknown> {
@@ -571,6 +585,61 @@ export function createCareerRouter(
       const ids = Array.isArray(req.body?.ids) ? req.body.ids.map((id: unknown) => String(id)) : [];
       res.json({ data: { acknowledged: acknowledgeCareerReminders(userIdOf(req), ids) } });
     });
+  });
+
+  // ── 模拟面试 + 定期复盘（2026-12-31 求职优化，交互协议对齐 WorkBuddy 求职文章）──
+  // POST /interviews 返回完整题库（归档「面试资料」口径）；「每次只问一题、不提前
+  // 展示完整题库」是前端消费协议（逐题渲染），后端一次落库全量题序保证复盘可比。
+  router.post('/interviews', async (req, res) => {
+    try {
+      const session = await startCareerInterview(userIdOf(req), {
+        jobId: typeof req.body?.jobId === 'string' ? req.body.jobId : undefined,
+        jobTitle: typeof req.body?.jobTitle === 'string' ? req.body.jobTitle : undefined,
+        company: typeof req.body?.company === 'string' ? req.body.company : undefined,
+        generateWithAi: options.generateInterview
+          ? async (input) => options.generateInterview!(userIdOf(req), input)
+          : undefined,
+      });
+      res.json({ data: session });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      sendError(res, /不存在/.test(message) ? 404 : /不能为空|必须|非法/.test(message) ? 422 : 500, /不存在/.test(message) ? 'NOT_FOUND' : 'INTERVIEW_START_FAILED', message);
+    }
+  });
+
+  router.get('/interviews', (req, res) => {
+    handle(res, () => res.json({
+      data: listCareerInterviews(userIdOf(req), {
+        jobId: typeof req.query.jobId === 'string' ? req.query.jobId : undefined,
+      }),
+    }));
+  });
+
+  router.get('/interviews/:id', (req, res) => {
+    handle(res, () => res.json({ data: getCareerInterview(userIdOf(req), String(req.params.id)) }));
+  });
+
+  router.post('/interviews/:id/answers', (req, res) => {
+    handle(res, () => res.json({
+      data: recordCareerInterviewAnswer(userIdOf(req), String(req.params.id), {
+        questionIndex: Number(req.body?.questionIndex),
+        answer: String(req.body?.answer || ''),
+        stuck: req.body?.stuck === true,
+        note: req.body?.note == null ? undefined : String(req.body.note),
+      }),
+    }));
+  });
+
+  router.post('/interviews/:id/finish', (req, res) => {
+    handle(res, () => res.json({ data: finishCareerInterview(userIdOf(req), String(req.params.id)) }));
+  });
+
+  router.get('/retros/summary', (req, res) => {
+    handle(res, () => res.json({
+      data: careerInterviewRetroSummary(userIdOf(req), {
+        jobId: typeof req.query.jobId === 'string' ? req.query.jobId : undefined,
+      }),
+    }));
   });
 
   return router;
