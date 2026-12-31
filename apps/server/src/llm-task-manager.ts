@@ -209,6 +209,8 @@ import {
   buildFinishNote, buildDeliveryText,
   type BackgroundSubAgentInfo,
 } from './services/background-subagents.js';
+import { takeBackgroundDeliveryQuota } from './services/subagent-delivery-budget.js';
+import { buildBatonPlanLines } from './services/task-plan-baton.js';
 import { matchUserHooks, denyOnlyToolNames } from './services/user-hooks.js';
 import { guessMime } from './utils/mime.js';
 import { resolveArtifactDirFor, ensureArtifactDirFor } from './services/artifact-dir.js';
@@ -9325,7 +9327,12 @@ async function startBackgroundSubAgent(
  */
 async function deliverSubAgentResult(task: LlmTask, agentName: string, result: string): Promise<void> {
   if (task.abortController.signal.aborted) return; // 整体中止：不投递，避免噪音
-  const text = buildDeliveryText(agentName, capToolResult(result));
+  // ★ 总量预算（2026-12-31 P1-3）：单条 capToolResult 之上，多子代理并发回传
+  //   还有任务级总量上限 —— 超预算的回传全文落盘、上下文只留占位 + 首尾节选 + 路径。
+  //   预算内行为与原先完全一致（capToolResult → buildDeliveryText）。
+  const delivered = capToolResult(result);
+  const quota = takeBackgroundDeliveryQuota(task, delivered);
+  const text = buildDeliveryText(agentName, quota.allowed ? delivered : (quota.overBudgetText || delivered));
   // 主任务仍在跑（含"挂在收尾等待点"）：入队等主循环消费 —— 这条路径保住前端订阅与工具通道
   if (task.status === 'running') {
     task.pendingBackgroundResults.push({ agentName, text });
@@ -11716,13 +11723,10 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
     const plan = loadTaskPlan(opts?.conversationId);
     if (plan) {
       const done = plan.steps.filter((s) => s.status === 'done').length;
-      const lines = plan.steps.map((s, i) => {
-        const mark = s.status === 'done' ? '[x]' : s.status === 'running' ? '[~]' : '[ ]';
-        const evidence = Array.isArray(s.evidence) && s.evidence.length
-          ? `\n   证据：${s.evidence.slice(-5).map(e => `${e.kind}:${e.summary}${e.ref ? `（${e.ref}）` : ''}`).join('；')}`
-          : '';
-        return `${i + 1}. ${mark} ${s.title}${s.note ? ` —— ${s.note}` : ''}${evidence}`;
-      });
+      // ★ 回注体量裁剪（2026-12-31 P1-1）：已完成步骤只保留最近 N 条完整行，
+      //   更早的折叠为汇总行 —— 未完成步骤全量保留，头部进度行与「★ 用法」规则不动。
+      //   纯逻辑在 services/task-plan-baton.ts（单测钉口径）。
+      const lines = buildBatonPlanLines(plan);
       const remaining = plan.steps.length - done;
       const nextStepIndex = plan.steps.findIndex(s => s.status === 'running' || s.status === 'pending');
       const nextStep = nextStepIndex >= 0 ? plan.steps[nextStepIndex] : null;

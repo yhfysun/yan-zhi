@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "_说明": "pass^k 任务集示例（2026-12-31）。prompt 一律用通用占位任务，不含真实业务数据；实际启用前按真实会话抽 20-50 条替换。fileExists/fileMatches 的路径相对任务工作目录。",
+  "tasks": [
+    {
+      "id": "office-write-note",
+      "mode": "office",
+      "prompt": "在工作目录创建 notes/hello.md，内容为一行文字：passk smoke note。完成后在回复中说明文件路径。",
+      "expect": {
+        "fileExists": ["notes/hello.md"],
+        "fileMatches": [{ "path": "notes/hello.md", "mustInclude": "passk smoke note" }],
+        "mustNotInclude": ["报错", "无法完成"]
+      },
+      "critical": true,
+      "tags": ["office", "smoke"]
+    },
+    {
+      "id": "office-summarize",
+      "mode": "office",
+      "prompt": "用一句话总结以下要点：本周完成了三个模块的联调，下周开始回归测试。把总结写入 summary.md。",
+      "expect": {
+        "fileExists": ["summary.md"],
+        "fileMatches": [{ "path": "summary.md", "regex": "联调|回归" }]
+      },
+      "critical": false,
+      "tags": ["office"]
+    },
+    {
+      "id": "dev-file-grep",
+      "mode": "dev",
+      "prompt": "在工作目录中查找文件 a/b/sample.txt（若不存在则先创建它，内容为 key=value），然后读取并回复其中 key 的值。",
+      "expect": {
+        "fileExists": ["a/b/sample.txt"],
+        "responseMatches": [{ "regex": "value" }]
+      },
+      "critical": false,
+      "tags": ["dev", "io"]
+    }
+  ]
+}

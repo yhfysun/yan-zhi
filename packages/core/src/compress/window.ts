@@ -2,6 +2,7 @@
 import type { Message, TokenUsageDetail } from '@yan-zhi/shared';
 import { estimateTokens } from '@yan-zhi/shared';
 import { LlmClient } from '../llm/client';
+import { buildToolCallMap } from './tool-juice';
 import type { Model, Platform } from '@yan-zhi/shared';
 
 /** 摘要记账回调的上下文：`detail` 为 undefined（上游没给 usage）时，调用方按原文估算 */
@@ -316,6 +317,80 @@ export function capStaleToolResults(
     return { ...m, content: capLongText(text, cap) };
   });
   return changed ? out : messages;                  // 无变化返回原引用（避免无谓的响应式/比对开销）
+}
+
+// ────────────────────── 淘汰档（2026-12-31）──────────────────────
+
+/**
+ * 可「整体淘汰」的工具类别：结果**可无损重取**、且旧快照会误导续跑的类型。
+ * ★ 首批只收 `file_read`（最小爆炸半径）：文件内容是**读取时点的快照**，任务推进后
+ *   文件可能已被后续 file_write 改掉 —— 陈旧快照在陈旧区只占预算，重读即可重取。
+ *   file_grep / 搜索类结果**不收**：命中集难以判定"已被覆盖"，误淘会丢信息。
+ */
+export const RETIRE_ELIGIBLE_TOOLS: ReadonlySet<string> = new Set(['file_read']);
+
+/** 淘汰档触发下限（字符）：短结果信息量小、淘汰收益低，不动（保守）。 */
+export const RETIRE_MIN_CHARS = 2 * 1024;
+
+/** 淘汰标记（幂等判据）：已淘汰的占位行重复处理必须 no-op。 */
+export const RETIRED_RESULT_MARKER = '[已淘汰：';
+
+/**
+ * 陈旧区工具结果**淘汰档**（2026-12-31，对齐 Anthropic context editing）：
+ *
+ * 与 `capStaleToolResults` 的关系：cap 是"留首尾节选"（截断）；retire 是对
+ * **可判定必然过期**的类别整条替换为一行占位 —— 保留调用痕迹（模型知道"读过这个文件"）
+ * 与 tool 配对（消息结构不动），只把占预算的旧快照体拿掉。
+ *
+ * 三重保守（上线前必须过 pass^k 任务集对比）：
+ * ① 只动**陈旧区**（排名 ≥ keepRecent×3，与 capStale 同口径）；
+ * ② 只动 `RETIRE_ELIGIBLE_TOOLS` 里的工具，且 toolCallId 必须能在 assistant 的
+ *    toolCalls 里找到（找不到映射的一律不动 —— 测试里常见的"裸 tool 消息"不受影响）；
+ * ③ 只动超过 `RETIRE_MIN_CHARS` 的长结果，且已含淘汰标记的跳过（幂等）。
+ */
+export function retireStaleToolResults(
+  messages: Message[],
+  keepRecent = 6,
+  opts?: { minChars?: number; eligibleTools?: ReadonlySet<string>; staleZoneFactor?: number },
+): Message[] {
+  if (!messages.length || keepRecent < 0) return messages;
+  const minChars = opts?.minChars ?? RETIRE_MIN_CHARS;
+  const eligible = opts?.eligibleTools ?? RETIRE_ELIGIBLE_TOOLS;
+  const staleFactor = opts?.staleZoneFactor ?? 3;
+  const callMap = buildToolCallMap(messages);
+
+  // 与 capStaleToolResults 同口径：按 tool 消息从末尾排名
+  const toolRank = new Map<number, number>();
+  let rank = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === 'tool') { toolRank.set(i, rank); rank++; }
+  }
+
+  let changed = false;
+  const out = messages.map((m, i) => {
+    const r = toolRank.get(i);
+    if (r === undefined) return m;                        // 非 tool 消息不动
+    if (r < keepRecent * staleFactor) return m;           // 次新区不淘汰（cap 负责它）
+    const text = m.content || '';
+    if (text.length < minChars) return m;                 // 短结果不动
+    if (text.includes(RETIRED_RESULT_MARKER)) return m;   // 已淘汰 → 幂等
+    const toolCallId = (m as any).toolCallId || '';
+    const call = toolCallId ? callMap.get(toolCallId) : undefined;
+    if (!call || !eligible.has(call.name)) return m;      // 映射缺失/类别不在白名单 → 不动
+    // 尽量把 path 带进占位行（file_read 的入参是 JSON：{ path }）
+    let pathHint = '';
+    try {
+      const args = JSON.parse(call.input || '{}');
+      if (typeof args?.path === 'string' && args.path) pathHint = ` ${args.path}`;
+    } catch { /* 非法 JSON 入参不阻断，占位行退化为无路径 */ }
+    changed = true;
+    return {
+      ...m,
+      content: `${RETIRED_RESULT_MARKER}${call.name}${pathHint} 的旧快照（原文 ${text.length} 字符，内容可能已过期）`
+        + ' —— 如需当前内容请重新调用该工具读取]',
+    };
+  });
+  return changed ? out : messages;
 }
 
 /** 次新区 assistant 推理过程上限（字符） */

@@ -195,6 +195,19 @@ router.post('/install', requirePluginAdmin, async (req: Request, res: Response) 
     const { base64 } = req.body || {};
     if (typeof base64 !== 'string') { res.status(400).json({ error: '缺少 base64' }); return; }
     const pkg = parsePackageFromZip(Buffer.from(base64, 'base64'));
+    // ★ 内容注入扫描（2026-12-31 P2-2）：插件清单的 description/prompt 等声明文本会进模型
+    //   上下文（Invariant 工具投毒结论）。命中且未显式 force → 422，人工确认后重提交放行。
+    const { scanExtensionObject, hasHighSeverity } = await import('../services/extension-content-scan.js');
+    const scanFindings = pkg.manifests.flatMap((m) => scanExtensionObject(m));
+    if (scanFindings.length > 0 && req.body?.force !== true) {
+      res.status(422).json({
+        error: '插件清单内容扫描命中疑似注入模式，请人工确认后带 force:true 重提交',
+        code: 'CONTENT_SCAN_HIT',
+        findings: scanFindings,
+        requiresConfirmation: hasHighSeverity(scanFindings),
+      });
+      return;
+    }
     const mgr = getPluginManager();
     const conflicts = pkg.manifests.filter((m) => mgr.get(m.id)).map((m) => m.id);
     if (conflicts.length) {

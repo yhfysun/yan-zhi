@@ -4,6 +4,7 @@ import { authMiddleware, getAuthMode } from '../auth.js';
 import { aclExistsSql } from '../services/resource-acl.js';
 import { db, resetBuiltinSkill } from '../db.js';
 import { isSafeSkillFilePath } from '../services/skill-files.js';
+import { scanExtensionObject } from '../services/extension-content-scan.js';
 import { auditSkill } from '../services/skill-audit.js';
 import { prescribeSkills } from '../services/skill-prescription.js';
 import {
@@ -123,13 +124,21 @@ router.post('/:id/model-evaluations', async (req: Request, res: Response) => {
 // POST /api/skills
 router.post('/', (req: Request, res: Response) => {
   const userId = req.user!.userId;
-  const { name, description, triggers, body, category, files, pageAssets, capabilities, alwaysInject } = req.body || {};
+  const { name, description, triggers, body, category, files, pageAssets, capabilities, alwaysInject, force } = req.body || {};
   if (!name || !body) { res.status(400).json({ error: '名称和 body 为必填项' }); return; }
   // 子目录文件（2026-10-06）：[{path, content}]，path 相对 skill 根（禁绝对路径/..）
   const safeFiles = Array.isArray(files)
     ? files.filter((f: any) => f && typeof f.path === 'string' && isSafeSkillFilePath(f.path) && typeof f.content === 'string')
         .map((f: any) => ({ path: String(f.path).replace(/\\/g, '/').trim(), content: String(f.content) }))
     : [];
+
+  // ★ 内容注入扫描（2026-12-31 P2-2）：声明文本会进模型上下文，命中注入模式
+  //   必须人工确认（重提交带 force:true 放行）——提示词约束挡不住工具描述投毒。
+  const scanFindings = scanExtensionObject({ name, description, triggers, body, files: safeFiles });
+  if (scanFindings.length > 0 && force !== true) {
+    res.status(422).json({ error: '内容扫描命中疑似注入模式，请人工确认后带 force:true 重提交', code: 'CONTENT_SCAN_HIT', findings: scanFindings });
+    return;
+  }
 
   const id = uuid();
   const now = Date.now();
@@ -155,6 +164,22 @@ router.patch('/:id', (req: Request, res: Response) => {
 
   const sets: string[] = [];
   const vals: any[] = [];
+  // ★ 内容注入扫描（2026-12-31 P2-2）：PATCH 改声明面（name/description/body/triggers/files）时同样过扫描。
+  if (req.body.name !== undefined || req.body.description !== undefined || req.body.body !== undefined
+    || req.body.triggers !== undefined || req.body.files !== undefined) {
+    const merged: Record<string, unknown> = {
+      name: req.body.name ?? existing.name,
+      description: req.body.description ?? existing.description,
+      body: req.body.body ?? existing.body,
+      triggers: req.body.triggers ?? (() => { try { return JSON.parse(existing.triggers_json || '[]'); } catch { return []; } })(),
+      files: req.body.files ?? (() => { try { return JSON.parse(existing.files_json || '[]'); } catch { return []; } })(),
+    };
+    const scanFindings = scanExtensionObject(merged);
+    if (scanFindings.length > 0 && req.body.force !== true) {
+      res.status(422).json({ error: '内容扫描命中疑似注入模式，请人工确认后带 force:true 重提交', code: 'CONTENT_SCAN_HIT', findings: scanFindings });
+      return;
+    }
+  }
   if (req.body.name !== undefined) { sets.push('name = ?'); vals.push(req.body.name); }
   if (req.body.description !== undefined) { sets.push('description = ?'); vals.push(req.body.description); }
   if (req.body.body !== undefined) { sets.push('body = ?'); vals.push(req.body.body); }

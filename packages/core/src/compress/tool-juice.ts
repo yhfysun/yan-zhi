@@ -320,8 +320,11 @@ export const BUILTIN_JUICE_RULES: JuiceRule[] = [
 /**
  * 从消息列表中构建 toolCallId → { toolName, arguments } 的映射。
  * 遍历 assistant 消息的 toolCalls 数组，匹配每个 toolCallId。
+ *
+ * ★ 2026-12-31 起导出：`capStaleToolResults` 的淘汰档（`retireStaleToolResults`）
+ *   需要按工具名判定可淘汰类别，复用本映射（同一条构建路径，避免两套漂移）。
  */
-function buildToolCallMap(messages: Message[]): Map<string, { name: string; input: string }> {
+export function buildToolCallMap(messages: Message[]): Map<string, { name: string; input: string }> {
   const map = new Map<string, { name: string; input: string }>();
   for (const m of messages) {
     if (m.role !== 'assistant' || !m.toolCalls) continue;
