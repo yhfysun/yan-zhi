@@ -83,7 +83,11 @@
               </div>
               <small>{{ activeGroup.modes.length }} 个</small>
             </header>
-            <div class="mode-card-grid">
+            <div
+              class="mode-card-grid"
+              :class="{ 'is-single': activeGroupSingleColumn }"
+              role="tabpanel"
+            >
               <button
                 v-for="option in activeOptions"
                 :key="option.def.key"
@@ -201,6 +205,13 @@ const activeGroup = computed<ModeGroup | undefined>(
 );
 const activeOptions = computed<ModeOption[]>(
   () => (activeGroup.value?.modes || []).map((def) => toOption(def)),
+);
+/* ★ 2026-12-31 用户实报「hover 换分类面板突然变长」：网格高度跟随内容 → 分类间跳高。
+ *  口径：≤4 个模式退单列（一行一个铺满），>4 双列；网格统一固定 6 行（双列 12 格
+ *  ≥ 当前最大组 11 个），分类切换高度不变，超出部分内部滚动。 */
+const SINGLE_COLUMN_MAX = 4;
+const activeGroupSingleColumn = computed(
+  () => (activeGroup.value?.modes.length || 0) <= SINGLE_COLUMN_MAX,
 );
 const onModeRoute = computed(() => isOnModeRoute(activeMode.value));
 const triggerTitle = computed(() =>
@@ -409,7 +420,9 @@ export default { name: 'ModeSwitcher' };
   --group-accent: var(--color-primary, #38bdf8);
   display: flex;
   width: min(624px, calc(100vw - 24px));
-  max-height: min(480px, calc(100vh - 64px));
+  /* 固定 6 行卡片网格后整体约 600px：480px 旧上限会把面板压到内部滚动，
+   * 这里放宽到能完整容纳固定高度；小屏仍由 calc(100vh - 48px) 兜底。 */
+  max-height: min(624px, calc(100vh - 48px));
   flex-direction: column;
   overflow: hidden;
   border-radius: 10px;
@@ -525,9 +538,9 @@ export default { name: 'ModeSwitcher' };
 }
 
 .mode-group-tab.active {
-  background: color-mix(in srgb, var(--group-accent) 15%, transparent);
+  background: color-mix(in srgb, var(--group-accent) 13%, transparent);
   color: var(--color-text);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--group-accent) 30%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--group-accent) 22%, transparent);
 }
 
 .mode-group-dot {
@@ -536,7 +549,7 @@ export default { name: 'ModeSwitcher' };
   flex: none;
   border-radius: 50%;
   background: var(--group-accent);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--group-accent) 14%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--group-accent) 12%, transparent);
 }
 
 .mode-group-copy {
@@ -610,11 +623,17 @@ export default { name: 'ModeSwitcher' };
   display: grid;
   min-height: 0;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* 固定 6 行（双列 12 格 ≥ 最大组），分类切换高度恒定；少模式组退单列（见 is-single） */
+  grid-template-rows: repeat(6, 66px);
   gap: 7px;
   overflow-y: auto;
   padding: 1px 2px 2px;
   overscroll-behavior: contain;
   scrollbar-width: none;
+}
+
+.mode-card-grid.is-single {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .mode-card {
@@ -638,27 +657,17 @@ export default { name: 'ModeSwitcher' };
 .mode-card:hover:not(:disabled),
 .mode-card:focus-visible {
   outline: none;
-  border-color: color-mix(in srgb, var(--group-accent) 45%, var(--color-border));
-  background: color-mix(in srgb, var(--group-accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--group-accent) 38%, var(--color-border));
+  background: color-mix(in srgb, var(--group-accent) 6%, var(--color-surface));
 }
 
 .mode-card:active:not(:disabled) {
   transform: translateY(1px);
 }
 
-/* ★ 2026-12-31 用户实报「模式没光了」：旧选中态是 accent 混 --color-surface 的 10%，
- *   浅色主题下（surface≈白）几乎不可见，只剩一圈淡边。改为透明底混色（主题无关可见）
- *   + 加一档描边强度 + 外圈辉光，让「当前模式」一眼可辨。 */
 .mode-card.active {
-  border-color: color-mix(in srgb, var(--group-accent) 60%, var(--color-border));
-  background: color-mix(in srgb, var(--group-accent) 14%, transparent);
-  box-shadow:
-    0 0 0 3px color-mix(in srgb, var(--group-accent) 16%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--group-accent) 30%, transparent);
-}
-
-.mode-card.active .mode-card-icon {
-  background: color-mix(in srgb, var(--group-accent) 20%, transparent);
+  border-color: color-mix(in srgb, var(--group-accent) 46%, var(--color-border));
+  background: color-mix(in srgb, var(--group-accent) 10%, var(--color-surface));
 }
 
 .mode-card.disabled {
@@ -763,6 +772,9 @@ export default { name: 'ModeSwitcher' };
 
   .mode-card-grid {
     grid-template-columns: minmax(0, 1fr);
+    /* 触屏点击展开的小屏：恢复自然高度（固定 6 行在小屏放不下） */
+    grid-template-rows: none;
+    grid-auto-rows: 66px;
   }
 }
 

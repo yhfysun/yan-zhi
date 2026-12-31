@@ -74,6 +74,29 @@ describe('发送按钮禁用条件（症状①②）', () => {
     const seg = body.slice(0, body.indexOf('return;'));
     expect(seg, '★ 追加分支内出现 await —— 点"发送"后要先等网络/落盘才入队').not.toMatch(/\bawait\b/);
   });
+
+  describe('★ 追加消息支持附件（2026-12-31 用户实报「暂不支持附件？」）', () => {
+    it('入队分支零 await 地把附件随条目挂进队列（files 第三参），不再拒发', () => {
+      const i = CHAT.indexOf('if (runningConvEarly && store.isConvStreaming(runningConvEarly)) {');
+      const body = CHAT.slice(i, i + 900);
+      expect(body, '★ 追加分支未把附件挂进队列条目').toMatch(/enqueueMessage\(runningConvEarly, [^)]*queuedFiles/);
+      expect(body, '★ 旧「暂不支持附件」的拒发分支还在').not.toContain('暂不支持附件');
+      expect(body, '★ 追加分支里附件还没清（会重复发）').toMatch(/uploadedFiles\.value = \[\]/);
+    });
+
+    it('队列条目带 files 字段；排空/立即发送时走 persistUploadedFiles 统一落盘', () => {
+      expect(STORE, '★ QueuedMessage 缺 files 字段').toMatch(/files\?:\s*Array<\{\s*name/);
+      expect(STORE, '★ enqueueMessage 未接收 files').toMatch(/function enqueueMessage\(\s*[^)]*files\?/);
+      // 排空路径：任务已结束才落盘，不违反入队零 await 约束
+      const f = CHAT.indexOf('async function flushQueuedAfterTask');
+      const body = CHAT.slice(f, CHAT.indexOf('sendMessage(text', f));
+      expect(body, '★ 排空时没有持久化附件').toMatch(/persistUploadedFiles\(convId, pendingFiles\)/);
+      // 立即发送路径：注入前先落盘，失败中止
+      const n = CHAT.indexOf('async function sendQueuedNow');
+      const nbody = CHAT.slice(n, CHAT.indexOf('store.injectQueuedMessage', n));
+      expect(nbody, '★ 立即发送没有先落盘附件').toMatch(/persistUploadedFiles\(convId, item\.files\)/);
+    });
+  });
 });
 
 describe('Markdown 渲染缓存（症状③ · 整页卡）', () => {

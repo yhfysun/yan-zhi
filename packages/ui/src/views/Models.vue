@@ -282,7 +282,7 @@
       <PlatformPresetGrid ref="presetGridRef" :show-head="false" @pick="onPickPreset" @open="onPresetOpen" @custom="onCustomPick" />
       <div class="vendor-manual">
         <el-button type="primary" plain @click="openGenericWebSession">网页 AI 连接器（AFS / 豆包 / 千问 / DeepSeek / 海外模型）</el-button>
-        <el-button type="primary" plain @click="openSubscriptionPlatform">ChatGPT 订阅（Codex OAuth）</el-button>
+        <el-button type="primary" plain @click="openSubscriptionProviders">订阅账号接入（Codex / CodeBuddy / WorkBuddy / Trae CN）</el-button>
         <el-button text type="primary" @click="openManualForm">没找到厂商？手动填写完整表单 →</el-button>
       </div>
     </el-dialog>
@@ -303,6 +303,11 @@
     <SubscriptionPlatformDialog
       v-model="showSubscription"
       :platform-id="subscriptionPlatformId"
+      @saved="onSubscriptionSaved"
+    />
+    <SubscriptionProvidersDialog
+      v-model="showSubscriptionProviders"
+      @open-codex="openSubscriptionPlatform"
       @saved="onSubscriptionSaved"
     />
 
@@ -334,6 +339,7 @@ import AddPresetDialog from '../components/AddPresetDialog.vue';
 import CustomModelDialog from '../components/CustomModelDialog.vue';
 import WebSessionPlatformDialog from '../components/WebSessionPlatformDialog.vue';
 import SubscriptionPlatformDialog from '../components/SubscriptionPlatformDialog.vue';
+import SubscriptionProvidersDialog from '../components/SubscriptionProvidersDialog.vue';
 import type { ModelProviderPreset } from '@yan-zhi/shared';
 
 const store = usePlatformStore();
@@ -352,6 +358,7 @@ const webSessionPreset = ref<ModelProviderPreset | null>(null);
 const webSessionPlatformId = ref('');
 const showSubscription = ref(false);
 const subscriptionPlatformId = ref('');
+const showSubscriptionProviders = ref(false);
 
 /** 新增平台第一步：弹厂商选择；宫格首次打开时由自身 onMounted 加载，之后每次打开刷新「已添加」态 */
 function openAdd() {
@@ -394,6 +401,12 @@ function openSubscriptionPlatform() {
   showVendorPicker.value = false;
   subscriptionPlatformId.value = '';
   showSubscription.value = true;
+}
+
+/** 订阅账号专区（方案 §3.3）：Codex / Trae CN / C 类通用渠道统一入口 */
+function openSubscriptionProviders() {
+  showVendorPicker.value = false;
+  showSubscriptionProviders.value = true;
 }
 
 function onSubscriptionSaved(platformId: string) {

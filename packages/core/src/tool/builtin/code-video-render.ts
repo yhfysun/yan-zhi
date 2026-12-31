@@ -45,14 +45,17 @@ export function buildCodeVideoRenderPlan(input: {
 export class CodeVideoRenderTool implements BuiltInTool {
   name = 'code_video_render';
   description =
-    '代码渲染视频：按「场景即代码」生成 MP4（每个场景是一个 HTML 页，暴露 renderAt(t)，画面元素都是时间 t 的函数），'
-    + '由服务端引擎（本机 Chrome + WebCodecs + ffmpeg）校验项目并渲染。'
-    + '与 api_video_generate 互补：动态排版、数据讲解、字幕/图形精确可控、产品演示用本工具；实拍感、复杂运动用 api_video_generate；小说推文用 novel_tuiwen。'
+    '代码渲染视频：按「场景即代码」的方式生成 MP4（每个场景是一个 HTML 页，暴露 renderAt(t)，'
+    + '所有画面元素都是时间 t 的函数）。与 api_video_generate（大模型直出）互补：'
+    + '★ 本工具适合动态排版、数据讲解、字幕/图形精确可控、产品演示；'
+    + 'api_video_generate 适合实拍感、复杂运动、不可代码化的画面。小说推文请用 novel_tuiwen。'
     + '入参 projectJson 是 project.json 内容字符串（schemaVersion=1 / name / resolution 720p|1080p|1440p|4K / '
     + 'fps / scenes[{id,file,durationSec,transition}] / 可选 audio[{file,gain}]）；'
     + 'scenes[].file 是相对场景目录的 HTML 路径，页面需含 <canvas id="c"> 与 window.renderAt(t)/TOTAL/ready。'
+    + '工具会校验项目、落盘项目文件与渲染计划；真实渲染由服务端引擎（本机 Chrome + WebCodecs + ffmpeg）执行。'
     + '★ 零件级改稿：可选 parts 入参 = {场景id:{占位符:新值}}，场景页把可改文字/数字写成 @@NAME@@ 占位符，'
-    + '只替换对应场景的占位值再渲染，改一个字不重写整段代码。';
+    + '本工具只替换对应场景的占位值再渲染，改一个字不重写整段代码。'
+    + '不升级 Node、不安装外部 CLI。';
 
   inputSchema = {
     type: 'object',

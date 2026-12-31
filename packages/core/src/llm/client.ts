@@ -1423,7 +1423,8 @@ export class LlmClient {
             promptTokens: data.usage.prompt_tokens,
             completionTokens: data.usage.completion_tokens,
             // ★ D1 可观测（2026-10-09）：OpenAI 缓存命中字段
-            cachedTokens: data.usage.prompt_tokens_details?.cached_tokens,
+            // ★ 2027-01-01：与 stream.ts 同口径走归一化（兼容 DeepSeek 顶层 prompt_cache_hit_tokens）
+            cachedTokens: normalizeOpenAiUsage(data.usage).cacheReadTokens,
             // ★ 计价明细（2026-10-17 补）：**协议边界归一化**。此处此前漏了 detail
             //   （流式 parseSSE 有、非流式没有）⇒ 非流式调用（自评/总结/计划重划）
             //   全部走估算，金额虚高。与 stream.ts 同一函数，别在这里另写一套。

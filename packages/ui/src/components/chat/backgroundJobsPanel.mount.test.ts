@@ -173,8 +173,8 @@ describe('BackgroundJobsPanel', () => {
     app.unmount();
   });
 
-  it('完成态显示产物并支持在文件管理器中定位', async () => {
-    const { host, app, reveals, continues } = mount([{
+  it('完成态显示产物并支持在文件管理器中定位；不再出现「继续处理」（2026-12-31 用户实报）', async () => {
+    const { host, app, reveals } = mount([{
       jobId: 'job_bg_3_deadbeef',
       kind: 'package_build',
       status: 'completed',
@@ -188,8 +188,11 @@ describe('BackgroundJobsPanel', () => {
     expect(host.textContent).toContain('pro-setup.exe');
     (host.querySelector('button[aria-label="在文件管理器中显示"]') as HTMLButtonElement).click();
     expect(reveals).toEqual(['D:/release/pro-setup.exe']);
-    ([...host.querySelectorAll('button')] as HTMLButtonElement[]).find(button => button.textContent?.includes('继续处理'))?.click();
-    expect(continues).toEqual(['job_bg_3_deadbeef']);
+    // completed 是终态：整个面板不允许出现任何「继续处理」入口
+    const stray = [...host.querySelectorAll('button')]
+      .find(button => button.textContent?.includes('继续处理'));
+    expect(stray, '已完成任务不应渲染「继续处理」按钮').toBeUndefined();
+    expect(host.textContent).not.toContain('继续处理');
     app.unmount();
   });
 });

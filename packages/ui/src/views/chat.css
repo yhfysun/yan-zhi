@@ -1570,6 +1570,11 @@
   align-items: center;
   scrollbar-width: thin;
 }
+/* ★ 2026-12-31 chip 行移进输入框本体（WorkBuddy 同款）：在 .input-box 内时贴顶部、
+   不再吃外部的 padding-bottom —— 与 textarea/工具条的间距由这里统一管。 */
+.input-box .file-chips {
+  padding: 9px 10px 0 10px;
+}
 .file-chips > * { flex: none; }
 .file-chips::-webkit-scrollbar { height: 4px; }
 .file-chips::-webkit-scrollbar-thumb {

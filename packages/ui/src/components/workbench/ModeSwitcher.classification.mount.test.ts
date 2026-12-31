@@ -1,7 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { computed, createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
 import * as Icons from '@element-plus/icons-vue';
+
+const source = readFileSync(
+  path.join(path.dirname(fileURLToPath(import.meta.url)), 'ModeSwitcher.vue'),
+  'utf8',
+);
 
 const push = vi.fn(async () => true);
 const setMode = vi.fn();
@@ -123,5 +131,31 @@ describe('ModeSwitcher · 分类面板', () => {
     (host.querySelector('.mode-card') as HTMLButtonElement).click();
     expect(requestModeReset).toHaveBeenCalledTimes(1);
     expect(push).not.toHaveBeenCalled();
+  });
+});
+
+describe('ModeSwitcher · 分类面板固定高度（2026-12-31 用户实报 hover 换分类跳高）', () => {
+  it('少模式组（≤4）退单列铺满，is-single 类生效', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    app = createApp(Component);
+    app.component('ElPopover', PopoverStub);
+    app.component('ElIcon', IconStub);
+    for (const [key, component] of Object.entries(Icons)) app.component(key, component as any);
+    app.mount(host);
+    await nextTick();
+
+    const grid = host.querySelector('.mode-card-grid');
+    expect(grid).toBeTruthy();
+    expect(grid?.classList.contains('is-single')).toBe(true);
+  });
+
+  it('网格固定 6 行、单列阈值 4、弹层上限放宽到 624px（源码口径）', () => {
+    expect(source).toContain('grid-template-rows: repeat(6, 66px)');
+    expect(source).toContain('SINGLE_COLUMN_MAX = 4');
+    expect(source).toContain('.mode-card-grid.is-single');
+    expect(source).toContain('max-height: min(624px, calc(100vh - 48px))');
+    // 小屏恢复自然高度
+    expect(source).toContain('grid-template-rows: none');
   });
 });

@@ -46,7 +46,6 @@
           v-if="trajTab !== 'traj'"
           :jobs="currentBackgroundJobs"
           @control="handleBackgroundJobControl"
-          @continue="handleBackgroundJobContinue"
           @reveal="revealBackgroundArtifact"
         />
         <ChatInputArea :compact="trajTab === 'traj'" />
@@ -176,11 +175,8 @@ async function handleBackgroundJobControl(jobId: string, operation: 'pause' | 'r
   const result = await backgroundJobs.control(jobId, operation);
   if (!result.ok) ElMessage.error(result.error || '后台任务控制失败');
 }
-
-async function handleBackgroundJobContinue(jobId: string) {
-  const result = await backgroundJobs.wake(jobId);
-  if (!result.ok) ElMessage.error(result.error || '无法继续处理该后台任务');
-}
+// ★ 2026-12-31 「继续处理」入口已随 BackgroundJobsPanel 移除：completed 是终态，
+//   wakePolicy=resume 在任务完成时本就自动唤醒原会话，手动「继续处理」没有语义。
 
 function revealBackgroundArtifact(path: string) {
   const electron = (window as any).electronAPI;

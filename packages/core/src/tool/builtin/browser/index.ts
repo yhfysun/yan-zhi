@@ -123,15 +123,11 @@ function usesSemanticTarget(args: Record<string, unknown>): boolean {
 function buildRecipeHint(url: string): string {
   try {
     const matched = findRecipesForHost(url);
-    // 2026-12-31 描述瘦身补偿：参数带必填标记（name* 必填 / name? 可选）与一句话说明，
-    // 替代曾写在 browser_run_recipe 描述里的配方参数字典。
-    const paramSummary = (r: { params: Record<string, { required?: boolean; description: string }> }) =>
-      Object.entries(r.params).map(([k, p]) => `${k}${p.required ? '*' : '?'}:${p.description}`).join('；') || '无';
-    const lines = matched.map((r) => `- ${r.id}：${r.description}（参数：${paramSummary(r)}）`);
+    const lines = matched.map((r) => `- ${r.id}：${r.description}（参数：${Object.keys(r.params).join('、') || '无'}）`);
     // form-fill 是通用配方（hosts 为空 = 任意站点），单独补上表单提醒
     const formFill = allRecipes().find((r) => r.id === 'form-fill');
     if (formFill && !matched.some((r) => r.id === 'form-fill')) {
-      lines.push(`- form-fill：${formFill.description}（参数：${paramSummary(formFill)}）—— 字段 ≥2 的任何表单都先考虑它`);
+      lines.push(`- form-fill：${formFill.description}（参数：fields、submit?、submitText?）—— 字段 ≥2 的任何表单都先考虑它`);
     }
     if (!lines.length) return '';
     return `\n【本站可用配方】操作前优先调用 browser_run_recipe：\n${lines.join('\n')}`
@@ -422,7 +418,7 @@ export class BrowserOpenExternalTool implements BuiltInTool {
 // ========== 点击 ==========
 export class BrowserClickTool implements BuiltInTool {
   name = 'browser_click';
-  description = 'Click an element in the browser. 定位：index（编号来自 browser_get_page_content / browser_get_page_info，对动态 hash class、iframe 最稳）、selector（CSS 选择器）、target（语义 {text,role,label}）、x+y（坐标，最后手段）。Uses real mouse movement. 返回 status（ok / ambiguous / not_found / stale_index / rejected / failed）+ pageChanged + urlChanged；歧义附 candidates（选 index 重试），失败附 hint。原生 checkbox 点击会被拒绝（rejected）：改用 browser_fill_form。';
+  description = 'Click an element in the browser. 四种定位方式：index（元素编号，来自 browser_get_page_content / browser_get_page_info 返回的列表）、selector（CSS 选择器）、target（语义定位：按可见文本/role/label 找元素）、x+y（页面坐标）。index 对动态 hash class、iframe 内元素最稳；选择器猜不到时**优先用 target**（例 target:{text:"发布",role:"button"}），不要用 run_script 穷举 DOM；坐标仅在前三者都拿不到时使用。Uses real mouse movement. 返回统一结构：status（ok / ambiguous / not_found / stale_index / invalid_args / rejected / failed）、pageChanged、urlChanged；歧义时附 candidates（可直接选 index 重试），失败时附 hint。★ 点击原生 checkbox 会被拒绝（status=rejected，附整页 checkbox 候选清单）：改用 browser_fill_form 一次勾选，不要逐个点；同一目标被拒 2 次后放行，自定义控件不受限。选择器文本漂移时会自动按「同标签 + 相似文本」重定位（autoRelocated=fuzzy-text），index 失效时先按 selector 快照、再按文本模糊降级。★ 原生表单控件（checkbox / radio / select）不要用它逐个点：原生控件一律用 browser_fill_form —— 可一次填多个、有回读核验与幂等保护，逐个点既多花步数又容易漏勾。本工具用于：自定义下拉/组件库伪控件展开、联想输入选建议项、普通按钮与链接、以及 fill_form 不适用时的兜底。★ 点击「导出 / 下载 / 生成报表」类按钮时，文件会自动落盘（不弹系统保存框），保存路径写在本回执的 downloaded 字段里 —— 直接用文件工具按该路径读取，不要重复点击导出。';
   inputSchema = {
     type: 'object',
     properties: {
@@ -459,7 +455,15 @@ export class BrowserClickTool implements BuiltInTool {
 // ========== 输入文本 ==========
 export class BrowserTypeTool implements BuiltInTool {
   name = 'browser_type';
-  description = 'Type text into an element. 定位：index（编号来自 browser_get_page_content / browser_get_page_info）、selector（CSS）、target（语义定位）、或省略三者输入到当前焦点元素；命中多个返回 candidates 不输入。pressEnter:true 提交表单/搜索（等价输入后按 Enter，不要用 text:"" 表示回车）。走真实键盘输入（CDP Input.insertText，派发编辑事件）：受控组件（React/Vue）、富文本（ProseMirror/Slate/Draft.js）、中文输入法都有效。text 是替换语义（先清空再输入）；返回 applied 回读核验与 status / pageChanged / urlChanged。';
+  description = 'Type text into an element. 定位方式：index（元素编号，来自 browser_get_page_content / browser_get_page_info）、selector（CSS 选择器）、target（语义定位：按可见文本/role/label 找输入框）、或省略三者直接输入到当前焦点元素。选择器猜不到时优先用 target（例 target:{label:"标题"}），不要用 run_script 穷举 DOM；命中多个时返回 candidates 而不输入。输入框目标不明确时先用 browser_get_page_content 找到 textarea/input 的 index。要提交表单/搜索时传 pressEnter:true（等价于输入后按 Enter，不要用 text:"" 来表示回车）。\n'
+    + '★ 走**真实键盘输入**（桌面端经 CDP `Input.insertText`，会派发 beforeinput/input 等编辑事件）：'
+    + '对受控组件（React/Vue）、富文本编辑器（ProseMirror/Slate/Draft.js）、中文输入法场景都有效 —— '
+    + '评论框、发帖框、搜索框这类"看着填了、提交却是空的"问题由它解决。\n'
+    + '★ 参数 text 是**替换**语义（先清空再输入），不是追加。返回里的 applied 字段表示回读核验是否一致；'
+    + '★ 幂等保护（2026-10-19）：写前先读 —— 当前值规范化后已等于/包含目标文本时**不会清空重填**，直接返回 unchanged:true；'
+    + '同一字段连续 2 次未生效会返回 forceStop:true，此时**必须停止重填**，回读一次确认现场并向用户报告，不要换写法继续试。\n'
+    + '★ 返回统一结构：status（ok / ambiguous / not_found / stale_index / failed）、pageChanged、urlChanged；'
+    + 'selector 文本漂移时会按「同标签 + 相似文本」自动重定位（autoRelocated=fuzzy-text）。';
   inputSchema = {
     type: 'object',
     properties: {
@@ -798,7 +802,7 @@ export class BrowserRunLoopTool implements BuiltInTool {
 // ========== 批量填写表单 ==========
 export class BrowserFillFormTool implements BuiltInTool {
   name = 'browser_fill_form';
-  description = 'Fill multiple form fields at once. fields: [{selector?|index?, value, type? "text"|"select"|"checkbox"|"radio"}]，index 与高亮编号 / browser_click 同源；富文本（contenteditable）把 selector/index 指向该 div；可选 submit（true=页面提交按钮 / {selector|index}=指定按钮 / 不传=只填）。一次调用填多个字段并逐字段回读核验，返回各字段当前值与 failed / deferred / skipped 分档。同一页多字段、原生 checkbox/select/radio 场景优先用它。';
+  description = 'Fill multiple form fields at once. Each field: {selector?, index?, value, type?} where type is "text"|"select"|"checkbox"|"radio". index 与高亮编号 / browser_click 同源，可直接替代 selector。For select use label or value. For checkbox/radio set value true/false. 普通输入框与富文本编辑器（contenteditable，如 Slate/ProseMirror/Draft.js）都支持：富文本字段直接传 selector（或 index）指向该 div，value 为要填的纯文本。可选 submit：true=填完点页面上的提交按钮；{selector|index}=点指定按钮；不传=只填不提交。★ 登录表单必须传 submit:true（或指定登录按钮），用户名、密码、点击登录在同一次调用完成，禁止填完停在登录页。返回 state 数组 = 各字段填写后的当前值（回读核验）+ submit 结果。★ 批量效率硬规则（决定快慢）：① 同一页面 2 个及以上待填字段必须一次调用填完，禁止逐个 browser_type；② 原生 checkbox 勾选两个以上必须把全部 index 放进同一次调用（value 传 "true"/"false"），禁止用 browser_click 逐个勾；③ 原生 select 与 radio 并入同一批，替代「点开下拉→再点一项」的两步；④ 已经是目标值的字段不要动它。★ 不适用的控件（保持单步、别浪费调用）：自定义下拉/组件库伪控件（role=combobox|listbox|checkbox|radio|switch，class 含 el-select/ant-select/n-select/select2）、带联想输入（aria-autocomplete）、只读字段——这些用 browser_click 展开后按 index 选。★ 返回分三档：failed=真失败（按原因换定位重试）；deferred=依赖未就绪（上游字段没填/选项异步加载，先填上游再回头补这一项，严禁原样重试）；skipped=fill_form 不支持的控件（改用 browser_click 展开后选）。★ 幂等保护（2026-10-19）：已等于/包含目标值的字段会跳过（不清空重填）；同一字段连续 2 次未生效会标记 forceStop，此时停止重填并汇报，不要用 run_script 反复清空重写。';
   inputSchema = {
     type: 'object',
     properties: {
@@ -1004,7 +1008,7 @@ export class BrowserGetPageContentTool implements BuiltInTool {
   // ★ 本工具就是 2026-10-14 实报的当事人：模型带 maxTextLength 连调 3 次读的是页面
   //   三个不同时刻的状态 —— "相同输入不会产生新结果"对它不成立（见 ToolDefinition 该字段注释）
   readsExternalState = true;
-  description = 'Get the current page content in one call: url + title + visible text body + numbered interactive elements + form state（每个输入框/下拉的字段名、必填与当前值）。看内容 + 找操作目标一步到位；元素 index / selector 可直接作 browser_click / browser_type 的定位参数，click/type/fill_form 后也用它回读确认。只看纯文本用 browser_get_visible_text；要坐标用 browser_get_page_info；要层级结构用 browser_get_dom。可传 tabId 读取指定标签页，多页并行不必切换。';
+  description = 'Get the current page content in one call: url + title + visible text body + numbered interactive elements + form state. 一次拿齐"内容 + 操作目标 + 表单状态"：页面标题/URL、可见正文、带编号的可交互元素清单（每个元素含 index、tag、selector（仅高质量选择器：id/testid/aria/name/placeholder；hash class/路径式省略——定位用 index）、type、name、placeholder、aria-label、value；输入框标注 ←可输入），以及【表单状态】段（页面上每个输入框/文本域/富文本/下拉的字段名、类型、是否必填、**当前值**）与【自上次读取的变化】段（哪些字段从什么变成了什么）。用途：既要看页面说了什么、又要知道点哪里/往哪输入时用它；click/type/fill_form 之后想确认结果也用它 —— **填完表单请以【表单状态】的值为准判断是否生效，不要重复填写**；【自上次读取的变化】为"无"说明上一步动作没改变任何字段，应换定位方式而不是重复同一动作。元素编号 index 可直接作为 browser_click / browser_type 的 index 参数，selector 也可直接作为 selector 参数。只看纯文本用 browser_get_visible_text；只要元素坐标用 browser_get_page_info；要看父子层级结构用 browser_get_dom。可传 tabId 读取指定标签页（来自 browser_new_tab / browser_get_tabs），用于多页并行场景，不必先切换标签页。';
   inputSchema = {
     type: 'object',
     properties: {
@@ -1196,7 +1200,7 @@ export class BrowserGetPageInfoTool implements BuiltInTool {
   name = 'browser_get_page_info';
   // 读**页面当前快照**（元素坐标/编号随页面布局变化）
   readsExternalState = true;
-  description = 'Get current page url, title, and a numbered list of interactive elements with their on-screen coordinates (x/y/w/h), penetrating same-origin iframes and Shadow DOM, up to 300. 与 browser_get_page_content 的区别：不返回正文文本，元素额外带屏幕坐标和 bbox 尺寸。用途：按 x+y 点击、判断元素是否在视口/被遮挡需滚动、配合 browser_screenshot annotate=true 做编号框叠加、按位置筛选。selector 仅高质量回显（hash/路径式省略——定位用 index）。可传 tabId 读取指定标签页。';
+  description = 'Get current page url, title, and a numbered list of interactive elements with their on-screen coordinates (x/y/w/h), penetrating same-origin iframes and Shadow DOM, up to 300. 与 browser_get_page_content 的区别：本工具不返回正文文本，但每个元素额外带屏幕坐标和 bbox 尺寸。用途：需要坐标时用——按 x+y 点击、判断元素在视口内还是被遮挡/需滚动、配合 browser_screenshot 的 annotate=true 做截图编号框叠加、按位置筛选（如"右上角的按钮"）。元素属性同样齐全（index、selector（仅高质量选择器回显，hash/路径式省略——定位用 index）、tag、text、type、name、placeholder、value、ariaLabel、role、select 的 options、checkbox 的 checked）。可传 tabId 读取指定标签页，不必先切换标签页。';
   inputSchema = {
     type: 'object',
     properties: { tabId: { type: 'number', description: '可选：目标标签页 id（来自 browser_new_tab / browser_get_tabs），缺省为当前活动标签页。' } },
@@ -1591,7 +1595,7 @@ export class BrowserListUploadInputsTool implements BuiltInTool {
 
 export class BrowserUploadTool implements BuiltInTool {
   name = 'browser_upload';
-  description = 'Upload a local file into a web page. 三种模式：clickSelector/clickIndex（filechooser 模式，按钮只弹系统选择框不暴露 input 的站点首选）、index/selector（裸露或隐藏 input[type=file]）、dropSelector/dropIndex（HTML5 拖放区）。uploaded=true 只代表 CDP 投递完成；verified=true 才代表页面已接管（出现文件名/进度或网络层有上传请求）。';
+  description = 'Upload a local file into a web page. 上传本地文件到网页。三种用法：①【推荐·filechooser 模式】若「上传」按钮点击后弹出系统文件选择框、页面上看不到 input[type=file]（如抖音创作者平台/番茄等），用 clickSelector 或 clickIndex 指定这个按钮，工具会拦截文件选择器并投递文件；②若页面上有裸露或隐藏的 input[type=file]，先用 browser_list_upload_inputs 取清单，再用 index 或 selector 直接定位（Shadow DOM/嵌套文档也能扫描；多上传口页面必须指定目标）；③【非标准拖放区】页面只接受拖拽上传、没有 file input 时，用 dropSelector/dropIndex 指定 drop zone，工具会用真实本地文件发送 HTML5 dragenter/dragover/drop。★ 只传 clickSelector 时，若既没弹 filechooser 也没找到 input，也会自动尝试把文件拖放到该按钮/区域。★ 结果语义：uploaded=true 只代表 CDP 投递完成；verified=true 才代表页面已接管（出现文件名/进度，或网络层有上传请求）。返回 uploaded=false + code=not_started 表示页面没接收：按 fileInputs（index/accept/near/visible）用 index 精确指定再试，或改用 clickSelector 指向上传按钮；同一文件在同一页连续 2 次这种情况会直接熔断（code=upload_loop），此时应停下来换入口或用 index 指定，不要原样重试。';
   inputSchema = {
     type: 'object',
     properties: {
@@ -1630,7 +1634,11 @@ export class BrowserUploadTool implements BuiltInTool {
 }
 export class BrowserDownloadTool implements BuiltInTool {
   name = 'browser_download';
-  description = '触发下载并等待完成返回保存路径；不传 url/selector 时列出最近的下载记录。点「导出/下载」类按钮文件会自动落盘，路径在 browser_click 回执 downloaded 字段。页面异步生成文件时传 since（browser_click 回执 downloadWatch.beforeSeq）+ waitMs（≤30000）+ expectedFileName 等待终态；大文件转统一后台任务并返回 jobId，进度/控制用 job_status / job_control（桌面支持 pause/resume/cancel）。仅 status=completed 且 verified=true 算成功。';
+  description = '触发下载并等待完成，返回保存路径；不传 url/selector 时列出最近的下载记录。'
+    + '★ 点「导出/下载」类按钮时，文件会**自动落盘**（不会弹系统「另存为」框），保存路径已直接写进 browser_click 回执的 downloaded 字段 —— 拿到路径就用文件工具读取，不要重复点导出。'
+    + '页面异步生成文件时，把 browser_click 回执里的 downloadWatch.beforeSeq 作为 since，并传 waitMs（≤30000）与 expectedFileName 等待终态，避免连续猜查询。'
+    + '大文件会登记为统一后台长任务并返回 jobId；完成时按 wakePolicy 自动通知/续跑，不要持续轮询。需要最新进度或控制时用 job_status/job_control。桌面端支持 pause/resume/cancel，canResume 表示当前是否可续传；Playwright 链路只提供进度，不支持控制。'
+    + '只有 status=completed 且 verified=true 才算成功；file_empty/file_missing/interrupted/cancelled 是失败，no_download/timeout 表示本次窗口内未完成。';
   inputSchema = {
     type: 'object',
     properties: {
@@ -1793,7 +1801,7 @@ export class BrowserDragTool implements BuiltInTool {
 // ========== P1-5 代码模式（2026-10-07） ==========
 export class BrowserRunScriptTool implements BuiltInTool {
   name = 'browser_run_script';
-  description = 'Execute a JavaScript snippet in the current page context and return its JSON-serializable result. 用于把批量提取/循环检查/自洽多步流程收敛为一次执行（如「滚动触发懒加载→收集列表项→返回 JSON」）；单点交互（点击、填字）用 browser_click / browser_type / browser_fill_form。脚本在页面主世界运行（document/window/fetch 可用），用 return 返回可 JSON 序列化的值（直接写 `const x=...; return x;` 即可，自动包一层函数；支持 IIFE / async）。超时 30s，脚本 ≤64000 字符；可传 tabId 在指定标签页执行。同页高频连续执行会被限流（code=script_loop）。';
+  description = 'Execute a JavaScript snippet in the current page context and return its JSON-serializable result. 代码模式：把多步固定操作收敛为一段脚本一次执行（如"滚动到底触发懒加载→收集全部列表项→返回 JSON"），替代多轮 click/scroll/get_page_content。脚本在页面主世界运行，可用 document / window / fetch；返回值必须可 JSON 序列化，用 return 返回（例：return JSON.stringify([...]) 或 return {...}）。★ 直接写 `const x=...; return x;` 即可（工具会自动包一层函数）；也可自己写成 (() => {...})() 或 (async () => {...})()。超时 30s，脚本长度上限 64000 字符。可传 tabId 在指定标签页执行。\n★ 同页连续执行 8 次会附 warning、12 次直接拒绝（code=script_loop）：脚本是用来批量提取/循环的，不是用来试探"哪个元素能点"；找元素请用 browser_get_page_content 拿编号后 browser_click。\n★ 适用边界（重要）：脚本只用于【批量提取数据 / 循环检查 / 一次脚本内自洽的多步流程】。查找并点击某个按钮、往输入框填文字这类单点交互请用 browser_click / browser_type / browser_fill_form —— 它们有元素重定位、防循环计数、回读核验等保护，脚本是裸奔的（选择器失效直接抛错、无任何防护）。页面找不到目标时先用 browser_get_page_content 重新定位，不要写脚本穷举选择器。';
   inputSchema = {
     type: 'object',
     properties: {
@@ -1817,20 +1825,31 @@ export class BrowserRunScriptTool implements BuiltInTool {
   }
 }
 
-/**
- * ★ 2026-12-31 工具描述瘦身（MCP 规范口径：description=接口语义，字典/工作流进 skill 与回执）：
- *   旧版把 8 个配方的参数字典 + 沉淀闭环流程全写进描述（1404 字符，全场最长）。
- *   字典外移补偿通道：① 导航回执【本站可用配方】带参数名与必填标记；② 未知配方报错列可用清单；
- *   ③ 缺必填参数报错逐个点名。描述只留接口语义与行为契约。
- */
+/** 所有浏览器工具类列表 */
 export class BrowserRunRecipeTool implements BuiltInTool {
   name = 'browser_run_recipe';
   // 读+写页面：结果取决于外部站点状态；且内部会做多次动作
   readsExternalState = true;
   description = 'Run a deterministic site recipe in ONE call. 用确定性配方完成整站流程：模型只传参数，'
-    + '上传/等待/填表/回读核验/发布由代码按固定步骤执行，避免在页面上逐页试错。'
-    + `可用配方：${listRecipes().join('、')}（各配方参数与必填标记见导航回执【本站可用配方】，缺必填参数会在执行报错中逐个点名）；`
-    + '另支持 <工作目录>/recipes/*.json 文件配方。表单类任务优先用 form-fill 配方。';
+    + '上传/等待转码/填表/回读核验/合集（系列任务首集必选）/可选点发布全部由代码按固定步骤执行，避免在页面上反复试错。'
+    + `可用配方：${listRecipes().join('、')}。`
+    + 'douyin-publish-video 参数：{ videoPath, title, description, collectionName?, submit? }；'
+    + 'douyin-set-cover 参数：{ coverPath }（视频已上传后、点发布前调用）；'
+    + 'douyin-post-comment 参数：{ videoTitle, comment }（发布后发引导评论）；'
+    + 'douyin-insert-topics 参数：{ editUrl, topics }（作品编辑页把纯文本话题升级成真话题 chip；'
+    + 'topics 为 JSON 数组或空格分隔；幂等、失败即停、不保存 —— 禁止自己写脚本反复清空描述框）。'
+    + 'form-fill 参数：{ fields, submit?, submitText? } —— 任意站点的表单都优先用它：'
+    + 'fields 为 JSON 数组 [{selector, selectors?, value, label?}]（selector 用 get_page_content 编号元素自带的 selector，selectors 是备用选择器），'
+    + '代码会做备用选择器回退与回读核验，一次调用完成填写；submit=true 时还要传 submitText（按钮文本）。'
+    + '★ 发布/封面/评论这三个环节一律先试配方，不要自己逐页点：配方失败返回的现场比手工试错快得多。'
+    + '★ submit 默认 false，只做前置步骤；仅当用户明确要求发布时传 submit:true。'
+    + '★ 文件配方（2026-10-28 任务 2）：除内置配方外，本工具还会加载 <工作目录>/recipes/*.json 里的文件配方'
+    + '（id=文件名；kind 白名单 navigate/upload/fill/fillFromJson/clickText/waitText，≤30 步；内置优先，同名文件被忽略）。'
+    + '★ 沉淀闭环：任务中验证出的多步固定流程（某站签到路径、后台三连点等）建议用 file_write 写成配方 JSON 落盘，'
+    + '下次同站任务直接 browser_run_recipe 一步执行；JSON 字段与内置配方同构（id/description/params/steps/hosts）。'
+    + '★ 被验证码/滑块拦住时返回 blockedByVerification + resumeStep：先 ask_user 请用户完成验证，'
+    + '用户确认后带同一个 resumeStep 再调用本工具续跑（不要重跑全流程、不要重新上传）。'
+    + '★ 配方失败会返回失败步骤与页面现场，**不要重复运行同一配方**，先按原因处理或向用户报告。';
   inputSchema = {
     type: 'object',
     properties: {
@@ -1876,15 +1895,7 @@ export class BrowserRunRecipeTool implements BuiltInTool {
         recipe = loaded.recipes.get(recipeId);
       }
       if (!recipe) {
-        // 2026-12-31 描述瘦身补偿：可用配方带必填参数标记（name* 必填），替代旧描述里的参数字典
-        const available = [...listRecipes(), ...fileRecipeIds]
-          .map((id) => {
-            const r = getRecipe(id);
-            if (!r) return id;
-            const ps = Object.entries(r.params).map(([k, p]) => `${k}${p.required ? '*' : '?'}`).join('、');
-            return `${id}(${ps || '无参数'})`;
-          })
-          .join('、');
+        const available = [...listRecipes(), ...fileRecipeIds].join('、');
         return err(`未知配方「${recipeId}」。可用：${available}${fileRecipeErrors.length ? `\n（注：${fileRecipeErrors.length} 个文件配方加载失败：${fileRecipeErrors.slice(0, 3).join('；')}）` : ''}`);
       }
       const params = (args.params && typeof args.params === 'object')

@@ -275,8 +275,6 @@ vi.mock('@yan-zhi/core', () => ({
   //   白名单 mock 未同步 → 任务加载即 failed（报 No "capStaleToolResults" export）。
   //   透传实现：与生产同语义（只裁 content 长度、不动结构、幂等）。
   capStaleToolResults: (ms) => ms,
-  // ★ 2026-12-31 补：淘汰档（retireStaleToolResults）被 context-view 常态调用 —— 白名单 mock 同步（同 capStaleToolResults 教训）。
-  retireStaleToolResults: (ms) => ms,
   // ★ 2026-12 补：tool-juice（juiceMessages，返回 {messages, stats}）进了主链路，
   //   白名单 mock 不同步 → `No "juiceMessages" export is defined on the "@yan-zhi/core" mock`。
   //   透传：不改消息内容（不屏蔽任何可观测行为），stats 空。

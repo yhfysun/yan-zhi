@@ -318,7 +318,45 @@ describe('⑤ 硬兜底：压缩后仍超限 → 绝不把超长历史直接怼�
 
 // ═══════════════════════════════════════════════════════════════════════════
 describe('⑥ 老推理过程常态压缩（A1）：随上下文组装一起生效', () => {
-  it('旧 assistant reasoningContent 被压缩，最近 keepRecent 条保持原文', async () => {
+  // ★ 2027-01-01（P1-2 前缀缓存）：默认 tail 模式「未超预算不改写历史」→ 常态压缩只在
+  //   legacy 模式或超阈值时发生。原断言保留在 legacy 开关下；tail 语义见下一条。
+  it('旧 assistant reasoningContent 被压缩，最近 keepRecent 条保持原文（legacy 模式）', async () => {
+    process.env.YZ_PROMPT_CACHE_MODE = 'legacy';
+    try {
+      await runLegacyReasoningCase();
+    } finally {
+      delete process.env.YZ_PROMPT_CACHE_MODE;
+    }
+  });
+
+  it('★ tail 模式：未超预算时保持原文（不改写历史 → 前缀缓存不断）', async () => {
+    delete process.env.YZ_PROMPT_CACHE_MODE;
+    const long = 'THINK_START'.padEnd(6000, 'x') + 'THINK_END';
+    seedMessages(2, 100);
+    const ins = db.prepare(
+      'INSERT OR REPLACE INTO message (id, conversation_id, user_id, role, content, reasoning_content, created_at) VALUES (?,?,?,?,?,?,?)',
+    );
+    const ts = Date.now() + 2000;
+    for (let i = 0; i < 6; i++) ins.run(`reason_t_${i}`, CID, UID, 'assistant', 'ok', long, ts + i);
+    const raw = db.prepare(
+      'SELECT id, conversation_id, role, content, reasoning_content, parent_tool_call_id FROM message WHERE conversation_id = ? ORDER BY created_at ASC',
+    ).all(CID).map((r: any) => ({
+      id: r.id, conversationId: r.conversation_id, role: r.role,
+      content: r.content || '', reasoningContent: r.reasoning_content || undefined,
+      parentToolCallId: r.parent_tool_call_id || undefined,
+    }));
+    const r = await buildContextView({
+      conversationId: CID, userId: UID, rawMessages: raw as any,
+      model: mkModel(1_000_000), maxTokens: 100, keepRecent: 2,
+      summaryCache: { ids: [], summary: '' }, persist: false,
+    });
+    const reasoning = r.messages.filter((m: any) => m.id?.startsWith('reason_t_'));
+    expect(reasoning.length).toBe(6);
+    expect(reasoning[0].reasoningContent, '★ 未超预算却改写了历史（前缀缓存被打断）').toBe(long);
+    expect(r.compacted).toBe(false);
+  });
+
+  async function runLegacyReasoningCase() {
     seedMessages(2, 100);
     const ins = db.prepare(
       'INSERT OR REPLACE INTO message (id, conversation_id, user_id, role, content, reasoning_content, created_at) VALUES (?,?,?,?,?,?,?)',
@@ -350,5 +388,5 @@ describe('⑥ 老推理过程常态压缩（A1）：随上下文组装一起生�
     expect(reasoning[0].reasoningContent.length).toBeGreaterThan(0);
     expect(reasoning[0].reasoningContent).toContain('推理过程已压缩');
     expect(r.compacted).toBe(false); // 常态裁剪不应上报「已摘要压缩」事件刷屏
-  });
+  }
 });

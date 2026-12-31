@@ -1170,7 +1170,7 @@ export async function launchNativeRun(jobId: string, runId: string): Promise<voi
         topP: modelParams.topP,
         reasoningEffort: modelParams.reasoningEffort,
       },
-      maxSteps: modelParams.maxReActSteps ?? 0,
+      maxSteps: modelParams.maxReActSteps || 500,
       includeUiTools: false,
       origin: 'agent_job',
       workspaceDir: effectiveWorkspaceDir,

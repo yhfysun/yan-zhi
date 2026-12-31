@@ -103,8 +103,8 @@ describe('发布执行员 · seed 条目结构', () => {
     expect(def.force_sync).toBe(true);
   });
 
-  it('maxReActSteps=0（0 = 不限步数）', () => {
-    expect(JSON.parse(String(builtinPublishAgentDefs[0].config_json))).toEqual({ maxReActSteps: 0 });
+  it('maxReActSteps=500（统一默认 500 步）', () => {
+    expect(JSON.parse(String(builtinPublishAgentDefs[0].config_json))).toEqual({ maxReActSteps: 500 });
   });
 
   it('页面动作只委派 pageAgent', () => {

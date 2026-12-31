@@ -10,4 +10,16 @@ describe('内置插件默认启用迁移', () => {
     expect(INDEX).toContain("key: 'builtin_ops_shell_default_on_v2'");
     expect(INDEX).toContain("ids: ['ops-shell']");
   });
+
+  it('v4 一次性自愈可后装插件旧库 disabled 行（2026-12-31 默认都启动）', () => {
+    expect(INDEX).toContain("key: 'builtin_optional_default_on_v4'");
+    // 三端可选件两端都要拉起
+    expect(INDEX).toContain("'free-ai-quota'");
+    expect(INDEX).toContain("'personal-ledger'");
+    // desktop-manager 仅桌面：MOBILE_MODE 分支不得包含它
+    const v4Block = INDEX.slice(INDEX.indexOf("key: 'builtin_optional_default_on_v4'"));
+    const mobileBranch = v4Block.slice(v4Block.indexOf('?'), v4Block.indexOf(':'));
+    expect(mobileBranch).not.toContain('desktop-manager');
+    expect(v4Block).toContain("'desktop-manager'");
+  });
 });

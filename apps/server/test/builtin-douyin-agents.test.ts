@@ -92,8 +92,8 @@ describe('抖音运营助手 · seed 条目结构', () => {
     expect(builtinDouyinAgentDefs[0].force_sync).toBe(true);
   });
 
-  it('maxReActSteps=0（0 = 不限步数）', () => {
-    expect(JSON.parse(String(builtinDouyinAgentDefs[0].config_json))).toEqual({ maxReActSteps: 0 });
+  it('maxReActSteps=500（统一默认 500 步）', () => {
+    expect(JSON.parse(String(builtinDouyinAgentDefs[0].config_json))).toEqual({ maxReActSteps: 500 });
   });
 
   it('挂 pageAgent + publishAgent（查规则/热点 + 用户要求时执行发布）', () => {

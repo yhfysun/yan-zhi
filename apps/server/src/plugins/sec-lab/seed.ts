@@ -188,7 +188,7 @@ export const secModeAgentDefs: Array<Record<string, unknown>> = [
     ]),
     system_prompt: SEC_AGENT_SYSTEM_PROMPT,
     force_sync: true,
-    config_json: JSON.stringify({ maxReActSteps: 0 }),
+    config_json: JSON.stringify({ maxReActSteps: 500 }),
   },
   // ── 安全子智能体（P4，2026-10-17）：主安全助手按阶段委派 ──────────────────
   // ★ 子体只挂**本阶段需要的工具**：挂得越少，模型越不容易跑题，权限面也越小。
@@ -217,7 +217,7 @@ export const secModeAgentDefs: Array<Record<string, unknown>> = [
 5. 输出结构化清单，供父智能体继续做 Web 面验证。`,
     force_sync: true,
     agent_kind: 'sub',
-    config_json: JSON.stringify({ maxReActSteps: 0 }),
+    config_json: JSON.stringify({ maxReActSteps: 500 }),
   },
   {
     id: 'a_builtin_sec_web_agent',
@@ -240,7 +240,7 @@ export const secModeAgentDefs: Array<Record<string, unknown>> = [
 4. 每条结论必须附请求与响应证据；没有证据就说"未确认"。`,
     force_sync: true,
     agent_kind: 'sub',
-    config_json: JSON.stringify({ maxReActSteps: 0 }),
+    config_json: JSON.stringify({ maxReActSteps: 500 }),
   },
   {
     id: 'a_builtin_sec_report_agent',
@@ -266,7 +266,7 @@ export const secModeAgentDefs: Array<Record<string, unknown>> = [
 7. 最后 sec_report 出报告；格式按用户要求选 markdown / html / sarif。结论先行，每条含证据与修复建议，不夸大。`,
     force_sync: true,
     agent_kind: 'sub',
-    config_json: JSON.stringify({ maxReActSteps: 0 }),
+    config_json: JSON.stringify({ maxReActSteps: 500 }),
   },
   // ── 言智安全官（2026-10-30）：只看自家资产 ──────────────────────────────────
   {
@@ -285,7 +285,7 @@ export const secModeAgentDefs: Array<Record<string, unknown>> = [
     ]),
     system_prompt: SEC_OFFICER_SYSTEM_PROMPT,
     force_sync: true,
-    config_json: JSON.stringify({ maxReActSteps: 0 }),
+    config_json: JSON.stringify({ maxReActSteps: 500 }),
   },
   {
     id: 'a_builtin_sec_source_agent',
@@ -306,7 +306,7 @@ export const secModeAgentDefs: Array<Record<string, unknown>> = [
 5. 完成后输出按严重度分组的清单，交回父智能体汇总。`,
     force_sync: true,
     agent_kind: 'sub',
-    config_json: JSON.stringify({ maxReActSteps: 0 }),
+    config_json: JSON.stringify({ maxReActSteps: 500 }),
   },
   {
     id: 'a_builtin_sec_runtime_agent',
@@ -327,7 +327,7 @@ export const secModeAgentDefs: Array<Record<string, unknown>> = [
 5. 不要尝试访问外部网络目标。`,
     force_sync: true,
     agent_kind: 'sub',
-    config_json: JSON.stringify({ maxReActSteps: 0 }),
+    config_json: JSON.stringify({ maxReActSteps: 500 }),
   },
   {
     id: 'a_builtin_sec_artifact_agent',
@@ -348,7 +348,7 @@ export const secModeAgentDefs: Array<Record<string, unknown>> = [
 5. 密钥类命中要脱敏，并建议轮换而不是只删代码。`,
     force_sync: true,
     agent_kind: 'sub',
-    config_json: JSON.stringify({ maxReActSteps: 0 }),
+    config_json: JSON.stringify({ maxReActSteps: 500 }),
   },
 ];
 

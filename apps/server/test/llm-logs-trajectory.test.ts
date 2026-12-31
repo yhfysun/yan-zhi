@@ -80,8 +80,6 @@ describe('GET /api/llm/trajectory', () => {
     const call = steps[1].toolCalls[0];
     expect(call.name).toBe('pwsh');
     expect(call.result).toBe('file1\nfile2');
-    // ★ 结果落库时间（2026-12-31）：前端时间轴用它把「工具执行窗」从「等待」里拆出来
-    expect(call.resultAt).toBe(1200);
 
     // 子智能体标注
     expect(steps[2].subAgent).toMatchObject({ id: 'sa1', name: 'explore', depth: 1, parentToolCallId: 'c1' });

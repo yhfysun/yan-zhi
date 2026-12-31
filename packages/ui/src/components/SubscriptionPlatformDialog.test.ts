@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(path.join(here, 'SubscriptionPlatformDialog.vue'), 'utf8');
+const providers = readFileSync(path.join(here, 'SubscriptionProvidersDialog.vue'), 'utf8');
 const models = readFileSync(path.resolve(here, '../views/Models.vue'), 'utf8');
 
 describe('SubscriptionPlatformDialog', () => {
@@ -21,8 +22,41 @@ describe('SubscriptionPlatformDialog', () => {
   });
 
   it('模型平台页提供订阅入口，并对订阅平台打开专用对话框', () => {
-    expect(models).toContain('ChatGPT 订阅（Codex OAuth）');
     expect(models).toContain('SubscriptionPlatformDialog');
     expect(models).toContain("if (platform?.protocol === 'subscription')");
+  });
+});
+
+describe('SubscriptionProvidersDialog（订阅账号专区，2026-12-31 方案 §3.3）', () => {
+  it('C 类通用渠道：拉 provider 清单 + 保存凭据 + 删除', () => {
+    expect(providers).toContain("'/subscriptions/generic/providers'");
+    expect(providers).toContain("'/subscriptions/generic/platform'");
+    expect(providers).toContain('/subscriptions/generic/platform/${p.presetKey}');
+    expect(providers).toContain('api.delete');
+  });
+
+  it('腾讯系：本机登录态探测 + 一键导入', () => {
+    expect(providers).toContain("'/subscriptions/generic/tencent/local-status'");
+    expect(providers).toContain("'/subscriptions/generic/tencent/import-local'");
+    expect(providers).toContain('codebuddy-subscription');
+    expect(providers).toContain('workbuddy-subscription');
+  });
+
+  it('Trae CN：授权页登录 + 轮询 + 刷新模型 + 签到', () => {
+    expect(providers).toContain("'/subscriptions/trae/auth/start'");
+    expect(providers).toContain('/subscriptions/trae/auth/${traeAttemptId.value}');
+    expect(providers).toContain("'/subscriptions/trae/refresh-models'");
+    expect(providers).toContain("'/subscriptions/trae/checkin'");
+    expect(providers).toContain("'/subscriptions/trae/checkin/claim'");
+  });
+
+  it('模型平台页以单一入口进订阅专区，并保留 Codex 对话框跳转', () => {
+    expect(models).toContain('订阅账号接入（Codex / CodeBuddy / WorkBuddy / Trae CN）');
+    expect(models).toContain('SubscriptionProvidersDialog');
+    expect(models).toContain('@open-codex="openSubscriptionPlatform"');
+  });
+
+  it('关闭弹窗时取消进行中的 Trae 授权轮询', () => {
+    expect(providers).toContain("api.delete(`/subscriptions/trae/auth/${traeAttemptId.value}`)");
   });
 });

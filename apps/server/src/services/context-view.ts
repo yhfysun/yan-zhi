@@ -27,6 +27,7 @@ import { getLatestMessageSummary, insertMessageSummary, getRuntimeWindow } from 
 // constants.ts 是**零依赖模块**（它自己的注释就写明"必须能被任意模块安全引入"），
 // 因此这里直接静态引用，不需要延迟注入 —— 窗口解析口径必须只有一处。
 import { resolveContextWindow, SAFE_CONTEXT_WINDOW } from '../constants.js';
+import { isPrefixFriendlyMode } from './prompt-layout.js';
 
 /** 合成摘要消息的固定 id：**不属于 `message` 表**，前缀比对时必须剔除 */
 export const SYNTHETIC_SUMMARY_ID = '__summary__';
@@ -254,18 +255,26 @@ export async function buildContextView(opts: BuildContextViewOpts): Promise<Cont
   //   webfetch HTML 等在进 capStale 截断**之前**先走一道规则匹配→格式化压缩。
   //   Juice 保留关键信息（只去噪声行/折叠重复/剥 HTML 标签），capStale 兜底截断超长。
   //   两者叠加，比单独 capStale 在同等信息量下省 30-50% token。
-  payload = juiceMessages(payload, { keepRecent }).messages;
-  // ★ 淘汰档（2026-12-31）：可判定过期类别（file_read 旧快照）整条替换为占位行，
-  //   只动陈旧区（3×keepRecent 外）且映射可查的长结果 —— 比 cap 的"首尾节选"更省，
-  //   又不破坏调用痕迹与 tool 配对。放在 capStale 之前：已淘汰的短占位 cap 自然不再动。
-  payload = retireStaleToolResults(payload, keepRecent);
-  payload = capStaleToolResults(payload, keepRecent);
-  // 老推理过程同样计入 tokenCount（window.ts:420），按相同两档分级压缩；
-  // 只改 reasoningContent 字段、保留非空串（DeepSeek 历史回传要求），不破坏工具配对。
-  payload = capStaleReasoning(payload, keepRecent);
-
   const cw = ContextWindow.forBudget(trigger, keepRecent, keepFirst);
   if (setSummaryModel) setSummaryModel(cw);
+  // ★★★ P1-2（2027-01-01）：前缀缓存友好模式（默认 tail）下，**未逼近预算时不改写历史**。
+  //   下面 ②'/②'' 的常态裁剪会随 keepRecent 窗口滑动逐步改写老消息（每步新跨界的那些）
+  //   → 在历史中段打出字节变化 → 从该位置起的缓存全部失效（命中很难过 80%）。
+  //   对齐 Codex「不重写旧消息、只在超阈值时一次性整理」：payload 未超触发阈值时原样保留，
+  //   超阈值才做 juice/retire/cap 整理（这次整理可能伴随一次压缩，前缀断一次后重新稳定）。
+  //   回退开关：YZ_PROMPT_CACHE_MODE=legacy（恢复每步常态裁剪）。
+  const rewriteStale = !isPrefixFriendlyMode() || cw.tokenCount(payload) > trigger;
+  if (rewriteStale) {
+    payload = juiceMessages(payload, { keepRecent }).messages;
+    // ★ 淘汰档（2026-12-31）：可判定过期类别（file_read 旧快照）整条替换为占位行，
+    //   只动陈旧区（3×keepRecent 外）且映射可查的长结果 —— 比 cap 的"首尾节选"更省，
+    //   又不破坏调用痕迹与 tool 配对。放在 capStale 之前：已淘汰的短占位 cap 自然不再动。
+    payload = retireStaleToolResults(payload, keepRecent);
+    payload = capStaleToolResults(payload, keepRecent);
+    // 老推理过程同样计入 tokenCount（window.ts:420），按相同两档分级压缩；
+    // 只改 reasoningContent 字段、保留非空串（DeepSeek 历史回传要求），不破坏工具配对。
+    payload = capStaleReasoning(payload, keepRecent);
+  }
 
   let compacted = false;
   let mergedCovered = covered;

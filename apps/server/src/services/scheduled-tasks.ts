@@ -594,7 +594,7 @@ export async function runScheduledTask(
         topP: modelParams.topP,
         reasoningEffort: modelParams.reasoningEffort,
       },
-      maxSteps: modelParams.maxReActSteps ?? 0,
+      maxSteps: modelParams.maxReActSteps || 500,
       executionProfile,
     });
     return finishTask(task, convId, now, true);

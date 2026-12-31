@@ -227,6 +227,37 @@
         </div>
         <div v-if="btwAnswer" class="btw-answer">{{ btwAnswer }}</div>
       </div>
+
+      <!-- 附件 chip（2026-12-31 用户实报「图片和文件能不能像 WorkBuddy 一样放输入框」）：
+           chip 行从输入框**外部**下方移进 `.input-box` 内部、textarea 之上 —— 与 WorkBuddy 同款，
+           附件在输入框本体里，发送/追加（含运行中入队）一条视觉流。hover 预览卡保持不变。 -->
+      <div v-if="uploadedFiles.length > 0" class="file-chips">
+        <el-popover
+          v-for="(f, idx) in uploadedFiles"
+          :key="idx"
+          placement="top"
+          trigger="hover"
+          :width="320"
+          :show-after="260"
+          :hide-after="60"
+          :show-arrow="false"
+          popper-class="atp-popper"
+        >
+          <template #reference>
+            <div class="file-chip">
+              <el-icon class="file-chip-icon" :style="{ color: fileTypeMeta(f.name).color }">
+                <component :is="fileTypeMeta(f.name).icon" />
+              </el-icon>
+              <span class="file-chip-name">{{ f.name }}</span>
+              <span class="file-chip-size">{{ formatSize(f.size) }}</span>
+              <el-button size="small" link class="file-chip-remove" @click="removeFile(idx)">
+                <el-icon><Close /></el-icon>
+              </el-button>
+            </div>
+          </template>
+          <AttachmentPreview :file="f" />
+        </el-popover>
+      </div>
       <!-- 运行进度条：登记了任务计划按 步骤x/y 填充；没计划走不定态流动条（表示"在跑，但无步骤可量"） -->
       <div v-if="store.streaming && !store.currentGoal" class="run-progress" :class="{ indeterminate: planTotal === 0 }" aria-hidden="true">
         <div class="run-progress-fill" :style="planTotal > 0 ? { width: planPercent + '%' } : undefined"></div>
@@ -290,6 +321,10 @@
               <el-icon :size="13"><Operation /></el-icon>
             </span>
             <span class="queue-idx">{{ i + 1 }}</span>
+            <!-- ★ 追加消息支持附件（2026-12-31）：带附件的条目给一枚极简角标（数即可，不加 tip 文案） -->
+            <span v-if="q.files?.length" class="queue-attach">
+              <el-icon :size="12"><Document /></el-icon>{{ q.files.length }}
+            </span>
             <div class="queue-text">{{ q.content }}</div>
             <div class="queue-actions">
               <el-tooltip content="立即发送（下一轮调用大模型时带上）" placement="top">
@@ -1168,34 +1203,7 @@
       </div>
     </div>
 
-    <!-- 附件 chip：hover 弹出固定尺寸预览卡（图片等比例缩放 / PDF 首页 / 表格 / 文本 / Word） -->
-    <div v-if="uploadedFiles.length > 0" class="file-chips">
-      <el-popover
-        v-for="(f, idx) in uploadedFiles"
-        :key="idx"
-        placement="top"
-        trigger="hover"
-        :width="320"
-        :show-after="260"
-        :hide-after="60"
-        :show-arrow="false"
-        popper-class="atp-popper"
-      >
-        <template #reference>
-          <div class="file-chip">
-            <el-icon class="file-chip-icon" :style="{ color: fileTypeMeta(f.name).color }">
-              <component :is="fileTypeMeta(f.name).icon" />
-            </el-icon>
-            <span class="file-chip-name">{{ f.name }}</span>
-            <span class="file-chip-size">{{ formatSize(f.size) }}</span>
-            <el-button size="small" link class="file-chip-remove" @click="removeFile(idx)">
-              <el-icon><Close /></el-icon>
-            </el-button>
-          </div>
-        </template>
-        <AttachmentPreview :file="f" />
-      </el-popover>
-    </div>
+    <!-- 附件 chip 已移入 .input-box 内部（见上方 textarea 之前）—— 与 WorkBuddy 输入框同款 -->
 
     <div v-if="inputTooLong" class="long-input-hint">内容较长（{{ input.length }} 字），发送时将自动转为附件</div>
 
@@ -4230,6 +4238,19 @@ onBeforeUnmount(() => {
   font-size: 10px;
   line-height: 15px;
   text-align: center;
+}
+/* 追加条目附件角标（2026-12-31）：极简一枚，数字即可 */
+.queue-attach {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-primary, #c2410c) 12%, transparent);
+  color: var(--color-primary, #c2410c);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
 }
 .queue-text {
   flex: 1 1 auto;

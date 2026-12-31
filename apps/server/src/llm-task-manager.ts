@@ -116,6 +116,8 @@ import {
   type RuntimeContextUpdate,
   type RuntimeContextUpdateKind,
 } from './services/runtime-context.js';
+import { shouldInheritTaskPlan } from './services/task-continuation.js';
+import { assemblePromptMessages, resolvePromptCacheMode } from './services/prompt-layout.js';
 import {
   resolveExperienceBase, resolveSkillDraftsDir, appendExperienceEntry, buildExperienceContextForConversation,
   listExperienceSummaries, type ExperienceKind,
@@ -2048,6 +2050,12 @@ export function createTask(params: {
    * 只追加一段系统提示词（不伪造用户消息、历史消息不动），让模型知道人格/工具面变了。
    */
   modeSwitch?: { from: string; to: string; fromLabel?: string; toLabel?: string };
+  /**
+   * ★ 2027-01-01 P0-3 任务边界隔离：本执行实例是「续跑同一任务」（断点 resume / 自动重放）。
+   *   只有续跑（或 goal 批次、或用户本轮明确说「继续」）才注入旧任务计划当接力棒；
+   *   普通新消息 = 新任务，不继承旧计划（见 services/task-continuation.ts）。
+   */
+  continuation?: boolean;
 }): string {
   // ★ 用户额度闸（2026-11-01）：超限抛错，检查自身失败不阻塞调用（fail-open）。
   try {
@@ -4593,6 +4601,8 @@ export function autoResumeResumableTasks(opts: { maxN?: number } = {}): number {
           workspaceDir: p.workspaceDir || undefined,
           pathGuard: (p.pathGuard === 'strict' || p.pathGuard === 'off' || p.pathGuard === 'ask') ? p.pathGuard : undefined,
           origin: p.origin || 'chat',
+          // ★ P0-3：自动续跑 = 同一任务线的续跑 → 继承旧计划接力棒
+          continuation: true,
         });
         db.prepare("UPDATE llm_task SET status = 'running', updated_at = ? WHERE id = ?").run(Date.now(), r.id);
         resumed++;
@@ -4701,6 +4711,8 @@ async function runReActLoop(task: LlmTask, params: {
   opsContext?: OpsContextInput;
   /** 模式切换（four-mode 2b.5）：只注入系统提示词 */
   modeSwitch?: { from: string; to: string; fromLabel?: string; toLabel?: string };
+  /** ★ P0-3：本轮是续跑同一任务（决定是否回注旧任务计划接力棒） */
+  continuation?: boolean;
 }) {
   const { conversationId: convId, userId, options } = params;
   // ★★★ 运行参数（温度/最大输出/最大步数）**每轮实时读库**，不再用创建任务时的快照。
@@ -4972,6 +4984,12 @@ async function runReActLoop(task: LlmTask, params: {
           // 权限不进提示词；子体里的命令工具会在执行时单独确认。
           canDelegate: true,
           supportsTools,
+          // ★ P0-3 任务边界隔离：只有续跑同一任务才回注旧计划接力棒；新问题不继承旧计划
+          continuation: shouldInheritTaskPlan({
+            continuation: params.continuation,
+            goalId: task.goalId,
+            userContent: params.userContent,
+          }),
         });
     if (task.remoteWorkspace) {
       systemPromptBuilt += [
@@ -5252,6 +5270,15 @@ async function runReActLoop(task: LlmTask, params: {
     // ★ 循环闸门硬停标记（2026-10-10）：同一工具被反复拦截达阈值 → 置位 → 跳出内层循环走收尾
     let forceStoppedByLoopGuard = false;
 
+    // ★★★ P1-1（2027-01-01）：system 正文**本任务运行期内冻结**（前缀缓存）。
+    //   此前每步重新 formatPrunablePrompt(systemPrompt, getPrunedPromptSections(convId)) ——
+    //   模型中途调用 prompt_prune_sections 会改写 system 正文 → 从 system 起整段前缀缓存失效。
+    //   现在正文在任务开跑前算一次；裁剪/恢复在任务内不再改动正文（下一任务自然生效）。
+    const frozenSystemPrompt = systemPromptBuilt
+      ? formatPrunablePrompt(systemPromptBuilt, getPrunedPromptSections(convId), convId).text
+      : '';
+    const promptCacheMode = resolvePromptCacheMode();
+
     // ★ 外层 = 自动接力批次；内层 = 单批 ReAct 步数。
     //   到达单批上限后不终止，而是决策「是否接着做」：接力 → 继续外层；否则 return 收尾。
     //   总批次硬顶 autoContinueHardCap（防失控）；"何时停"由**停滞判定**决定（连续 N 批无进展）。
@@ -5373,25 +5400,21 @@ async function runReActLoop(task: LlmTask, params: {
         }
 
         // 使用后端统一构建的系统提示词（或历史兼容的前端传入）
-        const systemPrompt = systemPromptBuilt;
-        const llmMessages: Message[] = [];
-        if (systemPrompt) {
-          // 2026-12-29：应用模型自裁剪结果（下一次请求起生效），并登记当前可裁剪段清单
-          const prunedPrompt = formatPrunablePrompt(systemPrompt, getPrunedPromptSections(convId), convId).text;
-          llmMessages.push({ id: 'sys', conversationId: '', role: 'system', content: prunedPrompt, createdAt: 0 });
-        }
-        if (dynamicMemoryContext) {
-          llmMessages.push({
-            id: 'sys',
-            conversationId: '',
-            role: 'system',
-            content: dynamicMemoryContext,
-            createdAt: 0,
-          });
-        }
+        // ★★★ P0-1/P0-2（2027-01-01）：前缀缓存友好布局 —— 稳定在前 / 变动在后 / 历史只追加。
+        //   此前工作事实上下文、运行时注入（drain 类）插在**历史之前**且每步变 → 从它开始
+        //   之后的全部历史都进不了 provider 前缀缓存（实测命中 9%）。
+        //   现在：system + 任务内静态层（动态记忆）放最前；每轮会变的块挪到历史**之后**。
+        //   回退开关：YZ_PROMPT_CACHE_MODE=legacy（恢复旧顺序）。
+        const systemLayer: Message | null = systemPrompt
+          ? { id: 'sys', conversationId: '', role: 'system', content: frozenSystemPrompt, createdAt: 0 }
+          : null;
+        const stableLayers: Message[] = dynamicMemoryContext
+          ? [{ id: 'sys', conversationId: '', role: 'system', content: dynamicMemoryContext, createdAt: 0 }]
+          : [];
+        const dynamicLayers: Message[] = [];
         const conversationWorkingContext = getConversationWorkingContext(convId);
         if (conversationWorkingContext) {
-          llmMessages.push({
+          dynamicLayers.push({
             id: `working-context-${step}`,
             conversationId: '',
             role: 'system',
@@ -5404,7 +5427,7 @@ async function runReActLoop(task: LlmTask, params: {
           keys: task.runtimeContextKeys,
         });
         if (runtimeUpdates.length) {
-          llmMessages.push({
+          dynamicLayers.push({
             id: `runtime-context-${runtimeUpdates[0].id}`,
             conversationId: '',
             role: 'system',
@@ -5417,11 +5440,17 @@ async function runReActLoop(task: LlmTask, params: {
             kinds: runtimeUpdates.map((item) => item.kind),
           });
         }
-        llmMessages.push(...messagesToSend.map(m => ({
-          id: m.id, conversationId: '', role: m.role,
-          content: m.content, toolCalls: m.toolCalls,
-          toolCallId: m.toolCallId, providerState: m.providerState, createdAt: m.createdAt,
-        })));
+        const llmMessages: Message[] = assemblePromptMessages<Message>({
+          mode: promptCacheMode,
+          system: systemLayer,
+          stableLayers,
+          dynamicLayers,
+          history: messagesToSend.map(m => ({
+            id: m.id, conversationId: '', role: m.role,
+            content: m.content, toolCalls: m.toolCalls,
+            toolCallId: m.toolCallId, providerState: m.providerState, createdAt: m.createdAt,
+          })),
+        });
 
         // ★★★ C1：发送前把 `已存档: <path>` 标记展开为图片块（视觉模型据此**真正看到**截图）。
         //   放在这里（构建完 llmMessages 之后、发请求之前）—— 是主循环**唯一**的发送前时点。
@@ -11309,6 +11338,8 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
   canDelegate?: boolean;
   /** 原生 function calling 模型不需要文本工具目录；默认按原生 tools 处理。 */
   supportsTools?: boolean;
+  /** ★ P0-3：本轮是续跑同一任务（决定是否回注旧任务计划接力棒；默认 false = 新任务不继承旧计划） */
+  continuation?: boolean;
 }): string {
   const parts: string[] = [];
   const convMounts = loadConversationMounts(opts?.conversationId);
@@ -11705,7 +11736,9 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
   // 于是要么从头再来、要么乱做 —— 这正是长任务"断"的技术根因。
   //
   // 与空间记忆的分工：空间 MEMORY.md 说"做过什么"（流水），本节说"原本计划做什么、还剩什么"（结构）。
-  {
+  // ★ P0-3 任务边界隔离（2027-01-01）：只有续跑同一任务才注入（opts.continuation）；
+  //   同会话里的新问题不继承旧计划 —— 历史消息里的旧计划仍然是上下文，但不再当接力棒强塞。
+  if (opts?.continuation) {
     const plan = loadTaskPlan(opts?.conversationId);
     if (plan) {
       const done = plan.steps.filter((s) => s.status === 'done').length;
@@ -11727,7 +11760,10 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
         lines.join('\n'),
         '',
         '★ 用法（长任务接力规则）：',
-        '- 这份计划是**同一任务跨轮次的接力棒**。开工前先看它，按未完成（[ ]/[~]）的步骤接着做。',
+        '- ★★★ 用户本轮消息**永远优先于这份计划**（2026-12-31 用户实报「新消息还在接着旧任务干」）：',
+        '  如果用户最新消息是一个**新问题 / 新要求**（而不是明确的「继续」），先直接回答/处理新问题；',
+        '  未完成的计划步骤保持原样（不要标记、不要顺手接着做），用户说「继续」时才按计划接力。',
+        '- 这份计划是**同一任务跨轮次的接力棒**。用户要求继续时，先看它，按未完成（[ ]/[~]）的步骤接着做。',
         '- **不要重做已完成（[x]）的步骤**；也不要因为"上下文里没有前面的过程"就从头再来 ——',
         '  已完成步骤的结论可从「空间记忆」与产物文件中获取。',
         '- 每开始一步，先用 task_step 把该步标记为 running（服务端据此记录该步耗时的起点）；',

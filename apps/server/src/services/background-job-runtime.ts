@@ -335,7 +335,8 @@ function controlNativeProcess(
   }
   const finished = finishBackgroundJob(job.id, {
     status: 'cancelled',
-    error: '用户或智能体取消了后台任务',
+    // ★ 取消入口只有 routes/background-jobs.ts 两条 HTTP 路由（用户点按钮），没有智能体路径
+    error: '后台任务已取消',
     checkpoint: snapshot?.status || null,
   });
   stopMonitor(job.id);
@@ -366,7 +367,7 @@ async function controlRemoteNativeProcess(
     }
     const finished = finishBackgroundJob(job.id, {
       status: 'cancelled',
-      error: '用户或智能体取消了远程后台任务',
+      error: '远程后台任务已取消',
       checkpoint: { nativeJobId: id, pid: result.pid, cancelledAt: Date.now() },
     });
     stopMonitor(job.id);

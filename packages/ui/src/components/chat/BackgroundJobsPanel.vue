@@ -135,15 +135,8 @@
           <span v-else-if="isTerminal(job)" class="bj-terminal-error" aria-label="任务异常">
             <el-icon :size="16"><CircleAlert /></el-icon>
           </span>
-          <button
-            v-if="job.status === 'completed'"
-            type="button"
-            class="bj-continue"
-            @click="$emit('continue', job.jobId)"
-          >
-            <el-icon :size="12"><Play /></el-icon>
-            继续处理
-          </button>
+          <!-- ★ 2026-12-31 用户实报「已完成还继续处理？」：completed 是终态，产物交付即任务闭环
+               （wakePolicy=resume 在完成时已自动唤醒原会话），不再渲染「继续处理」按钮。 -->
         </div>
       </article>
     </div>
@@ -174,7 +167,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   control: [jobId: string, operation: 'pause' | 'resume' | 'cancel'];
   reveal: [path: string];
-  continue: [jobId: string];
 }>();
 
 // ★ 取消确认气泡（2026-12-31）：手动受控的 el-popover，一次只开一个；
@@ -442,21 +434,6 @@ onBeforeUnmount(() => {
 .bj-icon-btn:disabled { opacity: .35; cursor: not-allowed; }
 .bj-terminal-ok { color: var(--el-color-success); }
 .bj-terminal-error { color: var(--el-color-danger); }
-.bj-continue {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 26px;
-  padding: 0 8px;
-  border: 1px solid var(--el-border-color);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--el-text-color-secondary);
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
-}
-.bj-continue:hover { border-color: var(--el-color-primary); color: var(--el-color-primary); }
 /* 取消确认气泡（scoped 样式够不到 teleported popper，用全局段：见下方 :global） */
 .bj-cancel-confirm { padding: 2px; }
 .bj-cancel-confirm p {

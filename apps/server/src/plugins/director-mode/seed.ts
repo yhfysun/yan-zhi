@@ -124,7 +124,7 @@ export const mediaStudioAgentDefs: Array<Record<string, unknown>> = [
     force_sync: true,
     agent_kind: 'main',
     category: '多媒体',
-    config_json: JSON.stringify({ maxReActSteps: 0, mode: 'director' }),
+    config_json: JSON.stringify({ maxReActSteps: 500, mode: 'director' }),
   },
   {
     id: AI_DIRECTOR_AGENT_ID,

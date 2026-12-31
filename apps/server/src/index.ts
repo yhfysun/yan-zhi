@@ -1959,8 +1959,9 @@ try {
       await mgr.registerBuiltin(shopOpsManifest, shopOpsModule, true);
     });
     // ★ 随包的可后装插件（--plugins=<optional id> 时打包脚本把它们拷进 builtin）：
-    //   注册为**未启用**（registerBuiltin 默认 enabled=false），插件管理里可见、可手动开启。
-    //   可后装插件的语义就是"装了不等于要用"—— 自动启用会让每个装包用户凭空多出一堆工具与权限。
+    //   registerBuiltin 第三参缺省 enabled=true —— 首次注册即启用（2026-12-31 用户拍板：
+    //   「默认都启动」）。旧库残留 disabled 行由下方 v4 一次性迁移自愈，
+    //   之后用户在插件管理页的停用选择继续永久尊重。
     for (const [id, pkg] of builtinPkgs.byId) {
       if (excludedPlugins.has(id) || mgr.get(id)) continue;
       await mgr.registerBuiltin(pkg.manifest, pkg.entryPath);
@@ -1992,6 +1993,15 @@ try {
             { key: 'builtin_ops_shell_default_on_v2', ids: ['ops-shell'] },
           );
         }
+        // v4：可后装插件（plugins/optional）旧库残留的 disabled 行一次性自愈。
+        // 2026-12-31 用户拍板「默认都启动」：free-ai-quota 曾以 disabled 行落库后一直不出现。
+        // desktop-manager 仅桌面有意义；free-ai-quota / personal-ledger 三端均可。
+        migrations.push({
+          key: 'builtin_optional_default_on_v4',
+          ids: process.env.MOBILE_MODE
+            ? ['free-ai-quota', 'personal-ledger']
+            : ['desktop-manager', 'free-ai-quota', 'personal-ledger'],
+        });
         for (const migration of migrations) {
           const done = db
             .prepare("SELECT value FROM plugin_storage WHERE plugin_id='__app__' AND key=?")
