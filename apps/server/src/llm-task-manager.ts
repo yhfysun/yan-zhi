@@ -12460,7 +12460,8 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
           for (const t of routedPool as any[]) {
             const n = String(t?.function?.name || '');
             if (!n) continue;
-            if (activeSet.has(namespaceOfTool(n))) names.add(n);
+            const ns = namespaceOfTool(n);
+            if (ns && activeSet.has(ns)) names.add(n);
           }
           return names;
         })()
