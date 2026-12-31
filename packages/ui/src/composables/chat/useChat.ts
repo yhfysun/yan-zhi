@@ -30,7 +30,7 @@ let hljs: HighlightApi | null = null;
 void import('../../utils/highlight')
   .then((mod) => { hljs = mod.default; })
   .catch(() => { /* 高亮失败时保持转义纯文本 */ });
-import { useChatStore } from '../../stores/chat';
+import { useChatStore, type QueuedMessage } from '../../stores/chat';
 import { usePlatformStore } from '../../stores/platform';
 import { useMcpStore } from '../../stores/mcp';
 import { useSkillStore } from '../../stores/skill';
@@ -622,6 +622,22 @@ function createChat() {  const router = useRouter();
    */
   const sendingConvs = ref<Set<string>>(new Set());
   const sending = computed(() => sendingConvs.value.has(store.currentConvId || '__draft__'));
+  /**
+   * ★ 草稿锁换绑（2026-12-31 用户实报「新任务首页发不出第二条，像锁了整个应用」）：
+   *   草稿态发送的锁 key 冻结为 '__draft__'，而锁覆盖整个任务 SSE 时长 —— 期间回到
+   *   新任务首页再发第二条，lockKey 还是 '__draft__'，必中锁。修法：sendInner 建会话
+   *   成功后立刻把 '__draft__' 迁到新 convId，草稿锁只护住「建会话 + 发出」那一段。
+   *   holder 是**对象**（{ key }）：每次 send() 持有自己的 holder，换绑只改自己的
+   *   holder.key —— 并行发送（草稿第二条 vs 别的会话）互不覆盖，finally 按 lock.key 释放。
+   */
+  const activeSendLock = ref<{ key: string } | null>(null);
+  function rekeyDraftSendLock(newConvId: string) {
+    const lock = activeSendLock.value;
+    if (!newConvId || newConvId === '__draft__' || !lock || lock.key !== '__draft__') return;
+    sendingConvs.value.delete('__draft__');
+    sendingConvs.value.add(newConvId);
+    lock.key = newConvId;
+  }
   const inputRef = ref<any>();
   const fileInputRef = ref<HTMLInputElement>();
   const uploadedFiles = ref<Array<{ name: string; size: number; type: string; dataUrl: string }>>([]);
@@ -3617,13 +3633,15 @@ async function healStalePlatform() {
     {
       const runningConvEarly = store.currentConvId;
       if (runningConvEarly && store.isConvStreaming(runningConvEarly)) {
-        if (uploadedFiles.value.length > 0) {
-          ElMessage.warning('任务进行中的追加消息暂不支持附件，请等任务结束后再发送带附件的消息');
-          return;
-        }
+        // ★ 追加消息支持附件（2026-12-31 用户实报）：附件（dataUrl）随条目挂进队列，
+        //   入队瞬间保持同步零阻塞（守门 input-send-affordance 硬约束：当年「追加功能
+        //   失效」的教训就是分支被拖慢/被锁拦）；落盘挪到 flushQueuedAfterTask /
+        //   「立即发送」时走 persistUploadedFiles 统一链路，排空时智能体按路径读文件。
+        const queuedFiles = uploadedFiles.value.length > 0 ? [...uploadedFiles.value] : undefined;
+        if (queuedFiles) uploadedFiles.value = [];
         const queueTextEarly = input.value.trim();
-        if (!queueTextEarly) return;
-        store.enqueueMessage(runningConvEarly, queueTextEarly);
+        if (!queueTextEarly && !queuedFiles) return;
+        store.enqueueMessage(runningConvEarly, queueTextEarly || '请分析以下文件', queuedFiles);
         input.value = '';
         // 已入队发送 → 同步清掉草稿，切走再切回不能把这段又填回输入框
         dropDraft(runningConvEarly);
@@ -3639,11 +3657,75 @@ async function healStalePlatform() {
       return;
     }
     sendingConvs.value.add(lockKey);
+    const lock = { key: lockKey };
+    activeSendLock.value = lock;
     try {
       await sendInner();
     } finally {
+      // 按换绑后的 key 释放（草稿发送中途建了会话 → lock.key 已迁到新 convId）；
+      // 原 lockKey 再删一次是 no-op 双保险，不碰其他会话的锁。
+      sendingConvs.value.delete(lock.key);
       sendingConvs.value.delete(lockKey);
+      if (activeSendLock.value === lock) activeSendLock.value = null;
     }
+  }
+
+  /**
+   * 上传附件统一持久化（2026-12-31 从 sendInner 抽出）：保存到服务端/磁盘并把
+   * 「已上传文件」后缀返回给调用方拼进消息正文。
+   * ★ 追加消息（任务运行中入队）与正常发送走**同一条链路** —— 此前追加路径直接拒附件
+   *   （「暂不支持附件」），现在入队前先落盘，排空时按纯文本发送、智能体按路径读文件。
+   * @param convId 归属会话（文件注册/上传目录都挂它）；草稿态传 ''（内部兜底 'default'）
+   * @param files 待持久化的附件（dataUrl 形态）
+   * @returns 需要拼进正文的「\n---\n已上传文件：…」后缀；全部失败时返回失败说明后缀
+   */
+  async function persistUploadedFiles(
+    convId: string,
+    files: Array<{ name: string; size: number; type: string; dataUrl: string }>,
+  ): Promise<string> {
+    if (files.length === 0) return '';
+    const { getPlatformAdapter } = await import('@yan-zhi/core');
+    const adapter = getPlatformAdapter();
+    const upsConvId = convId || 'default';
+    const serverUpload = storesChatAttachmentsOnServer(adapter.platform);
+    const filesDir = serverUpload ? '' : await resolveArtifactDirFor('upload');
+    if (!serverUpload) {
+      try { await adapter.fs.mkdir(filesDir); } catch {}
+    }
+    const fileParts: string[] = [];
+    for (const f of files) {
+      try {
+        let savedName = f.name;
+        let savedPath = '';
+        if (serverUpload) {
+          const saved = await uploadChatAttachmentToServer(upsConvId, f);
+          savedName = saved.name || f.name;
+          savedPath = saved.path;
+        } else {
+          const fileId = 'f_' + ((crypto as any).randomUUID?.().slice(0, 12) || Date.now().toString(36));
+          const newName = fileId + '_' + f.name;
+          const newPath = filesDir + '/' + newName;
+          // dataUrl → 剥出 base64 按原始字节落盘（此前直接把 dataUrl 当文本写入，二进制文件全损坏）
+          const m = f.dataUrl.match(/^data:[^;,]*;base64,([\s\S]+)$/);
+          if (m) {
+            await adapter.fs.writeFileBase64(newPath, m[1]);
+          } else {
+            await adapter.fs.writeFile(newPath, f.dataUrl);
+          }
+          await useFileStore().registerFile({
+            conversationId: convId, name: f.name, path: newPath,
+            category: 'upload', mimeType: f.type, size: f.size, source: 'user',
+          });
+          savedName = f.name;
+          savedPath = newPath;
+        }
+        fileParts.push(`\n[文件: ${savedName} (${formatSize(f.size)}, ${f.type}) 路径: ${savedPath}]`);
+      } catch (e: any) {
+        fileParts.push(`\n[文件: ${f.name} (${formatSize(f.size)}, ${f.type}) 保存失败: ${e?.message || e}]`);
+      }
+    }
+    if (fileParts.length) return '\n---\n已上传文件：' + fileParts.join('');
+    return '';
   }
 
   /**
@@ -3878,6 +3960,9 @@ async function healStalePlatform() {
           taskType: pendingTaskType.value,
         });
         convId = id;
+        // ★ 草稿锁立刻换绑到新会话：否则 '__draft__' 锁挂满整个任务时长，
+        //   期间新任务首页（草稿态）再发任何消息都被锁拒（2026-12-31 实报）。
+        rekeyDraftSendLock(id);
         // ★ 新会话归属该空间 → 工作目录一起对齐（2026-10-23 实报）：草稿态下用户先选了
         //   「第二本」空间再发第一条消息，此前只绑 space_id 不同步目录，全局仍是「第一本」，
         //   后端按「前端显式下发 > 空间目录」取值 → 提示词/工具全落在第一本。
@@ -3936,49 +4021,11 @@ async function healStalePlatform() {
       }
 
       // 保存上传文件到磁盘并把路径告知智能体（智能体可用 file_read 读取）
+      // ★ 2026-12-31 抽成 persistUploadedFiles()：追加消息入队路径共用同一条链路。
       if (files.length > 0) {
         try {
-          const { getPlatformAdapter } = await import('@yan-zhi/core');
-          const adapter = getPlatformAdapter();
-          const upsConvId = convId || 'default';
-          const serverUpload = storesChatAttachmentsOnServer(adapter.platform);
-          const filesDir = serverUpload ? '' : await resolveArtifactDirFor('upload');
-          if (!serverUpload) {
-            try { await adapter.fs.mkdir(filesDir); } catch {}
-          }
-          const fileParts: string[] = [];
-          for (const f of files) {
-            try {
-              let savedName = f.name;
-              let savedPath = '';
-              if (serverUpload) {
-                const saved = await uploadChatAttachmentToServer(upsConvId, f);
-                savedName = saved.name || f.name;
-                savedPath = saved.path;
-              } else {
-                const fileId = 'f_' + ((crypto as any).randomUUID?.().slice(0, 12) || Date.now().toString(36));
-                const newName = fileId + '_' + f.name;
-                const newPath = filesDir + '/' + newName;
-                // dataUrl → 剥出 base64 按原始字节落盘（此前直接把 dataUrl 当文本写入，二进制文件全损坏）
-                const m = f.dataUrl.match(/^data:[^;,]*;base64,([\s\S]+)$/);
-                if (m) {
-                  await adapter.fs.writeFileBase64(newPath, m[1]);
-                } else {
-                  await adapter.fs.writeFile(newPath, f.dataUrl);
-                }
-                await useFileStore().registerFile({
-                  conversationId: convId, name: f.name, path: newPath,
-                  category: 'upload', mimeType: f.type, size: f.size, source: 'user',
-                });
-                savedName = f.name;
-                savedPath = newPath;
-              }
-              fileParts.push(`\n[文件: ${savedName} (${formatSize(f.size)}, ${f.type}) 路径: ${savedPath}]`);
-            } catch (e: any) {
-              fileParts.push(`\n[文件: ${f.name} (${formatSize(f.size)}, ${f.type}) 保存失败: ${e?.message || e}]`);
-            }
-          }
-          if (fileParts.length) userContent = userContent + '\n---\n已上传文件：' + fileParts.join('');
+          const fileSuffix = await persistUploadedFiles(convId, files);
+          if (fileSuffix) userContent = userContent + fileSuffix;
         } catch (e: any) {
           userContent = userContent + '\n---\n[文件保存失败: ' + (e?.message || e) + ']';
         }
@@ -4283,11 +4330,23 @@ ${q.text}
     }
     // 跳过空内容条目，取到第一条非空的为止（链路不能断，否则后续消息卡死在队列里）
     let text = '';
+    let pendingFiles: QueuedMessage['files'] | undefined;
     for (;;) {
       const item = store.takeFirstQueuedMessage(convId);
       if (!item) return;
       const t = item.content.trim();
-      if (t) { text = t; break; }
+      // ★ 条目带附件（2026-12-31 追加消息支持附件）：此处任务已结束、disk 空闲，
+      //   走 persistUploadedFiles 统一链路落盘后拼「已上传文件」后缀（与正常发送同构）。
+      if (item.files?.length) pendingFiles = item.files;
+      if (t || pendingFiles) { text = t; break; }
+    }
+    if (pendingFiles?.length) {
+      try {
+        const fileSuffix = await persistUploadedFiles(convId, pendingFiles);
+        if (fileSuffix) text = (text ? text + '\n' : '') + fileSuffix.trimStart();
+      } catch (e: any) {
+        text = (text ? text + '\n' : '') + '---\n[文件保存失败: ' + (e?.message || e) + ']';
+      }
     }
     const agent = agentStore.selectedAgent;
     flushingConvs.set(convId, Date.now());
@@ -4316,6 +4375,21 @@ ${q.text}
   async function sendQueuedNow(id: string) {
     const convId = store.currentConvId;
     if (!convId) return;
+    // ★ 条目带附件（2026-12-31 追加消息支持附件）：注入是用户显式点击（允许 await），
+    //   先走统一持久化链路落盘、把「已上传文件」后缀拼进 content，再注入 —— 失败则中止
+    //   注入（条目原样留在队列，附件保留），绝不注入一条没有文件路径的半截消息。
+    const item = store.queuedOf(convId).find((q) => q.id === id);
+    if (item?.files?.length) {
+      try {
+        const suffix = await persistUploadedFiles(convId, item.files);
+        const base = item.content.trim() || '请分析以下文件';
+        store.updateQueuedMessage(convId, id, suffix ? base + suffix : base);
+        item.files = undefined;
+      } catch (e: any) {
+        ElMessage.error('附件保存失败，未注入：' + (e?.message || e));
+        return;
+      }
+    }
     // ★ 已结束任务（或注入失败）→ 退回普通发送，起新一轮；点谁发谁（把该条提到队首）。
     const res = await store.injectQueuedMessage(convId, id);
     if (res.ok) {
@@ -4340,6 +4414,11 @@ ${q.text}
     const item = store.queuedOf(convId).find((q) => q.id === id);
     if (!item) return;
     input.value = item.content;
+    // ★ 条目带附件（2026-12-31）：附件一并回输入框（chip 行），用户可增删后再发。
+    if (item.files?.length) {
+      uploadedFiles.value = [...uploadedFiles.value, ...item.files];
+      item.files = undefined;
+    }
     store.removeQueuedMessage(convId, id);
     void nextTick(() => {
       try { (inputRef.value as any)?.focus?.(); } catch { /* ignore */ }

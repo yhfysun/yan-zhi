@@ -146,13 +146,22 @@ export function maybeNoticeCost(
 export function formatCostNotice(
   usedCny: number,
   limitCny: number,
-  opts?: { unpricedCalls?: number; byModel?: Array<{ label: string; cny: number }>; didWriteProgress?: boolean },
+  opts?: { kind?: 'warn' | 'exceeded' | 'hard_stop'; unpricedCalls?: number; byModel?: Array<{ label: string; cny: number }>; didWriteProgress?: boolean },
 ): string {
   const fmt = (n: number) => (Math.abs(n) < 1 ? n.toFixed(4) : n.toFixed(2));
   const lines: string[] = [];
-  lines.push(
-    `本会话累计花费约 ¥${fmt(usedCny)}，已超过你设置的 ¥${fmt(limitCny)} —— 任务继续运行，不会自动停止。`,
-  );
+  // ★ warn 与 exceeded 必须分开说话（2026-12-31 用户实报：¥4.03 触发 80% 预警，
+  //   文案却说「已超过你设置的 ¥5.00」——没过阈值就喊超了，文案说谎）。
+  if (opts?.kind === 'warn') {
+    const pct = limitCny > 0 ? Math.round((usedCny / limitCny) * 100) : 100;
+    lines.push(
+      `本会话累计花费约 ¥${fmt(usedCny)}，已接近你设置的 ¥${fmt(limitCny)}（达 ${pct}%）—— 任务继续运行，不会自动停止。`,
+    );
+  } else {
+    lines.push(
+      `本会话累计花费约 ¥${fmt(usedCny)}，已超过你设置的 ¥${fmt(limitCny)} —— 任务继续运行，不会自动停止。`,
+    );
+  }
   const byModel = (opts?.byModel || []).filter((m) => m.cny > 0);
   if (byModel.length) {
     const total = byModel.reduce((s, m) => s + m.cny, 0) || 1;

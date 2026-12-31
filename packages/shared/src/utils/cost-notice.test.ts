@@ -126,4 +126,16 @@ describe('文案：模板生成，零模型调用', () => {
     expect(formatCostNotice(0.0032, 5)).toContain('¥0.0032');
     expect(formatCostNotice(12.345, 5)).toContain('¥12.35');
   });
+
+  it('★★★ warn 档没过阈值不得说「已超过」（2026-12-31 用户实报：¥4.03 触发 80% 预警却喊超了 ¥5）', () => {
+    const t = formatCostNotice(4.03, 5, { kind: 'warn' });
+    expect(t).toContain('¥4.03');
+    expect(t, '★ 没过阈值就说超过 —— 文案说谎').not.toContain('已超过');
+    expect(t).toContain('¥5.00');
+    expect(t).toContain('不会自动停止');
+    // exceeded 档保持原口径
+    expect(formatCostNotice(5.03, 5, { kind: 'exceeded' })).toContain('已超过');
+    // 不传 kind 兼容旧调用（默认 exceeded 口径）
+    expect(formatCostNotice(5.03, 5)).toContain('已超过');
+  });
 });

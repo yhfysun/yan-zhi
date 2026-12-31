@@ -21,8 +21,6 @@ export const CONVERSATION_USAGE_SCHEMA = `
     unpriced_calls INTEGER NOT NULL DEFAULT 0,
     cost_noticed_units INTEGER NOT NULL DEFAULT 0,
     cost_warned_at INTEGER NOT NULL DEFAULT 0,
-    -- 「本会话不再提醒」（2026-12-31 用户要求）：置 1 后本会话彻底静默（记账照旧）。
-    -- 落库而非前端内存：刷新/换端后静默必须仍然生效，否则按钮形同虚设。
     cost_notice_muted INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL
   );
@@ -96,8 +94,8 @@ export const UPDATE_NOTICE_STATE = `
     cost_warned_at = CASE WHEN excluded.cost_warned_at > 0 THEN excluded.cost_warned_at ELSE cost_warned_at END
 `;
 
-/** 「本会话不再提醒」：会话可能还没账（无 usage 行）⇒ upsert 兜底建零行 */
-export const SET_NOTICE_MUTED = `
+/** 「本会话不再提醒」（2026-12-31）：静默标记落库（记账照旧，只是不再发提醒） */
+export const SET_NOTICE_MUTE = `
   INSERT INTO conversation_usage (conversation_id, updated_at, cost_notice_muted)
   VALUES (?,?,?)
   ON CONFLICT(conversation_id) DO UPDATE SET

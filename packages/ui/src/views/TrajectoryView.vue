@@ -68,19 +68,17 @@
       </div>
     </div>
 
-    <!-- 泳道时间轴：可折叠隐藏；时长维度支持横向缩放（按钮 / Ctrl+滚轮），缩放后出现横向滚动条 -->
-    <div v-if="viewMode === 'traj' && hasTimeline" class="timeline" ref="tlRef" @wheel="onTlWheel">
+    <!-- 泳道时间轴：收起后整块只剩一个小图标（不占一行）；缩放去掉 −/＋/还原 按钮，
+         改为底部概览窗 —— 拖窗体=平移，拖左右边缘=拉宽/拉窄（即缩放），Ctrl+滚轮保留 -->
+    <button v-if="viewMode === 'traj' && hasTimeline && tlCollapsed" type="button" class="tl-mini"
+      title="展开时间轴" @click="tlCollapsed = false"><el-icon><Clock /></el-icon></button>
+    <div v-else-if="viewMode === 'traj' && hasTimeline" class="timeline" ref="tlRef" @wheel="onTlWheel">
       <div class="tl-bar">
-        <button type="button" class="tl-toggle" @click="tlCollapsed = !tlCollapsed">
-          <span class="tl-arrow">{{ tlCollapsed ? '▸' : '▾' }}</span><span>时间轴</span>
+        <button type="button" class="tl-toggle" title="收起（只剩一个图标）" @click="tlCollapsed = true">
+          <span class="tl-arrow">▾</span><span>时间轴</span>
         </button>
-        <div v-if="!tlCollapsed && dim === 'duration'" class="tl-zoom">
-          <button type="button" title="缩小" @click="zoomStep(-1)">−</button>
-          <button type="button" title="放大（Ctrl+滚轮亦可）" @click="zoomStep(1)">＋</button>
-          <button v-if="tlZoom > 1" type="button" title="还原 1:1" @click="tlZoom = 1">⤾</button>
-        </div>
       </div>
-      <div v-show="!tlCollapsed" class="tl-scroll">
+      <div class="tl-scroll" ref="tlScrollRef" @scroll.passive="onTlScroll">
         <div class="tl-inner" :style="{ width: tlZoom * 100 + '%' }">
           <div class="tl-lanes">
             <div class="tl-lane">
@@ -121,7 +119,15 @@
           </div>
         </div>
       </div>
-      <div v-if="!tlCollapsed && (tlHint || tlAggregated)" class="tl-hint">
+      <!-- 概览窗：轨道=全时段，窗体=当前视窗。拖窗体平移、拖左右边缘拉宽/拉窄（缩放），双击还原 1:1 -->
+      <div v-if="dim === 'duration'" class="tl-overview" @pointerdown="onOverviewTrackDown">
+        <div class="tl-win" :style="{ left: tlWinLeft + '%', width: tlWinWidth + '%' }"
+          @pointerdown.stop="onWinPan" @dblclick="resetTlZoom">
+          <span class="tl-grip grip-l" @pointerdown.stop.prevent="onGripDown($event, 'l')"></span>
+          <span class="tl-grip grip-r" @pointerdown.stop.prevent="onGripDown($event, 'r')"></span>
+        </div>
+      </div>
+      <div v-if="tlHint || tlAggregated" class="tl-hint">
         <span v-if="tlHint">{{ tlHint }}</span>
         <span v-if="tlHint && tlAggregated" class="tl-hint-sep">·</span>
         <span v-if="tlAggregated">步数较多，已按密度聚合为离散柱：柱越实＝该段步数越密</span>
@@ -171,7 +177,10 @@
             <span class="step-badge" :class="row.s.type">{{ typeLabel(row.s) }}</span>
             <span v-if="row.s.subAgent" class="step-sub" :title="'只看 ' + row.s.subAgent.name" @click.stop="focusSubAgent(row.s.subAgent.id)">{{ row.s.subAgent.name }}</span>
             <span class="sh-sum">{{ stepSummary(row.s) }}</span>
-            <span class="sh-round">第 {{ stepPos[row.s.id]?.turn || 1 }} 轮</span>
+            <!-- ★ 2026-12-31 用户实报「都是第 1 轮没啥好显示的」：轮号只在轮首（用户行）标注，
+                 工具/助手行改标全局步骤号 —— 行内不再重复轮号，第 N 步与右侧详情「第 X 轮 · 第 Y 步」同口径 -->
+            <span v-if="row.s.type === 'user'" class="sh-round">第 {{ stepPos[row.s.id]?.turn || 1 }} 轮</span>
+            <span v-else class="sh-round">第 {{ stepPos[row.s.id]?.idx || 1 }} 步</span>
             <span v-if="row.s.tokens" class="sh-tok">{{ fmtNum(row.s.tokens) }}</span>
             <span v-if="row.s.durationMs" class="sh-dur">{{ (row.s.durationMs / 1000).toFixed(1) }}s</span>
             <span class="sh-time">{{ fmtTime(row.s.createdAt) }}</span>
@@ -268,7 +277,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { Back, Search, Download } from '@element-plus/icons-vue';
+import { Back, Search, Download, Clock } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { api } from '../api/client';
 import { computeTrajGaps } from '../utils/traj-timeline';
@@ -302,21 +311,109 @@ const visibleCount = ref(120);
 const stepsRef = ref<HTMLElement | null>(null);
 const tlRef = ref<HTMLElement | null>(null);
 
-/* 时间轴折叠 / 缩放（2026-12-31 用户实报：整条轴挤在一起看不出啥，要能放大细看，也要能收起来让位给步骤流） */
+/* 时间轴折叠 / 缩放（2026-12-31 用户定稿：① 收起后不占整行 —— 只剩一个小图标；
+   ② 删掉 −/＋/还原 三个缩放按钮；③ 缩放/平移全走底部概览窗（主流 minimap 惯例）：
+   拖窗体=平移，拖左右边缘=拉宽/拉窄（即缩放），双击窗体还原 1:1，Ctrl+滚轮保留。 */
 const tlCollapsed = ref(false);
 const tlZoom = ref(1);
-function zoomStep(dir: number) {
-  const next = dir > 0 ? tlZoom.value * 1.3 : tlZoom.value / 1.3;
-  tlZoom.value = next < 1.02 ? 1 : Math.min(24, next);
+const tlScrollRef = ref<HTMLElement | null>(null);
+/** 概览窗左缘在轨道上的位置（%）；窗宽 = 100 / zoom，互为倒数 */
+const tlWinLeft = ref(0);
+const tlWinWidth = computed(() => 100 / tlZoom.value);
+const TL_ZOOM_MAX = 24;
+function clampWinLeft(v: number) { return Math.max(0, Math.min(100 - tlWinWidth.value, v)); }
+/** 概览窗位置 → 原生 scrollLeft（窗体与视窗一一映射） */
+function scrollFromWin(left: number) {
+  const el = tlScrollRef.value; if (!el) return;
+  const max = el.scrollWidth - el.clientWidth;
+  const span = 100 - tlWinWidth.value;
+  el.scrollLeft = span > 0 ? (left / span) * max : 0;
 }
+/** 原生滚动（键盘/触控拖内容）→ 回写概览窗位置 */
+function onTlScroll() {
+  const el = tlScrollRef.value; if (!el) return;
+  const max = el.scrollWidth - el.clientWidth;
+  tlWinLeft.value = max > 0 ? (el.scrollLeft / max) * (100 - tlWinWidth.value) : 0;
+}
+function applyZoom(next: number, keepLeft = tlWinLeft.value) {
+  tlZoom.value = Math.max(1, Math.min(TL_ZOOM_MAX, next));
+  tlWinLeft.value = clampWinLeft(keepLeft);
+  // scrollWidth 随 tlZoom 变化，等 DOM 更新后再按窗体位置对齐视窗
+  nextTick(() => scrollFromWin(tlWinLeft.value));
+}
+function zoomStep(dir: number) { applyZoom(dir > 0 ? tlZoom.value * 1.3 : tlZoom.value / 1.3); }
+function resetTlZoom() { applyZoom(1, 0); }
 function onTlWheel(e: WheelEvent) {
   if (tlCollapsed.value || dim.value !== 'duration') return;
   if (!(e.ctrlKey || e.metaKey)) return; // 普通滚动留给页面；触控板捏合 = ctrl+wheel
   e.preventDefault();
   zoomStep(e.deltaY < 0 ? 1 : -1);
 }
+/** 拖窗体 = 平移视图（窗体在轨道上移动的百分比等比映射为 scrollLeft） */
+function onWinPan(e: PointerEvent) {
+  if (tlZoom.value <= 1.02) return; // 1:1 无可平移
+  const track = (e.currentTarget as HTMLElement).parentElement as HTMLElement;
+  const target = e.currentTarget as HTMLElement;
+  const startX = e.clientX, startLeft = tlWinLeft.value;
+  try { target.setPointerCapture(e.pointerId); } catch { /* jsdom/老浏览器无实现，不影响拖拽 */ }
+  const move = (ev: PointerEvent) => {
+    const dxPct = ((ev.clientX - startX) / track.clientWidth) * 100;
+    tlWinLeft.value = clampWinLeft(startLeft + dxPct);
+    scrollFromWin(tlWinLeft.value);
+  };
+  const up = () => {
+    target.removeEventListener('pointermove', move);
+    target.removeEventListener('pointerup', up);
+    target.removeEventListener('pointercancel', up);
+  };
+  target.addEventListener('pointermove', move);
+  target.addEventListener('pointerup', up);
+  target.addEventListener('pointercancel', up);
+}
+/** 拖左右边缘 = 拉宽/拉窄窗体（即缩放）；左缘拖动锚定右缘，右缘拖动锚定左缘 */
+function onGripDown(e: PointerEvent, side: 'l' | 'r') {
+  const grip = e.currentTarget as HTMLElement;
+  const track = grip.parentElement!.parentElement as HTMLElement;
+  const startX = e.clientX;
+  const sLeft = tlWinLeft.value, sWidth = tlWinWidth.value;
+  const minW = 100 / TL_ZOOM_MAX;
+  try { grip.setPointerCapture(e.pointerId); } catch { /* jsdom/老浏览器无实现，不影响拖拽 */ }
+  const move = (ev: PointerEvent) => {
+    const dxPct = ((ev.clientX - startX) / track.clientWidth) * 100;
+    if (side === 'r') {
+      const width = Math.max(minW, Math.min(100 - sLeft, sWidth + dxPct));
+      tlZoom.value = 100 / width;
+      tlWinLeft.value = clampWinLeft(sLeft); // 左缘锚定
+    } else {
+      const rightEdge = sLeft + sWidth;
+      const newLeft = Math.max(0, Math.min(sLeft + dxPct, rightEdge - minW));
+      tlZoom.value = 100 / Math.max(minW, rightEdge - newLeft);
+      tlWinLeft.value = newLeft; // 右缘锚定
+    }
+    nextTick(() => scrollFromWin(tlWinLeft.value));
+  };
+  const up = () => {
+    grip.removeEventListener('pointermove', move);
+    grip.removeEventListener('pointerup', up);
+    grip.removeEventListener('pointercancel', up);
+  };
+  grip.addEventListener('pointermove', move);
+  grip.addEventListener('pointerup', up);
+  grip.addEventListener('pointercancel', up);
+}
+/** 点轨道空白 = 窗体居中跳到该处（minimap 惯例） */
+function onOverviewTrackDown(e: PointerEvent) {
+  if (tlZoom.value <= 1.02) return;
+  const track = e.currentTarget as HTMLElement;
+  const cxPct = (e.offsetX / track.clientWidth) * 100;
+  tlWinLeft.value = clampWinLeft(cxPct - tlWinWidth.value / 2);
+  scrollFromWin(tlWinLeft.value);
+}
 // 缩放只对线性时间轴（时长维度）有意义，切维度即还原
-watch(dim, () => { tlZoom.value = 1; });
+watch(dim, () => {
+  tlZoom.value = 1; tlWinLeft.value = 0;
+  nextTick(() => { const el = tlScrollRef.value; if (el) el.scrollLeft = 0; });
+});
 
 const snapVisible = ref(false);
 const snapRaw = ref('');
@@ -978,19 +1075,28 @@ onMounted(load);
 .tl-blk.gap { background: repeating-linear-gradient(45deg, rgba(148,163,184,.28), rgba(148,163,184,.28) 4px, rgba(148,163,184,.14) 4px, rgba(148,163,184,.14) 8px); }
 .tl-blk.gap.wait { background: repeating-linear-gradient(45deg, rgba(59,130,246,.32), rgba(59,130,246,.32) 4px, rgba(59,130,246,.16) 4px, rgba(59,130,246,.16) 8px); }
 .tl-lane.gap-lane { opacity: .92; }
-/* 折叠/缩放工具条 + 横向滚动容器（缩放后轨道超出可视宽 → 原生横向滚动条） */
+/* 折叠/缩放工具条 + 横向滚动容器：收起后只剩 .tl-mini 一个图标；
+   原生横向滚动条隐藏 —— 平移/缩放统一走下方概览窗，两套滚动条叠着丑 */
 .tl-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 7px; }
 .tl-toggle { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; cursor: pointer; padding: 1px 4px; font-size: 11.5px; font-weight: 700; letter-spacing: .4px; color: var(--color-text-secondary); }
 .tl-toggle:hover { color: var(--color-primary); }
 .tl-toggle .tl-arrow { font-size: 10px; }
-.tl-zoom { display: inline-flex; gap: 3px; }
-.tl-zoom button { min-width: 22px; height: 20px; padding: 0 4px; border: 1px solid var(--glass-border); background: transparent; border-radius: 6px; cursor: pointer; color: var(--color-text-secondary); font-size: 12px; line-height: 1; }
-.tl-zoom button:hover { color: var(--color-primary); border-color: var(--color-primary); }
-.tl-scroll { overflow-x: auto; overflow-y: hidden; }
+.tl-mini { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; margin-bottom: 8px; border: 1px solid var(--glass-border); background: transparent; border-radius: 8px; cursor: pointer; color: var(--color-text-secondary); }
+.tl-mini:hover { color: var(--color-primary); border-color: var(--color-primary); }
+.tl-scroll { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .tl-inner { min-width: 100%; }
-.tl-scroll::-webkit-scrollbar { height: 8px; }
-.tl-scroll::-webkit-scrollbar-thumb { background: var(--glass-border); border-radius: 999px; }
-.tl-scroll::-webkit-scrollbar-thumb:hover { background: var(--color-text-secondary); }
+.tl-scroll::-webkit-scrollbar { display: none; }
+/* 概览窗（对标 minimap / 可拉宽拉窄的滚动条）：
+   轨道=全时段；窗体=当前视窗。拖窗体=平移，拖左右边缘=拉宽/拉窄（缩放），双击窗体还原 1:1 */
+.tl-overview { position: relative; height: 14px; margin-top: 6px; border-radius: 999px; background: var(--el-fill-color-light, rgba(0,0,0,.04)); cursor: pointer; touch-action: none; user-select: none; }
+.tl-win { position: absolute; top: 1px; bottom: 1px; min-width: 6px; border-radius: 999px; background: var(--glass-border); cursor: grab; touch-action: none; user-select: none; }
+.tl-win:hover, .tl-win:active { background: var(--color-text-secondary); }
+.tl-win:active { cursor: grabbing; }
+.tl-grip { position: absolute; top: -3px; bottom: -3px; width: 8px; border-radius: 4px; cursor: ew-resize; touch-action: none; }
+.tl-grip::after { content: ''; position: absolute; top: 3px; bottom: 3px; left: 3px; width: 2px; border-radius: 1px; background: var(--color-text-secondary); opacity: 0; transition: opacity .12s ease; }
+.tl-overview:hover .tl-grip::after { opacity: .9; }
+.grip-l { left: -3px; }
+.grip-r { right: -3px; }
 /* 工具执行窗：模型发出调用 → 结果落库的真实执行时间（斜纹浅色，区别于实心的「生成调用」块） */
 .tl-blk.tool.exec { background: repeating-linear-gradient(45deg, rgba(245,158,11,.42), rgba(245,158,11,.42) 4px, rgba(180,83,9,.2) 4px, rgba(180,83,9,.2) 8px); }
 .traj-page.is-embedded {

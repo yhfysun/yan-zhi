@@ -25,7 +25,7 @@ import {
   UPSERT_CONVERSATION_USAGE,
   INSERT_USAGE_EVENT,
   UPDATE_NOTICE_STATE,
-  SET_NOTICE_MUTED,
+  SET_NOTICE_MUTE,
 } from '../usage-ledger-sql.js';
 import {
   addUsageDetail,
@@ -305,6 +305,7 @@ function rowToUsage(row: any): ConversationUsage | undefined {
     unpricedCalls: Number(row.unpriced_calls) || 0,
     costNoticedUnits: Number(row.cost_noticed_units) || 0,
     costWarnedAt: Number(row.cost_warned_at) || 0,
+    /** 「本会话不再提醒」（2026-12-31）：true = 本会话提醒彻底静默（记账照旧） */
     costNoticeMuted: Number(row.cost_notice_muted) > 0,
   };
 }
@@ -327,9 +328,9 @@ export function saveNoticeState(conversationId: string, next: CostNoticeState): 
   db.prepare(UPDATE_NOTICE_STATE).run(conversationId, now, next.noticedUnits, next.warned ? now : 0);
 }
 
-/** 「本会话不再提醒」（2026-12-31）：写库持久化；会话还没账时 upsert 建零行 */
+/** 「本会话不再提醒」（2026-12-31）：静默标记落库，持久（刷新/换端/重启都不再弹） */
 export function setConversationNoticeMuted(conversationId: string, muted: boolean): void {
-  db.prepare(SET_NOTICE_MUTED).run(conversationId, Date.now(), muted ? 1 : 0);
+  db.prepare(SET_NOTICE_MUTE).run(conversationId, Date.now(), muted ? 1 : 0);
 }
 
 /**

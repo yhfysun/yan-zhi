@@ -16,7 +16,6 @@ import {
   getTaskBudgetConfig, setConversationNoticeMuted,
 } from '../services/usage-ledger.js';
 import { db } from '../db.js';
-import { computeFreeTierSavings } from '../services/free-tier-savings.js';
 import { getLocalUsageWindows } from '../services/usage-windows.js';
 import type { CostBudgetConfig, TaskBudgetConfig } from '@yan-zhi/shared';
 
@@ -127,12 +126,6 @@ router.put('/conversation/:id/notice-mute', (req: Request, res: Response) => {
   const muted = Boolean((req.body as any)?.muted);
   setConversationNoticeMuted(convId, muted);
   return res.json({ data: { conversationId: convId, noticeMuted: muted } });
-});
-
-// GET /api/cost-budget/free-tier-savings —— 官方免费额度省钱账（2026-12-31 方案 P0）。
-// 只读汇总：免费渠道调用的「刊例价折算 − 实际成本」；快照缺失的调用计入 unpricedCalls，不虚构金额。
-router.get('/free-tier-savings', (req: Request, res: Response) => {
-  res.json({ data: computeFreeTierSavings(req.user!.userId) });
 });
 
 export default router;

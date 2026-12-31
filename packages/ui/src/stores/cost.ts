@@ -153,7 +153,9 @@ export const useCostStore = defineStore('cost', () => {
     try {
       await api.put<any>(`/cost-budget/conversation/${encodeURIComponent(convId)}/notice-mute`, { muted: true });
       usageOf(convId).noticeMuted = true;
-      dismissNotice(convId);
+      // ★ 静默 = 连展示态一起清（2026-12-31 用户实报：点了不再提醒，切个任务回来又弹了）。
+      //   只 dismiss 不够 —— resetNoticeView 会在每次切会话时把 dismissed 复原。
+      delete noticesByConv.value[convId];
       return true;
     } catch {
       return false;
@@ -167,10 +169,17 @@ export const useCostStore = defineStore('cost', () => {
     return n && !n.dismissed ? n : null;
   }
 
-  /** 切会话时清掉旧会话的提醒展示态（数据保留，回切还能看到） */
+  /** 切会话时清掉旧会话的提醒展示态（数据保留，回切还能看到）。
+   *  ★ 已静默的会话例外：回切不得复活旧提醒（后端已静默 + 本地 mute 标记双保险），
+   *    否则「本会话不再提醒」形同虚设 —— 2026-12-31 用户实报。 */
   function resetNoticeView(convId: string): void {
     const n = noticesByConv.value[convId];
-    if (n) n.dismissed = false;
+    if (!n) return;
+    if (usageOf(convId).noticeMuted) {
+      delete noticesByConv.value[convId];
+      return;
+    }
+    n.dismissed = false;
   }
 
   return {

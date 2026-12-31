@@ -103,6 +103,30 @@ describe('SSE 事件：只进 store，不产生消息', () => {
   });
 });
 
+describe('预算配置：读与存', () => {
+  it('loadBudget 拉取配置', async () => {
+    apiMocks.get.mockResolvedValue({ data: { enabled: true, limitCny: 12, warnRatio: 0.9, hardStopCny: 0, usdToCny: 7.2 } });
+    const s = useCostStore();
+    await s.loadBudget();
+    expect(s.budget?.limitCny).toBe(12);
+  });
+
+  it('saveBudget PUT 后用响应更新本地', async () => {
+    apiMocks.put.mockResolvedValue({ data: { enabled: false, limitCny: 0, warnRatio: 0.8, hardStopCny: 0, usdToCny: 7.1 } });
+    const s = useCostStore();
+    const ok = await s.saveBudget({ enabled: false, limitCny: 0 });
+    expect(ok).toBe(true);
+    expect(apiMocks.put).toHaveBeenCalledWith('/cost-budget', { enabled: false, limitCny: 0 });
+    expect(s.budget?.enabled).toBe(false);
+  });
+
+  it('★ 保存失败返回 false（设置页据此提示重试，不假装成功）', async () => {
+    apiMocks.put.mockRejectedValue(new Error('500'));
+    const s = useCostStore();
+    expect(await s.saveBudget({ limitCny: 3 })).toBe(false);
+  });
+});
+
 describe('本会话不再提醒（2026-12-31）', () => {
   it('★ muteNotice：PUT 落库 + 置静默 + 收起当前提醒（持久，区别于 dismiss）', async () => {
     apiMocks.put.mockResolvedValue({ data: { conversationId: 'c1', noticeMuted: true } });
@@ -143,28 +167,22 @@ describe('本会话不再提醒（2026-12-31）', () => {
     expect(await s.muteNotice('c1')).toBe(false);
     expect(s.usageOf('c1').noticeMuted).toBe(false);
   });
-});
 
-describe('预算配置：读与存', () => {
-  it('loadBudget 拉取配置', async () => {
-    apiMocks.get.mockResolvedValue({ data: { enabled: true, limitCny: 12, warnRatio: 0.9, hardStopCny: 0, usdToCny: 7.2 } });
+  it('★★★ 静默后切会话再切回，旧提醒不得复活（2026-12-31 用户实报：点了不再提醒又弹了）', async () => {
+    apiMocks.put.mockResolvedValue({ data: { conversationId: 'c1', noticeMuted: true } });
     const s = useCostStore();
-    await s.loadBudget();
-    expect(s.budget?.limitCny).toBe(12);
+    s.applyNoticeEvent('c1', { kind: 'exceeded', text: '超档', usedCny: 5.2, limitCny: 5, units: 1 });
+    expect(await s.muteNotice('c1')).toBe(true);
+    // 切走的回切动作：resetNoticeView 必须不复活（静默会话直接清展示态）
+    s.resetNoticeView('c1');
+    expect(s.activeNotice('c1'), '★ 静默后回切还弹 = 不再提醒形同虚设').toBeNull();
   });
 
-  it('saveBudget PUT 后用响应更新本地', async () => {
-    apiMocks.put.mockResolvedValue({ data: { enabled: false, limitCny: 0, warnRatio: 0.8, hardStopCny: 0, usdToCny: 7.1 } });
+  it('未静默的会话切走再切回，提醒照常恢复可见（原有语义不回归）', () => {
     const s = useCostStore();
-    const ok = await s.saveBudget({ enabled: false, limitCny: 0 });
-    expect(ok).toBe(true);
-    expect(apiMocks.put).toHaveBeenCalledWith('/cost-budget', { enabled: false, limitCny: 0 });
-    expect(s.budget?.enabled).toBe(false);
-  });
-
-  it('★ 保存失败返回 false（设置页据此提示重试，不假装成功）', async () => {
-    apiMocks.put.mockRejectedValue(new Error('500'));
-    const s = useCostStore();
-    expect(await s.saveBudget({ limitCny: 3 })).toBe(false);
+    s.applyNoticeEvent('c1', { kind: 'warn', text: '预警', usedCny: 4, limitCny: 5, units: 0 });
+    s.dismissNotice('c1');
+    s.resetNoticeView('c1');
+    expect(s.activeNotice('c1')?.kind).toBe('warn');
   });
 });

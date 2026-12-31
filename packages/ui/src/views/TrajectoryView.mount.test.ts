@@ -595,7 +595,7 @@ describe('TrajectoryView', () => {
     app.unmount();
   });
 
-  it('时间轴可折叠隐藏（收起后泳道与刻度不再显示）', async () => {
+  it('时间轴可收起为一个图标（2026-12-31 定稿：收起后整块消失，不占一行）', async () => {
     document.body.innerHTML = '';
     const pinia = createPinia();
     setActivePinia(pinia);
@@ -610,20 +610,25 @@ describe('TrajectoryView', () => {
 
     const tl = document.querySelector('.timeline') as HTMLElement;
     expect(tl).toBeTruthy();
-    const scroll = tl.querySelector('.tl-scroll') as HTMLElement;
-    expect(scroll.style.display).not.toBe('none');
     const toggle = tl.querySelector('.tl-toggle') as HTMLElement;
     expect(toggle).toBeTruthy();
     toggle.click();
     await settle();
-    expect(scroll.style.display).toBe('none');
-    toggle.click();
+    // 收起后整块 .timeline 从 DOM 消失，只剩一个小图标
+    expect(document.querySelector('.timeline')).toBeFalsy();
+    const mini = document.querySelector('.tl-mini') as HTMLElement;
+    expect(mini, '★ 收起后没有留下小图标').toBeTruthy();
+    mini.click();
     await settle();
-    expect(scroll.style.display).not.toBe('none');
+    expect(document.querySelector('.timeline')).toBeTruthy();
+    expect(document.querySelector('.tl-mini')).toBeFalsy();
     app.unmount();
   });
 
-  it('时长维度时间轴可放大（横向滚动出现）并可还原；其他维度不给缩放', async () => {
+  // 2026-12-31 定稿：删掉 −/＋/还原 三个按钮，缩放/平移走底部概览窗（拖边缘=拉宽/拉窄=缩放，
+  // 拖窗体=平移，双击=还原 1:1）。守门钉：① 概览窗 1:1 时窗宽 100%；
+  // ② 拖右缘向左 10% = 窗窄轴放大；③ 双击还原；④ Ctrl+滚轮仍可缩放；⑤ 轮次维度无概览窗。
+  it('时长维度：缩放走概览窗（拖边缘拉宽/拉窄、双击还原、Ctrl+滚轮）；其他维度不给概览窗', async () => {
     document.body.innerHTML = '';
     const pinia = createPinia();
     setActivePinia(pinia);
@@ -636,31 +641,65 @@ describe('TrajectoryView', () => {
     app.mount(host);
     await settle();
 
-    const inner = document.querySelector('.tl-inner') as HTMLElement;
+    const tlEl = document.querySelector('.timeline') as HTMLElement;
+    const inner = tlEl.querySelector('.tl-inner') as HTMLElement;
     expect(inner.style.width).toBe('100%');
-    const findZoomBtn = (label: string) =>
-      Array.from(document.querySelectorAll<HTMLElement>('.tl-zoom button')).find((b) => (b.textContent || '').trim() === label);
-    const plus = findZoomBtn('＋');
-    expect(plus).toBeTruthy();
-    plus!.click();
+    // ① −/＋/还原 按钮组已删
+    expect(tlEl.querySelector('.tl-zoom')).toBeFalsy();
+    // ② 概览窗存在，1:1 时窗宽 100%
+    const overview = tlEl.querySelector('.tl-overview') as HTMLElement;
+    expect(overview, '★ 时长维度没有概览窗').toBeTruthy();
+    const win = overview.querySelector('.tl-win') as HTMLElement;
+    expect(parseFloat(win.style.width)).toBe(100);
+
+    // ③ 拖右缘向左 10%：窗宽 90%，轴放大到 ~111%
+    Object.defineProperty(overview, 'clientWidth', { value: 1000, configurable: true });
+    const mkPointer = (type: string, x: number) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(ev, 'clientX', { get: () => x });
+      Object.defineProperty(ev, 'pointerId', { get: () => 1 });
+      return ev;
+    };
+    const gripR = overview.querySelector('.grip-r') as HTMLElement;
+    gripR.dispatchEvent(mkPointer('pointerdown', 500));
+    gripR.dispatchEvent(mkPointer('pointermove', 400));
+    gripR.dispatchEvent(mkPointer('pointerup', 400));
+    await settle();
+    const winAfter = tlEl.querySelector('.tl-win') as HTMLElement;
+    expect(parseFloat(winAfter.style.width)).toBeCloseTo(90, 5);
+    expect(parseFloat(inner.style.width)).toBeCloseTo(111.11, 1);
+
+    // ④ 双击窗体还原 1:1
+    winAfter.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    await settle();
+    expect(inner.style.width).toBe('100%');
+
+    // ⑤ Ctrl+滚轮仍可缩放（保留通道）
+    const mkWheel = (dy: number) => {
+      const ev = new Event('wheel', { bubbles: true, cancelable: true });
+      Object.defineProperty(ev, 'ctrlKey', { get: () => true });
+      Object.defineProperty(ev, 'deltaY', { get: () => dy });
+      return ev;
+    };
+    tlEl.dispatchEvent(mkWheel(-100));
     await settle();
     expect(parseFloat(inner.style.width)).toBeGreaterThan(100);
-    const reset = findZoomBtn('⤾');
-    expect(reset).toBeTruthy();
-    reset!.click();
+    (tlEl.querySelector('.tl-win') as HTMLElement).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
     await settle();
     expect(inner.style.width).toBe('100%');
-    // 切到轮次维度 → 缩放按钮整组隐藏（缩放只对线性时间轴有意义）
+
+    // ⑥ 切到轮次维度 → 概览窗整块隐藏（缩放只对线性时间轴有意义）
     const turnBtn = btnByText('轮次');
     expect(turnBtn).toBeTruthy();
     turnBtn!.click();
     await settle();
-    expect(document.querySelector('.tl-zoom')).toBeFalsy();
+    expect(document.querySelector('.tl-overview')).toBeFalsy();
     app.unmount();
   });
 
-  // ── 2026-12-31 用户实报：总轮次没有显示、每个步骤行不知道自己属于第几轮 ──
-  it('控件条右侧显示总轮次，每个步骤行带「第N轮」标注', async () => {
+  // ── 2026-12-31 用户实报（二次修正）：行内全是「第 1 轮」没有信息量 → 轮号只在轮首
+  //    （用户行）标注，工具/助手行改标全局步骤号「第 N 步」，与右侧详情「第 X 轮 · 第 Y 步」同口径
+  it('轮号只在用户行标注，工具/助手行改标第N步', async () => {
     document.body.innerHTML = '';
     const pinia = createPinia();
     setActivePinia(pinia);
@@ -678,13 +717,16 @@ describe('TrajectoryView', () => {
     expect(total).toBeTruthy();
     expect(total!.textContent).toContain('共 2 轮');
 
-    // 每个步骤行都有轮次标注，且第一行（user）属于第 1 轮
     const rounds = Array.from(document.querySelectorAll<HTMLElement>('.steps .step .sh-round'))
       .map((e) => (e.textContent || '').trim());
     expect(rounds.length).toBe(26);
+    // 轮首用户行标轮号：第 1 行第 1 轮，末行（第 2 个用户行）第 2 轮
     expect(rounds[0]).toBe('第 1 轮');
-    expect(rounds).toContain('第 2 轮'); // 结尾「继续」之后的行
-    expect(new Set(rounds).size).toBe(2);
+    expect(rounds[25]).toBe('第 2 轮');
+    // 工具/助手行标步骤号，不再重复轮号
+    expect(rounds[1]).toBe('第 2 步');
+    expect(rounds[24]).toBe('第 25 步');
+    expect(rounds.filter((t) => t.endsWith('轮'))).toEqual(['第 1 轮', '第 2 轮']);
     app.unmount();
   });
 });

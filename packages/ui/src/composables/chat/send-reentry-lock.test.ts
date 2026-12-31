@@ -154,4 +154,66 @@ describe('send() 重入锁', () => {
     expect(sendingConvs.has('__draft__'), '★ finally 未释放草稿锁').toBe(false);
     expect(sendingConvs.has('conv-new'), '★ finally 未释放迁移后的会话锁').toBe(false);
   });
+
+  // ★ 2026-12-31 契约（用户实报「新任务首页发不出第二条，像不能多任务并行」）：
+  //   草稿发送的锁 key 冻结为 '__draft__'，而锁覆盖整个任务 SSE 时长 —— 期间回到新任务
+  //   首页再发第二条必中锁。修法：sendInner 建会话成功后立刻把 '__draft__' 换绑到新 convId，
+  //   草稿锁只护住「建会话 + 发出」那一段；finally 按换绑后的 key 释放。
+  it('★★★ 源码层：草稿锁必须在建会话后换绑（rekeyDraftSendLock），finally 按换绑后的 key 释放', () => {
+    expect(SRC, '★ 缺 activeSendLock 对象 holder 声明').toMatch(/const\s+activeSendLock\s*=\s*ref<\{\s*key:\s*string\s*\}\s*\|\s*null>\(null\)/);
+    expect(SRC, '★ 缺 rekeyDraftSendLock 定义').toMatch(/function\s+rekeyDraftSendLock\(newConvId:\s*string\)/);
+    // 换绑调用必须落在 sendInner 的建会话分支里（convId = id 之后）
+    const i = SRC.indexOf('convId = id;');
+    expect(i, '★ 找不到 sendInner 建会话后的 convId = id 赋值点').toBeGreaterThan(-1);
+    expect(SRC.slice(i, i + 300), '★ 建会话后没有立刻 rekeyDraftSendLock(id)').toMatch(/rekeyDraftSendLock\(id\)/);
+    // finally：按换绑后的 holder.key 释放，再删原 key 双保险
+    const s = SRC.indexOf('async function send()');
+    const body = SRC.slice(s, s + 2600);
+    expect(body, '★ finally 未按换绑后的 lock.key 释放')
+      .toMatch(/finally\s*\{[\s\S]*?sendingConvs\.value\.delete\(lock\.key\)/);
+  });
+
+  it('★★★ 行为语义：草稿发送建会话后锁换绑，新任务首页立刻能发第二条（多任务并行）', async () => {
+    const sendingConvs = new Set<string>();
+    let activeSendLock: { key: string } | null = null;
+    const sent: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let currentConvId = '';
+    function rekeyDraftSendLock(newConvId: string) {
+      const lock = activeSendLock;
+      if (!newConvId || newConvId === '__draft__' || !lock || lock.key !== '__draft__') return;
+      sendingConvs.delete('__draft__');
+      sendingConvs.add(newConvId);
+      lock.key = newConvId;
+    }
+    async function send() {
+      const lockKey = currentConvId || '__draft__';
+      if (sendingConvs.has(lockKey)) return 'locked';
+      sendingConvs.add(lockKey);
+      const lock = { key: lockKey };
+      activeSendLock = lock;
+      try {
+        if (!currentConvId) { currentConvId = 'conv-1'; rekeyDraftSendLock(currentConvId); }
+        sent.push(lockKey);
+        await gate;
+      } finally {
+        sendingConvs.delete(lock.key);
+        sendingConvs.delete(lockKey);
+        if (activeSendLock === lock) activeSendLock = null;
+      }
+      return 'ok';
+    }
+    const p1 = send();          // 草稿发出第一条（锁 '__draft__' → 建会话 conv-1 → 换绑）
+    await Promise.resolve();    // 让 rekey 发生
+    currentConvId = '';         // 用户回到「新任务」首页（草稿态）
+    const p2 = send();          // 首页再发第二条：换绑后 '__draft__' 已空闲，必须放行
+    release();
+    const r2 = await p2;
+    await p1;
+    expect(r2, '★ 草稿锁未换绑：任务运行期间新任务首页仍被锁死').not.toBe('locked');
+    expect(sent).toContain('__draft__');
+    expect(sendingConvs.has('conv-1'), '★ finally 未释放换绑后的会话锁').toBe(false);
+    expect(sendingConvs.has('__draft__'), '★ finally 未释放第二条的草稿锁').toBe(false);
+  });
 });
