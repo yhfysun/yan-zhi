@@ -14,7 +14,14 @@
             {{ job.company }} · {{ job.title }}
           </option>
         </select>
-        <button class="career-button primary small" type="button" :disabled="starting || !selectedJobId" @click="startInterview">
+        <input
+          v-if="!selectedJobId"
+          v-model="freeTitle"
+          class="career-interview-select"
+          placeholder="还没选岗位？输入目标岗位名，直接开练"
+          @keyup.enter="startInterview"
+        />
+        <button class="career-button primary small" type="button" :disabled="starting || !canStart" @click="startInterview">
           {{ starting ? '出题中…' : '开始模拟' }}
         </button>
       </div>
@@ -45,15 +52,40 @@
           <header class="career-panel-head">
             <div>
               <h2>{{ activeSession.jobTitle }}</h2>
-              <p>{{ activeSession.company || '自拟岗位' }} · {{ activeSession.questions.length }} 题 · 已答 {{ answeredCount }} 题</p>
+              <p>{{ activeSession.company || '自拟岗位' }} · 共 {{ activeSession.questions.length }} 题 · 已练 {{ answeredCount }} 题</p>
             </div>
             <div class="career-panel-actions">
-              <button v-if="activeSession.status === 'ongoing'" class="career-button ghost small" type="button" @click="finishSession">
-                结束本场
+              <button v-if="activeSession.status === 'ongoing'" class="career-button ghost small" type="button" @click="bankOpen = !bankOpen">
+                {{ bankOpen ? '收起题库' : '查看完整题库' }}
+              </button>
+              <button
+                v-if="activeSession.status === 'ongoing'"
+                class="career-button small"
+                :class="finishArmed ? 'primary' : 'ghost'"
+                type="button"
+                @click="armFinish"
+              >
+                {{ finishArmed ? '再点一次确认结束' : '结束本场' }}
               </button>
             </div>
           </header>
           <div class="career-panel-body">
+            <details v-if="bankOpen" class="career-interview-bank" open>
+              <summary>题库与已练记录（{{ answeredCount }} / {{ activeSession.questions.length }}）</summary>
+              <div
+                v-for="q in activeSession.questions"
+                :key="q.index"
+                class="career-interview-bank-item"
+                :class="{ answered: !!answerOf(q.index), current: currentQuestion?.index === q.index }"
+              >
+                <span class="career-interview-bank-mark">{{ answerOf(q.index) ? '✓' : currentQuestion?.index === q.index ? '▶' : q.index + 1 }}</span>
+                <div>
+                  <strong>{{ q.question }}</strong>
+                  <p v-if="answerOf(q.index)">{{ answerOf(q.index)!.answer }}</p>
+                  <small v-if="answerOf(q.index)?.stuck">卡壳{{ answerOf(q.index)!.note ? `：${answerOf(q.index)!.note}` : '' }}</small>
+                </div>
+              </div>
+            </details>
             <template v-if="activeSession.status === 'ongoing' && currentQuestion">
               <div class="career-interview-card">
                 <div class="career-interview-card-head">
@@ -71,7 +103,7 @@
                 <div class="career-interview-card-foot">
                   <label class="career-interview-stuck">
                     <input v-model="stuck" type="checkbox" />
-                    这题卡壳了
+                    这题没答好（记入复盘）
                   </label>
                   <button class="career-button primary" type="button" :disabled="!answer.trim() || submitting" @click="submitAnswer">
                     {{ submitting ? '提交中…' : '提交本题' }}
@@ -88,13 +120,13 @@
             <template v-else-if="activeSession.status === 'finished'">
               <div class="career-interview-done">
                 <strong>本场已结束</strong>
-                <span>答清 {{ answeredCount }} / {{ activeSession.questions.length }} 题，结论已并入下方定期复盘。</span>
+                <span>已练 {{ answeredCount }} / {{ activeSession.questions.length }} 题，结论已并入下方定期复盘。</span>
               </div>
             </template>
             <template v-else>
               <div class="career-interview-done">
-                <strong>本场已完成全部题目</strong>
-                <span>点右上「结束本场」进入复盘。</span>
+                <strong>本场题目都已练完</strong>
+                <span>点右上「结束本场」收尾，结论会并入复盘。</span>
               </div>
             </template>
           </div>
@@ -117,9 +149,9 @@
         </header>
         <div class="career-panel-body">
           <div v-if="summary" class="career-interview-retro-stats">
-            <div><b>{{ Math.round(summary.answeredRate * 100) }}%</b><span>总答清率</span></div>
+            <div><b>{{ Math.round(summary.answeredRate * 100) }}%</b><span>已练率</span></div>
             <div><b>{{ summary.totalSessions }}</b><span>已复盘场次</span></div>
-            <div><b>{{ summary.answeredCount }}/{{ summary.totalQuestions }}</b><span>答清题数</span></div>
+            <div><b>{{ summary.answeredCount }}/{{ summary.totalQuestions }}</b><span>已练题数</span></div>
           </div>
           <div class="career-interview-retro-columns">
             <div v-if="summary?.frequentStuckQuestions?.length" class="career-interview-retro-block">
@@ -170,11 +202,17 @@ const activeId = ref('');
 const activeSession = ref<(CareerInterviewSession & { answers?: CareerInterviewAnswer[] }) | null>(null);
 const summary = ref<CareerRetroSummary | null>(null);
 const selectedJobId = ref('');
+const freeTitle = ref('');
 const starting = ref(false);
 const submitting = ref(false);
 const answer = ref('');
 const stuck = ref(false);
 const stuckNote = ref('');
+const bankOpen = ref(false);
+const finishArmed = ref(false);
+let finishArmTimer: ReturnType<typeof setTimeout> | undefined;
+
+const canStart = computed(() => !!selectedJobId.value || !!freeTitle.value.trim());
 
 const currentQuestion = computed(() => {
   const session = activeSession.value;
@@ -183,6 +221,17 @@ const currentQuestion = computed(() => {
   return session.questions.find((q) => !answeredIdx.has(q.index)) || null;
 });
 const answeredCount = computed(() => (activeSession.value?.answers || []).length);
+
+function answerOf(index: number): CareerInterviewAnswer | undefined {
+  return (activeSession.value?.answers || []).find((a) => a.questionIndex === index);
+}
+
+function armFinish(): void {
+  if (finishArmed.value) { void finishSession(); return; }
+  finishArmed.value = true;
+  if (finishArmTimer) clearTimeout(finishArmTimer);
+  finishArmTimer = setTimeout(() => { finishArmed.value = false; }, 3000);
+}
 
 function formatDate(ts: number): string {
   const d = new Date(ts);
@@ -219,15 +268,18 @@ async function openSession(id: string): Promise<void> {
 }
 
 async function startInterview(): Promise<void> {
-  if (!selectedJobId.value) return;
+  if (!canStart.value) return;
   starting.value = true;
   try {
-    const session = unwrap<CareerInterviewSession>(await api.post<CareerInterviewSession>('/plugin/career-mode/interviews', { jobId: selectedJobId.value }));
+    const body = selectedJobId.value
+      ? { jobId: selectedJobId.value }
+      : { jobTitle: freeTitle.value.trim() };
+    const session = unwrap<CareerInterviewSession>(await api.post<CareerInterviewSession>('/plugin/career-mode/interviews', body));
     if (!session) throw new Error('empty');
     await loadSessions();
     await openSession(session.id);
     await loadSummary();
-    emit('toast', '题库已生成，开始逐题作答。');
+    emit('toast', `题库已生成（${session.questions.length} 题），开始逐题作答。`);
   } catch {
     emit('toast', '开题失败，请稍后再试。');
   } finally {
