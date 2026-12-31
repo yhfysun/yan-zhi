@@ -648,7 +648,6 @@ function openLocal() {
   cursor: pointer;
 }
 .wb-nav-expand:hover { color: var(--color-primary); }
-}
 .wb-nav-shell :deep(.sidebar) {
   flex: 1;
   width: 100%;
