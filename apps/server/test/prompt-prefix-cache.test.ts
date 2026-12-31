@@ -118,3 +118,16 @@ describe('③ 历史改写闸门（P1-2）', () => {
     expect(i).toBeLessThan(j);
   });
 });
+
+describe('④ 图片注入不重写历史（P2 前缀缓存）', () => {
+  it('★ 已注入图片按消息 id 落定（sticky），后续步骤不再改选/撤回', () => {
+    const fn = anchor(LTM, 'async function attachImagesToMessages(', 'attachImagesToMessages');
+    const body = LTM.slice(fn, fn + 6000);
+    expect(body, '★ 缺少任务内 sticky 图片缓存（窗口滑动会撤回老消息的图 → 改写历史 → 前缀断）')
+      .toMatch(/stickyImagePartsByTask/);
+    expect(body).toMatch(/sticky\.set\(m\.id,\s*parts\)/);
+    expect(body).toMatch(/sticky\?\.has\(m\.id\)\)\s*continue/);
+    expect(body, '★ sticky 图片必须按预算上限封顶（否则上下文无限涨）')
+      .toMatch(/IMAGE_INJECT_MAX_TOTAL\s*-\s*stickyImages/);
+  });
+});

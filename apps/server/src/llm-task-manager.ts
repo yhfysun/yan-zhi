@@ -2555,6 +2555,12 @@ export function publishRecordStats(task: LlmTask, args: any): string {
 const IMAGE_INJECT_MAX_MESSAGES = 3;
 /** 单次请求最多注入多少张图（多条消息各带图时合计上限） */
 const IMAGE_INJECT_MAX_TOTAL = 4;
+/** ★ 2027-01-01（前缀缓存 P2）：任务内「已注入的图片」落定不撤。
+ *  此前每步都从历史尾部重新挑「最近 N 条带图消息」重新内联 → 窗口滑动时老消息的图被撤回/换人，
+ *  等于改写历史（在历史中段打出字节变化）→ 从该位置起前缀缓存全失效（浏览器类任务每步截图尤其严重）。
+ *  现在：消息一旦打上图，其 parts 固定存入本表，后续每步原样复用；总数到上限后不再接新图。
+ *  对齐 Codex「不重写旧消息」。 */
+const stickyImagePartsByTask = new WeakMap<object, Map<string, Array<{ mime: string; base64: string }>>>();
 /** 图片标记：`已存档: <path>`（与 C6 归档正则同一格式） */
 const IMAGE_ARCHIVE_MARK_RE = /已存档:\s*([^\n）)]+\.(?:png|jpe?g|webp|gif|bmp))/gi;
 /**
@@ -2603,10 +2609,29 @@ async function attachImagesToMessages(messages: Message[], task?: LlmTask): Prom
     //   与工具执行同一口径，避免全局目录在任务运行期间被别的空间切换覆盖后，图片解析到错的目录。
     const baseDir = task?.workspaceDir?.trim() || currentWorkspaceDir();
     // 从后往前找"含标记且未尝试过"的消息，最多处理 N 条
+    // ★ 2027-01-01：先回放本任务已落定的图片（稳定复现，绝不撤回）；只有新消息才参与本轮选取
+    const sticky: Map<string, Array<{ mime: string; base64: string }>> | null = task
+      ? (stickyImagePartsByTask.get(task) || (() => {
+          const m = new Map<string, Array<{ mime: string; base64: string }>>();
+          stickyImagePartsByTask.set(task, m);
+          return m;
+        })())
+      : null;
+    let stickyImages = 0;
+    if (sticky?.size) {
+      for (const parts of sticky.values()) stickyImages += parts.length;
+      for (const m of messages) {
+        const parts = sticky.get(m.id);
+        if (parts) m.imageParts = parts;
+      }
+    }
+    const remainingSlots = sticky ? Math.max(0, IMAGE_INJECT_MAX_MESSAGES - sticky.size) : IMAGE_INJECT_MAX_MESSAGES;
+    const allowedNewImages = Math.max(0, IMAGE_INJECT_MAX_TOTAL - stickyImages);
     const candidates: Message[] = [];
-    for (let i = messages.length - 1; i >= 0 && candidates.length < IMAGE_INJECT_MAX_MESSAGES; i--) {
+    for (let i = messages.length - 1; i >= 0 && candidates.length < remainingSlots; i--) {
       const m = messages[i];
       if (m.imagePartsTried) continue;
+      if (sticky?.has(m.id)) continue;
       // ★ C5：用共享提取函数判"这条消息里有没有图片路径"（认 `已存档:` 与 JSON file 两种形态）
       if (!extractImagePaths(m.content || '').length) continue;
       candidates.push(m);
@@ -2629,7 +2654,7 @@ async function attachImagesToMessages(messages: Message[], task?: LlmTask): Prom
       if (!paths.length) continue;
       let readable = 0;
       for (const p of paths) {
-        if (collected.length >= IMAGE_INJECT_MAX_TOTAL) break;
+        if (collected.length >= allowedNewImages) break;
         try {
           const abs = resolveToolPath(p, baseDir);
           const exists = await fs.exists(abs).catch(() => false);
@@ -2651,6 +2676,8 @@ async function attachImagesToMessages(messages: Message[], task?: LlmTask): Prom
       const parts = budget.kept.filter((x) => x.m === m).map((x) => ({ mime: x.mime, base64: x.base64 }));
       if (parts.length) {
         m.imageParts = parts;
+        // ★ 落定：以后每步原样复用（不再重新选/重读/被预算挤掉）→ 历史字节稳定
+        if (sticky) sticky.set(m.id, parts);
       } else {
         // ★ 一个都没读到（或全部被预算跳过）→ 标记已尝试，避免每步重复 stat/读盘；
         //   正文里的路径仍可被模型按需读取。
