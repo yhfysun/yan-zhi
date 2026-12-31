@@ -204,6 +204,7 @@ export function geminiResponseToChunk(data: any): ChatChunk {
           promptTokens: Number(usageRaw.promptTokenCount) || 0,
           completionTokens: Number(usageRaw.candidatesTokenCount) || 0,
           cachedTokens: Number(usageRaw.cachedContentTokenCount) || 0,
+          cacheReported: typeof usageRaw.cachedContentTokenCount === 'number',
           detail: normalizeGeminiUsage(usageRaw),
         }
       : undefined,

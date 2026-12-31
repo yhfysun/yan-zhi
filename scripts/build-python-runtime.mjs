@@ -21,11 +21,12 @@
 
 import { spawnSync } from 'node:child_process';
 import {
-  existsSync, mkdirSync, rmSync, cpSync, readdirSync, statSync, readFileSync,
+  existsSync, mkdirSync, cpSync, readdirSync, statSync, readFileSync,
   readlinkSync, symlinkSync, unlinkSync,
 } from 'node:fs';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
+import safeRemove from './lib/safe-remove.cjs';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -140,7 +141,7 @@ function flattenPython(innerRoot) {
   // 解压根下应直接有 python/ 子目录
   const candidate = path.join(innerRoot, 'python');
   const src = existsSync(candidate) ? candidate : innerRoot;
-  rmSync(PY_DIR, { recursive: true, force: true });
+  safeRemove.safeRmSync(PY_DIR, { recursive: true, force: true, label: 'build-python-runtime' });
   mkdirSync(PY_DIR, { recursive: true });
   cpSync(src, PY_DIR, { recursive: true });
   return src;
@@ -186,7 +187,7 @@ function pythonDepsReady(pythonExe) {
 }
 
 function copyScripts() {
-  rmSync(TOOLS_DIR, { recursive: true, force: true });
+  safeRemove.safeRmSync(TOOLS_DIR, { recursive: true, force: true, label: 'build-python-runtime' });
   mkdirSync(TOOLS_DIR, { recursive: true });
   // 拷入 doyz/ security/ pdf_preview/ excel_preview/ 等随包脚本目录，
   // 以及根目录的单文件脚本（如 ocr_rapid.py）。
@@ -285,7 +286,7 @@ async function main() {
   }
 
   const tmp = path.join(RESOURCES, `_pbs_${platform}_${arch}`);
-  rmSync(tmp, { recursive: true, force: true });
+  safeRemove.safeRmSync(tmp, { recursive: true, force: true, label: 'build-python-runtime' });
   mkdirSync(tmp, { recursive: true });
   const archive = path.join(tmp, asset);
 
@@ -312,7 +313,7 @@ async function main() {
   //   会在这一步抛 SAFE_DELETE_BULK_CONFIRM_REQUIRED / EBUSY。此时**产物已完整生成**，
   //   若让异常冒泡 → 整个生成返回非零 → 接进打包链后会**误判构建失败而中断**。
   try {
-    rmSync(tmp, { recursive: true, force: true });
+    safeRemove.safeRmSync(tmp, { recursive: true, force: true, label: 'build-python-runtime' });
   } catch (e) {
     console.warn(`临时目录清理失败（不影响产物，可手动删除）: ${tmp}`);
     console.warn(`  ${String(e.message).split('\n')[0]}`);

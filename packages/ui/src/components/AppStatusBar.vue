@@ -122,7 +122,7 @@
           <template #reference>
             <span class="st-item st-clickable st-usage" role="button" tabindex="0" :title="usageStatsTitle">
               <el-icon :size="11"><Coin /></el-icon>
-              <b>{{ fmtTokens(dispTokens) }}</b> tok<i v-if="usage && !usage.precise" class="st-est">估算</i><span v-if="dispCache !== null"> · 缓存命中 <b>{{ dispCache }}%</b></span>
+              <b>{{ fmtTokens(dispTokens) }}</b> tok<i v-if="usage && !usage.precise" class="st-est">估算</i><span v-if="dispCache !== null"> · 缓存命中 <b>{{ dispCache }}%</b><template v-if="roundCacheHit !== null"> · 本轮 <b>{{ roundCacheHit }}%</b></template></span><span v-else-if="cacheNotReported"> · 缓存命中 <b>上游未上报</b></span>
             </span>
           </template>
           <div class="st-pop-body">
@@ -447,7 +447,23 @@ const tokPerSec = computed(() => {
 const cacheHit = computed(() => {
   const u = usage.value;
   if (!u || !u.precise || u.promptTokens <= 0) return null;
+  // 2027-01-01：上游 usage 根本没带缓存字段 → 不冒充 0% 命中（模板显示「上游未上报」）
+  if (u.cacheReported === false) return null;
   return Math.min(100, Math.round((u.cachedTokens / u.promptTokens) * 100));
+});
+/** 本轮命中率（最近一轮 cached/prompt；2027-01-01 新增，验证前缀缓存是否即时生效） */
+const roundCacheHit = computed(() => {
+  const u = usage.value;
+  if (!u || !u.precise) return null;
+  const p = u.roundPromptTokens;
+  if (p === undefined || p <= 0) return null;
+  if (u.cacheReported === false) return null;
+  return Math.min(100, Math.round(((u.roundCachedTokens || 0) / p) * 100));
+});
+/** 上游未上报缓存字段（响应有 usage 但没有 cache 字段） */
+const cacheNotReported = computed(() => {
+  const u = usage.value;
+  return !!u && u.precise && u.cacheReported === false;
 });
 const elapsedMs = computed(() => {
   const rec = runRec.value;
@@ -531,10 +547,16 @@ const cacheDetailRows = computed<{ label: string; value: string }[]>(() => {
     ? { p: usage.value.promptTokens, k: usage.value.cachedTokens, precise: usage.value.precise }
     : { p: trajSummary.promptTokens, k: trajSummary.cachedTokens, precise: true };
   const miss = Math.max(0, src.p - src.k);
+  const roundRow = roundCacheHit.value !== null
+    ? { label: '本轮命中率', value: `${roundCacheHit.value}%（${(usage.value?.roundCachedTokens || 0).toLocaleString()} / ${(usage.value?.roundPromptTokens || 0).toLocaleString()} tok）` }
+    : cacheNotReported.value
+      ? { label: '本轮命中率', value: '上游未上报（响应 usage 不含缓存字段）' }
+      : { label: '本轮命中率', value: '—' };
   return [
     { label: '命中缓存', value: `${src.k.toLocaleString()} tok` },
     { label: '未命中输入', value: `${miss.toLocaleString()} tok` },
-    { label: '命中率', value: dispCache.value !== null ? `${dispCache.value}%` : '—（provider 未回传）' },
+    { label: '命中率', value: dispCache.value !== null ? `${dispCache.value}%` : (cacheNotReported.value ? '上游未上报' : '—（provider 未回传）') },
+    roundRow,
     { label: '节省输入', value: src.k > 0 ? `≈ ${fmtTokens(src.k)} tok 复用` : '—' },
   ];
 });

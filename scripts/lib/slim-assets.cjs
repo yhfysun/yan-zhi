@@ -20,11 +20,25 @@
  */
 const fsDefault = require('node:fs');
 const path = require('node:path');
+const { assertSafeRemoveTarget, safeRmSync } = require('./safe-remove.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const CATALOG_PATH = path.join(REPO_ROOT, 'build', 'slim-assets.json');
 const DEFAULT_HOLD_ROOT = path.join(REPO_ROOT, 'tmp', 'slim-assets-hold');
 const MANIFEST_NAME = 'hold-manifest.json';
+
+/**
+ * 带安全护栏的删除（2027-01-01）：先过 assertSafeRemoveTarget（拒绝空路径/未展开变量/
+ * 磁盘根/主目录/临时目录/工作区根或其祖先/.git），再删。
+ * 测试注入的 fake fs 也要先过同一份校验；默认 fs 直接走 safeRmSync。
+ */
+function guardedRm(target, rmOpts, fs) {
+  if (fs && fs !== fsDefault) {
+    const abs = assertSafeRemoveTarget(target, { label: 'slim-assets' });
+    return fs.rmSync(abs, rmOpts);
+  }
+  return safeRmSync(target, { ...rmOpts, label: 'slim-assets' });
+}
 
 function loadAssetCatalog({ catalogPath = CATALOG_PATH, fs = fsDefault } = {}) {
   return JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
@@ -108,7 +122,7 @@ function pruneDistAssets({ distDirs, assets, fs = fsDefault, log = () => {} }) {
       const target = path.join(dir, ...asset.public.split('/'));
       if (!fs.existsSync(target)) continue;
       bytes += dirBytes(target, fs);
-      fs.rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      guardedRm(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }, fs);
       removed.push(path.relative(dir, target).replace(/\\/g, '/'));
       log(`[slim-assets] 已从产物剪除 ${path.relative(REPO_ROOT, target)}`);
     }
@@ -240,7 +254,7 @@ function stageAssets({
     const src = path.join(root, item.path);
     const dest = path.join(holdRoot, item.path);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
-    if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    if (fs.existsSync(dest)) guardedRm(dest, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }, fs);
     try {
       renameWithRetry(src, dest, { fs, log });
     } catch (err) {
@@ -302,7 +316,7 @@ function restoreAssets({ holdRoot = DEFAULT_HOLD_ROOT, fs = fsDefault, log = () 
 
   if (!failed.length && !skipped.length) {
     try {
-      fs.rmSync(holdRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      guardedRm(holdRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }, fs);
     } catch {
       /* 留着也无害（下次 restore 再试） */
     }

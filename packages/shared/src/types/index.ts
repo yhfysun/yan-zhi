@@ -858,6 +858,12 @@ export interface ChatChunk {
      */
     cachedTokens?: number;
     /**
+     * ★ 2027-01-01：上游 usage 里是否**真的带了**缓存字段。
+     *   `false` = 响应有 usage 但根本没有 cache 字段（中转站/部分模型不报）→ UI 显示「上游未上报」，
+     *   不冒充 0% 命中；`undefined` = 协议侧未标注（按未知处理，不显示未上报）。
+     */
+    cacheReported?: boolean;
+    /**
      * ★ 归一化后的用量明细（2026-10-17）——**计价唯一输入**。
      *
      * 为什么不能只用上面三个字段计费：OpenAI 的 `cachedTokens` 是 `promptTokens` 的**子集**，

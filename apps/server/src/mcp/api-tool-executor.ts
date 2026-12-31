@@ -539,6 +539,9 @@ async function guardApiToolPaths(
     authorizedDirs: !hosted && conversationId ? getAuthorizedDirs(conversationId) : [],
     executionProfile,
   });
+  if (verdict.kind === 'deny') {
+    return `${verdict.reason}（${verdict.items.map((i) => i.rawPath).join(', ')}），已拒绝。该动作属于硬拦截，任何权限档位都不放行。`;
+  }
   if (verdict.kind !== 'need-auth') return null;
   return `路径在工作目录外（${verdict.items.map((i) => i.rawPath).join(', ')}），已拒绝。请改用工作目录内的路径。`;
 }

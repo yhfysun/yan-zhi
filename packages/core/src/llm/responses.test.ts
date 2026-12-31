@@ -170,6 +170,7 @@ describe('parseResponsesSSE：事件 → ChatChunk（形状与 OpenAI 路径一�
       promptTokens: 100,
       completionTokens: 10,
       cachedTokens: 40,
+      cacheReported: true,
       // ★ 归一化：cached 是 input 的子集 ⇒ 全价输入 = 100 - 40 = 60
       detail: { inputTokens: 60, cacheReadTokens: 40, cacheWriteTokens: 0, outputTokens: 10 },
     });
@@ -283,6 +284,7 @@ describe('responsesResultToChunk：非流式响应', () => {
       promptTokens: 100,
       completionTokens: 20,
       cachedTokens: 30,
+      cacheReported: true,
       detail: { inputTokens: 70, cacheReadTokens: 30, cacheWriteTokens: 0, outputTokens: 20 },
     });
     expect(c.terminated).toBe(true);

@@ -547,6 +547,11 @@ export const useChatStore = defineStore('chat', () => {
       llmMs: number;
       precise: boolean;
       at: number;
+      /** 最近一轮的 prompt / 命中缓存量（2027-01-01：状态栏「本轮命中」） */
+      roundPromptTokens?: number;
+      roundCachedTokens?: number;
+      /** 上游本轮 usage 是否真的带了缓存字段；false = 上游未上报（显示「上游未上报」而不是 0%） */
+      cacheReported?: boolean;
     };
   }>>({});
   /**
@@ -574,6 +579,12 @@ export const useChatStore = defineStore('chat', () => {
       llmMs: Math.max(prev?.llmMs || 0, num(event.llmMs)),
       precise: !!event.precise,
       at: Date.now(),
+      // 本轮指标取最新事件（不是取大）：重放到的旧事件已在上面被 calls 拦掉
+      ...(event.roundPromptTokens !== undefined ? { roundPromptTokens: num(event.roundPromptTokens) } : {}),
+      ...(event.roundCachedTokens !== undefined ? { roundCachedTokens: num(event.roundCachedTokens) } : {}),
+      ...(typeof event.cacheReported === 'boolean'
+        ? { cacheReported: event.cacheReported }
+        : (prev?.cacheReported !== undefined ? { cacheReported: prev.cacheReported } : {})),
     };
   }
   /** 落定运行结束态：已结束（endedAt 已有）则不动，避免 finally 覆盖 SSE 终态 */

@@ -257,6 +257,7 @@ describe('parseAnthropicSSE', () => {
       usage: {
         promptTokens: 10,
         completionTokens: 5,
+        cacheReported: false,
         // ★ 计价明细（2026-10-17）：Anthropic 的全价输入**不做减法**（cache_read 不在 input 里）
         detail: { inputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 5 },
       },
@@ -359,6 +360,7 @@ describe('anthropicResponseToChunk', () => {
     expect(chunk.usage).toEqual({
     promptTokens: 3,
     completionTokens: 7,
+    cacheReported: false,
     detail: { inputTokens: 3, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 7 },
   });
   });

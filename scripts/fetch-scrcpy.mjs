@@ -11,6 +11,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
+import safeRemove from './lib/safe-remove.cjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEST = path.join(ROOT, 'tools', 'scrcpy');
@@ -52,7 +53,7 @@ if (!res.ok || !res.body) {
 await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(zip));
 
 const tmp = path.join(ROOT, 'tools', '_scrcpy_tmp');
-fs.rmSync(tmp, { recursive: true, force: true });
+safeRemove.safeRmSync(tmp, { recursive: true, force: true, label: 'fetch-scrcpy' });
 console.log('[fetch-scrcpy] 解压…');
 execFileSync('powershell', ['-NoProfile', '-Command', `Expand-Archive -Path '${zip}' -DestinationPath '${tmp}' -Force`], { stdio: 'inherit' });
 const inner = fs.readdirSync(tmp).map((n) => path.join(tmp, n)).find((p) => fs.statSync(p).isDirectory());
@@ -60,8 +61,8 @@ if (!inner) {
   console.error('[fetch-scrcpy] 压缩包结构异常');
   process.exit(1);
 }
-fs.rmSync(DEST, { recursive: true, force: true });
+safeRemove.safeRmSync(DEST, { recursive: true, force: true, label: 'fetch-scrcpy' });
 fs.renameSync(inner, DEST);
-fs.rmSync(tmp, { recursive: true, force: true });
-fs.rmSync(zip, { force: true });
+safeRemove.safeRmSync(tmp, { recursive: true, force: true, label: 'fetch-scrcpy' });
+safeRemove.safeRmSync(zip, { force: true, label: 'fetch-scrcpy' });
 console.log(`[fetch-scrcpy] 完成：${DEST}`);

@@ -83,6 +83,28 @@ describe('applyUsageEvent', () => {
     expect(u.llmMs).toBe(6000);
   });
 
+  it('★ 本轮命中与上报标记：round 字段取最新事件，cacheReported=false 透传（2027-01-01）', () => {
+    const store = useChatStore();
+    store.runStatsByConv.c1 = { status: 'running', startedAt: Date.now() };
+    store.applyUsageEvent('c1', EV({ calls: 1, roundPromptTokens: 1000, roundCachedTokens: 600, cacheReported: true }));
+    expect(store.runStatsByConv.c1.usage!.roundPromptTokens).toBe(1000);
+    expect(store.runStatsByConv.c1.usage!.roundCachedTokens).toBe(600);
+    expect(store.runStatsByConv.c1.usage!.cacheReported).toBe(true);
+
+    store.applyUsageEvent('c1', EV({
+      calls: 2, promptTokens: 2000, cachedTokens: 600,
+      roundPromptTokens: 1000, roundCachedTokens: 0, cacheReported: false,
+    }));
+    const u = store.runStatsByConv.c1.usage!;
+    expect(u.roundPromptTokens).toBe(1000);
+    expect(u.roundCachedTokens).toBe(0);
+    expect(u.cacheReported).toBe(false);
+    // 旧事件重放（calls 更小）不能把本轮数据改回去
+    store.applyUsageEvent('c1', EV({ calls: 1, roundPromptTokens: 500, roundCachedTokens: 500, cacheReported: true }));
+    expect(store.runStatsByConv.c1.usage!.roundPromptTokens).toBe(1000);
+    expect(store.runStatsByConv.c1.usage!.cacheReported).toBe(false);
+  });
+
   it('脏数据兜底：非数字/负数按 0，缺字段不炸', () => {
     const store = useChatStore();
     store.runStatsByConv.c1 = { status: 'running', startedAt: Date.now() };

@@ -3,7 +3,8 @@
  *
  * 根因：挂载边界收口后 pageAgent 跳过命名空间分页，但 66 个挂载在动态路由阶段
  * 按任务文本相关性裁剪；泛化任务文本（如「帮我处理一个任务」）会让 browser_* 归零，
- * 专用智能体的主工作面消失。用最小保底名单修复，不广播、不扩阈值。
+ * 专用智能体的主工作面消失。2026-12-30 先用最小保底名单兜底；
+ * 2027-01-01 接线 L0/三族命名空间分页后，分级由分页控制，相关性路由不再二次裁剪。
  *
  * 纯函数保底行为由 tool-router.test.ts 穷举；本文件钉住 buildToolsForBackend 的接线，
  * 不依赖本机生产库（vitest 使用隔离的临时 DATA_DIR）。
@@ -28,6 +29,8 @@ describe('pageAgent 主能力保底接线', () => {
     }
     expect(managerSrc).toMatch(/minimumTools:\s*agentId === PAGE_AGENT_ID \? PAGE_AGENT_MINIMUM_BROWSER_TOOLS : undefined/);
     expect(managerSrc).toMatch(/tokenBudget:\s*agentId === PAGE_AGENT_ID \? 6000 : undefined/);
-    expect(managerSrc).toMatch(/enabled:\s*!!opts\?\.conversationId && agentId !== PAGE_AGENT_ID/);
+    expect(managerSrc).toMatch(/enabled:\s*!!opts\?\.conversationId/);
+    expect(managerSrc).toMatch(/residentNames:\s*isPageAgent \? PAGE_AGENT_RESIDENT_PRESENTATION_NAMES : undefined/);
+    expect(managerSrc).toMatch(/threshold:\s*isPageAgent \? 200 : undefined/);
   });
 });

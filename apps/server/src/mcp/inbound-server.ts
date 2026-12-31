@@ -134,6 +134,15 @@ async function callTool(
         allowedRoots: allowedRootsForUser(userId, executionProfile),
         executionProfile,
       });
+      if (pathVerdict.kind === 'deny') {
+        return {
+          content: [{
+            type: 'text',
+            text: `${pathVerdict.reason}：${pathVerdict.items.map((i) => i.rawPath || i.toolName).join(', ')}`,
+          }],
+          isError: true,
+        };
+      }
       if (pathVerdict.kind === 'need-auth') {
         return {
           content: [{

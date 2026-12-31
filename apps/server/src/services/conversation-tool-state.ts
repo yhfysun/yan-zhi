@@ -118,7 +118,9 @@ export function getActiveToolNamespaceNames(conversationId: string | null | unde
 }
 
 export function getActiveToolNamespaceSignature(conversationId: string | null | undefined): string {
-  return getActiveToolNamespaceNames(conversationId).join('\u001f');
+  // ★ 排序后再拼（2027-01-01，缓存断点 P2）：命名空间 LRU touch 会改变数组顺序但集合不变；
+  //   不排序 → 每 touch 一次签名就变 → 主循环整块重装 tools（无意义且可能打乱 schema 顺序）。
+  return [...getActiveToolNamespaceNames(conversationId)].sort().join('\u001f');
 }
 
 export function activateConversationToolNamespace(

@@ -230,6 +230,7 @@ export async function* parseAnthropicSSE(
               // ★ D1 可观测（2026-10-09）：Anthropic 缓存读取量。
               //   优先取 message_start 侧（官方把它放在那里），delta 侧有则兜底。
               cachedTokens: startUsage?.cache_read_input_tokens ?? ev.usage.cache_read_input_tokens,
+              cacheReported: [startUsage, ev.usage].some((u) => u && typeof u.cache_read_input_tokens === 'number'),
               // ★ 计价明细（2026-10-17）：合并 start（输入/缓存）+ delta（输出）两个来源。
               //   只传一个来源会得到 outputTokens=0 或漏掉缓存写入。
               detail: normalizeAnthropicUsage(startUsage, ev.usage),
@@ -309,6 +310,7 @@ export function anthropicResponseToChunk(data: any): ChatChunk {
           completionTokens: data.usage.output_tokens,
           // ★ D1 可观测（2026-10-09）
           cachedTokens: data.usage.cache_read_input_tokens,
+          cacheReported: typeof data.usage.cache_read_input_tokens === 'number',
           // 非流式：整个 usage 在一个对象里，start/delta 同源 ⇒ 两个参数传同一个
           detail: normalizeAnthropicUsage(data.usage, data.usage),
         }

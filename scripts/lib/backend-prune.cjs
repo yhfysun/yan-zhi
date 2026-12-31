@@ -23,6 +23,7 @@
  */
 const nodeFs = require('node:fs');
 const nodePath = require('node:path');
+const { assertSafeRemoveTarget } = require('./safe-remove.cjs');
 
 const REPO_ROOT = nodePath.resolve(__dirname, '..', '..');
 
@@ -217,6 +218,8 @@ function siblingArtifacts(file) {
 function removeFile(file, { fs = nodeFs, holdDir = null, root = REPO_ROOT } = {}) {
   if (!fs.existsSync(file)) return 'missing';
   try {
+    // 安全删除护栏（2027-01-01）：空路径/相对路径/未展开变量/工作区根/.git 直接抛错 → 走 hold
+    assertSafeRemoveTarget(file, { label: 'backend-prune' });
     fs.rmSync(file, { force: true });
     return 'deleted';
   } catch (err) {

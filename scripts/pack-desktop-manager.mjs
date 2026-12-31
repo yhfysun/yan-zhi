@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import safeRemove from './lib/safe-remove.cjs';
 
 const root = process.cwd();
 const srcDir = path.join(root, 'plugins', 'optional', 'desktop-manager');
@@ -11,7 +12,7 @@ const outDir = path.join(root, 'dist');
 const out = path.join(outDir, `${manifest.id}-${manifest.version}.yzp`);
 
 fs.mkdirSync(outDir, { recursive: true });
-if (fs.existsSync(out)) fs.rmSync(out, { force: true });
+if (fs.existsSync(out)) safeRemove.safeRmSync(out, { force: true, label: 'pack-desktop-manager' });
 
 const EXCLUDE = (name) => name.endsWith('.test.mjs') || name === 'README.md' || name === 'package-lock.json';
 

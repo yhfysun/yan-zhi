@@ -179,7 +179,10 @@ chmod 644 ${chmodTargets}
 if getent passwd yanzhi >/dev/null 2>&1; then
   chown -R yanzhi:yanzhi "$REMOTE_DIR/shared/downloads/desktop"
 fi
-rm -rf "$TMP"
+case "$TMP" in
+  /tmp/yan-zhi-desktop-update-*) rm -rf -- "$TMP" ;;
+  *) echo "[release-desktop-update] 拒绝删除非常规临时目录: $TMP" >&2; exit 1 ;;
+esac
 echo "[release-desktop-update] 已发布 ${channel} 到 $DEST"
 `;
 }

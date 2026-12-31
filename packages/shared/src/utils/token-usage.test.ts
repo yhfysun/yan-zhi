@@ -6,6 +6,7 @@ import {
   isMissingUsage,
   addUsageDetail,
   emptyUsageDetail,
+  hasOpenAiCacheField,
 } from './token-usage.js';
 
 /**
@@ -152,5 +153,21 @@ describe('addUsageDetail', () => {
     const s = addUsageDetail(emptyUsageDetail(), emptyUsageDetail(true));
     expect(s.inputTokens).toBe(0);
     expect(Number.isNaN(s.outputTokens)).toBe(false);
+  });
+});
+
+describe('hasOpenAiCacheField：区分「确实 0 命中」与「上游未上报」(2027-01-01)', () => {
+  it('details 里带 cached_tokens（哪怕为 0）→ 已上报', () => {
+    expect(hasOpenAiCacheField({ prompt_tokens: 100, prompt_tokens_details: { cached_tokens: 0 } })).toBe(true);
+    expect(hasOpenAiCacheField({ prompt_tokens: 100, prompt_tokens_details: { cached_tokens: 80 } })).toBe(true);
+  });
+  it('DeepSeek 顶层 prompt_cache_hit_tokens → 已上报', () => {
+    expect(hasOpenAiCacheField({ prompt_tokens: 100, prompt_cache_hit_tokens: 0 })).toBe(true);
+    expect(hasOpenAiCacheField({ prompt_tokens: 100, prompt_cache_hit_tokens: 60 })).toBe(true);
+  });
+  it('只有 prompt/completion、没有任何缓存字段 → 未上报', () => {
+    expect(hasOpenAiCacheField({ prompt_tokens: 100, completion_tokens: 20 })).toBe(false);
+    expect(hasOpenAiCacheField({ prompt_tokens: 100, prompt_tokens_details: {} })).toBe(false);
+    expect(hasOpenAiCacheField(null)).toBe(false);
   });
 });

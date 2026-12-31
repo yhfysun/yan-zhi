@@ -442,7 +442,20 @@ export function allowedRootsFor(
 
 export type PathGuardVerdict =
   | { kind: 'allow' }
-  | { kind: 'need-auth'; items: PathAccessItem[]; hostedHardDeny?: boolean };
+  | { kind: 'need-auth'; items: PathAccessItem[]; hostedHardDeny?: boolean }
+  /**
+   * 硬拒绝（2027-01-01）：与授权无关、任何权限档位都不放行。
+   * 目前只用于「写 `.git` 目录」—— 仓库元数据被写坏/注入 hook 等价于任意代码执行，
+   * 且不存在需要模型直接写 `.git` 的正当用法（应用自身写 `.git/info/exclude` 不走工具链）。
+   */
+  | { kind: 'deny'; items: PathAccessItem[]; reason: string };
+
+/** 路径里是否含 `.git` 这一级目录（`.gitignore` 等不算） */
+export function isGitInternalPath(p: string): boolean {
+  if (!p) return false;
+  const segs = String(p).replace(/\\/g, '/').split('/');
+  return segs.some((s) => s.toLowerCase() === '.git');
+}
 
 /**
  * 判定一次工具调用是否需要用户授权。
@@ -485,6 +498,18 @@ export function checkPathAccess(input: PathGuardInput): PathGuardVerdict {
 
   const items = collectPathArgs(toolName, args, workspaceDir);
   if (items.length === 0) return { kind: 'allow' };
+
+  // ★★ `.git` 写保护（2027-01-01）：写工具落进 `.git/` 直接硬拒绝，不给授权入口。
+  //   写 `.git/hooks/*` / `.git/config` 等于往仓库里埋代码执行点，且与工作目录边界无关。
+  const gitWrites = items.filter((it) => it.action === 'write' && (isGitInternalPath(it.absPath) || isGitInternalPath(it.rawPath)));
+  if (gitWrites.length > 0) {
+    return {
+      kind: 'deny',
+      items: gitWrites,
+      reason: '禁止通过工具写入 .git 目录（仓库元数据/钩子/配置）',
+    };
+  }
+
   if (roots.length === 0) {
     // 没有任何允许根（未设工作目录且产物解析失败）→ 不能"默认全放行"，
     // 也不能"全部拦死"（会把整个应用卡住）。交由调用方按策略处理：

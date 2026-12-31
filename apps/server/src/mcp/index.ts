@@ -244,6 +244,16 @@ router.post('/', async (req: Request, res: Response) => {
             allowedRoots: allowedRootsForUser(userId || 'guest', executionProfile),
             executionProfile,
           });
+          if (pathVerdict.kind === 'deny') {
+            res.json(jsonResult(request.id, {
+              content: [{
+                type: 'text',
+                text: `${pathVerdict.reason}：${pathVerdict.items.map((i) => i.rawPath || i.toolName).join(', ')}`,
+              }],
+              isError: true,
+            }));
+            return;
+          }
           if (pathVerdict.kind === 'need-auth') {
             res.json(jsonResult(request.id, {
               content: [{

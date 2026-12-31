@@ -300,6 +300,23 @@ router.post('/builtin/execute', async (req: Request, res: Response) => {
         browserContext.setBrowserToolConversationId(conversationId);
         browserContext.setBrowserToolWorkspaceDir(effectiveWorkspaceDir || null);
       }
+      // ★ 工作区 / `.git` 完整性护栏（2027-01-01）：命令类工具命中即 403 硬拒绝，
+      //   用户主动试跑也不放行（删 .git / 删工作区根不可逆；UI 试跑不是这类动作的授权入口）。
+      {
+        const { COMMAND_TOOLS } = await import('../services/path-guard.js');
+        if (COMMAND_TOOLS.has(name)) {
+          const { checkWorktreeDestruction, commandScanText, worktreeBlockedMessage } = await import('../services/worktree-guard.js');
+          const cmdArgs = (args as Record<string, unknown>) || {};
+          const hit = checkWorktreeDestruction(commandScanText(cmdArgs), {
+            workspaceDir: effectiveWorkspaceDir || null,
+            cwd: typeof cmdArgs.cwd === 'string' ? cmdArgs.cwd : null,
+          });
+          if (hit) {
+            res.status(403).json({ error: worktreeBlockedMessage(name, hit), code: 'WORKTREE_PROTECTED' });
+            return;
+          }
+        }
+      }
       // ★ 工作目录边界守卫（2026-10-01）：本入口是「UI 试跑」——**用户自己点按钮触发**，
       //   已经是一次显式授权（他就是要跑这个工具），所以越界**直接放行**，只记审计不弹窗。
       //   ★ 与另两个入口（ReAct 主链路弹窗 / 工作流 fail-safe 拒绝）共用同一份判定。
@@ -312,6 +329,13 @@ router.post('/builtin/execute', async (req: Request, res: Response) => {
           allowedRoots: allowedRootsFor(effectiveWorkspaceDir || null, conversationId, executionProfile),
           executionProfile,
         });
+        if (verdict.kind === 'deny') {
+          res.status(403).json({
+            error: `${verdict.reason}：${verdict.items.map((i) => i.rawPath || i.toolName).join(', ')}`,
+            code: 'GIT_WRITE_DENIED',
+          });
+          return;
+        }
         if (verdict.kind === 'need-auth') {
           if (verdict.hostedHardDeny) {
             res.status(403).json({

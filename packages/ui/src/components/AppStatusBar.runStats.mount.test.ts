@@ -155,6 +155,27 @@ describe('AppStatusBar · 运行统计段', () => {
     app.unmount();
   });
 
+  it('★ 本轮命中率：有 round 数据时同时显示累计命中率与「本轮 x%」（2027-01-01）', async () => {
+    const { app, host } = await mountAt('/chat');
+    seedRun({ roundPromptTokens: 10000, roundCachedTokens: 8000, cacheReported: true });
+    await settle();
+    const text = (host.textContent || '').replace(/\s+/g, ' ');
+    expect(text).toContain('缓存命中 80%');
+    expect(text).toContain('本轮 80%');
+    app.unmount();
+  });
+
+  it('★★ 上游 usage 没带缓存字段（cacheReported=false）：显示「上游未上报」而不是 0%（2027-01-01）', async () => {
+    const { app, host } = await mountAt('/chat');
+    seedRun({ cachedTokens: 0, cacheReported: false, roundPromptTokens: 10000, roundCachedTokens: 0 });
+    await settle();
+    const text = (host.textContent || '').replace(/\s+/g, ' ');
+    expect(text).toContain('上游未上报');
+    expect(text).not.toContain('缓存命中 0%');
+    expect(text).not.toContain('本轮 0%');
+    app.unmount();
+  });
+
   it('★★ 模型耗时不足 0.5s 或没有产出：不显示 tok/s（避免把噪声当速度）', async () => {
     const { app, host } = await mountAt('/chat');
     seedRun({ llmMs: 300, completionTokens: 0 });

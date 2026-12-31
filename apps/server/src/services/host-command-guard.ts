@@ -6,6 +6,7 @@
 //
 // 本模块只做**纯判定**（无 IO、无 db），调用方拿到命中后决定拒绝并留痕。
 import { checkDangerousCommand } from './path-guard.js';
+import { checkWorktreeDestruction } from './worktree-guard.js';
 
 export interface HostCommandBlock {
   why: string;
@@ -75,8 +76,10 @@ export function checkHostProbeCommand(command: string): HostCommandBlock | null 
   return null;
 }
 
-/** 后台任务命令总守卫：破坏性命令 + 系统探测/版本读取命令都拒绝 */
+/** 后台任务命令总守卫：工作区/.git 完整性 + 破坏性命令 + 系统探测/版本读取命令都拒绝 */
 export function checkBackgroundTaskCommand(command: string): HostCommandBlock | null {
+  const worktree = checkWorktreeDestruction(command);
+  if (worktree) return { why: `工作区/.git 完整性保护（${worktree.why}）`, matched: worktree.matched };
   const dangerous = checkDangerousCommand(command);
   if (dangerous) return { why: `破坏性命令（${dangerous.why}）`, matched: dangerous.matched };
   return checkHostProbeCommand(command);

@@ -110,7 +110,12 @@ test('默认后端发布是增量代码包，--full 才带完整运行环境', (
 
 test('后端增量脚本只替换 dist/assets，保留已安装插件并支持回滚', () => {
   const script = serverRemoteScript(opts, '/tmp/yan-zhi-server-app.tar.gz', 'deps-v1');
-  assert.match(script, /rm -rf "\$CURRENT\/dist"/);
+  // 2027-01-01：rm -rf 统一走 safe_rm_rf（拒绝空路径/受保护路径/发布目录外路径）
+  assert.match(script, /safe_rm_rf\(\) \{/);
+  assert.match(script, /safe_rm_rf "\$CURRENT\/dist"/);
+  assert.match(script, /safe_rm_rf "\$STAGE" "\$BACKUP_DIST" "\$BACKUP_ASSETS"/);
+  assert.match(script, /拒绝删除发布目录之外的路径/);
+  assert.doesNotMatch(script, /\brm -rf "\$CURRENT/);
   assert.match(script, /mv "\$BACKUP_DIST" "\$CURRENT\/dist"/);
   assert.match(script, /plugins\/installed/);
   assert.match(script, /\.deps-fingerprint/);

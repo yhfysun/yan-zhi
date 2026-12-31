@@ -95,6 +95,18 @@ export function readOpenAiCachedTokens(raw: unknown): number {
   return Math.min(cached, prompt);
 }
 
+/**
+ * 上游 usage 是否**真的带了**缓存字段（2027-01-01，区分「确实 0 命中」与「压根没上报」）：
+ * OpenAI 兼容见 `prompt_tokens_details.cached_tokens` / 顶层 `prompt_cache_hit_tokens`。
+ * 读不到任何缓存字段 → false（UI 显示「上游未上报」而不是 0%）。
+ */
+export function hasOpenAiCacheField(raw: unknown): boolean {
+  const u = (raw ?? {}) as Record<string, any>;
+  return typeof u.prompt_tokens_details?.cached_tokens === 'number'
+    || typeof u.prompt_cache_hit_tokens === 'number'
+    || typeof u.prompt_cache_miss_tokens === 'number';
+}
+
 /** 构造一条空明细（用于"完全没拿到 usage"的场景） */
 export function emptyUsageDetail(estimated = false): TokenUsageDetail {
   return { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, estimated };

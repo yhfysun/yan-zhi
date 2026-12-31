@@ -155,6 +155,7 @@ function usageToChunkUsage(usage: any): ChatChunk['usage'] | undefined {
     promptTokens: Number(usage.input_tokens) || 0,
     completionTokens: Number(usage.output_tokens) || 0,
     cachedTokens: Number(usage.input_tokens_details?.cached_tokens) || undefined,
+    cacheReported: typeof usage.input_tokens_details?.cached_tokens === 'number',
     // ★ 计价明细（2026-10-17）：在协议边界归一化。
     //   注意字段名与 Chat Completions 不同（input_tokens_details），**不要**用 OpenAI 的归一化函数。
     detail: normalizeResponsesUsage(usage),

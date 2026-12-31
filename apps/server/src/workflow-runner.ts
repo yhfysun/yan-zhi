@@ -554,6 +554,19 @@ class ServerToolNodeHandler implements NodeHandler {
       //   注意取法：本分支（builtin）在 `conversationId` 局部变量声明**之前**，
       //   必须走 ctx.inputs.__conversationId（与下方 api_* 分支同一来源）。
       const wfConvId = (ctx.inputs?.__conversationId as string) || null;
+      // ★ 工作区 / `.git` 完整性护栏（2027-01-01）：工作流节点里的命令工具同样硬拦截
+      {
+        const { COMMAND_TOOLS } = await import('./services/path-guard.js');
+        if (COMMAND_TOOLS.has(toolName)) {
+          const { checkWorktreeDestruction, commandScanText, worktreeBlockedMessage } = await import('./services/worktree-guard.js');
+          const wfArgs = (args as Record<string, unknown>) || {};
+          const hit = checkWorktreeDestruction(commandScanText(wfArgs), {
+            workspaceDir: workspaceDir || null,
+            cwd: typeof wfArgs.cwd === 'string' ? wfArgs.cwd : null,
+          });
+          if (hit) throw new Error(worktreeBlockedMessage(toolName, hit));
+        }
+      }
       if (!bridgeContext) {
         const verdict = checkPathAccess({
           toolName,
@@ -564,6 +577,10 @@ class ServerToolNodeHandler implements NodeHandler {
             : allowedRootsFor(serverState.workspaceDir || null, wfConvId, executionProfile),
           executionProfile,
         });
+        if (verdict.kind === 'deny') {
+          const what = verdict.items.map((i) => i.rawPath || i.toolName).join(', ');
+          throw new Error(`[工作流·路径守卫] ${verdict.reason}：${what}。该动作属于硬拦截，任何权限档位都不放行。`);
+        }
         if (verdict.kind === 'need-auth') {
           const what = verdict.items.map((i) => i.rawPath || i.toolName).join(', ');
           throw new Error(

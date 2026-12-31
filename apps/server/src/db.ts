@@ -32,7 +32,9 @@ import {
   PAGE_AGENT_AUTO_CONTINUE_MAX_ROUNDS,
   PAGE_AGENT_BROWSER_TOOLS,
   PAGE_AGENT_ID,
+  PAGE_AGENT_L0_BROWSER_TOOLS,
   PAGE_AGENT_MAX_REACT_STEPS,
+  PAGE_AGENT_PAGED_PROMPT_BLOCK,
   PAGE_AGENT_SKILL_IDS,
   PAGE_AGENT_SUPPORT_TOOLS,
   WEB_PAGE_OPERATION_BODY,
@@ -49,6 +51,12 @@ import { openSqlite, detectFts5, type YzSqliteDb } from './services/sqlite-drive
 import { migrateGameRuntimeConstraints } from './services/sqlite-game-migration.js';
 import { createLogger } from './services/logger.js';
 import { dedupeRepeatedPromptBlocks } from './services/prompt-dedup.js';
+import { convergeAgentToolMounts, deriveConvergedToolAccess } from './services/agent-tool-mounts.js';
+import { isBuiltinConvergedAgent } from './services/agent-tool-mounts.js';
+import {
+  TOOL_ACCESS_CONFIG_KEY,
+  normalizeToolAccess,
+} from './services/agent-tool-access.js';
 import { BROWSER_NAV_STREAK_LIMIT } from './constants.js';
 import { productDataDirectoryName, productDatabaseFileName } from './product-mode.js';
 // 剪映剪辑 skill 的参考文件（由 scripts/sync-jianying-skill-seed.cjs 从 .claude/skills 生成）
@@ -2478,12 +2486,13 @@ const DEFAULT_AGENT_SYSTEM_PROMPT = `你是一个 ReAct（推理-行动）智能
 ` + WEB_QUERY_PROMPT_BLOCK + '\n\n' + DATA_QUERY_PROMPT_BLOCK + '\n\n' + WEB_PAGE_OPERATION_PROMPT_BLOCK + '\n\n' + RPA_DELEGATION_PROMPT + '\n\n' + DIRECT_OPERATION_PROMPT_BLOCK + '\n\n' + OFFICE_TEMPLATE_PROMPT_BLOCK + '\n\n' + IMAGE_ANALYZE_PROMPT_BLOCK;
 const PAGE_AGENT_SYSTEM_PROMPT = `你是一个浏览器自动化助手（pageAgent）。你通过调用浏览器工具操作一个真实的、可见的浏览器窗口（预览面板），用户能实时看到你的每一步操作。
 
-工具（以下为**你实际已挂载**的全部工具，其他浏览器工具不可用。★ 与挂载清单
-PAGE_AGENT_BUILTIN_TOOLS 必须逐项一致——提示词推荐了却没挂 = 模型照提示词调用却撞"工具不存在",
-是最常见的"白跑一轮 / 看起来卡住"来源。★ 注意本段是模板字符串，正文不得出现反引号字符）：
-完整 browser_* 工具面：${PAGE_AGENT_BROWSER_TOOLS.join(' / ')}
-★ 工具名必须**逐字照抄**上面清单里的写法：不得凭印象泛化、拼接或拼写变形
+工具（L0 常驻闭环 + 三族按需激活；未激活族不可见也不可调用，详见下方工具面分页说明。
+★ 注意本段是模板字符串，正文不得出现反引号字符）：
+常驻 L0 browser 工具：${PAGE_AGENT_L0_BROWSER_TOOLS.join(' / ')}
+★ 工具名必须**逐字照抄**清单里的写法：不得凭印象泛化、拼接或拼写变形
 （例如把 get_page_info 记成 get_info、把两个工具名拼在一起）。调用不存在的工具名只会白费一步。
+${PAGE_AGENT_PAGED_PROMPT_BLOCK}
+族目录与激活统一通过 tool_catalog 执行（action=list / detail / activate），未激活族的工具名仅作能力参考，不得直接调用。
 - browser_navigate: 导航到指定 URL
 - browser_type: 在输入框输入文本（支持回车提交搜索/表单）
 - browser_click: 点击元素（优先元素编号 index，其次 CSS 选择器或坐标）
@@ -4104,6 +4113,15 @@ export const seedAgents: Array<Record<string, unknown>> = [
  * 浏览器单入口归一化：内置种子无论新旧版本写了什么，都只允许 pageAgent 持有 browser_*；
  * 其他智能体统一补公共页面操作 skill，实际页面动作走 call_agent。
  */
+function parseAgentConfigJson(raw: unknown): Record<string, unknown> {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return { ...(raw as Record<string, unknown>) };
+  try {
+    const parsed = JSON.parse(String(raw || '{}'));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+  } catch { /* 坏配置按空对象 */ }
+  return {};
+}
+
 function normalizeAgentDefinitionForBrowserEntry(
   input: Record<string, unknown>,
 ): Record<string, unknown> {
@@ -4120,18 +4138,23 @@ function normalizeAgentDefinitionForBrowserEntry(
   };
   const tools = parseIds(input.builtin_tool_ids);
   const skills = parseIds(input.skill_ids);
-  if (id === PAGE_AGENT_ID) {
-    return {
-      ...input,
-      builtin_tool_ids: JSON.stringify([...PAGE_AGENT_BROWSER_TOOLS, ...PAGE_AGENT_SUPPORT_TOOLS]),
-      skill_ids: JSON.stringify([...new Set([...skills, ...PAGE_AGENT_SKILL_IDS])]),
-    };
-  }
-  return {
+  const effectiveTools = id === PAGE_AGENT_ID
+    ? [...PAGE_AGENT_BROWSER_TOOLS, ...PAGE_AGENT_SUPPORT_TOOLS]
+    : tools.filter((name) => !name.startsWith('browser_'));
+  const config = parseAgentConfigJson(input.config_json);
+  const next: Record<string, unknown> = {
     ...input,
-    builtin_tool_ids: JSON.stringify(tools.filter((name) => !name.startsWith('browser_'))),
-    skill_ids: JSON.stringify([...new Set([...skills, WEB_PAGE_OPERATION_SKILL_ID])]),
+    // ★ 2027-01-01 接线（12-30 收敛代码此前从未调用）：常驻挂载 ≤16，pageAgent = L0+support 26
+    builtin_tool_ids: JSON.stringify(convergeAgentToolMounts(id, effectiveTools)),
+    skill_ids: JSON.stringify([
+      ...new Set([...skills, ...(id === PAGE_AGENT_ID ? PAGE_AGENT_SKILL_IDS : [WEB_PAGE_OPERATION_SKILL_ID])]),
+    ]),
   };
+  const existingAccess = normalizeToolAccess(config[TOOL_ACCESS_CONFIG_KEY]);
+  const grant = deriveConvergedToolAccess(id, effectiveTools, existingAccess);
+  if (grant) next.config_json = JSON.stringify({ ...config, [TOOL_ACCESS_CONFIG_KEY]: grant });
+  else if (Object.keys(config).length) next.config_json = JSON.stringify(config);
+  return next;
 }
 
 /** 内置智能体 upsert（基座种子与插件运行时补种共用；幂等） */
@@ -4150,8 +4173,8 @@ function upsertAgentDefs(list: Array<Record<string, unknown>>): void {
         ).run(a.is_builtin || 0, 'guest', a.name as string, a.builtin_tool_ids as string, (a.sub_agent_ids as string) || '[]', (a.skill_ids as string) || '[]', a.type as string, a.system_prompt as string, (a.config_json as string) || null, (a.agent_kind as string) || 'main', a.id as string);
       } else {
         db.prepare(
-          'UPDATE agent SET is_public = 1, user_id = COALESCE(user_id, ?), builtin_tool_ids = ?, sub_agent_ids = ?, skill_ids = ?, type = ?, system_prompt = COALESCE(system_prompt, ?) WHERE id = ?'
-        ).run('guest', a.builtin_tool_ids as string, (a.sub_agent_ids as string) || '[]', (a.skill_ids as string) || '[]', a.type as string, a.system_prompt as string, a.id as string);
+          'UPDATE agent SET is_public = 1, user_id = COALESCE(user_id, ?), builtin_tool_ids = ?, sub_agent_ids = ?, skill_ids = ?, type = ?, system_prompt = COALESCE(system_prompt, ?), config_json = COALESCE(config_json, ?) WHERE id = ?'
+        ).run('guest', a.builtin_tool_ids as string, (a.sub_agent_ids as string) || '[]', (a.skill_ids as string) || '[]', a.type as string, a.system_prompt as string, (a.config_json as string) || null, a.id as string);
       }
     } else {
       db.prepare(
@@ -4196,6 +4219,43 @@ function normalizeExistingAgentBrowserAccess(): void {
   }
 }
 
+/**
+ * ★ 旧库增量迁移（2027-01-01，接线 12-30 瘦挂载收敛）：
+ * 必须在 upsertAgentDefs 之前跑 —— 此时旧库 agent.builtin_tool_ids 仍是收敛前的完整清单，
+ * 先把移除的能力推导成 config_json.toolAccess（分类/命名空间授权），再收敛常驻挂载到 ≤16；
+ * 顺序反了会导致授权只从 16 个常驻推导、能力静默丢失。幂等：已收敛行靠 existing 授权保底。
+ */
+function convergeBuiltinAgentMounts(): void {
+  try {
+    const rows = db.prepare('SELECT id, builtin_tool_ids, config_json FROM agent').all() as Array<{
+      id: string; builtin_tool_ids?: string | null; config_json?: string | null;
+    }>;
+    const update = db.prepare('UPDATE agent SET builtin_tool_ids = ?, config_json = ? WHERE id = ?');
+    for (const row of rows) {
+      if (!isBuiltinConvergedAgent(row.id)) continue;
+      let ids: string[] = [];
+      try {
+        const parsed = JSON.parse(row.builtin_tool_ids || '[]');
+        if (Array.isArray(parsed)) ids = parsed.map(String);
+      } catch { continue; }
+      const config = parseAgentConfigJson(row.config_json);
+      const existingAccess = normalizeToolAccess(config[TOOL_ACCESS_CONFIG_KEY]);
+      const grant = deriveConvergedToolAccess(row.id, ids, existingAccess);
+      const mounted = convergeAgentToolMounts(row.id, ids);
+      const nextTools = JSON.stringify(mounted);
+      const nextConfig = grant && (grant.categories.length || grant.namespaces.length)
+        ? JSON.stringify({ ...config, [TOOL_ACCESS_CONFIG_KEY]: grant })
+        : row.config_json;
+      if (nextTools !== (row.builtin_tool_ids || '[]') || nextConfig !== row.config_json) {
+        update.run(nextTools, nextConfig, row.id);
+      }
+    }
+  } catch (e) {
+    logger.warn('[db] 内置智能体瘦挂载迁移失败（运行期仍按分页收敛）:', e instanceof Error ? e.message : e);
+  }
+}
+
+convergeBuiltinAgentMounts();
 upsertAgentDefs(seedAgents);
 normalizeExistingAgentBrowserAccess();
 
@@ -4387,24 +4447,21 @@ try {
   }
 } catch {}
 
-// 旧库增量迁移：默认助手补挂「造智能体 / 查现成角色」两件工具（2026-12-16，Teamily 融入 P0-1）。
+// 旧库增量迁移：默认助手授予「造智能体 / 查现成角色」能力（2026-12-16，Teamily 融入 P0-1）。
 // 场景：用户说"建个工作群，要营销经理、市场研究、程序员"，市场里没有的角色模型必须能自己造。
-// 此前 `api_agent_create` 只在 spawn_subagent 的回执文案里被推荐，却从未进挂载清单 →
-// 命中 db.ts:1198 那条铁律「提示词推荐了却没挂 = 白跑一轮」。
-// 幂等：只在缺失时追加，绝不覆盖用户自己增删过的挂载清单。
+// ★ 2027-01-01：常驻挂载已收敛到 ≤16，这两件改为写进 config_json.toolAccess（admin 分类按需激活），
+//   不再追加进 builtin_tool_ids —— 否则旧库迁移会把 16 撑到 18，破坏首轮工具面上限。
 try {
-  const NEED = ['api_agent_list', 'api_agent_create'];
-  const row = db.prepare("SELECT builtin_tool_ids FROM agent WHERE id = 'a_default_assistant'")
-    .get() as { builtin_tool_ids?: string | null } | undefined;
+  const row = db.prepare("SELECT config_json FROM agent WHERE id = 'a_default_assistant'")
+    .get() as { config_json?: string | null } | undefined;
   if (row) {
-    let ids: string[] = [];
-    try { ids = JSON.parse(row.builtin_tool_ids || '[]'); } catch { ids = []; }
-    if (Array.isArray(ids)) {
-      const missing = NEED.filter((t) => !ids.includes(t));
-      if (missing.length) {
-        db.prepare("UPDATE agent SET builtin_tool_ids = ? WHERE id = 'a_default_assistant'")
-          .run(JSON.stringify([...ids, ...missing]));
-      }
+    const config = parseAgentConfigJson(row.config_json);
+    const access = normalizeToolAccess(config[TOOL_ACCESS_CONFIG_KEY]);
+    if (!access.categories.includes('admin')) {
+      access.categories.push('admin');
+      config[TOOL_ACCESS_CONFIG_KEY] = access;
+      db.prepare("UPDATE agent SET config_json = ? WHERE id = 'a_default_assistant'")
+        .run(JSON.stringify(config));
     }
   }
 } catch {}
@@ -4619,6 +4676,69 @@ try {
     description: WEB_PAGE_OPERATION_DESC,
     triggers: WEB_PAGE_OPERATION_TRIGGERS,
     body: WEB_PAGE_OPERATION_BODY,
+    category: '自动化',
+  });
+  // ★ 2027-01-01：pageAgent 工具面分级配套的 4 个族 skill 种子。
+  //   此前它们只在 shared.PAGE_AGENT_FAMILY_SKILL_IDS 声明 id，skill 表无正文，
+  //   导致目录召回与 api_skill_get 查不到、激活族后缺用法。
+  upsertStandaloneBuiltinSkill({
+    id: 'skill_browser_page_navigation',
+    name: '浏览器导航与标签页',
+    description: 'L0 基础闭环：打开页面、等待就绪、标签页管理与收尾',
+    triggers: ['打开网页', '导航', '新标签', '切标签', '关标签', '页面未就绪'],
+    body: [
+      '# 浏览器导航与标签页',
+      '',
+      '- 打开目标页用 browser_navigate；页面未就绪时用 browser_wait_for 等待或 browser_get_tabs 复核，禁止反复 navigate。',
+      '- 并行查看多页时用 browser_new_tab(background=true) 后台开页，收尾用 browser_switch_tab 显式切到交付页。',
+      '- 任务结束前 browser_get_tabs 找出 agentOpened=true 的中间页并 browser_close_tab 一次关掉，只留不超过 2 个交付/续用页；用户手动打开的页不可关闭。',
+      '- 提交表单用 browser_fill_form 一次传完 fields，填写与提交在同一次调用完成。',
+    ].join('\n'),
+    category: '自动化',
+  });
+  upsertStandaloneBuiltinSkill({
+    id: 'skill_browser_data_extraction',
+    name: '浏览器深读与数据提取',
+    description: 'browser-read / browser-work 族：DOM 观察、列表提取、接口数据与页内脚本',
+    triggers: ['提取列表', '抓取数据', '查看 DOM', '接口数据', '运行脚本', '翻页'],
+    body: [
+      '# 浏览器深读与数据提取',
+      '',
+      '这两族工具默认隐藏，先 tool_catalog({ action: "activate", namespace: "browser-read" }) 或 "browser-work" 整族激活，下一轮生效（最多同时 3 个命名空间）。',
+      '- 层级定位与观察：browser_get_dom、browser_get_visible_text、browser_observe、browser_visual_locate；选择器会漂，先用 browser_get_dom / browser_get_page_content 实抓复核，再按文本或 class 前缀定位。',
+      '- 批量提取：browser_extract_list、browser_get_api_data、browser_get_network_log、browser_get_console_log；结果不完整时用 browser_next_page / browser_prev_page 翻页。',
+      '- 细粒度交互：browser_press_key、browser_hover、browser_scroll、browser_scroll_into_view、browser_select_option、browser_check、browser_is_visible；复杂重复操作可用 browser_run_script。',
+    ].join('\n'),
+    category: '自动化',
+  });
+  upsertStandaloneBuiltinSkill({
+    id: 'skill_browser_file_transfer',
+    name: '浏览器文件上传与下载',
+    description: 'browser-work 族：识别上传入口、上传本地文件与下载结果核验',
+    triggers: ['上传文件', '下载文件', '导出报表', '附件'],
+    body: [
+      '# 浏览器文件上传与下载',
+      '',
+      '上传/下载属 browser-work 族，先 tool_catalog({ action: "activate", namespace: "browser-work" }) 激活，下一轮生效。',
+      '- 上传前先 browser_list_upload_inputs 找准 input；div/span/role=button 形式的文件入口按事件与专用工具处理，不要先盲点 browser_click。',
+      '- 下载用 browser_download，必须核对 state=completed 与 exists=true 才算成功；失败时读返回的错误原因，不重复盲下。',
+      '- 下载后若需交给用户，使用交付目录并按文件产出分类规范标注 category=deliverable。',
+    ].join('\n'),
+    category: '自动化',
+  });
+  upsertStandaloneBuiltinSkill({
+    id: 'skill_browser_automation_recipes',
+    name: '浏览器确定性配方与自动化',
+    description: 'browser-automation 族：确定性配方、PageAsset、循环、已保存登录与身份',
+    triggers: ['配方', '确定性', '循环操作', '自动登录', '身份', '技能铸造'],
+    body: [
+      '# 浏览器确定性配方与自动化',
+      '',
+      '该族默认隐藏，先 tool_catalog({ action: "activate", namespace: "browser-automation" }) 整族激活，下一轮生效。',
+      '- 固定流程优先 browser_run_recipe 或 browser_run_page_operation（PageAsset 引用），一次调用完成多步并回读核验；失败按返回步骤定位，不反复跑同一配方。',
+      '- 重复刷关/连续操作用 browser_run_loop，必须带明确终止条件与最大轮次。',
+      '- 已保存登录用 browser_login_saved，身份切换用 browser_identity_list / browser_identity_use；轨迹铸造用 browser_forge_from_trajectory / browser_forge_test。',
+    ].join('\n'),
     category: '自动化',
   });
 } catch {}

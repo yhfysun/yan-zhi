@@ -14,6 +14,8 @@ import {
   isMissingUsage,
   estimateTokens,
   PAGE_AGENT_ID,
+  PAGE_AGENT_L0_BROWSER_TOOLS,
+  PAGE_AGENT_RESIDENT_PRESENTATION_NAMES,
   WEB_PAGE_OPERATION_SKILL_ID,
   isWebSessionProtocol,
   summarizeExecutionReceipt,
@@ -154,6 +156,9 @@ import { proposeSkillDraft, skillDraftNotifyText } from './services/skill-distil
 import { insertSkillDraft, listSkillDraftProvenance, updateSkillDraftOverview } from './services/skill-draft-store.js';
 import { withSopProvenance, makeSopProvenance, computeSopReuseUpdates } from './services/sop-reuse.js';
 import { TOOL_CATALOG_DEF } from './services/tool-catalog.js';
+import { expandToolAccess, formatToolCategoryGuidance } from './services/agent-tool-access.js';
+import { isBuiltinConvergedAgent } from './services/agent-tool-mounts.js';
+import { loadAgentToolAccess } from './services/agent-tool-access-store.js';
 import { takeTurnBudgetNudge } from './services/turn-budget.js';
 import {
   backendTaskPlan, backendTaskStep, appendEvidenceToRunningTaskStep, createInMemoryTaskPlanStore, loadPlanJson,
@@ -230,6 +235,12 @@ import {
   commandExecutionScope,
   type PathAccessItem,
 } from './services/path-guard.js';
+// 工作区 / `.git` 完整性硬拦截（2027-01-01）：命令类工具命中即拒绝，任何权限档位不放行
+import {
+  checkWorktreeDestruction,
+  commandScanText,
+  worktreeBlockedMessage,
+} from './services/worktree-guard.js';
 import { modelSupportsTools } from './services/model-caps.js';
 import { dynamicToolRoute } from './services/tool-router.js';
 import { compactToolSchemas } from './services/tool-schema-diet.js';
@@ -875,6 +886,11 @@ interface LlmTask {
     completionTokens: number;
     cachedTokens: number;
     llmMs: number;
+    /** 最近一轮的 prompt / 命中缓存量（2027-01-01：状态栏「本轮命中」用，不参与判定） */
+    roundPromptTokens?: number;
+    roundCachedTokens?: number;
+    /** 上游本轮 usage 是否真的带了缓存字段；undefined = 协议侧未标注 */
+    cacheReported?: boolean;
   };
   /**
    * ★ 费用账本内存增量（2026-10-17，方案 §3.4）—— **仅用于展示与对账**。
@@ -1000,7 +1016,7 @@ function emit(task: LlmTask, event: SSEEvent) {
  */
 function emitRunUsage(
   task: LlmTask,
-  d: { ms: number; promptTokens: number; completionTokens: number; cachedTokens: number; toolCalls: number; subAgent?: boolean },
+  d: { ms: number; promptTokens: number; completionTokens: number; cachedTokens: number; toolCalls: number; subAgent?: boolean; cacheReported?: boolean },
 ) {
   const ru = task.runUsage
     || (task.runUsage = { calls: 0, toolCalls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, llmMs: 0 });
@@ -1010,6 +1026,10 @@ function emitRunUsage(
   ru.completionTokens += d.completionTokens || 0;
   ru.cachedTokens += d.cachedTokens || 0;
   ru.llmMs += d.ms || 0;
+  // 2027-01-01：状态栏「本轮命中」= 最近一轮 cached/prompt；上游没回缓存字段时带 cacheReported=false
+  ru.roundPromptTokens = d.promptTokens || 0;
+  ru.roundCachedTokens = d.cachedTokens || 0;
+  if (d.cacheReported !== undefined) ru.cacheReported = d.cacheReported;
   emit(task, {
     type: 'task:usage',
     calls: ru.calls,
@@ -1019,6 +1039,9 @@ function emitRunUsage(
     cachedTokens: ru.cachedTokens,
     llmMs: ru.llmMs,
     roundMs: d.ms || 0,
+    roundPromptTokens: ru.roundPromptTokens,
+    roundCachedTokens: ru.roundCachedTokens,
+    ...(ru.cacheReported !== undefined ? { cacheReported: ru.cacheReported } : {}),
     precise: !!(d.promptTokens || d.completionTokens),
     ...(d.subAgent ? { subAgent: true } : {}),
   });
@@ -5559,6 +5582,8 @@ async function runReActLoop(task: LlmTask, params: {
         let roundPromptTokens = 0;
         let roundCompletionTokens = 0;
         let roundCachedTokens = 0;
+        /** 本轮上游 usage 是否真的带了缓存字段（undefined = 协议侧未标注） */
+        let roundCacheReported: boolean | undefined;
         const roundStartTs = Date.now();
         const toolCallAcc: DeltaToolCall[] = [];
         /**
@@ -5606,6 +5631,7 @@ async function runReActLoop(task: LlmTask, params: {
               roundPromptTokens = chunk.usage.promptTokens || 0;
               roundCompletionTokens = chunk.usage.completionTokens || 0;
               roundCachedTokens = chunk.usage.cachedTokens || 0;
+              roundCacheReported = chunk.usage.cacheReported;
               // ★ 动态实测窗口：成功请求的真实 prompt_tokens 是"这个端点能吃下多少"的硬证据，
               //   落库后压缩预算按实测收紧。记账失败静默（旁路，不影响主链路）。
               if (roundPromptTokens > 0) {
@@ -5936,6 +5962,7 @@ async function runReActLoop(task: LlmTask, params: {
           promptTokens: roundPromptTokens || 0,
           completionTokens: roundCompletionTokens || 0,
           cachedTokens: roundCachedTokens || 0,
+          cacheReported: roundCacheReported,
           toolCalls: toolCallAcc.length,
         });
         const plannedTools = toolCallAcc
@@ -7383,13 +7410,36 @@ async function executeTool(
   // ══════════════════════════════════════════════════════════════════════════
   // 档位（设置项 pathGuard，默认 ask）：off 明示不检查；strict 越界直接拒（不给授权入口）。
 
+  // ── 工作区 / `.git` 完整性护栏（2027-01-01，硬拦截）──
+  // ★ 与危险命令护栏的区别：危险命令是「用户确认后放行」，这里是「任何档位都不放行」。
+  //   删除 .git / 删除工作区根或其上级 → 不可逆事故（12-31 清理事故复盘），且在 all 档位下
+  //   危险护栏会被跳过，所以必须在它**之前**独立拦，且不看 permissionMode。
+  const isCommandTool = COMMAND_TOOLS.has(toolName);
+  if (isCommandTool) {
+    const integrityHit = checkWorktreeDestruction(commandScanText(args), {
+      workspaceDir: task.workspaceDir,
+      cwd: typeof args?.cwd === 'string' ? args.cwd : null,
+    });
+    if (integrityHit) {
+      const items: PathAccessItem[] = [{
+        toolName, action: 'write', absPath: '', rawPath: String(integrityHit.matched).slice(0, 300),
+        ...commandScope,
+      }];
+      auditPathAccess({
+        userId: task.userId, conversationId: task.conversationId, taskId: task.id,
+        toolName, decision: 'worktree-denied', reason: integrityHit.why, items,
+      });
+      logger.warn(`[worktree-guard] 硬拦截 conv=${task.conversationId} tool=${toolName} 原因=${integrityHit.why} 命中=${integrityHit.matched.slice(0, 120)}`);
+      return worktreeBlockedMessage(toolName, integrityHit);
+    }
+  }
+
   // ── 危险命令护栏（2026-10-03，P1）：与路径守卫独立，pathGuard=off 也拦 ──
   // ★★★ 2026-10-20 修正（用户实测「已经 all 权限了怎么还要确认」）：all 权限契约是
   //   danger-full-access + 从不询问（PERMISSION_MATRIX['all'].approval='never'），此前此处
   //   不看 permission_mode，all 会话里危险命令（递归删除/格式化/强推…）仍被单独弹窗。
   //   all = 用户已明确承担风险 → 跳过危险护栏。readonly / default 仍每次单独确认
   //   （危险命令不记入会话授权、永不记忆的语义不变）。
-  const isCommandTool = COMMAND_TOOLS.has(toolName);
   const dangerHit = (isCommandTool && task.permissionMode !== 'all') ? checkDangerousCommand(summarizeCommandArgs(args)) : null;
   let dangerGranted = false;
   if (dangerHit) {
@@ -7423,6 +7473,13 @@ async function executeTool(
       authorizedDirs: getAuthorizedDirs(task.conversationId),
       executionProfile: task.executionProfile,
     });
+    if (pathVerdict.kind === 'deny') {
+      auditPathAccess({
+        userId: task.userId, conversationId: task.conversationId, taskId: task.id,
+        toolName, decision: 'git-write-denied', reason: pathVerdict.reason, items: pathVerdict.items,
+      });
+      return `⛔ ${pathVerdict.reason}：${pathVerdict.items.map((i) => i.rawPath || i.toolName).join(', ')}。该动作属于硬拦截，任何权限档位都不会放行；请改用工作区内的普通文件路径。`;
+    }
     if (pathVerdict.kind === 'need-auth') {
       if (pathVerdict.hostedHardDeny) {
         auditPathAccess({
@@ -10098,6 +10155,7 @@ async function runSubAgentImpl(
       let subPromptTokens = 0;
       let subCompletionTokens = 0;
       let subCachedTokens = 0;
+      let subCacheReported: boolean | undefined;
       const subRoundStart = Date.now();
       const toolCallAcc: DeltaToolCall[] = [];
       // ★ 费用记账回调（2026-10-17）：子智能体用量按**自己的**平台/模型单价计价，
@@ -10140,6 +10198,7 @@ async function runSubAgentImpl(
             subPromptTokens = chunk.usage.promptTokens || 0;
             subCompletionTokens = chunk.usage.completionTokens || 0;
             subCachedTokens = chunk.usage.cachedTokens || 0;
+            subCacheReported = chunk.usage.cacheReported;
           }
           if (chunk.delta?.content) {
             fullContent += chunk.delta.content;
@@ -10327,6 +10386,7 @@ async function runSubAgentImpl(
         promptTokens: subPromptTokens || 0,
         completionTokens: subCompletionTokens || 0,
         cachedTokens: subCachedTokens || 0,
+        cacheReported: subCacheReported,
         toolCalls: toolCallAcc.length,
         subAgent: true,
       });
@@ -11574,6 +11634,13 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
       }
     }
 
+    // ★ 2027-01-01 接线（12-30 工具面分类收敛）：按智能体授权分类注入薄目录，只列分类与用途，
+    //   不列具体工具名；默认助手因此保持 ≤16 常驻，其余能力由 tool_catalog 按需激活。
+    const toolGuidance = formatToolCategoryGuidance(
+      loadAgentToolAccess(userId, agentId, opts?.conversationId),
+    );
+    if (toolGuidance) parts.push(toolGuidance);
+
     // 当前会话身份（精简版 2026-12-29）：只留「我是谁 + 在哪个模式」两行，约 120 字符。
     // 会话额外技能与流程正文不再在此列举 —— 已由上方「可用 Skills（召回）」与按需详情工具覆盖。
     const identityLines: string[] = [];
@@ -12097,6 +12164,22 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
   }
   toolIds = [...new Set([...toolIds, ...convMounts.builtinToolIds].map((name) => canonicalToolName(String(name))))]
     .filter((name) => agentId === PAGE_AGENT_ID || !name.startsWith('browser_'));
+  // ★ 2027-01-01 接线（12-30 「挂载即边界 + 分类授权」）：常驻挂载收敛到 ≤16（pageAgent 26），
+  //   被移除的能力经 config_json.toolAccess 授权展开进候选池，再由命名空间分页按分类/族隐藏，
+  //   tool_catalog(activate) 后下一轮恢复 —— 首轮小工具面，能力零丢失。
+  const isConvergedAgent = !!agentId && isBuiltinConvergedAgent(agentId);
+  if (isConvergedAgent) {
+    const discoverableNames = [
+      ...registry.names(),
+      ...[...getApiToolRegistry().values()].flatMap((list) => list.map((t: any) => String(t.name || ''))),
+    ];
+    const access = loadAgentToolAccess(userId, agentId, opts?.conversationId);
+    const authorized = [...expandToolAccess(access, discoverableNames)]
+      .filter((name) => agentId === PAGE_AGENT_ID
+        ? name.startsWith('browser_')
+        : !name.startsWith('browser_'));
+    toolIds = [...new Set([...toolIds, ...authorized])];
+  }
   for (const name of toolIds) {
     if (skipUi(name)) continue;
     if (!registry.has(name)) continue;
@@ -12296,13 +12379,15 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
   const consolidatedTools = tools.filter((t) => !CONSOLIDATED_DISCOVERY_TOOLS.has(String(t?.function?.name || '')));
 
   // 5.9) 工具命名空间分页：先按会话已激活命名空间收掉重工具族，再做相关性裁剪。
+  const isPageAgent = agentId === PAGE_AGENT_ID;
+  const activeNamespaces = opts?.conversationId ? getActiveToolNamespaceNames(opts.conversationId) : [];
   const presentedTools = applyToolPresentation(consolidatedTools, {
-    mode: toolPresentationModeFromEnv(),
-    activatedNamespaces: opts?.conversationId
-      ? getActiveToolNamespaceNames(opts.conversationId)
-      : [],
-    // pageAgent 本来就只以 browser_* 为主工作面，不能把它的主工具全扣在激活门后。
-    enabled: !!opts?.conversationId && agentId !== PAGE_AGENT_ID,
+    // 内置收敛智能体强制 paged：pageAgent = L0 browser + support 永驻、三族按命名空间激活；
+    // 其余 = L0 12 + 角色核心 ≤4 常驻，其余分类/命名空间按需激活（2027-01-01 接线）
+    mode: isPageAgent || isConvergedAgent ? 'paged' : toolPresentationModeFromEnv(),
+    activatedNamespaces: activeNamespaces,
+    residentNames: isPageAgent ? PAGE_AGENT_RESIDENT_PRESENTATION_NAMES : undefined,
+    enabled: !!opts?.conversationId,
   });
   if (presentedTools.pageApplied) {
     logger.info(
@@ -12327,18 +12412,30 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
       })
     : presentedTools.tools;
   const routed = dynamicToolRoute(routedPool, opts?.userContent, {
-    // pageAgent 已跳过命名空间分页，且主能力不能被泛化任务文本裁光（2026-12-30 实测
-    // 「帮我处理一个任务」时 browser_* 归零）。保底最小浏览器操作面，不扩阈值。
+    // pageAgent 的分级已由命名空间分页精确控制，相关性路由不得再二次裁掉已激活族
+    // （2026-12-30 泛化文本「帮我处理一个任务」裁光 browser_* 的回归根因）。
+    threshold: isPageAgent ? 200 : undefined,
     minimumTools: agentId === PAGE_AGENT_ID ? PAGE_AGENT_MINIMUM_BROWSER_TOOLS : undefined,
     // pageAgent 的 12 个 L0 底座 + 8 个浏览器主能力需要独立预算，避免被通用 3000 截断操作类工具
     tokenBudget: agentId === PAGE_AGENT_ID ? 6000 : undefined,
+    coreNames: isPageAgent ? PAGE_AGENT_RESIDENT_PRESENTATION_NAMES : undefined,
   });
   if (routed.dropped.length) {
     logger.info(`[tool-router] 工具面 ${routedPool.length} > 阈值，按任务相关性裁剪 ${routed.dropped.length} 个: ${routed.dropped.join('、')}`);
   }
   // 7) 模型侧 schema 瘦身：剔除参数级冗余说明（type/enum/required 等调用必需结构全保留），
   //    完整参数文档仍可经 tool_catalog({ action: 'detail' }) 按需取回；执行面 registry 不动。
-  const compacted = compactToolSchemas(routed.tools);
+  // ★ 顺序稳定（2027-01-01，缓存断点 P2）：tools 数组按工具名**码点序**排序后再瘦身 ——
+  //   上游来源（registry 注册顺序 / DB 查询 / MCP 返回顺序）不保证每次一致，
+  //   只要数组顺序变了，HTTP 请求体里 tools 段字节就变，工具段之后的提示词前缀缓存整段失效。
+  //   码点序（不用 localeCompare）避免不同 ICU/locale 环境结果漂移。
+  const nameOfTool = (t: any): string => String(t?.function?.name || t?.name || '');
+  const sortedTools = [...routed.tools].sort((a: any, b: any) => {
+    const na = nameOfTool(a);
+    const nb = nameOfTool(b);
+    return na < nb ? -1 : na > nb ? 1 : 0;
+  });
+  const compacted = compactToolSchemas(sortedTools);
   Object.defineProperty(compacted, TOOL_PRESENTATION_META, {
     value: {
       pageApplied: presentedTools.pageApplied,

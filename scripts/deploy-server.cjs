@@ -452,10 +452,34 @@ EOF
 $SUDO mv /tmp/yan-zhi-server.service /etc/systemd/system/yan-zhi-server.service
 $SUDO systemctl daemon-reload`;
 
+/**
+ * 远端发布脚本内嵌的「安全删除」shell 函数（2027-01-01，与 scripts/lib/safe-remove.cjs 同口径）：
+ *   · 空路径 / 磁盘根 / 常见系统目录 / REMOTE_DIR 本身 / CURRENT 本身 → 拒绝；
+ *   · 不在 REMOTE_DIR 或 CURRENT 之下的路径 → 拒绝；
+ *   · 其它（发布临时目录 / 备份 / 旧 release）→ 正常 rm -rf。
+ * ★ 事故背景：清理目标路径变空或指到工作区根时 rm -rf 照删不误 —— 这里 fail-closed。
+ */
+const SAFE_RM_RF_FN = `safe_rm_rf() {
+  [ -n "$REMOTE_DIR" ] || { echo "[safe-rm] REMOTE_DIR 为空，拒绝删除" >&2; exit 1; }
+  for target in "$@"; do
+    [ "$target" = "--" ] && continue
+    case "$target" in
+      ""|"/"|"/root"|"/home"|"/tmp"|"/var"|"/usr"|"$REMOTE_DIR"|"\${CURRENT:-__unset__}") echo "[safe-rm] 拒绝删除受保护路径: '$target'" >&2; exit 1 ;;
+    esac
+    case "$target" in
+      "$REMOTE_DIR"/*) ;;
+      "\${CURRENT:-__unset__}"/*) ;;
+      *) echo "[safe-rm] 拒绝删除发布目录之外的路径: '$target'" >&2; exit 1 ;;
+    esac
+  done
+  rm -rf -- "$@"
+}`;
+
 function webRemoteScript(opts, remoteArchive) {
   return `set -euo pipefail
 REMOTE_DIR=${shq(opts.remoteDir)}
 ARCHIVE=${shq(remoteArchive)}
+${SAFE_RM_RF_FN}
 CURRENT="$(readlink -f "$REMOTE_DIR/current" 2>/dev/null || true)"
 if [ -z "$CURRENT" ] || [ ! -d "$CURRENT/web" ]; then
   echo "[deploy-web] 找不到线上 web 目录: $REMOTE_DIR/current/web" >&2
@@ -469,10 +493,10 @@ SWAPPED=0
 
 rollback() {
   if [ "$SWAPPED" = "1" ] && [ -d "$BACKUP" ]; then
-    rm -rf "$CURRENT/web"
+    safe_rm_rf "$CURRENT/web"
     mv "$BACKUP" "$CURRENT/web"
   fi
-  rm -rf "$STAGE"
+  safe_rm_rf "$STAGE"
   rm -f "$ARCHIVE"
 }
 trap rollback EXIT
@@ -491,7 +515,7 @@ curl -fsS --max-time 8 http://127.0.0.1:3001/index.html >/dev/null
 curl -fsS --max-time 8 http://127.0.0.1:3001/promo/ >/dev/null
 
 SWAPPED=0
-rm -rf "$BACKUP"
+safe_rm_rf "$BACKUP"
 rm -f "$ARCHIVE"
 trap - EXIT
 echo "[deploy-web] 前端发布完成: $CURRENT/web"
@@ -502,6 +526,7 @@ function promoRemoteScript(opts, remoteArchive) {
   return `set -euo pipefail
 REMOTE_DIR=${shq(opts.remoteDir)}
 ARCHIVE=${shq(remoteArchive)}
+${SAFE_RM_RF_FN}
 CURRENT="$(readlink -f "$REMOTE_DIR/current" 2>/dev/null || true)"
 if [ -z "$CURRENT" ] || [ ! -d "$CURRENT/web" ]; then
   echo "[deploy-promo] 找不到线上 web 目录: $REMOTE_DIR/current/web" >&2
@@ -517,12 +542,12 @@ HAD_PROMO=0
 
 rollback() {
   if [ "$SWAPPED" = "1" ]; then
-    rm -rf "$WEB_PROMO"
+    safe_rm_rf "$WEB_PROMO"
     if [ "$HAD_PROMO" = "1" ] && [ -d "$BACKUP" ]; then
       mv "$BACKUP" "$WEB_PROMO"
     fi
   fi
-  rm -rf "$STAGE"
+  safe_rm_rf "$STAGE"
   rm -f "$ARCHIVE"
 }
 trap rollback EXIT
@@ -542,7 +567,7 @@ SWAPPED=1
 curl -fsS --max-time 8 http://127.0.0.1:3001/promo/ >/dev/null
 
 SWAPPED=0
-rm -rf "$BACKUP"
+safe_rm_rf "$BACKUP"
 rm -f "$ARCHIVE"
 trap - EXIT
 echo "[deploy-promo] 推广页发布完成: $WEB_PROMO"
@@ -553,6 +578,7 @@ function designRemoteScript(opts, remoteArchive) {
   return `set -euo pipefail
 REMOTE_DIR=${shq(opts.remoteDir)}
 ARCHIVE=${shq(remoteArchive)}
+${SAFE_RM_RF_FN}
 CURRENT="$(readlink -f "$REMOTE_DIR/current" 2>/dev/null || true)"
 if [ -z "$CURRENT" ] || [ ! -d "$CURRENT/web" ]; then
   echo "[deploy-design] 找不到线上 web 目录: $REMOTE_DIR/current/web" >&2
@@ -568,12 +594,12 @@ HAD_DESIGN=0
 
 rollback() {
   if [ "$SWAPPED" = "1" ]; then
-    rm -rf "$WEB_DESIGN"
+    safe_rm_rf "$WEB_DESIGN"
     if [ "$HAD_DESIGN" = "1" ] && [ -d "$BACKUP" ]; then
       mv "$BACKUP" "$WEB_DESIGN"
     fi
   fi
-  rm -rf "$STAGE"
+  safe_rm_rf "$STAGE"
   rm -f "$ARCHIVE"
 }
 trap rollback EXIT
@@ -596,7 +622,7 @@ curl -fsS --max-time 8 http://127.0.0.1:3001/design/ >/dev/null
 curl -fsS --max-time 8 http://127.0.0.1:3001/design/design-studio/asset-manifest.json >/dev/null
 
 SWAPPED=0
-rm -rf "$BACKUP"
+safe_rm_rf "$BACKUP"
 rm -f "$ARCHIVE"
 trap - EXIT
 echo "[deploy-design] 智造设计独立前端发布完成: $WEB_DESIGN"
@@ -607,6 +633,7 @@ function serverRemoteScript(opts, remoteArchive, depsFp) {
   return `set -euo pipefail
 REMOTE_DIR=${shq(opts.remoteDir)}
 ARCHIVE=${shq(remoteArchive)}
+${SAFE_RM_RF_FN}
 DEPS_FP=${shq(depsFp || '')}
 CURRENT="$(readlink -f "$REMOTE_DIR/current" 2>/dev/null || true)"
 if [ -z "$CURRENT" ] || [ ! -d "$CURRENT/dist" ]; then
@@ -630,12 +657,12 @@ HAD_ASSETS=0
 rollback() {
   local restart=0
   if [ "$SWAPPED" = "1" ]; then
-    rm -rf "$CURRENT/dist"
+    safe_rm_rf "$CURRENT/dist"
     if [ -d "$BACKUP_DIST" ]; then
       mv "$BACKUP_DIST" "$CURRENT/dist"
     fi
     if [ "$HAD_ASSETS" = "1" ] && [ -d "$BACKUP_ASSETS" ]; then
-      rm -rf "$CURRENT/assets"
+      safe_rm_rf "$CURRENT/assets"
       mv "$BACKUP_ASSETS" "$CURRENT/assets"
     fi
     if [ -n "$REMOTE_FP" ]; then
@@ -645,7 +672,7 @@ rollback() {
     fi
     restart=1
   fi
-  rm -rf "$STAGE" "$BACKUP_DIST" "$BACKUP_ASSETS"
+  safe_rm_rf "$STAGE" "$BACKUP_DIST" "$BACKUP_ASSETS"
   rm -f "$ARCHIVE"
   if [ "$restart" = "1" ]; then
     systemctl restart yan-zhi-server || true
@@ -696,7 +723,7 @@ if ! health_ok; then
 fi
 
 SWAPPED=0
-rm -rf "$BACKUP_DIST" "$BACKUP_ASSETS"
+safe_rm_rf "$BACKUP_DIST" "$BACKUP_ASSETS"
 rm -f "$ARCHIVE"
 trap - EXIT
 echo "[deploy-app] 后端代码发布完成: $CURRENT/dist"
@@ -729,6 +756,7 @@ umask 022
 
 REMOTE_DIR=${shq(opts.remoteDir)}
 ARCHIVE=${shq(remoteArchive)}
+${SAFE_RM_RF_FN}
 DEPS_FP=${shq(depsFp)}
 DOMAIN=${shq(domain)}
 SERVER_NAMES=${shq(serverNames)}
@@ -978,7 +1006,7 @@ fi
 rm -f "$ARCHIVE"
 if [ -d "$REMOTE_DIR/releases" ]; then
   ls -1dt "$REMOTE_DIR/releases"/* 2>/dev/null | tail -n +$((KEEP_RELEASES + 1)) | while IFS= read -r old; do
-    case "$old" in "$REMOTE_DIR/releases/"*) rm -rf -- "$old" ;; esac
+    case "$old" in "$REMOTE_DIR/releases/"*) safe_rm_rf "$old" ;; esac
   done
 fi
 
