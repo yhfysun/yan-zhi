@@ -343,7 +343,9 @@ describe('CareerWorkbench 双端模式', () => {
     const STUDIO = readFileSync(resolve(__dirname, '../components/career/CareerInterviewStudio.vue'), 'utf8');
     // 桌面三栏；移动单列 + 44px 触控 + 安全区让位（career-page 口径）
     expect(CSS).toContain('.career-interview-layout');
-    expect(CSS).toContain('grid-template-columns: minmax(280px, 340px) minmax(0, 1fr) minmax(260px, 320px)');
+    expect(CSS).toContain('grid-template-columns: minmax(280px, 340px) minmax(0, 1fr)');
+    expect(CSS).toContain('min-height: calc(100dvh - 200px)');
+    expect(CSS).toContain('.career-interview-card');
     expect(CSS).toContain('@media (max-width: 900px)');
     const mobileIdx = CSS.indexOf('@media (max-width: 900px)', CSS.indexOf('.career-interview-layout'));
     expect(mobileIdx, '★ 面试组件缺 900px 移动断点').toBeGreaterThan(-1);

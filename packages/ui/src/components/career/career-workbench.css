@@ -6974,12 +6974,36 @@
   }
 }
 
-/* ── 模拟面试（CareerInterviewStudio，2026-12-31）── */
+/* ── 模拟面试（CareerInterviewStudio，2026-12-31，两栏 + 撑满高度）── */
 .career-interview-layout {
   display: grid;
-  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr) minmax(260px, 320px);
+  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
+  min-height: calc(100dvh - 200px);
+}
+
+.career-interview-layout > .career-panel,
+.career-interview-content .career-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.career-interview-layout .career-panel-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.career-interview-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.career-interview-main {
+  flex: 1;
 }
 
 .career-interview-start {
@@ -7000,11 +7024,11 @@
 }
 
 .career-interview-list {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 0 16px 16px;
-  max-height: 420px;
   overflow-y: auto;
 }
 
@@ -7048,18 +7072,32 @@
   color: #059669;
 }
 
-.career-interview-main {
-  min-height: 420px;
+/* 问答卡：限宽聚焦，textarea 弹性填充撑满剩余高度 */
+.career-interview-card {
+  margin: 0 auto;
+  width: 100%;
+  max-width: 880px;
+  border: 1px solid var(--border, #e5e5e5);
+  border-radius: 14px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  background: var(--color-surface, transparent);
 }
 
-.career-interview-progress {
+.career-interview-card-head {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 10px;
 }
 
-.career-interview-progress em {
+.career-interview-progress {
+  font-weight: 600;
+}
+
+.career-interview-card-head em {
   font-style: normal;
   font-size: 12px;
   border: 1px solid var(--border, #e5e5e5);
@@ -7068,41 +7106,48 @@
 }
 
 .career-interview-question {
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 600;
   line-height: 1.6;
-  margin: 0 0 6px;
+  margin: 0;
 }
 
 .career-interview-focus {
   display: block;
   color: var(--text-secondary, #6b7280);
-  margin-bottom: 14px;
 }
 
 .career-interview-answer {
   width: 100%;
+  flex: 1;
+  min-height: 140px;
   border: 1px solid var(--border, #d9d9d9);
   border-radius: 10px;
   padding: 10px 12px;
-  resize: vertical;
+  resize: none;
   background: transparent;
   color: inherit;
   font: inherit;
+  line-height: 1.7;
+}
+
+.career-interview-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .career-interview-stuck {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 10px;
   font-size: 13px;
 }
 
 .career-interview-note {
   width: 100%;
-  margin-top: 8px;
-  min-height: 36px;
+  min-height: 38px;
   border: 1px solid var(--border, #d9d9d9);
   border-radius: 8px;
   padding: 0 10px;
@@ -7110,24 +7155,35 @@
   color: inherit;
 }
 
-.career-interview-actions {
-  margin-top: 14px;
-  display: flex;
-  justify-content: flex-end;
-}
-
-.career-interview-done {
+.career-interview-done,
+.career-interview-placeholder {
+  margin: auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 24px 0;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  color: var(--text-secondary, #6b7280);
+  padding: 32px 0;
 }
 
+.career-interview-placeholder {
+  flex: 1;
+}
+
+.career-interview-done strong,
+.career-interview-placeholder strong {
+  color: inherit;
+  font-size: 15px;
+}
+
+/* 复盘：统计三格 + 两列并排填宽 */
 .career-interview-retro-stats {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  margin-bottom: 16px;
+  gap: 10px;
+  margin-bottom: 14px;
 }
 
 .career-interview-retro-stats div {
@@ -7137,11 +7193,11 @@
   gap: 2px;
   border: 1px solid var(--border, #e5e5e5);
   border-radius: 10px;
-  padding: 10px 4px;
+  padding: 12px 4px;
 }
 
 .career-interview-retro-stats b {
-  font-size: 18px;
+  font-size: 20px;
 }
 
 .career-interview-retro-stats span {
@@ -7149,8 +7205,14 @@
   color: var(--text-secondary, #6b7280);
 }
 
+.career-interview-retro-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
 .career-interview-retro-block {
-  margin-bottom: 14px;
+  margin-bottom: 0;
 }
 
 .career-interview-retro-block h3 {
@@ -7191,16 +7253,10 @@
   margin-left: 4px;
 }
 
-@media (max-width: 1100px) {
-  .career-interview-layout {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* 移动端：模拟面试单列 + 触控目标 + 安全区（对齐 career-page 900px 口径） */
 @media (max-width: 900px) {
   .career-interview-layout {
     grid-template-columns: 1fr;
+    min-height: 0;
     gap: 12px;
   }
 
@@ -7221,7 +7277,7 @@
 
   .career-interview-list {
     padding: 0 12px 12px;
-    max-height: none;
+    overflow-y: visible;
   }
 
   .career-interview-item {
@@ -7238,14 +7294,17 @@
     min-height: 44px;
   }
 
-  .career-interview-actions .career-button,
-  .career-interview-actions button {
+  .career-interview-card-foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .career-interview-card-foot button {
     width: 100%;
     min-height: 44px;
   }
 
-  .career-interview-main,
-  .career-interview-retro {
-    min-height: 0;
+  .career-interview-retro-columns {
+    grid-template-columns: 1fr;
   }
 }

@@ -39,86 +39,107 @@
       </div>
     </section>
 
-    <aside v-if="activeSession" class="career-panel career-interview-main">
-      <header class="career-panel-head">
-        <div>
-          <h2>{{ activeSession.jobTitle }}</h2>
-          <p>{{ activeSession.company || '自拟岗位' }} · {{ activeSession.questions.length }} 题</p>
-        </div>
-        <div class="career-panel-actions">
-          <button v-if="activeSession.status === 'ongoing'" class="career-button ghost small" type="button" @click="finishSession">
-            结束本场并进复盘
-          </button>
-        </div>
-      </header>
-      <div class="career-panel-body">
-        <template v-if="activeSession.status === 'ongoing' && currentQuestion">
-          <div class="career-interview-progress">
-            <span>第 {{ currentQuestion.index + 1 }} / {{ activeSession.questions.length }} 题</span>
-            <em>{{ currentQuestion.category }}</em>
-          </div>
-          <p class="career-interview-question">{{ currentQuestion.question }}</p>
-          <small class="career-interview-focus">出题意图：{{ currentQuestion.focus }}</small>
-          <textarea
-            v-model="answer"
-            class="career-interview-answer"
-            rows="5"
-            placeholder="按面试官的追问口径作答，写清量化结果…"
-          ></textarea>
-          <label class="career-interview-stuck">
-            <input v-model="stuck" type="checkbox" />
-            这题卡壳了
-          </label>
-          <input
-            v-if="stuck"
-            v-model="stuckNote"
-            class="career-interview-note"
-            placeholder="卡在哪：口径 / 证据 / 表达…"
-          />
-          <div class="career-interview-actions">
-            <button class="career-button primary" type="button" :disabled="!answer.trim() || submitting" @click="submitAnswer">
-              {{ submitting ? '提交中…' : '提交本题' }}
-            </button>
+    <div class="career-interview-content">
+      <aside class="career-panel career-interview-main">
+        <template v-if="activeSession">
+          <header class="career-panel-head">
+            <div>
+              <h2>{{ activeSession.jobTitle }}</h2>
+              <p>{{ activeSession.company || '自拟岗位' }} · {{ activeSession.questions.length }} 题 · 已答 {{ answeredCount }} 题</p>
+            </div>
+            <div class="career-panel-actions">
+              <button v-if="activeSession.status === 'ongoing'" class="career-button ghost small" type="button" @click="finishSession">
+                结束本场
+              </button>
+            </div>
+          </header>
+          <div class="career-panel-body">
+            <template v-if="activeSession.status === 'ongoing' && currentQuestion">
+              <div class="career-interview-card">
+                <div class="career-interview-card-head">
+                  <span class="career-interview-progress">第 {{ currentQuestion.index + 1 }} / {{ activeSession.questions.length }} 题</span>
+                  <em>{{ currentQuestion.category }}</em>
+                </div>
+                <p class="career-interview-question">{{ currentQuestion.question }}</p>
+                <small class="career-interview-focus">{{ currentQuestion.focus }}</small>
+                <textarea
+                  v-model="answer"
+                  class="career-interview-answer"
+                  rows="4"
+                  placeholder="按面试官的追问口径作答，写清量化结果…"
+                ></textarea>
+                <div class="career-interview-card-foot">
+                  <label class="career-interview-stuck">
+                    <input v-model="stuck" type="checkbox" />
+                    这题卡壳了
+                  </label>
+                  <button class="career-button primary" type="button" :disabled="!answer.trim() || submitting" @click="submitAnswer">
+                    {{ submitting ? '提交中…' : '提交本题' }}
+                  </button>
+                </div>
+                <input
+                  v-if="stuck"
+                  v-model="stuckNote"
+                  class="career-interview-note"
+                  placeholder="卡在哪：口径 / 证据 / 表达…"
+                />
+              </div>
+            </template>
+            <template v-else-if="activeSession.status === 'finished'">
+              <div class="career-interview-done">
+                <strong>本场已结束</strong>
+                <span>答清 {{ answeredCount }} / {{ activeSession.questions.length }} 题，结论已并入下方定期复盘。</span>
+              </div>
+            </template>
+            <template v-else>
+              <div class="career-interview-done">
+                <strong>本场已完成全部题目</strong>
+                <span>点右上「结束本场」进入复盘。</span>
+              </div>
+            </template>
           </div>
         </template>
-        <template v-else-if="activeSession.status === 'finished'">
-          <div class="career-interview-done">
-            <strong>本场已结束</strong>
-            <span>答清 {{ answeredCount }} / {{ activeSession.questions.length }} 题，结论已并入定期复盘。</span>
+        <template v-else>
+          <div class="career-interview-placeholder">
+            <Mic :size="28" />
+            <strong>从左侧选一场，或开一场新的模拟</strong>
+            <span>逐题作答 · 卡壳即记 · 整场结束自动进复盘。</span>
           </div>
         </template>
-      </div>
-    </aside>
+      </aside>
 
-    <aside class="career-panel career-interview-retro">
-      <header class="career-panel-head">
-        <div>
-          <h2>定期复盘</h2>
-          <p>投递 → 面试 → 复盘 → 改进</p>
+      <aside class="career-panel career-interview-retro">
+        <header class="career-panel-head">
+          <div>
+            <h2>定期复盘</h2>
+            <p>投递 → 面试 → 复盘 → 改进</p>
+          </div>
+        </header>
+        <div class="career-panel-body">
+          <div v-if="summary" class="career-interview-retro-stats">
+            <div><b>{{ Math.round(summary.answeredRate * 100) }}%</b><span>总答清率</span></div>
+            <div><b>{{ summary.totalSessions }}</b><span>已复盘场次</span></div>
+            <div><b>{{ summary.answeredCount }}/{{ summary.totalQuestions }}</b><span>答清题数</span></div>
+          </div>
+          <div class="career-interview-retro-columns">
+            <div v-if="summary?.frequentStuckQuestions?.length" class="career-interview-retro-block">
+              <h3>高频卡壳</h3>
+              <ul>
+                <li v-for="item in summary.frequentStuckQuestions" :key="item.question">
+                  {{ item.question }}<i>×{{ item.count }}</i>
+                </li>
+              </ul>
+            </div>
+            <div v-if="summary?.suggestions?.length" class="career-interview-retro-block">
+              <h3>改进重点</h3>
+              <ul>
+                <li v-for="tip in summary.suggestions" :key="tip">{{ tip }}</li>
+              </ul>
+            </div>
+          </div>
         </div>
-      </header>
-      <div class="career-panel-body">
-        <div v-if="summary" class="career-interview-retro-stats">
-          <div><b>{{ Math.round(summary.answeredRate * 100) }}%</b><span>总答清率</span></div>
-          <div><b>{{ summary.totalSessions }}</b><span>已复盘场次</span></div>
-          <div><b>{{ summary.answeredCount }}/{{ summary.totalQuestions }}</b><span>答清题数</span></div>
-        </div>
-        <div v-if="summary?.frequentStuckQuestions?.length" class="career-interview-retro-block">
-          <h3>高频卡壳</h3>
-          <ul>
-            <li v-for="item in summary.frequentStuckQuestions" :key="item.question">
-              {{ item.question }}<i>×{{ item.count }}</i>
-            </li>
-          </ul>
-        </div>
-        <div v-if="summary?.suggestions?.length" class="career-interview-retro-block">
-          <h3>改进重点</h3>
-          <ul>
-            <li v-for="tip in summary.suggestions" :key="tip">{{ tip }}</li>
-          </ul>
-        </div>
-      </div>
-    </aside>
+      </aside>
+    </div>
   </div>
 </template>
 
