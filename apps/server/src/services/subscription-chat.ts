@@ -1,39 +1,20 @@
+// 订阅模型统一分派入口（2026-12-31 方案 §3.1）。
+//
+// ★ 平台存在性 / 协议校验在分派层做一次；preset_key → adapter 的路由在注册表
+//   （subscription-adapters.ts）。新增订阅渠道只改注册表文件，不动本文件。
+// ★ 兼容：`SubscriptionChatInput` 名称保留（原 Codex 专属入参类型，现为通用入参别名）。
+
 import type { ChatChunk } from '@yan-zhi/shared';
 import { isSubscriptionProtocol } from '@yan-zhi/shared';
-import type { ToolChoiceOption } from '@yan-zhi/core';
 import { db } from '../db.js';
-import { streamCodexChat } from './subscription-codex.js';
 import {
-  codexErrorStatus,
-  coolDownCodexAccount,
-  rankAvailableCodexAccounts,
-  rememberCodexSticky,
-  shouldFailoverCodex,
-} from './subscription-codex-scheduler.js';
-import {
-  listCodexPoolAccounts,
-  loadCodexSession,
-  markCodexAccountError,
-  touchCodexAccount,
-} from './subscription-store.js';
+  getSubscriptionAdapter,
+  listSubscriptionAdapterPresetKeys,
+  type SubscriptionStreamInput,
+} from './subscription-adapters.js';
 
-export interface SubscriptionChatInput {
-  userId: string;
-  platformId: string;
-  model: string;
-  messages: unknown[];
-  options?: {
-    tools?: unknown[];
-    temperature?: number;
-    maxTokens?: number;
-    topP?: number;
-    reasoningEffort?: string;
-    toolChoice?: ToolChoiceOption;
-    signal?: AbortSignal;
-    sessionId?: string;
-    fast?: boolean;
-  };
-}
+export type { SubscriptionStreamInput } from './subscription-adapters.js';
+export type SubscriptionChatInput = Omit<SubscriptionStreamInput, 'presetKey'>;
 
 export async function* streamSubscriptionChat(input: SubscriptionChatInput): AsyncIterable<ChatChunk> {
   const platform = db.prepare(
@@ -44,61 +25,12 @@ export async function* streamSubscriptionChat(input: SubscriptionChatInput): Asy
   if (!platform || !isSubscriptionProtocol(platform.protocol)) {
     throw new Error('订阅模型平台不存在或已禁用');
   }
-  if (platform.preset_key !== 'codex-subscription') {
-    throw new Error(`暂不支持的订阅 provider：${platform.preset_key || 'unknown'}`);
-  }
 
-  const now = Date.now();
-  const sessionKey = input.options?.sessionId || `${input.userId}:${input.platformId}`;
-  const accounts = rankAvailableCodexAccounts(
-    listCodexPoolAccounts(input.userId, input.platformId),
-    { sessionKey, now },
-  );
-  if (!accounts.length) {
-    throw new Error('没有可用额度或所有 Codex 订阅账号都在冷却中');
+  const adapter = getSubscriptionAdapter(platform.preset_key);
+  if (!adapter) {
+    throw new Error(
+      `暂不支持的订阅 provider：${platform.preset_key || 'unknown'}（已接入：${listSubscriptionAdapterPresetKeys().join(', ')}）`,
+    );
   }
-
-  let lastError: unknown;
-  for (const ranked of accounts) {
-    const account = ranked.account;
-    for (let refreshAttempt = 0; refreshAttempt < 2; refreshAttempt += 1) {
-      let yielded = false;
-      try {
-        const session = await loadCodexSession(account, { forceRefresh: refreshAttempt > 0 });
-        for await (const chunk of streamCodexChat({
-          session,
-          model: input.model,
-          messages: input.messages,
-          options: input.options,
-        })) {
-          if (chunk.delta?.content || chunk.delta?.reasoningContent || chunk.delta?.toolCalls?.length) {
-            yielded = true;
-            rememberCodexSticky(sessionKey, account.id);
-            touchCodexAccount(account.id);
-          }
-          yield chunk;
-        }
-        return;
-      } catch (error) {
-        lastError = error;
-        const status = codexErrorStatus(error);
-        if (yielded) {
-          if (shouldFailoverCodex(error)) {
-            coolDownCodexAccount(account, error);
-          }
-          throw error;
-        }
-        if (status === 401 && refreshAttempt === 0) continue;
-        if (status === 401) {
-          markCodexAccountError(account.id, 'Codex 登录已失效');
-        }
-        if (shouldFailoverCodex(error)) {
-          coolDownCodexAccount(account, error);
-          break;
-        }
-        throw error;
-      }
-    }
-  }
-  throw lastError instanceof Error ? lastError : new Error('Codex 订阅调用失败');
+  yield* adapter({ ...input, presetKey: platform.preset_key });
 }

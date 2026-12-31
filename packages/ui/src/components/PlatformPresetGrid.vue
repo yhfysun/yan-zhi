@@ -29,6 +29,7 @@
           <div class="preset-note">{{ p.added ? (p.platformName || '已添加') : (p.note || p.baseUrl) }}</div>
         </div>
         <span v-if="p.added" class="preset-added-tag">已添加</span>
+        <span v-else-if="p.freeTier" class="preset-free-tag" :title="p.freeTier.note + '（' + p.freeTier.verifiedAt + ' 核验）'">免费</span>
         <el-icon v-else class="preset-plus"><Plus /></el-icon>
       </div>
     </div>
@@ -140,6 +141,10 @@ defineExpose({ refresh });
 .preset-added-tag {
   flex-shrink: 0; font-size: 11px; padding: 2px 8px; border-radius: 8px;
   color: var(--el-color-success); border: 1px solid var(--el-color-success-light-5);
+}
+.preset-free-tag {
+  flex-shrink: 0; font-size: 11px; padding: 2px 8px; border-radius: 8px;
+  color: var(--el-color-warning); border: 1px solid var(--el-color-warning-light-5);
 }
 .preset-plus { flex-shrink: 0; color: var(--el-text-color-secondary, #909399); }
 </style>

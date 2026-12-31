@@ -52,6 +52,17 @@ export interface ModelProviderPreset {
   defaultModelIds?: string[];
   /** 备注（宫格卡片 tooltip / 详情页展示） */
   note?: string;
+  /**
+   * 官方免费额度标记（2026-12-31 多渠道接入方案 P0）。
+   * ★ 只标「厂商官方免费 API」渠道（免费/赠送额度以官方页面为准）；
+   *   订阅赠送、网页会话、第三方中转一律不标 —— 那类走 subscription / web-session 通道。
+   */
+  freeTier?: {
+    note: string;
+    verifiedAt: string;
+    /** 每日额度刷新小时（0-23，服务器本地时区）；null/缺省 = 长期/滚动额度，不参与错峰调度 */
+    resetHour?: number | null;
+  };
   /** 网页会话平台的默认页面与选择器（protocol='web-session' 时使用） */
   webSessionDefaults?: {
     siteUrl: string;
@@ -126,6 +137,7 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
     iconText: '讯飞',
     defaultModelIds: ['xopqwen36v35b', 'xopqwen35v35b'],
     note: 'OpenAI 兼容 /v2；Anthropic 端点 /anthropic。模型需在控制台「创建应用+开通」后才出现在列表；图像理解/生图/图像分类走独立协议，非本兼容端点',
+    freeTier: { note: 'X2.6 等推理模型按控制台额度；推理模型 max_tokens 给够防截空', verifiedAt: '2026-12' },
   },
   {
     key: 'deepseek',
@@ -160,6 +172,7 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
     iconText: '火山',
     defaultModelIds: ['doubao-seed-2.0-pro', 'doubao-seed-2.0-lite'],
     note: '模型 ID 是「推理接入点 ID」或 doubao-*；支持 Responses',
+    freeTier: { note: '新用户赠送体验额度；控制台开「安心体验」防超额', verifiedAt: '2026-12' },
   },
   {
     key: 'minimax-cn',
@@ -192,6 +205,7 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
     brandColor: '#3E64FF',
     iconText: '智谱',
     defaultModelIds: ['glm-5.3-flash', 'glm-4.6'],
+    freeTier: { note: 'GLM-Flash 系列长期免费；免费模型与付费同 BASE_URL 按 MODEL 区分', verifiedAt: '2026-12' },
   },
   {
     key: 'aliyun-bailian',
@@ -203,6 +217,7 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
     iconText: '百炼',
     defaultModelIds: ['qwen3.6-flash', 'qwen-plus', 'qwen-max'],
     note: '生图走原生通道（已有特判）',
+    freeTier: { note: '新用户各模型约 100 万 token，90 天有效；开「用完即停」防超额', verifiedAt: '2026-12' },
   },
   {
     key: 'aliyun-bailian-intl',
@@ -233,6 +248,7 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
     brandColor: '#6D5EF7',
     iconText: '魔搭',
     note: 'ModelScope Inference API；模型 ID 以实时列表为准',
+    freeTier: { note: '绑定阿里云账号后每天 00:00 刷新约 2000 次免费调用', verifiedAt: '2026-12', resetHour: 0 },
   },
   {
     key: 'xiaomi-mimo',
@@ -325,6 +341,7 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
     iconText: '混元',
     defaultModelIds: ['hunyuan-turbos-latest'],
     note: '官方公告将迁移 TokenHub，接入前请确认文档',
+    freeTier: { note: 'Hunyuan-Lite 长期免费；其它规格按量计费', verifiedAt: '2026-12' },
   },
   {
     key: 'moark',
@@ -450,6 +467,14 @@ export const BEDROCK_P2_NOTE = 'AWS Bedrock 暂不支持（SigV4 签名，非 Op
 export function findProviderPreset(key: string): ModelProviderPreset | undefined {
   return MODEL_PROVIDER_PRESETS.find((p) => p.key === key);
 }
+
+/** 官方免费额度渠道（目录宫格「免费」标 & P0 免费专区的唯一数据源） */
+export const FREE_TIER_PROVIDER_KEYS: ReadonlySet<string> = new Set(
+  MODEL_PROVIDER_PRESETS.filter((p) => p.freeTier).map((p) => p.key),
+);
+
+/** 免费额度统一免责口径（UI 必须带，见 2026-12-31 方案 §5） */
+export const FREE_TIER_DISCLAIMER = '免费额度规则以厂商官方页面为准，可能随时调整；标注日期见各卡片核验时间。';
 
 /**
  * 协议切换时的 URL 联动判据（UI 与服务端共用，**纯函数**）：

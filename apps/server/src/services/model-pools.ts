@@ -41,6 +41,7 @@ import { loadModelHealthMap, modelHealthScoreAt, stableHealthOrder } from './mod
 import { compareModelPriority } from './model-ranking.js';
 import { resolveGatewayPricePair } from './gateway-pricing.js';
 import { DEFAULT_USD_TO_CNY, type ModelPricing } from '@yan-zhi/shared';
+import { freeTierRefillBoost } from './free-tier-schedule.js';
 
 const logger = createLogger('model-pools');
 
@@ -180,8 +181,17 @@ function mapPoolIds(
  * 取价顺序与计费一致（网关成本表 → 模型行手动价 → 内置参考价）。
  * ★ 未配价 ≠ 免费 —— 排最后（宁可被标未知，也不冒充便宜，与 model-cost.ts 同口径）。
  */
-function costScoreOfEntry(db: YzSqliteDb, userId: string, entry: PoolEntry): number {
-  let pricing: ModelPricing | undefined;
+/** 平台 preset_key 反查（错峰调度用）；平台已删/无 preset/迷你库无 platform 表 → undefined */
+function platformPresetKey(db: YzSqliteDb, platformId: string): string | undefined {
+  try {
+    const row = db.prepare('SELECT preset_key FROM platform WHERE id = ?').get(platformId) as { preset_key: string | null } | undefined;
+    return row?.preset_key || undefined;
+  } catch {
+    return undefined; // 旧迷你库（无 platform 表）：按非免费渠道处理，不影响原排序
+  }
+}
+
+function costScoreOfEntry(db: YzSqliteDb, userId: string, entry: PoolEntry): number {  let pricing: ModelPricing | undefined;
   try {
     pricing = resolveGatewayPricePair(db, {
       platformId: entry.platformId,
@@ -215,6 +225,7 @@ export function orderPoolEntries(
   }
   if (routing === 'cost') {
     // 分级分包：便宜优先；冷却中的排最后；未配价（未知）排最后；同价稳定保持池内顺序。
+    // ★ P4 错峰（2026-12-31）：同价并列时「刚补满」的官方免费源优先（只影响 tie-break）。
     const health = loadModelHealthMap(db, userId, entries.map((entry) => entry.model.id));
     return entries
       .map((entry, index) => ({
@@ -222,12 +233,14 @@ export function orderPoolEntries(
         index,
         health: modelHealthScoreAt(health.get(entry.model.id), now),
         cost: costScoreOfEntry(db, userId, entry),
+        freeFresh: freeTierRefillBoost(platformPresetKey(db, entry.platformId), new Date(now)),
       }))
       .sort((a, b) => {
         const aCooling = a.health <= 0 ? 1 : 0;
         const bCooling = b.health <= 0 ? 1 : 0;
         if (aCooling !== bCooling) return aCooling - bCooling;
         if (a.cost !== b.cost) return a.cost < b.cost ? -1 : 1; // Infinity 相减是 NaN，必须用比较式
+        if (a.freeFresh !== b.freeFresh) return a.freeFresh ? -1 : 1; // 刚补满的免费源先上
         if (b.health !== a.health) return b.health - a.health;
         return a.index - b.index;
       })
