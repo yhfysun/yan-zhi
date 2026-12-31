@@ -227,6 +227,6 @@ export const clipModeAgentDefs: Array<Record<string, unknown>> = [
     agent_kind: 'main',
     category: '剪辑',
     // 剪辑链路（摸底→骨架→精修→字幕→声音→预览→渲染）步骤多，给足步数
-    config_json: JSON.stringify({ maxReActSteps: 500 }),
+    config_json: JSON.stringify({ maxReActSteps: 0 }),
   },
 ];

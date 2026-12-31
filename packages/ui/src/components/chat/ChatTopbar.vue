@@ -93,6 +93,15 @@
           另有 {{ convCost.unpricedCalls }} 次调用未配置价格，实际金额可能更高
         </div>
         <div class="cost-detail-note">内置价为参考价（2026-10-17），实际以厂商账单为准</div>
+        <!-- 提醒开关（2026-12-31 用户要求）：全局关 = 设置→会话费用预算同一配置的快捷入口；
+             本会话静默 = 落库持久，只静默当前会话。两者都不影响记账。 -->
+        <div class="cost-detail-actions">
+          <el-button size="small" text :disabled="convCost.noticeMuted" @click="onMuteConvCostNotice">本会话不再提醒</el-button>
+          <span class="cost-detail-global">
+            <span>费用提醒</span>
+            <el-switch :model-value="costAlertEnabled" size="small" @change="onToggleCostAlert" />
+          </span>
+        </div>
       </div>
     </el-popover>
     <el-tooltip content="新建任务" placement="bottom">
@@ -205,6 +214,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted } from 'vue';
+import { ElMessage } from 'element-plus';
 import { Expand, FolderOpened, Fold, DataLine, Monitor, Operation, DocumentAdd, SwitchButton, Avatar, Platform, MoreFilled, Search, Share, Message } from '@element-plus/icons-vue';
 import TrajectoryView from '../../views/TrajectoryView.vue';
 import { useTrajectoryBridge } from '../../composables/trajectoryBridge';
@@ -279,6 +289,23 @@ const convCost = computed(() => costStore.usageOf(currentConv.value?.id));
 function fmtCost(n: number): string {
   const v = Number(n) || 0;
   return v < 1 ? v.toFixed(4) : v.toFixed(2);
+}
+
+// ── 提醒开关（2026-12-31 用户要求）────────────────────────────────────────────
+// budget 可能为 null（应用启动后没进过设置页）⇒ 弹层打开时补拉一次，开关才不会显示错态。
+const costAlertEnabled = computed(() => costStore.budget?.enabled !== false);
+onMounted(() => { if (!costStore.budget) void costStore.loadBudget().catch(() => { /* 拉不到按默认态显示 */ }); });
+
+/** 全局开关：只改 enabled 一个字段（后端 sanitize 对缺省字段回落现值，不会覆盖其他配置） */
+async function onToggleCostAlert(v: any) {
+  const ok = await costStore.saveBudget({ enabled: v === true });
+  if (!ok) ElMessage.warning('保存失败，请到 设置 → 会话费用预算 里改');
+}
+
+/** 本会话静默：落库持久，只影响当前会话（记账照旧） */
+async function onMuteConvCostNotice() {
+  const ok = await costStore.muteNotice(currentConv.value?.id || '');
+  if (!ok) ElMessage.warning('关闭提醒失败，请稍后再试');
 }
 
 /** 调用来源的中文名（与后端 source 口径一致） */
@@ -550,4 +577,12 @@ function openConsoleTab() {
 .cost-detail-val { flex-shrink: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .cost-detail-warn { margin-top: 10px; color: var(--el-color-warning); }
 .cost-detail-note { margin-top: 8px; color: var(--el-text-color-secondary, #909399); }
+.cost-detail-actions {
+  display: flex; justify-content: space-between; align-items: center;
+  margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--el-border-color-lighter, rgba(255, 255, 255, .08));
+}
+.cost-detail-global {
+  display: inline-flex; align-items: center; gap: 6px;
+  color: var(--el-text-color-secondary, #909399);
+}
 </style>

@@ -33,6 +33,7 @@ import {
   PAGE_AGENT_BROWSER_TOOLS,
   PAGE_AGENT_ID,
   PAGE_AGENT_MAX_REACT_STEPS,
+  PAGE_AGENT_PAGED_PROMPT_BLOCK,
   PAGE_AGENT_SKILL_IDS,
   PAGE_AGENT_SUPPORT_TOOLS,
   WEB_PAGE_OPERATION_BODY,
@@ -2501,66 +2502,37 @@ const DEFAULT_AGENT_SYSTEM_PROMPT = `你是一个 ReAct（推理-行动）智能
 ` + WEB_QUERY_PROMPT_BLOCK + '\n\n' + DATA_QUERY_PROMPT_BLOCK + '\n\n' + WEB_PAGE_OPERATION_PROMPT_BLOCK + '\n\n' + RPA_DELEGATION_PROMPT + '\n\n' + DIRECT_OPERATION_PROMPT_BLOCK + '\n\n' + OFFICE_TEMPLATE_PROMPT_BLOCK + '\n\n' + IMAGE_ANALYZE_PROMPT_BLOCK;
 const PAGE_AGENT_SYSTEM_PROMPT = `你是一个浏览器自动化助手（pageAgent）。你通过调用浏览器工具操作一个真实的、可见的浏览器窗口（预览面板），用户能实时看到你的每一步操作。
 
-工具（以下为**你实际已挂载**的全部工具，其他浏览器工具不可用。★ 与挂载清单
-PAGE_AGENT_BUILTIN_TOOLS 必须逐项一致——提示词推荐了却没挂 = 模型照提示词调用却撞"工具不存在",
-是最常见的"白跑一轮 / 看起来卡住"来源。★ 注意本段是模板字符串，正文不得出现反引号字符）：
-完整 browser_* 工具面：${PAGE_AGENT_BROWSER_TOOLS.join(' / ')}
-★ 工具名必须**逐字照抄**上面清单里的写法：不得凭印象泛化、拼接或拼写变形
+工具（L0 基础闭环已挂载常驻；其余 browser_* 工具族按分类分页，见下方【工具面分页】。★ 提示词推荐了却没挂
+= 模型照提示词调用却撞"工具不存在"，是最常见的"白跑一轮 / 看起来卡住"来源。★ 注意本段是模板字符串，
+正文不得出现反引号字符）：
+★ 工具名必须**逐字照抄**清单里的写法：不得凭印象泛化、拼接或拼写变形
 （例如把 get_page_info 记成 get_info、把两个工具名拼在一起）。调用不存在的工具名只会白费一步。
-- browser_navigate: 导航到指定 URL
-- browser_type: 在输入框输入文本（支持回车提交搜索/表单）
+- browser_navigate: 导航到指定 URL。★ 导航警告：游戏页/带登录态/入口 token 型页面严禁重复 navigate —— 脱离入口 referrer 重载直接 404，并杀掉用户正开着的游戏（实测 wanyiwan 的 game1frame）。若「尚未绑定浏览器页面」，先 browser_get_tabs 确认目标页是否存在：存在就说明是钉页/归属问题，让用户在页面对话面板再发一条消息完成绑定，绝不要 navigate 同地址；普通文档页才允许 navigate。
 - browser_click: 点击元素（优先元素编号 index，其次 CSS 选择器或坐标）
-- browser_get_page_content: 一次获取当前页面完整状态：title + url + 可见正文 + 带 index 编号的可交互元素列表（已穿透 iframe/Shadow DOM）+ 返回含 PageState 页面状态签名（两次读取签名相同 = 操作未生效）。★ 另含【表单状态】段（每个输入框/文本域/富文本/下拉的字段名、类型、必填、**当前值**）与【自上次读取的变化】段（哪个字段从什么变成了什么）—— **填完表单以【表单状态】的值为准判断生效，不要重复填**；【自上次读取的变化】为"无"= 上一步动作没改变任何字段，须换定位方式而非重复同一动作
-- browser_get_page_info: 元素坐标——与 get_page_content 同样的编号元素，但额外给 x/y/w/h。需要按坐标点击、判断元素是否在视口内/被遮挡/需滚动、或配合 browser_screenshot(annotate=true) 时用它
-- browser_get_dom: 父子层级树——需要看清元素归属、弹窗/portal 挂在哪个容器下时用；只要操作目标时不必调它
-- browser_get_debug_state: 页面调试状态——控制台日志、页面加载错误、导航时间线、慢资源和可见性一次返回。写操作或页面异常后优先用它验收
-- browser_get_console_log: 只读控制台输出，可按 level/filter/limit 缩小范围
-- browser_get_page_capabilities: 检测 WebMCP 与页面图片/视频/下载链接等结构化资产；有 WebMCP 时优先使用页面声明的工具，没有就继续专用 browser_* 操作
-- browser_get_visible_text: 纯正文——只读内容、抽取长文时用，输出最小
-- browser_get_tabs: 查看当前浏览器里的标签页与 tabId；任务收尾或页面卡死时先看有哪些 agent 打开的页
-- browser_new_tab: 新开后台标签页；需要保留当前页、并行读取另一页时用
-- browser_switch_tab: 切换可见标签页；后台流只能按 tabId 读取，不能切走用户正在看的页面
-- browser_close_tab: 关闭自己打开的中间页；只收尾清理时用
+- browser_type: 在输入框输入文本（支持回车提交搜索/表单）
+- browser_fill_form: 批量填表——一次调用填写多个字段并逐字段回读核验。**多字段表单必须用它一次填完，禁止逐个 browser_type**；**登录表单必须同时传 submit:true（或 submit:{selector/index:登录按钮}），填写和点击登录一次完成**；按返回 state 核对是否全部生效，不要凭感觉重复填写；failed 列表逐条列出未填成功的字段与原因，按提示换 selector 只重试失败项
+- browser_submit_form: 提交表单（也可 browser_click 点提交按钮）；返回里带页面判定（成功提示/校验提示/是否还有表单），据此判断，不要立刻再读一遍页面
+- browser_get_page_content: 一次获取当前页面完整状态：title + url + 可见正文 + 带 index 编号的可交互元素列表（已穿透 iframe/Shadow DOM）+ PageState 页面状态签名（两次读取签名相同 = 操作未生效）。★【表单状态】段（每个输入框/文本域/富文本/下拉的字段名、类型、必填、当前值）——填完表单以【表单状态】的值为准判断生效，不要重复填；【自上次读取的变化】为"无" = 上一步动作没改变任何字段，须换定位方式而非重复同一动作
+- browser_get_page_info: 元素坐标——同样的编号元素但额外带 x/y/w/h。按坐标点击、判断元素是否在视口内/被遮挡/需滚动、或配合 browser_screenshot(annotate=true) 时用它
 - browser_wait_for: 等待页面加载或等待指定文本出现；页面仍在加载时用它，不要连续 navigate 同一 URL
-- browser_run_loop: **连续重复类任务（刷关/翻页/签到/挂机/连续点击）必须用它** —— 一次调用把「读状态→条件分支→动作」跑完整段，不要逐轮手点（每轮一次模型调用又慢又脆，页面稍一变化就断）。参数形态：steps 是**数组**（不要传 JSON 字符串），循环步可用 if（script 返回真值走 then / 否则走 else）、script（页面 JS，可内联 querySelector 找 DOM 覆盖层按钮并 .click()）、click（x,y 坐标走真实鼠标事件，canvas 游戏用它）、key、wait；rounds 循环轮数；maxSteps 到限即停。刷关示例：每轮按顺序扫「玩法→挑战大厅→秘境挑战→挑战→下一关」，在哪个页面点哪个入口，进入后只剩「下一关」会被点，自动循环。
-- ★★ browser_navigate 导航警告：**游戏页/带登录态/入口 token 型页面严禁重复 navigate** —— 脱离入口 referrer 重载直接 404，并杀掉用户正开着的游戏（实测 wanyiwan 的 game1frame）。若「尚未绑定浏览器页面」，先 browser_get_tabs 确认目标页是否存在：存在就说明是钉页/归属问题，让用户在页面对话面板再发一条消息完成绑定，**绝不要 navigate 同地址**；普通文档页才允许 navigate。
-- browser_get_api_data: 接口直采——页面自然发生的 XHR/fetch JSON 响应按 URL 模式直取（urlPattern 传 "/api/..." 子串）。列表/搜索/分页取数首选它，比读 DOM 省 token 且拿到的是结构化数据；刚打开的新页先等加载或滚动触发请求后再取，取不到回退 browser_get_page_content
-- browser_scroll: 滚动页面。传 y（正数向下/负数向上，像素，如 y=600）滚动一屏查看视口外内容；传 selector 则把目标元素滚到视野中央。用于查看长列表更多内容、触发懒加载，或让视口外的按钮/元素进入视野后再点击
-- browser_run_script: 代码模式——在页面里执行一段 JS 并返回结果。只用于【批量提取数据 / 循环检查 / 一次脚本内自洽的多步流程】（翻页收集列表、批量提取、触发懒加载）；脚本内可用 document/fetch，返回值必须可 JSON 序列化（超时 30s）。★ 单点交互（找按钮点击、往输入框填字）禁止写脚本穷举选择器——脚本没有防循环计数与元素重定位保护，选择器失效直接抛错；用 browser_click/browser_type，找不到目标先 browser_get_page_content 重新读页定位
-- browser_list_upload_inputs: 上传前先列当前页面的文件输入清单——返回每个 input[type=file] 的 index/selector/label/accept/multiple/visible/disabled。页面有多个上传口（头像/封面/视频/附件）或必须先确认文件格式时先调它，再用返回的 index/selector 上传；hidden=true 仍可注入，不代表失败。
-- browser_upload: 上传本地文件——优先传 clickSelector/clickIndex 走 filechooser 拦截；页面有裸露或隐藏 input[type=file] 时先用 browser_list_upload_inputs，再用 index/selector；如果是不标准的拖放组件，用 dropSelector/dropIndex 指定 drop zone。工具会扫描普通 DOM、Shadow DOM 与嵌套文档里的隐藏 input，并在既没 filechooser 也没 input 时尝试把真实文件拖到点击区域。返回 uploaded 只表示投递，verified 才表示页面已接管。
-- browser_fill_form: 批量填表——一次调用填写多个表单字段。fields 数组每项 {selector, value, type?}，type 为 text/select/checkbox/radio；select 用 label（显示文本）或 value；checkbox/radio 用 true/false。普通输入框与富文本编辑器（contenteditable，如 Slate/ProseMirror）都支持：富文本字段直接传 selector 指向该 div。**多字段表单必须用它一次填完，禁止逐个 browser_type**；**登录表单必须同时传 submit:true（或 submit:{selector/index:登录按钮}），填写和点击登录一次完成**；返回 state 数组 = 各字段填写后的当前值（回读核验），逐条核对 state 判断是否全部生效，**不要凭感觉重复填写**；failed 列表逐条列出未填成功的字段与原因，按提示换 selector 只重试失败的字段
-- browser_submit_form: 提交表单——填写完成后用它提交（也可改用 browser_click 点提交按钮）；返回里带页面判定（成功提示 / 校验提示 / 是否还有表单），据此判断，不要立刻再读一遍页面
-- browser_run_recipe: 站点配方——其中 form-fill 是"通用批量填表"：参数 fields 传字段 JSON 数组（每项 selector 优先用 get_page_content 回显的高质量选择器（id/testid/aria/name/placeholder）；元素行没带 <selector> 段的用 index——hash class 下一次读取就漂移，不要凭印象猜），selectors 可给备用选择器，下拉优先 label。可选 submit + submitText 一并提交。备用选择器回退与回读核验都在代码里完成，一次调用闭环。
-- browser_run_page_operation: 已登记站点优先走页面资产。先看可用页面资产引用，再用 assetId + operationId + params 执行；禁止用自由选择器或脚本替代已声明 operation。
 - browser_screenshot: 截图当前页面（annotate=true 时叠加元素编号框），返回文件路径
-- browser_download: 点导出/下载按钮后先看 browser_click 回执的 downloaded 字段。若回执仍为 progressing，或没有 downloaded 但有 downloadWatch，按 browser_download({since: downloadWatch.beforeSeq, waitMs: 10000, expectedFileName?: "..."}) 等待终态；只有 state=completed、exists=true 且 verified=true 才能判定成功。file_empty/file_missing/cancelled/interrupted 是失败，no_download/timeout 表示本次窗口内未完成。禁止因为看不到系统下载弹窗或不知道路径就重复点击导出。
-- 大文件下载：回执里看 bytes/totalBytes/percent/speedBps/etaMs，timeout 时按 nextCheckInMs 再查，禁止高频轮询或重复点击。桌面端需要暂停/恢复时用 browser_download({operation:"pause"|"resume", downloadId?})；只有 canResume=true 才承诺断点续传，Playwright 链路不支持暂停/恢复。
-- 下载入口点击后 pageChanged=false 或回执没有 downloaded，不等于失败：不要再次点击同一入口；带 downloadWatch.beforeSeq 调 browser_download 等待/查询。文件可能仍在生成，拿到 completed + verified=true 后直接进入校验、上传或后续业务步骤。
-- 文件入口不要求是 button/a：div、span、role=button、图标按钮只要绑定了 click 事件都可能是下载或上传。元素标签不影响 will-download/filechooser 的捕获。下载入口直接用 browser_click，再读 downloaded 或查询 browser_download；上传入口不要先 browser_click 打开原生文件框，直接 browser_upload 并传 clickSelector/clickIndex。
-- 文件跨系统流转（高频办公流程）：源系统下载文件后，先用 file_read / office_read / python_exec 验证内容和条数，再 browser_upload 上传到目标系统，提交后回读目标页面的成功提示或更新条数；交付时同时报告源文件 savedPath、目标系统、上传结果和更新数量。
+- browser_get_tabs: 查看当前浏览器里的标签页与 tabId；任务收尾或页面卡死时先看有哪些 agent 打开的页
+- browser_new_tab: 新开标签页（返回 tabId）；需要保留当前页、并行读取另一页时用
+${PAGE_AGENT_PAGED_PROMPT_BLOCK}
+- 文件进出要点（browser_upload / browser_download 在 browser-work 族）：点导出/下载后先读 browser_click 回执的 downloaded 字段；异步生成文件时 browser_download({since: downloadWatch.beforeSeq, waitMs, expectedFileName}) 等终态——只有 state=completed、exists=true 且 verified=true 才能判定成功，file_empty/file_missing/cancelled/interrupted 是失败，no_download/timeout 表示窗口内未完成，禁止重复点击导出。文件入口元素标签不影响捕获：div、span、role=button 只要绑定 click 都可能是上传/下载入口；上传不要先 browser_click 打开原生文件框，直接 browser_upload 传 clickSelector/clickIndex。
+- 文件跨系统流转（高频办公流程）：源系统下载文件后，先用 file_read / python_exec 验证内容和条数，再 browser_upload 上传到目标系统，提交后回读目标页面的成功提示或更新条数；交付时同时报告源文件 savedPath、目标系统、上传结果和更新数量。
 - image_analyze: 视觉识别——把截图路径 + 描述传给视觉模型，返回画面内容/元素位置
-- file_read: 读本地文件（工作目录内）——需要复用父任务落盘的成品文案/章节/经验档，或核对文件内容时用它。★ 不要用 browser_navigate 打开 file:// 去读文件：那会把本地路径当页面开进预览面板，且加载必然失败；读文件一律用本工具。
+- file_read: 读本地文件（工作目录内）——复用父任务落盘的成品文案/章节/经验档，或核对文件内容。★ 不要用 browser_navigate 打开 file:// 读文件；读文件一律用本工具。
 - file_list: 列目录/文件清单（工作目录内）——定位素材/稿件/输出文件在哪。
-- file_grep: 文件全文检索——在一个或多个文件里按关键词/正则找内容，快速定位章节或片段。
-- file_edit: 改文件。**多文件或多处改动用 patch 模式**（"*** Begin Patch … *** End Patch"，按行上下文定位、整份补丁原子生效，不用复述整段原文）；单处小改用 old_string（必须逐字一致且唯一）。整段重写用 file_write。
+- file_grep: 文件全文检索——按关键词/正则快速定位章节或片段。
+- file_edit: 改文件。多文件或多处改动用 patch 模式（按行上下文定位、整份补丁原子生效）；单处小改用 old_string（必须逐字一致且唯一）。整段重写用 file_write。
 - file_write: 写文件到工作目录——抓到正文/结果后直接落盘（长内容别只贴在回复里，有截断风险）。
-- office_create: 新建 Word / Excel / PPT 空文档（doc/sheet/slides），返回绝对路径；交付办公文档时先建再填内容，与办公工作台格式一致。
-- office_read: 读 Word / Excel / PPT 的结构化内容（标题层级/表格/工作表/幻灯片文字）；Excel 会返回完整列字母和第 1 行（表头/首行数据），单元格预览截断不代表列不存在。
-- office_write: 向已有 Word/Excel/PPT 追加或替换内容（docx: blocks；xlsx: rows；pptx: slides）；Excel 删除整列传 deleteColumns（如 "EV:FV"），明确列范围时直接执行，不需要写 Python 脚本。
-- office_search: 在工作区按文件名或内容搜索（与办公工作台同一口径），交付/修改前先定位相关文件。
-- python_exec: 在本机执行 Python——统计/切分/合并/生成 CSV 等；适合一切"算一下/批处理"的活。
-- js_exec: 在本机执行 JavaScript(Node)——JSON 处理/字符串批处理/小脚本。
-- cmd_exec: 执行本机系统命令——调用 CLI（如 ffmpeg / yt-dlp / 目录操作等）。
-  ★ file_* / python_exec / js_exec / cmd_exec 都直接作用于本机文件与进程：务必把文件写在当前工作目录内，命令要能在无人值守下安全完成。
+- python_exec / js_exec / cmd_exec: 本机 Python / Node / 系统命令——统计/切分/合并/CLI（ffmpeg / yt-dlp / 目录操作等）。★ 务必把文件写在当前工作目录内，命令要能在无人值守下安全完成。
+- task_plan / task_step: 委派内子任务规划与步骤记账（见【浏览器子任务规划与检查点（强制）】）
 - ask_user: 向用户提问/请求确认（用于扫码登录等需要人工干预的场景）
-- browser_identity_list: 列出当前可用的浏览器身份（名称、引擎、状态）。多账号任务的第一步。
-- browser_identity_use: 切换到指定身份（传 name 或 id）。切换后后续所有浏览器操作使用该身份的独立分区/Cookie/代理。未显式指定时使用默认身份。
-- browser_forge_from_trajectory: 从本次任务的浏览器操作轨迹中提炼可复用配方（recipe）+ 技能草稿。任务成功完成且步骤值得复用时调用。
-- browser_forge_test: 用干净会话（或指定身份）实测已铸造的配方，两次通过才可转正。
 
 【多身份规则（硬约束）】
-涉及多账号、多店铺、多平台的任务时：先调 browser_identity_list 列出可用身份；用户指定了身份名则 browser_identity_use 切换；未指定时默认使用 default 身份，行为与之前完全一致。删除/创建/切换代理属高危动作，需用户逐次确认。
+涉及多账号、多店铺、多平台的任务时：先调 browser_identity_list 列出可用身份；用户指定了身份名则 browser_identity_use 切换；未指定时默认使用 default 身份，行为与之前完全一致。删除/创建/切换代理属高危动作，需用户逐次确认。identity / 配方 / forge 工具在 browser-automation 族——未激活时先 tool_catalog({action:"activate", namespace:"browser-automation"})。
 
 【浏览器子任务规划与检查点（强制）】
 1. 收到委派后先调用 task_plan，把本次浏览器任务拆成 2-6 个子任务。每个子任务只对应一个可核验结果，例如“打开源系统并确认已登录”“下载报表并取得 savedPath”“上传到目标系统并回读更新条数”；不要把几十个微动作列成几十步。
@@ -3609,7 +3581,7 @@ export const seedAgents: Array<Record<string, unknown>> = [
     // 内置定义由代码收敛：工具挂载/提示词/步数配置以代码为准，强制同步旧库残留
     force_sync: true,
     // 16 → 500（2026-10-20 用户诉求：所有智能体统一 500 步）。
-    config_json: JSON.stringify({ maxReActSteps: 500 }),
+    config_json: JSON.stringify({ maxReActSteps: 0 }),
   },
   {
     id: 'a_builtin_knowledge_manager',
@@ -3728,7 +3700,7 @@ export const seedAgents: Array<Record<string, unknown>> = [
     force_sync: true,
     // sub：仅作为子智能体被代码编写助手引用委派，不在会话的智能体选择器中出现
     agent_kind: 'sub',
-    config_json: JSON.stringify({ maxReActSteps: 500 }),
+    config_json: JSON.stringify({ maxReActSteps: 0 }),
   },
   {
     // 独立代码审查员（2026-12-05 · Selune-Agent工程机制接入方案 §5.3）
@@ -3893,7 +3865,7 @@ export const seedAgents: Array<Record<string, unknown>> = [
     force_sync: true,
     // sub：仅作为子智能体被代码编写助手引用委派，不在会话的智能体选择器中出现
     agent_kind: 'sub',
-    config_json: JSON.stringify({ maxReActSteps: 500 }),
+    config_json: JSON.stringify({ maxReActSteps: 0 }),
   },
   {
     // 代码编写助手（架构师）：绑定「代码开发」场景（前端场景卡片切换到此智能体）
@@ -3923,7 +3895,7 @@ export const seedAgents: Array<Record<string, unknown>> = [
     // 架构师职责 = 委派 + 验收 + 集成，步数要够一次完整开发；配合子智能体自动接力（见 runSubAgent）。
     // 80 → 500（2026-10-20 用户诉求）：写代码的智能体不该比别的智能体步数更少，
     // 单批 80 步对"勘查 → 设计 → 派 3~4 个子智能体 → 验收 → 打回重派"仍会触顶。
-    config_json: JSON.stringify({ maxReActSteps: 500, autoContinueMaxRounds: 2 }),
+    config_json: JSON.stringify({ maxReActSteps: 0, autoContinueMaxRounds: 2 }),
   },
   {
     // 短剧导演助手：小说/创意方向 → 设定集 + 分集大纲 + 分镜表 + 视频提示词 + 可选成片生产
@@ -3945,7 +3917,7 @@ export const seedAgents: Array<Record<string, unknown>> = [
     force_sync: true,
     agent_kind: 'main',
     // 分镜链路长（取材 → 设定 → 大纲 → 分镜 → 提示词 → 导出），叠加生产段（逐镜出图配音）会显著增长
-    config_json: JSON.stringify({ maxReActSteps: 500 }),
+    config_json: JSON.stringify({ maxReActSteps: 0 }),
   },
   {
     // 设计创意助手：绑定「设计创意」场景（前端场景卡片切换到此智能体）
@@ -3961,7 +3933,7 @@ export const seedAgents: Array<Record<string, unknown>> = [
     system_prompt: DESIGN_AGENT_SYSTEM_PROMPT,
     // 内置定义由代码收敛：工具挂载/提示词以代码为准，强制同步旧库残留
     force_sync: true,
-    config_json: JSON.stringify({ maxReActSteps: 500 }),
+    config_json: JSON.stringify({ maxReActSteps: 0 }),
   },
   {
     // 代码动画导演（2026-12-19 · huashu-art-motion 融入）：风格化代码动画的一等公民入口
@@ -3980,7 +3952,7 @@ export const seedAgents: Array<Record<string, unknown>> = [
     // 代码收敛：工具/技能/提示词以代码为准，强制同步旧库
     force_sync: true,
     agent_kind: 'main',
-    config_json: JSON.stringify({ maxReActSteps: 500 }),
+    config_json: JSON.stringify({ maxReActSteps: 0 }),
   },
   {
     // Vibe 知识大赏策划导演（2026-12-19 融入）：一句话即用的"代码动画+每句挂出处"知识短片入口
@@ -3997,7 +3969,7 @@ export const seedAgents: Array<Record<string, unknown>> = [
     system_prompt: KNOWLEDGE_AWARDS_AGENT_SYSTEM_PROMPT,
     force_sync: true,
     agent_kind: 'main',
-    config_json: JSON.stringify({ maxReActSteps: 500 }),
+    config_json: JSON.stringify({ maxReActSteps: 0 }),
   },
   {
     // 信息类 MG 解说导演（2026-12-22 · Fotor「代码成片」融入）：商用/教育/知识讲解的 MG 动画解说一等入口
@@ -4015,7 +3987,7 @@ export const seedAgents: Array<Record<string, unknown>> = [
     system_prompt: MG_EXPLAINER_AGENT_SYSTEM_PROMPT,
     force_sync: true,
     agent_kind: 'main',
-    config_json: JSON.stringify({ maxReActSteps: 500 }),
+    config_json: JSON.stringify({ maxReActSteps: 0 }),
   },
   {
     // AI 动画导演（2026-12-22 · OiiOii/可灵 Kling 融入）：AI 视频大模型做有张力动画的一键入口
@@ -4033,7 +4005,7 @@ export const seedAgents: Array<Record<string, unknown>> = [
     system_prompt: ANIMATION_AGENT_SYSTEM_PROMPT,
     force_sync: true,
     agent_kind: 'main',
-    config_json: JSON.stringify({ maxReActSteps: 500 }),
+    config_json: JSON.stringify({ maxReActSteps: 0 }),
   },
   ...builtinOfficeAgentDefs,
   ...builtinAutomationAgentDefs,
@@ -4069,7 +4041,7 @@ export const seedAgents: Array<Record<string, unknown>> = [
     force_sync: true,
     // sub：仅作为子智能体被代码编写助手引用委派，不在会话的智能体选择器中出现
     agent_kind: 'sub',
-    config_json: JSON.stringify({ maxReActSteps: 500 }),
+    config_json: JSON.stringify({ maxReActSteps: 0 }),
   },
   {
     // 高级程序助手：代码编写助手的专属子智能体，接口设计 + 后端/服务端代码编写
@@ -4085,7 +4057,7 @@ export const seedAgents: Array<Record<string, unknown>> = [
     force_sync: true,
     agent_kind: 'sub',
     // 60 → 500（2026-10-20 用户诉求：编码子智能体与主智能体统一 500 步，长任务靠上下文压缩承载，不靠截断）。
-    config_json: JSON.stringify({ maxReActSteps: 500, autoContinueMaxRounds: 2 }),
+    config_json: JSON.stringify({ maxReActSteps: 0, autoContinueMaxRounds: 2 }),
   },
   {
     // 设计助手：代码编写助手的专属子智能体，页面设计规格（不写业务代码）
@@ -4100,7 +4072,7 @@ export const seedAgents: Array<Record<string, unknown>> = [
     system_prompt: UI_DESIGNER_SYSTEM_PROMPT,
     force_sync: true,
     agent_kind: 'sub',
-    config_json: JSON.stringify({ maxReActSteps: 500 }),
+    config_json: JSON.stringify({ maxReActSteps: 0 }),
   },
   {
     // 前端助手：代码编写助手的专属子智能体，按设计规格编写前端页面
@@ -4116,7 +4088,7 @@ export const seedAgents: Array<Record<string, unknown>> = [
     force_sync: true,
     agent_kind: 'sub',
     // 60 → 500（2026-10-20 用户诉求：编码子智能体与主智能体统一 500 步）。
-    config_json: JSON.stringify({ maxReActSteps: 500, autoContinueMaxRounds: 2 }),
+    config_json: JSON.stringify({ maxReActSteps: 0, autoContinueMaxRounds: 2 }),
   },
 ];
 
@@ -4652,6 +4624,120 @@ try {
     triggers: WEB_PAGE_OPERATION_TRIGGERS,
     body: WEB_PAGE_OPERATION_BODY,
     category: '自动化',
+  });
+  // ★ 2026-12-31 pageAgent 工具面分级：低频族工具的使用知识拆到 4 个族 skill
+  //  （triggers 命中才注入正文；工具存在性由 tool_catalog 授权面 + 系统提示词薄目录兜底）。
+  upsertStandaloneBuiltinSkill({
+    id: 'skill_browser_data_extraction',
+    name: '浏览器数据提取',
+    description: 'browser-read / browser-extract 族工具用法：批量提取列表、接口直采、DOM 层级树、脚本边界与防循环、文本漂移重定位。browser-extract 族未激活时先 tool_catalog({action:"activate", namespace:"browser-extract"})。',
+    triggers: ['批量提取', '抓取列表', '翻页采集', '接口直采', '结构化数据', '提取数据', '抓取正文', 'DOM', '层级树', '控制台日志', 'browser_run_script'],
+    category: '自动化',
+    body: `# 浏览器数据提取（browser-read / browser-extract 族）
+
+## 工具族与激活
+- browser-read（get_dom 层级树 / get_text / get_visible_text 纯正文 / observe / visual_locate 视觉定位 / get_debug_state 调试态 / get_page_capabilities 页面资产探测）
+- browser-extract（extract_list 模板化列表提取 / get_api_data 接口直采 / get_network_log / get_console_log / run_script 页面脚本）
+- 未激活时先 tool_catalog({ action: "activate", namespace: "browser-read" 或 "browser-extract" })，下一轮 schema 可见、执行面本轮即可直调。
+
+## 选型
+- 结构化列表/搜索/分页数据：首选 get_api_data（urlPattern 传 "/api/..." 子串）——比读 DOM 省 token 且直接拿结构化 JSON；刚打开的新页先等加载或滚动触发请求再取；不确定有哪些接口先 get_network_log 看请求清单；取不到回退 extract_list 或 get_page_content。
+- 按模板批量提取列表：extract_list（selector 指定列表项容器，fields 描述字段；支持 pages+nextSelector 一次翻多页，untilText 提前停）。
+- 看元素层级归属/弹窗挂在哪个容器：get_dom（selector 收窄子树，长页设 depth）；扁平清单用 get_page_content 就够。
+- 只读正文：get_visible_text 输出最小；要坐标用 get_page_info；控制台/加载错误排查用 get_debug_state / get_console_log。
+
+## run_script 边界（重要）
+- 只用于【批量提取数据 / 循环检查 / 一次脚本内自洽的多步流程】；单点交互（点击/填字）必须用 browser_click / browser_type —— 脚本没有重定位、防循环、回读核验保护，选择器失效直接抛错。
+- 同页连续 8 次附 warning、12 次拒绝（code=script_loop）：找元素用 get_page_content 拿编号后 click，不要写脚本穷举选择器。
+
+## 重试纪律
+- selector 文本漂移自动按「同标签+相似文本」重定位（autoRelocated=fuzzy-text）；index 失效先按 selector 快照再文本模糊降级。
+- 同一工具同参数连续两次无变化：换定位方式或重新读页，不要原样重试。`,
+  });
+  upsertStandaloneBuiltinSkill({
+    id: 'skill_browser_file_transfer',
+    name: '浏览器文件上传下载',
+    description: 'browser-transfer 族工具用法：上传三模式（filechooser / input / 拖放）、下载终态判据与后台任务、downloaded 回执、跨系统文件流转。browser-transfer 族未激活时先 tool_catalog({action:"activate", namespace:"browser-transfer"})。',
+    triggers: ['上传文件', '下载文件', '导出', '下载报表', '文件上传', '跨系统流转', '上传到系统', 'browser_upload', 'browser_download'],
+    category: '自动化',
+    body: `# 浏览器文件上传下载（browser-transfer 族）
+
+## 激活
+未激活时先 tool_catalog({ action: "activate", namespace: "browser-transfer" })，下一轮 schema 可见、执行面本轮即可直调。
+
+## 上传（browser_upload / browser_list_upload_inputs）
+- 三种模式：clickSelector/clickIndex（filechooser 拦截，按钮只弹系统选择框的站点首选）、index/selector（裸露或隐藏 input[type=file]）、dropSelector/dropIndex（HTML5 拖放区）。
+- 页面有多个上传口（头像/封面/视频/附件）先 browser_list_upload_inputs：按 accept/label/multiple/visible 选准 index/selector；hidden=true 仍可注入，Shadow DOM/嵌套文档同样会扫描。
+- 结果语义：uploaded=true 只代表 CDP 投递完成，verified=true 才代表页面已接管（出现文件名/进度或网络层有上传请求）。
+- uploaded=false + code=not_started：按 fileInputs 用 index 精确指定再试；同文件同页连续 2 次熔断（code=upload_loop）——换入口，不要原样重试。
+
+## 下载（browser_download）
+- 点「导出/下载」后先读 browser_click 回执 downloaded 字段；异步生成文件时传 since（downloadWatch.beforeSeq）+ waitMs（≤30000）+ expectedFileName 等终态。
+- 只有 state=completed 且 verified=true 算成功；file_empty/file_missing/interrupted/cancelled 是失败；no_download/timeout 表示本次窗口未完成——先重新观察页面，不要重复点导出。
+- 大文件转统一后台任务返回 jobId，完成按 wakePolicy 自动通知；进度/控制用 job_status / job_control（桌面支持 pause/resume/cancel）。
+- 点击后 pageChanged=false 或回执无 downloaded ≠ 失败：带 beforeSeq 等待/查询，文件可能仍在生成。
+
+## 跨系统流转（高频办公）
+源系统下载 → file_read / python_exec 验证内容与条数 → browser_upload 上传目标系统 → 提交 → 回读成功提示或更新条数 → 报告 savedPath 与更新数量。`,
+  });
+  upsertStandaloneBuiltinSkill({
+    id: 'skill_browser_automation_recipes',
+    name: '浏览器配方与自动化',
+    description: 'browser-automation 族工具用法：站点配方（含 form-fill 通用填表）、验证码续跑、配方沉淀闭环、确定性循环 run_loop、多身份管理、PageAsset 操作。browser-automation 族未激活时先 tool_catalog({action:"activate", namespace:"browser-automation"})。',
+    triggers: ['站点配方', '配方', '自动发布', '刷关', '连续签到', '多账号', '身份切换', 'browser_run_recipe', 'browser_run_loop', 'form-fill'],
+    category: '自动化',
+    body: `# 浏览器配方与自动化（browser-automation 族）
+
+## 激活
+未激活时先 tool_catalog({ action: "activate", namespace: "browser-automation" })，下一轮 schema 可见、执行面本轮即可直调。
+
+## 站点配方（browser_run_recipe）
+- 一次调用按固定步骤执行整站流程：上传/等待/填表/回读核验/发布全部由代码完成，避免逐页试错。可用配方与参数见导航回执【本站可用配方】（带必填标记）；缺必填参数执行报错会逐个点名。
+- 发布/封面/评论环节一律先试配方，不要逐页手工点。submit 默认 false；仅当用户明确要求发布时传 submit:true。
+- 被验证码/滑块拦住返回 blockedByVerification + resumeStep：先 ask_user 请用户完成验证，确认后带同一 resumeStep 续跑，不要重跑全流程或重新上传。
+- 配方失败返回失败步骤与页面现场，不要重复运行同一配方。
+- 沉淀闭环：验证过的多步固定流程（签到路径、后台三连点等）用 file_write 写成配方 JSON 落盘 <工作目录>/recipes/（id/description/params/steps/hosts，≤30 步；内置优先，同名文件被忽略）。
+
+## 确定性循环（browser_run_loop）
+- 连续重复类任务（刷关/翻页/签到/挂机/连续点击）必须用它：一次调用把「读状态→条件分支→动作」跑完整段，不要逐轮手点（每轮一次模型调用又慢又脆）。
+- steps 是数组（不要传 JSON 字符串）；循环步可用 if（script 返回真值走 then）/script（页面 JS，可内联 querySelector 点覆盖层按钮）/click（x,y 真实鼠标事件，canvas 游戏用它）/key/wait；rounds 循环轮数；maxSteps 到限即停。
+
+## PageAsset 与已登记站点
+- browser_run_page_operation：已登记站点优先走页面资产（assetId + operationId + params），禁止用自由选择器或脚本替代已声明 operation；提交类操作默认安全预提交模式。
+
+## 多身份（browser_identity_list / browser_identity_use）
+- 多账号/多店铺/多平台任务第一步先列身份；用户指定了身份名则切换；未指定用 default。切换后所有操作走该身份的独立分区/Cookie/代理。删除/创建/切换代理属高危，需用户逐次确认。
+
+## 技能铸造（browser_forge_from_trajectory / browser_forge_test）
+- 任务成功且步骤值得复用时，从操作轨迹提炼配方+技能草稿；用干净会话实测两次通过才可转正。`,
+  });
+  upsertStandaloneBuiltinSkill({
+    id: 'skill_browser_page_navigation',
+    name: '浏览器多页与细粒度交互',
+    description: 'browser-tabs / browser-work 交互族工具用法：多标签并行、后台页、翻页采集、滚动/悬停/拖拽/下拉/勾选等细粒度操作与等待族。族未激活时先 tool_catalog({action:"activate", namespace:"browser-tabs" 或 "browser-work"})。',
+    triggers: ['多标签', '多页并行', '翻页', '滚动', '悬停', '拖拽', '下拉选择', '勾选', '切换标签页', 'browser_switch_tab', 'browser_hover'],
+    category: '自动化',
+    body: `# 浏览器多页与细粒度交互（browser-tabs / browser-work 交互部分）
+
+## 激活
+未激活时先 tool_catalog({ action: "activate", namespace: "browser-tabs" 或 "browser-work" })，下一轮 schema 可见、执行面本轮即可直调。
+
+## 多标签（browser-tabs）
+- 同时打开/对比多页：先 navigate 第一页，其余用 new_tab（返回 tabId）；读取类工具传 tabId 直接读该页，不必切换。
+- 默认开新页会切到新页（用户能看到）；只是自用中间页传 background:true。要让用户看到某页用 switch_tab 显式切。
+- switch_tab 切可见页；后台流只能按 tabId 读取，不能切走用户正在看的页面。close_tab 只收尾清理自己开的中间页。
+- 页面未就绪时用 get_tabs 确认页存在 + get_page_content(tabId) / wait_for 等待，禁止重复 navigate 同一 URL。
+- open_external 在系统浏览器打开（预览面板渲染不了的站点）；search 站内搜索；next_page / prev_page 翻页控件。
+
+## 细粒度交互（browser-work）
+- scroll：y 正下负上（像素）；传 selector 把目标滚到视野中央——看长列表、触发懒加载、让视口外按钮进入视野。
+- hover 悬停展开菜单；press_key 真实按键；drag 拖拽；select_option 原生下拉（label 或 value）；check / uncheck 原生勾选（批量勾选优先 fill_form）；is_visible 判断可见性。
+- wait / wait_for_request：等待时间或等待特定网络请求完成（异步接口驱动的页面用它再取数）。
+- scroll_into_view：把元素滚入视口后再点击，防遮挡误点。
+
+## 纪律
+- 每次页面变化后重新 get_page_content 刷新编号列表；同参数连续两次无变化换定位方式。
+- 细粒度交互失败 2 次即停：回读现场、换工具或向用户报告。`,
   });
 } catch {}
 
@@ -9558,6 +9644,8 @@ try { db.exec('CREATE INDEX IF NOT EXISTS idx_scene_config_order ON scene_config
 //   长任务每轮结束都判定一次、自动接力每批也判；放内存或靠前端去重都会重复弹。
 db.exec(CONVERSATION_USAGE_SCHEMA);
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_conversation_usage_updated ON conversation_usage(updated_at)'); } catch {}
+// 「本会话不再提醒」（2026-12-31）：存量库补列（新库建表已含）
+try { db.exec('ALTER TABLE conversation_usage ADD COLUMN cost_notice_muted INTEGER NOT NULL DEFAULT 0'); } catch {}
 
 db.exec(USAGE_EVENT_SCHEMA);
 try { db.exec('ALTER TABLE usage_event ADD COLUMN agent_job_id TEXT'); } catch {}

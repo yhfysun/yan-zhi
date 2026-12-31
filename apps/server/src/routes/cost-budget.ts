@@ -13,7 +13,7 @@ import { Router, type Request, type Response } from 'express';
 import { authMiddleware } from '../auth.js';
 import {
   getCostBudgetConfig, getConversationUsage, summarizeByModel, summarizeBySource, listUsageEvents,
-  getTaskBudgetConfig,
+  getTaskBudgetConfig, setConversationNoticeMuted,
 } from '../services/usage-ledger.js';
 import { db } from '../db.js';
 import { computeFreeTierSavings } from '../services/free-tier-savings.js';
@@ -114,8 +114,19 @@ router.get('/conversation/:id/usage', (req: Request, res: Response) => {
         createdAt: r.created_at,
       })),
       notice: { noticedUnits: usage?.costNoticedUnits || 0, warned: (usage?.costWarnedAt || 0) > 0 },
+      noticeMuted: !!usage?.costNoticeMuted,
     },
   });
+});
+
+// PUT /api/cost-budget/conversation/:id/notice-mute —— 「本会话不再提醒」（2026-12-31）
+// 落库持久化：后端 checkAndSaveNotice 直接静默，前端只是把当前条收起。
+router.put('/conversation/:id/notice-mute', (req: Request, res: Response) => {
+  const convId = String(req.params.id || '');
+  if (!convId) return res.status(400).json({ error: 'conversationId required' });
+  const muted = Boolean((req.body as any)?.muted);
+  setConversationNoticeMuted(convId, muted);
+  return res.json({ data: { conversationId: convId, noticeMuted: muted } });
 });
 
 // GET /api/cost-budget/free-tier-savings —— 官方免费额度省钱账（2026-12-31 方案 P0）。

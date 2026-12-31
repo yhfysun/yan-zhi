@@ -28,6 +28,8 @@ export interface ConvUsage {
   recent: Array<{ id: string; modelId: string; source: string; costCny: number; estimated: boolean; createdAt: number }>;
   /** 生效的提醒档位（可能是智能体级的更严者，见后端 resolveAgentCostLimit） */
   limitCny: number;
+  /** 「本会话不再提醒」（2026-12-31）：true = 本会话提醒静默（后端不再发 task:cost_notice） */
+  noticeMuted: boolean;
 }
 
 export interface CostNotice {
@@ -42,7 +44,7 @@ export interface CostNotice {
 
 const emptyUsage = (): ConvUsage => ({
   costCny: 0, unpricedCalls: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0,
-  byModel: [], bySource: [], recent: [], limitCny: 5,
+  byModel: [], bySource: [], recent: [], limitCny: 5, noticeMuted: false,
 });
 
 export const useCostStore = defineStore('cost', () => {
@@ -92,6 +94,7 @@ export const useCostStore = defineStore('cost', () => {
         bySource: Array.isArray(d?.bySource) ? d.bySource : [],
         recent: Array.isArray(d?.recent) ? d.recent : [],
         limitCny: Number(d?.notice?.limitCny) || budget.value?.limitCny || 5,
+        noticeMuted: !!d?.noticeMuted,
       };
     } catch {
       // 读不到 ⇒ 保持空态（后端不可用时聊天功能不该被账单拖垮）
@@ -123,6 +126,8 @@ export const useCostStore = defineStore('cost', () => {
   /** task:cost_notice：提醒（驱动提示条；**不进消息流**，坑 #15） */
   function applyNoticeEvent(convId: string, ev: { kind?: string; text?: string; usedCny?: number; limitCny?: number; units?: number }): void {
     const u = usageOf(convId);
+    // 「本会话不再提醒」后端已静默，这里再兜一层（事件竞态/旧版本后端漏静默时不弹）
+    if (u.noticeMuted) return;
     if (Number.isFinite(Number(ev.usedCny))) u.costCny = Number(ev.usedCny);
     if (Number.isFinite(Number(ev.limitCny))) u.limitCny = Number(ev.limitCny);
     noticesByConv.value[convId] = {
@@ -138,6 +143,21 @@ export const useCostStore = defineStore('cost', () => {
   function dismissNotice(convId: string): void {
     const n = noticesByConv.value[convId];
     if (n) n.dismissed = true;
+  }
+
+  /**
+   * 「本会话不再提醒」（2026-12-31）：PUT 落库 + 本地置静默并收起当前条。
+   * 与 dismissNotice 的区别：dismiss 只关本窗口这一条，静默是**持久**（刷新/跨端都不再弹）。
+   */
+  async function muteNotice(convId: string): Promise<boolean> {
+    try {
+      await api.put<any>(`/cost-budget/conversation/${encodeURIComponent(convId)}/notice-mute`, { muted: true });
+      usageOf(convId).noticeMuted = true;
+      dismissNotice(convId);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** 当前应展示的提醒（未 dismiss 的最近一条；同档位重复提醒会被后端去重，这里只取最新） */
@@ -157,6 +177,6 @@ export const useCostStore = defineStore('cost', () => {
     budget, usageByConv, noticesByConv, usageLoading,
     loadBudget, saveBudget,
     loadUsage, usageOf, costOf,
-    applyCostEvent, applyNoticeEvent, dismissNotice, activeNotice, resetNoticeView,
+    applyCostEvent, applyNoticeEvent, dismissNotice, muteNotice, activeNotice, resetNoticeView,
   };
 });

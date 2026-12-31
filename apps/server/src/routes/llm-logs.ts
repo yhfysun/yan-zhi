@@ -446,8 +446,11 @@ router.get('/trajectory', (req: Request, res: Response) => {
   // 工具结果索引：tool_call_id -> 结果文本（tool 消息不单独成步，回连到调用上）
   const toolResult = new Map<string, string>();
   const toolMsgId = new Map<string, string>();
+  // 工具结果落库时间：前端时间轴用它把「工具执行窗」从「空闲/等待」里拆出来
+  // （工具步的 duration_ms 只是模型生成调用的耗时，调用发出 → 结果落库才是执行时间）
+  const toolMsgAt = new Map<string, number>();
   for (const r of rows) {
-    if (r.role === 'tool' && r.tool_call_id) { toolResult.set(r.tool_call_id, r.content || ''); toolMsgId.set(r.tool_call_id, r.id); }
+    if (r.role === 'tool' && r.tool_call_id) { toolResult.set(r.tool_call_id, r.content || ''); toolMsgId.set(r.tool_call_id, r.id); toolMsgAt.set(r.tool_call_id, r.created_at); }
   }
 
   const steps: any[] = [];
@@ -490,6 +493,8 @@ router.get('/trajectory', (req: Request, res: Response) => {
       return {
         id: cid,
         toolMsgId: cid ? toolMsgId.get(cid) ?? null : null,
+        // 工具结果落库时间（轨迹时间轴拆「工具执行 / 空闲」用）
+        resultAt: cid ? toolMsgAt.get(cid) ?? null : null,
         name: fn.name || tc.name || '工具',
         args: argsTrunc ? argStr.slice(0, 2000) + '…' : argStr,
         argsTruncated: argsTrunc,

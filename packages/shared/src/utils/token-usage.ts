@@ -76,6 +76,25 @@ function num(v: unknown): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+/**
+ * OpenAI 兼容协议的缓存命中量 —— **两套报法都要认**（2026-12-31）：
+ *
+ * · OpenAI 系：`prompt_tokens_details.cached_tokens`（prompt 的子集）；
+ * · DeepSeek 系（及多数国产网关/中转站）：**顶层** `prompt_cache_hit_tokens`
+ *   （配套 `prompt_cache_miss_tokens`，`prompt_tokens = hit + miss`，语义同"子集"）。
+ *
+ * ★ 为什么不能只读前者：部分中转站只透传顶层字段、丢掉 details 对象 ⇒ 缓存命中恒读 0，
+ *   UI 命中率显示 0%、费用按全价重复计 —— 与用户在 ccswitch 看到的真实数字对不上。
+ * ★ 优先 details（OpenAI 原生口径），缺失时回落顶层字段；两者都取不到 → 0。
+ * ★ 钳制到 prompt 内（与 normalizeOpenAiUsage 同一防御：命中量不可能超过总输入）。
+ */
+export function readOpenAiCachedTokens(raw: unknown): number {
+  const u = (raw ?? {}) as Record<string, any>;
+  const prompt = num(u.prompt_tokens);
+  const cached = num(u.prompt_tokens_details?.cached_tokens) || num(u.prompt_cache_hit_tokens);
+  return Math.min(cached, prompt);
+}
+
 /** 构造一条空明细（用于"完全没拿到 usage"的场景） */
 export function emptyUsageDetail(estimated = false): TokenUsageDetail {
   return { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, estimated };
@@ -92,8 +111,7 @@ export function emptyUsageDetail(estimated = false): TokenUsageDetail {
 export function normalizeOpenAiUsage(raw: unknown): TokenUsageDetail {
   const u = (raw ?? {}) as Record<string, any>;
   const prompt = num(u.prompt_tokens);
-  const cachedRaw = num(u.prompt_tokens_details?.cached_tokens);
-  const cached = Math.min(cachedRaw, prompt);
+  const cached = readOpenAiCachedTokens(raw);
   return {
     inputTokens: Math.max(0, prompt - cached),
     cacheReadTokens: cached,

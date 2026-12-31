@@ -3588,20 +3588,14 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
     const agentStore = useAgentStore();
     const agent = agentStore.selectedAgent;
     const steps = agent?.config?.maxReActSteps;
-    // ★ 下限 1、上限 1000（用户 2026-09-28：「改了最大步数不立刻生效」顺带暴露的硬抬问题）。
-    //   此前写的是 `if (steps >= 100) return steps; return 100;` —— 把一切 <100 的配置**静默抬到 100**，
-    //   用户想把步数调小（快速迭代/省钱）根本做不到，且界面不提示，属于静默失效。
-    //   现在：显式配置直接采纳（只做合法性夹取），未配置才回落到默认。
-    // ★ 2026-09-29：默认 100 → 500（用户：「默认 500 步吧，50 步不太够啊」）。
-    // ★★ 2026-10-09（本次修复）：500 → 1000。后端 `DEFAULT_MAX_REACT_STEPS` 已提到 1000
-    //   （推文产线实测主任务 500 步也撞顶），而后端 `liveMaxSteps()` 的语义是
-    //   「显式传入 > 智能体现值 > 默认」—— 前端回落 500 会被当成**显式传入**，从而把后端
-    //   已经生效的 1000 默认**覆盖回 500**。⇒ 两处必须**同值**，否则"默认 1000 步"根本
-    //   从 UI 生效不了（这正是上次提默认值时漏改的那一半）。
+    // ★ 2026-12-31：**0 = 不限步数**（与后端 DEFAULT_MAX_REACT_STEPS 同值同语义）。
+    //   显式配置（>0）直接采纳；未配置 / 0 / 坏值回落 0 = 不限 —— 前端回落值会被后端
+    //   当成"显式传入"，必须同语义，否则后端的"默认不限"会被 UI 覆盖回有上限
+    //   （提默认值漏改另一半的同款坑，2026-10-09 已踩过一次）。
     if (typeof steps === 'number' && Number.isFinite(steps) && steps > 0) {
-      return Math.min(Math.floor(steps), 1000);
+      return Math.floor(steps);
     }
-    return 1000; // 默认 1000（与后端 DEFAULT_MAX_REACT_STEPS 同值）
+    return 0; // 0 = 不限（与后端 DEFAULT_MAX_REACT_STEPS 同值）
   }
 
   /** 业务终态错误（task:error）：重连包装必须原样上抛（任务真失败了，重试无意义） */

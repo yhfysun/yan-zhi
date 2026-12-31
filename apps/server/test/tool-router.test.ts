@@ -139,3 +139,33 @@ describe('dynamicToolRoute', () => {
     expect(tiny.tools.map((x) => x.function.name)).toEqual([...TOOL_ROUTE_CORE]);
   });
 });
+// 追加 coreNames 豁免用例（2026-12-31 pageAgent 工具面分级）
+describe('coreNames 豁免（pageAgent 分级激活）', () => {
+  const t = (name: string, description = '') => ({ function: { name, description } });
+  const coreNames = new Set(['browser_click', 'browser_type', 'file_read', 'browser_run_script']);
+
+  it('已激活命名空间的工具不被相关性二次裁掉（激活不能白做）', () => {
+    const tools = [
+      t('browser_click', '点击页面元素'),
+      t('browser_run_script', '在页面执行脚本，批量提取数据'),
+      t('browser_run_recipe', '执行站点配方，确定性完成整站流程'),
+      t('file_read', '读取本地文件内容'),
+      ...Array.from({ length: 25 }, (_, i) => t(`filler_${i}`, '杂项能力')),
+    ];
+    const r = dynamicToolRoute(tools, '帮我处理一个任务', {
+      threshold: 20,
+      tokenBudget: 3000,
+      coreNames,
+    });
+    const names = r.tools.map((x) => x.function.name);
+    expect(names, 'coreNames 内工具不得被裁').toEqual(expect.arrayContaining(['browser_click', 'browser_run_script', 'file_read']));
+    expect(names, '不在豁免集且无相关性的工具被裁').not.toContain('browser_run_recipe');
+  });
+
+  it('threshold 低于常驻面时不裁（提前返回）', () => {
+    const tools = Array.from({ length: 30 }, (_, i) => t(`tool_${i}`));
+    const r = dynamicToolRoute(tools, '随便什么任务', { threshold: 46, coreNames });
+    expect(r.dropped).toEqual([]);
+    expect(r.tools).toHaveLength(30);
+  });
+});

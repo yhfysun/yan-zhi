@@ -30,6 +30,11 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   PAGE_AGENT_BROWSER_TOOLS,
+  PAGE_AGENT_L0_BROWSER_TOOLS,
+  PAGE_AGENT_PAGED_BROWSER_FAMILIES,
+  PAGE_AGENT_FAMILY_SKILL_IDS,
+  PAGE_AGENT_PAGED_PROMPT_BLOCK,
+  PAGE_AGENT_SKILL_IDS,
   PAGE_AGENT_SUPPORT_TOOLS,
   WEB_PAGE_OPERATION_BODY,
   WEB_PAGE_OPERATION_SKILL_ID,
@@ -230,6 +235,44 @@ describe('pageAgent 三处一致性（守门）', () => {
       `pageAgent 漏挂 core 已实现的浏览器工具：${missing.join(', ')}。` +
         ' pageAgent 必须是唯一且最全的浏览器执行入口。',
     ).toEqual([]);
+  });
+
+  it('C4. 工具面分级（2026-12-31）：L0 + 分页族恰好划分全量 browser_*，不重不漏', () => {
+    const l0 = new Set<string>(PAGE_AGENT_L0_BROWSER_TOOLS);
+    const families = new Set<string>();
+    for (const tools of Object.values(PAGE_AGENT_PAGED_BROWSER_FAMILIES)) {
+      for (const t of tools) families.add(t);
+    }
+    // 不重：L0 与族、族与族之间无交集
+    for (const t of families) expect(l0.has(t), `${t} 同时出现在 L0 与分页族`).toBe(false);
+    // 不漏：L0 ∪ 族 = 全量
+    const union = new Set([...l0, ...families]);
+    const notCovered = PAGE_AGENT_BROWSER_TOOLS.filter((n) => !union.has(n));
+    expect(notCovered, `工具面分级漏掉：${notCovered.join(', ')}`).toEqual([]);
+    const unknown = [...union].filter((n) => !PAGE_AGENT_BROWSER_TOOLS.includes(n as never));
+    expect(unknown, `分级清单里有 PAGE_AGENT_BROWSER_TOOLS 之外的工具：${unknown.join(', ')}`).toEqual([]);
+    // L0 必须全部在 SUPPORT 之外独立成闭环（不依赖 toolAccess 扩展）
+    for (const t of PAGE_AGENT_L0_BROWSER_TOOLS) {
+      expect(declaredBrowserTools(readOrFail(BROWSER_IMPL)).has(t), `L0 工具 ${t} 未在 core 实现`).toBe(true);
+    }
+  });
+
+  it('C5. 族 skill 与分页提示：pageAgent 必须携带 4 个族 skill，提示词含 tool_catalog 激活指引', () => {
+    const dbSrc = readOrFail(DB_SRC);
+    for (const skillId of PAGE_AGENT_FAMILY_SKILL_IDS) {
+      expect(PAGE_AGENT_SKILL_IDS, `族 skill ${skillId} 未挂到 pageAgent`).toContain(skillId);
+      expect(dbSrc, `db.ts 缺少族 skill ${skillId} 的种子`).toContain(skillId);
+    }
+    const prompt = parsePrompt(dbSrc);
+    // 分页说明经 ${PAGE_AGENT_PAGED_PROMPT_BLOCK} 模板插值注入（源码文本不含块内字面量）——
+    // 双重断言：db.ts 源码有插值表达式 + shared 块正文含标题与激活指引
+    expect(dbSrc, '提示词未注入 PAGE_AGENT_PAGED_PROMPT_BLOCK').toMatch(/\$\{PAGE_AGENT_PAGED_PROMPT_BLOCK\}/);
+    expect(PAGE_AGENT_PAGED_PROMPT_BLOCK).toContain('【工具面分页（重要）】');
+    expect(PAGE_AGENT_PAGED_PROMPT_BLOCK).toContain('tool_catalog');
+    expect(PAGE_AGENT_PAGED_PROMPT_BLOCK).toContain('browser-automation');
+    expect(prompt).toContain('tool_catalog');
+    // 分页模型下提示词不得再宣称「完整 browser_* 工具面」全量直挂
+    expect(prompt).not.toContain('完整 browser_* 工具面');
   });
 
   it('E. 单入口必须有运行期硬约束：非 pageAgent 的 browser_* 被过滤且被拦截', () => {

@@ -17,6 +17,14 @@ describe('设置 · 桌面在线更新', () => {
     expect(SETTINGS).toContain('立即重启安装');
   });
 
+  it('★ 更新失败给人话不甩原始 HttpError（2026-12-31 用户实报 404 大红横幅）', () => {
+    expect(SETTINGS).toContain('friendlyUpdaterError');
+    expect(SETTINGS).toContain('当前渠道暂无更新元数据');
+    // 原始报错只进折叠详情区，不再作为 toast 全文弹出
+    expect(SETTINGS).toContain('错误详情（排障用）');
+    expect(SETTINGS).not.toMatch(/ElMessage\.error\(result\?\.(error|errorRaw)/);
+  });
+
   it('preload 与主进程使用同一组 updater IPC', () => {
     for (const action of ['get-state', 'check', 'download', 'install', 'set-server-url', 'reset-server-url']) {
       expect(PRELOAD).toContain(`desktop-updater:${action}`);

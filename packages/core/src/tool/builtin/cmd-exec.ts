@@ -104,7 +104,7 @@ async function checkCommandExists(main: string): Promise<{ exists: boolean; degr
 
 export class CmdExecTool implements BuiltInTool {
   name = 'cmd_exec';
-  description = '执行一条系统命令。支持 cmd / python / java / node / git 以及任何 CLI 工具，返回 stdout、stderr 与退出码。适用于跑脚本、编译代码或任何 shell 操作。★ 打包、构建、测试套件、安装等可能跑很久的命令传 background=true：立刻返回统一后台任务 jobId，完成会自动唤醒，不会占着一次工具调用或触发前台超时。执行前会预检命令是否存在于当前环境，避免子进程抛 ENOENT。';
+  description = '执行一条系统命令。支持 cmd / python / java / node / git 以及任何 CLI 工具，返回 stdout、stderr 与退出码。适用于跑脚本、编译代码或任何 shell 操作。★ 打包、构建、测试套件、安装等可能跑很久的命令传 background=true：立刻返回统一后台任务 jobId，完成会自动唤醒，不会占着一次工具调用或触发前台超时。background=true 只给分钟级长任务，30 秒内能出结果的快命令一律前台跑。清空回收站（PowerShell Clear-RecycleBin -Force）、查磁盘空间、批量删文件等常见操作一条命令即可：批量删除用通配符/目录一次删完，不要逐个文件循环删，也不要写 Python 脚本或开后台任务；同一目标禁止并行多个清理/删除任务（会互相打架并弹系统对话框卡死）。执行前会预检命令是否存在于当前环境，避免子进程抛 ENOENT。';
 
   inputSchema = {
     type: 'object',

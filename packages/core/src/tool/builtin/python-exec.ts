@@ -11,7 +11,7 @@ import { getPlatformAdapter } from '../../platform/types';
 
 export class PythonExecTool implements BuiltInTool {
   name = 'python_exec';
-  description = '直接执行 Python 代码。解释器优先用应用内置打包 Python（离线可用），缺失时回退系统 Python。常用于数据处理、文档生成（PPT/Word/Excel/PDF）、科学计算、爬虫、授权范围内的网络安全侦察等。入参通过环境变量 YZ_PY_ARGS（base64 JSON）传入，结果打印到 stdout。默认在会话工作目录下执行。★ 跑得久的活（ffmpeg 出片/渲染、大文件下载、批量转码、长循环）必须传 background=true：前台默认 30s 就被超时掐断，且会连坐杀掉子进程（ffmpeg 半路死掉 = 产出损坏文件）；后台模式立刻返回 jobId，再用 job_status 轮询进度与日志。';
+  description = '直接执行 Python 代码。解释器优先用应用内置打包 Python（离线可用），缺失时回退系统 Python。常用于数据处理、文档生成（PPT/Word/Excel/PDF）、科学计算、爬虫、授权范围内的网络安全侦察等。入参通过环境变量 YZ_PY_ARGS（base64 JSON）传入，结果打印到 stdout。默认在会话工作目录下执行。★ 跑得久的活（ffmpeg 出片/渲染、大文件下载、批量转码、长循环）必须传 background=true：前台默认 30s 就被超时掐断，且会连坐杀掉子进程（ffmpeg 半路死掉 = 产出损坏文件）；后台模式立刻返回 jobId，再用 job_status 轮询进度与日志。background=true 只给分钟级长任务，30 秒内能出结果的快查一律前台跑；长扫描优先交子智能体。后台脚本 print 要 flush=True（否则日志一直空）。';
 
   inputSchema = {
     type: 'object',
@@ -19,7 +19,7 @@ export class PythonExecTool implements BuiltInTool {
       code: { type: 'string', description: 'Python code to execute。从 os.environ["YZ_PY_ARGS"] 读取 base64(JSON) 入参，结果 print 到 stdout' },
       cwd: { type: 'string', description: 'Working directory. Defaults to the session workspace. Relative paths are resolved against the workspace.' },
       timeout: { type: 'number', description: 'Timeout in ms (default 30000, max 300000)。background=true 时忽略（后台作业不受工具超时约束）' },
-      background: { type: 'boolean', description: 'true=后台作业：脚本落盘后脱离进程运行，立刻返回 jobId/日志路径；完成会自动唤醒，出片、渲染、下载、批量处理一律用它' },
+      background: { type: 'boolean', description: 'true=后台作业：脚本落盘后脱离进程运行，立刻返回 jobId/日志路径；完成会自动唤醒。只给分钟级长任务，快查禁止；print 要 flush=True' },
       wakePolicy: { type: 'string', enum: ['resume', 'notify', 'silent'], description: '后台任务结束后的唤醒策略：resume=自动续跑原会话（默认）、notify=只通知、silent=只更新任务卡' },
     },
     required: ['code'],

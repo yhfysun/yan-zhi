@@ -740,7 +740,7 @@ import type { Conversation } from '@yan-zhi/shared';
 import { CONV_SOURCE_BROWSER_PAGE } from '@yan-zhi/core';
 import { useChat } from '../../composables/chat/useChat';
 import { activeMode, allModeDefs, isModeAvailable } from '../../stores/mode';
-import { setOfficePanel } from '../../stores/officeWorkbench';
+import { officeAiSidebarCollapsed, setOfficePanel } from '../../stores/officeWorkbench';
 import { useTaskRowActions } from '../../composables/useTaskRowActions';
 import { bindLongPress } from '../../composables/useLongPress';
 import { placeMenuAfterRender } from '../../composables/useMenuPlacement';
@@ -788,12 +788,26 @@ function openAuditTimeline(): void {
   void router.push('/audit');
 }
 
-/** 移动端抽屉与桌面折叠态是两套状态，同一个人口必须按当前外壳分派。 */
+/**
+ * 移动端抽屉与桌面折叠态是两套状态，同一个入口必须按当前外壳分派（2026-12-31 用户实报
+ * 「按钮没用」：办公壳里 ChatSidebar 由 OfficeAiSidebar / OfficeWorkbench 挂载，
+ * 只改 convCollapsed 对它们无效 —— 那两个容器各认各的折叠状态）。
+ */
+const emitCollapse = defineEmits<{ collapse: [] }>();
 function collapseTaskSidebar(): void {
   if (isTouchShell.value) {
     drawerOpen.value = false;
     return;
   }
+  // 人工任务台（/office）：左栏折叠由 OfficeWorkbench 自己管（wb-nav-shell），发给宿主
+  if (route.path === '/office') {
+    emitCollapse('collapse');
+    return;
+  }
+  // 办公 AI 壳（/chat 等，App.vue 挂载）认 officeAiSidebarCollapsed；
+  // /chat 非 office 壳认 convCollapsed（Chat.vue）。同时置真：不在当前壳里的那份
+  // 只是落 localStorage，进对应壳时生效 —— 语义都是「收起任务侧栏」。
+  officeAiSidebarCollapsed.value = true;
   convCollapsed.value = true;
 }
 

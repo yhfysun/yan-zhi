@@ -1,11 +1,33 @@
 <template>
-  <section v-if="jobs.length" class="background-jobs" aria-label="后台任务">
+  <section v-if="jobs.length" class="background-jobs" :class="{ 'is-collapsed': collapsed }" aria-label="后台任务">
+    <!-- 折叠态（2026-12-31 用户要求：默认折成一枚小徽标，不占聊天流空间）：点击展开 -->
+    <button
+      v-if="collapsed"
+      type="button"
+      class="bj-chip"
+      :title="`后台任务：${activeCount ? `${activeCount} 个进行中` : `已结束 ${completedCount}`}，点击展开`"
+      @click="setCollapsed(false)"
+    >
+      <el-icon :size="13"><Package /></el-icon>
+      <span class="bj-chip-count">{{ activeCount || completedCount }}</span>
+      <span v-if="activeCount" class="bj-chip-dot" aria-hidden="true"></span>
+    </button>
+    <template v-else>
     <div class="bj-head">
       <span class="bj-title">
         <el-icon :size="14"><Package /></el-icon>
         后台任务
       </span>
       <span class="bj-count">{{ activeCount ? `${activeCount} 个进行中` : '全部结束' }}</span>
+      <button
+        type="button"
+        class="bj-text-btn"
+        aria-label="折叠后台任务"
+        title="折叠"
+        @click="setCollapsed(true)"
+      >
+        <el-icon :size="12"><ChevronDown /></el-icon>
+      </button>
       <button
         v-if="completedCount"
         type="button"
@@ -34,7 +56,7 @@
             <span class="bj-status">{{ statusLabel(job.status) }}</span>
             <span v-if="job.error" class="bj-error" :title="job.error">{{ job.error }}</span>
           </div>
-          <div v-if="isRunning(job)" class="bj-progress-line">
+          <div v-if="isRunning(job) && hasProgressData(job)" class="bj-progress-line">
             <div class="bj-progress" role="progressbar" :aria-valuenow="job.progress ?? undefined" aria-valuemin="0" aria-valuemax="100">
               <span :style="{ width: `${Math.max(2, Number(job.progress) || 0)}%` }"></span>
             </div>
@@ -54,39 +76,59 @@
           </div>
         </div>
         <div class="bj-actions">
+          <!-- ★ 2026-12-31 用户实报「暂停按钮没用」：进程类任务 pause/resume 能力位为 false
+               （服务端 controlNativeProcess 只支持 cancel），不渲染占位灰按钮，直接隐藏。 -->
           <button
-            v-if="job.status === 'paused'"
+            v-if="job.status === 'paused' && job.controlCapabilities?.resume"
             type="button"
             class="bj-icon-btn"
             aria-label="恢复任务"
             title="恢复"
-            :disabled="!job.controlCapabilities?.resume"
             @click="$emit('control', job.jobId, 'resume')"
           >
             <el-icon :size="14"><Play /></el-icon>
           </button>
           <button
-            v-else-if="isRunning(job)"
+            v-else-if="isRunning(job) && job.controlCapabilities?.pause"
             type="button"
             class="bj-icon-btn"
             aria-label="暂停任务"
             title="暂停"
-            :disabled="!job.controlCapabilities?.pause"
             @click="$emit('control', job.jobId, 'pause')"
           >
             <el-icon :size="14"><Pause /></el-icon>
           </button>
-          <button
+          <!-- ★ 2026-12-31 用户实报「取消任务不要全屏弹窗」：确认改为锚定按钮的轻量气泡
+              （与顶栏 hover 菜单同风格 yz-menu-popper），不再 ElMessageBox 全屏遮罩。 -->
+          <el-popover
             v-if="isRunning(job) || job.status === 'paused'"
-            type="button"
-            class="bj-icon-btn is-danger"
-            aria-label="取消任务"
-            title="取消"
-            :disabled="!job.controlCapabilities?.cancel"
-            @click="$emit('control', job.jobId, 'cancel')"
+            :visible="cancelConfirmId === job.jobId"
+            trigger="manual"
+            placement="top-end"
+            :width="236"
+            :show-arrow="false"
+            popper-class="yz-menu-popper bj-cancel-popper"
           >
-            <el-icon :size="14"><X /></el-icon>
-          </button>
+            <template #reference>
+              <button
+                type="button"
+                class="bj-icon-btn is-danger bj-cancel-trigger"
+                aria-label="取消任务"
+                title="取消"
+                :disabled="!job.controlCapabilities?.cancel"
+                @click.stop="toggleCancelConfirm(job.jobId)"
+              >
+                <el-icon :size="14"><X /></el-icon>
+              </button>
+            </template>
+            <div class="bj-cancel-confirm" role="alertdialog" aria-label="确认取消后台任务">
+              <p>取消后未完成的产物可能不可用，确定取消这个后台任务？</p>
+              <div class="bj-cancel-actions">
+                <button type="button" class="bj-cancel-ghost" @click="cancelConfirmId = ''">继续运行</button>
+                <button type="button" class="bj-cancel-danger" @click="confirmCancel(job)">取消任务</button>
+              </div>
+            </div>
+          </el-popover>
           <span v-if="job.status === 'completed'" class="bj-terminal-ok" aria-label="已完成">
             <el-icon :size="16"><CircleCheck /></el-icon>
           </span>
@@ -105,11 +147,12 @@
         </div>
       </article>
     </div>
+    </template>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import {
   CircleAlert,
   CircleCheck,
@@ -128,14 +171,44 @@ const props = defineProps<{
   jobs: BackgroundJobView[];
 }>();
 
-defineEmits<{
+const emit = defineEmits<{
   control: [jobId: string, operation: 'pause' | 'resume' | 'cancel'];
   reveal: [path: string];
   continue: [jobId: string];
 }>();
 
+// ★ 取消确认气泡（2026-12-31）：手动受控的 el-popover，一次只开一个；
+//   点击气泡与触发按钮以外的区域自动收起。
+const cancelConfirmId = ref('');
+function toggleCancelConfirm(jobId: string): void {
+  cancelConfirmId.value = cancelConfirmId.value === jobId ? '' : jobId;
+}
+function confirmCancel(job: BackgroundJobView): void {
+  cancelConfirmId.value = '';
+  emit('control', job.jobId, 'cancel');
+}
+function onDocClickCloseCancelConfirm(e: MouseEvent): void {
+  if (!cancelConfirmId.value) return;
+  const target = e.target as HTMLElement | null;
+  if (!target) return;
+  if (target.closest('.bj-cancel-popper') || target.closest('.bj-cancel-trigger')) return;
+  cancelConfirmId.value = '';
+}
+
 const showCompleted = ref(false);
+// 折叠态（2026-12-31 用户要求）：默认折成一枚小徽标，本地记忆展开偏好
+const COLLAPSED_KEY = 'yz:bgjobs-collapsed';
+const collapsed = ref((localStorage.getItem(COLLAPSED_KEY) ?? '1') !== '0');
+function setCollapsed(v: boolean): void {
+  collapsed.value = v;
+  try { localStorage.setItem(COLLAPSED_KEY, v ? '1' : '0'); } catch { /* 私有模式等存不了就算了 */ }
+}
 const isRunning = (job: BackgroundJobView) => ['queued', 'starting', 'running', 'finalizing', 'verifying'].includes(job.status);
+// ★ 2026-12-31 用户实报「假进度条」：python_process / command_process / package_build 类任务
+//   从不上报进度字段（progress=null、bytesDone 恒 0），2% 硬编码尾巴 + 「0 B」是纯占位。
+//   没有任何真实进度数据（percent / bytesTotal / 速度 / ETA）就不渲染进度行，只显示状态。
+const hasProgressData = (job: BackgroundJobView) =>
+  job.progress != null || !!job.bytesTotal || !!job.speedBps || !!job.etaMs;
 const isTerminal = (job: BackgroundJobView) => ['failed', 'cancelled', 'stalled'].includes(job.status);
 const activeCount = computed(() => props.jobs.filter(job => isRunning(job) || job.status === 'paused').length);
 const completedCount = computed(() => props.jobs.filter(job => !isRunning(job) && job.status !== 'paused').length);
@@ -197,6 +270,14 @@ function baseName(filePath: string): string {
   const parts = String(filePath || '').replace(/\\/g, '/').split('/');
   return parts[parts.length - 1] || filePath;
 }
+
+onMounted(() => {
+  document.addEventListener('click', onDocClickCloseCancelConfirm, true);
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onDocClickCloseCancelConfirm, true);
+});
 </script>
 
 <style scoped>
@@ -207,6 +288,34 @@ function baseName(filePath: string): string {
   background: var(--el-bg-color);
   overflow: hidden;
 }
+/* 折叠态：去卡片壳，只剩一枚小徽标（2026-12-31 用户要求"一个小图标也行"） */
+.background-jobs.is-collapsed {
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+.bj-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 999px;
+  background: var(--el-bg-color);
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: color .15s ease, border-color .15s ease;
+}
+.bj-chip:hover { color: var(--el-color-primary); border-color: var(--el-color-primary-light-7); }
+.bj-chip-count { font-variant-numeric: tabular-nums; }
+.bj-chip-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--el-color-success);
+  animation: bj-chip-pulse 1.6s ease-in-out infinite;
+}
+@keyframes bj-chip-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
 .bj-head {
   display: flex;
   align-items: center;
@@ -348,9 +457,43 @@ function baseName(filePath: string): string {
   cursor: pointer;
 }
 .bj-continue:hover { border-color: var(--el-color-primary); color: var(--el-color-primary); }
+/* 取消确认气泡（scoped 样式够不到 teleported popper，用全局段：见下方 :global） */
+.bj-cancel-confirm { padding: 2px; }
+.bj-cancel-confirm p {
+  margin: 0 0 8px;
+  color: var(--el-text-color-primary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.bj-cancel-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.bj-cancel-actions button {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.bj-cancel-ghost {
+  border: 1px solid var(--el-border-color);
+  background: transparent;
+  color: var(--el-text-color-secondary);
+}
+.bj-cancel-ghost:hover { border-color: var(--el-color-primary); color: var(--el-color-primary); }
+.bj-cancel-danger {
+  border: 1px solid var(--el-color-danger);
+  background: var(--el-color-danger);
+  color: #fff;
+}
+.bj-cancel-danger:hover { opacity: .88; }
 @media (max-width: 720px) {
   .background-jobs { margin: 0 10px 6px; }
   .bj-progress { width: 32vw; }
   .bj-meta { display: none; }
 }
+</style>
+
+<style>
+/* popper 内容 teleport 到 body，scoped 作用域失效 —— 这一段必须全局 */
+.bj-cancel-popper.yz-menu-popper { padding: 10px 12px; }
 </style>

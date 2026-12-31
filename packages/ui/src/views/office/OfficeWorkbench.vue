@@ -34,9 +34,20 @@
     </header>
 
     <!-- 左：任务目录（任务台形态）—— 与 AI 形态 /chat 共用同一套 ChatSidebar（空间/任务目录，按当前模式过滤） -->
-    <aside v-if="!mobileShell" class="wb-nav-shell" aria-label="任务目录">
-      <ChatSidebar :show-page-conversation-toggle="false" />
+    <aside v-if="!mobileShell && !wbNavCollapsed" class="wb-nav-shell" aria-label="任务目录">
+      <ChatSidebar :show-page-conversation-toggle="false" @collapse="collapseWbNav" />
     </aside>
+    <!-- 折叠后的恢复手柄（2026-12-31）：ChatSidebar 的 ☰ 在本壳此前无效，现在真折叠，必须给回得来的入口 -->
+    <button
+      v-if="!mobileShell && wbNavCollapsed"
+      type="button"
+      class="wb-nav-expand"
+      title="展开任务目录"
+      aria-label="展开任务目录"
+      @click="collapseWbNav"
+    >
+      <el-icon :size="14"><Expand /></el-icon>
+    </button>
     <!-- 左：文件树（移动端为覆盖式文件抽屉） -->
     <div
       ref="fileDrawerRef"
@@ -280,7 +291,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import {
-  ChatDotRound, CircleCheck, Clock, Close, Collection, Document, Download, Files, FolderOpened, Grid, Link, Plus, Refresh, Warning,
+  ChatDotRound, CircleCheck, Clock, Close, Collection, Document, Download, Expand, Files, FolderOpened, Grid, Link, Plus, Refresh, Warning,
 } from '@element-plus/icons-vue';
 import WorkspaceFileTree from '../../components/office/WorkspaceFileTree.vue';
 import OfficeTemplateDialog from '../../components/office/OfficeTemplateDialog.vue';
@@ -332,6 +343,13 @@ function closeTab(path: string): void {
   if (selectedPath.value === path) select(openTabs.value[idx] || openTabs.value[idx - 1] || '');
 }
 const mobileShell = useMobileShell();
+/** 任务目录折叠（2026-12-31）：ChatSidebar 的 ☰ 在本壳此前无效，现在真折叠；偏好落本地 */
+const WB_NAV_COLLAPSED_KEY = 'yz_office_wb_nav_collapsed';
+const wbNavCollapsed = ref((typeof localStorage !== 'undefined' && localStorage.getItem(WB_NAV_COLLAPSED_KEY) === '1'));
+function collapseWbNav(): void {
+  wbNavCollapsed.value = !wbNavCollapsed.value;
+  try { localStorage.setItem(WB_NAV_COLLAPSED_KEY, wbNavCollapsed.value ? '1' : '0'); } catch { /* 隐私模式 */ }
+}
 let agentStore: ReturnType<typeof useAgentStore> | null = null;
 try {
   agentStore = useAgentStore();
@@ -617,6 +635,19 @@ function openLocal() {
   overflow: hidden;
   border-right: 1px solid var(--color-border);
   background: var(--color-surface);
+}
+/* 折叠后的恢复手柄：贴左缘的细竖条，点一下展开任务目录 */
+.wb-nav-expand {
+  flex: 0 0 auto;
+  width: 22px;
+  padding: 10px 0;
+  border: 0;
+  border-right: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.wb-nav-expand:hover { color: var(--color-primary); }
 }
 .wb-nav-shell :deep(.sidebar) {
   flex: 1;

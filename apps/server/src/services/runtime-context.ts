@@ -4,7 +4,9 @@ export type RuntimeContextUpdateKind =
   | 'append-skill'
   | 'emphasize-skill'
   | 'emphasize-memory'
-  | 'emphasize-text';
+  | 'emphasize-text'
+  /** 系统后台任务事件（2026-12-31）：机器 → 模型的唤醒通知，**不进聊天流**；HTTP 面不暴露 */
+  | 'background-job';
 
 export interface RuntimeContextUpdate {
   id: string;
@@ -74,8 +76,13 @@ export function formatRuntimeContextUpdate(update: RuntimeContextUpdate): string
       ? `【运行时 Skill 强调${label}】`
       : update.kind === 'emphasize-memory'
         ? `【运行时记忆强调${label}】`
-        : `【运行时约束强调${label}】`;
-  return `${heading}\n用户要求在接下来的执行中立即重新采用以下内容，并据此校正后续步骤；不要停掉当前任务，也不要把这段系统补充当作新的用户聊天消息。\n\n${update.content.trim()}`;
+        : update.kind === 'background-job'
+          ? `【后台任务事件${label}】`
+          : `【运行时约束强调${label}】`;
+  const body = update.kind === 'background-job'
+    ? '系统后台任务终态通知（非用户发言）：读取产物、继续收尾；不要重启同一任务，也不要复述本段元数据。'
+    : '用户要求在接下来的执行中立即重新采用以下内容，并据此校正后续步骤；不要停掉当前任务，也不要把这段系统补充当作新的用户聊天消息。';
+  return `${heading}\n${body}\n\n${update.content.trim()}`;
 }
 
 export function formatRuntimeContextUpdates(updates: RuntimeContextUpdate[]): string {

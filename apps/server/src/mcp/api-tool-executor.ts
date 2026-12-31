@@ -6819,6 +6819,7 @@ export async function executeApiTool(
           action,
           category: str(args, 'category') || undefined,
           query: str(args, 'query') || undefined,
+          page: num(args, 'page', 1),
         });
         return ok({ action: r.action, count: r.count, text: r.text });
       }

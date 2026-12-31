@@ -2564,6 +2564,18 @@
   .input-area {
     padding: 10px max(24px, calc((100% - var(--chat-reading-w, var(--chat-column-max, 760px))) / 2)) 20px;
   }
+  /* 后台任务面板与内嵌轨迹：同一条阅读列（2026-12-31 用户实报「宽度不跟内容和输入框」）。
+     此前 .background-jobs 是固定 18px 边距、.traj-embed 零水平内边距，都横跨整列，
+     宽过回复卡片和输入框。用 .chat-column + 元素选择器（0,2,1）确定性压过组件
+     scoped 规则（0,2,0），不赌样式注入顺序；公式与 .input-area 完全一致，
+     拖宽手柄（--chat-reading-w）同步生效。 */
+  .chat-column section.background-jobs {
+    margin: 0 max(24px, calc((100% - var(--chat-reading-w, var(--chat-column-max, 760px))) / 2)) 8px;
+  }
+  .chat-column div.chat-traj-embed {
+    padding-left: max(24px, calc((100% - var(--chat-reading-w, var(--chat-column-max, 760px))) / 2));
+    padding-right: max(24px, calc((100% - var(--chat-reading-w, var(--chat-column-max, 760px))) / 2));
+  }
 }
 
 /* 居中阅读列的两侧调宽手柄：静止隐形，鼠标进入聊天列才淡出提示，悬停/拖动时显形。 */

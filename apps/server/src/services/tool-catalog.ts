@@ -81,6 +81,8 @@ export interface ToolCatalogQuery {
   query?: string;
   toolName?: string;
   namespace?: string;
+  /** list/search 的页码（1 基，默认 1）——保证大工具面（如 pageAgent 全族）能完整枚举 */
+  page?: number;
 }
 
 export interface ToolCatalogResult {
@@ -138,12 +140,16 @@ export function buildToolCatalog(
       t.name.toLowerCase().includes(term) || String(t.description || '').toLowerCase().includes(term),
     ));
   }
-  const max = 30;
-  for (const t of pool.slice(0, max)) {
+  // ★ 分页（2026-12-31）：list/search 都支持 page 参数，大工具面（pageAgent 51+17）可完整枚举
+  const pageSize = 30;
+  const totalPages = Math.max(1, Math.ceil(pool.length / pageSize));
+  const page = Math.min(Math.max(1, Math.floor(Number(q.page) || 1)), totalPages);
+  if (totalPages > 1) lines.push(`（共 ${pool.length} 个，第 ${page}/${totalPages} 页；翻页传 page=${Math.min(page + 1, totalPages)}）`);
+  const start = (page - 1) * pageSize;
+  for (const t of pool.slice(start, start + pageSize)) {
     const desc = String(t.description || '').replace(/\s+/g, ' ').slice(0, 72);
     lines.push(`- ${t.name}${desc ? ` — ${desc}` : ''}`);
   }
-  if (pool.length > max) lines.push(`…另有 ${pool.length - max} 个，收窄 category/query 再查`);
   if (!lines.length) lines.push('没有匹配的工具');
   return { action, text: lines.join('\n'), count: pool.length };
 }
@@ -168,6 +174,7 @@ export const TOOL_CATALOG_DEF = {
       query: { type: 'string', description: 'search 时的关键词' },
       toolName: { type: 'string', description: 'detail 时的工具名' },
       namespace: { type: 'string', description: 'activate 时的命名空间；与 category 二选一，均省略则列出可激活命名空间' },
+      page: { type: 'number', description: 'list/search 时的页码（1 基，默认 1）；每页 30 条，输出里给出总页数' },
     },
   },
 } as const;

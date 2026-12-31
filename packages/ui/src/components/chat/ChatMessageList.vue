@@ -658,7 +658,8 @@
       <div class="cost-notice-text">{{ costNotice.text }}</div>
       <div class="cost-notice-actions">
         <el-button size="small" type="primary" @click="startContinuedConversation()">新开会话继续</el-button>
-        <el-button size="small" @click="onDismissCostNotice">知道了</el-button>
+        <!-- 「本会话不再提醒」（2026-12-31 用户要求）：落库持久静默，不只是收起本条 -->
+        <el-button size="small" @click="onMuteCostNotice">本会话不再提醒</el-button>
         <el-button size="small" text @click="onCopyCostNotice()">复制</el-button>
       </div>
     </div>
@@ -1203,8 +1204,10 @@ function messageAgent(msg?: { agentId?: string | null } | null) {
   return resolveMessageAgent(normalizedMsg, currentConvAgentRef.value, agentStore.agents as any, modeAgent as any);
 }
 
-function onDismissCostNotice() {
-  costStore.dismissNotice(store.currentConvId);
+/** 「本会话不再提醒」（2026-12-31）：落库静默本会话后续所有提醒；失败不静默、给出反馈 */
+async function onMuteCostNotice() {
+  const ok = await costStore.muteNotice(store.currentConvId);
+  if (!ok) ElMessage.warning('关闭提醒失败，请稍后再试');
 }
 async function onCopyCostNotice() {
   if (!costNotice.value) return;
@@ -2262,6 +2265,10 @@ watch(activeNavRound, () => {
   display: flex; align-items: center; justify-content: center; font-size: 16px;
 }
 .inline-ask-body { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+/* 细滚动条：旁路卡内滚时不再露出一条粗竖轨（用户实报布局脏） */
+.inline-ask-body::-webkit-scrollbar { width: 6px; }
+.inline-ask-body::-webkit-scrollbar-thumb { background: var(--el-border-color, #444); border-radius: 3px; }
+.inline-ask-body::-webkit-scrollbar-track { background: transparent; }
 .inline-ask-step { font-size: 12px; color: var(--el-text-color-secondary, #888); }
 .inline-ask-question { font-size: 14px; font-weight: 500; color: var(--el-text-color-primary, #fff); line-height: 1.5; }
 .inline-ask-desc { font-size: 13px; color: var(--el-text-color-secondary, #aaa); line-height: 1.4; }
@@ -2297,6 +2304,19 @@ watch(activeNavRound, () => {
 .inline-ask-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 /* 「上一页」靠左，与右侧的跳过/下一页分开，避免误点 */
 .inline-ask-actions .confirm-prev-btn { margin-right: auto; }
+
+/* 桌面端（≥768px）：确认卡 / 费用条收进与回复卡片、输入框**同一条阅读列**
+   （2026-12-31 用户实报布局乱：此前 max-width:85% + auto 居中，卡比消息列宽，
+   悬在半空两侧留大缝）。公式与 chat.css 的 .input-area 完全一致，拖宽手柄同步生效；
+   移动端窄屏维持原有 85% 居中。 */
+@media (min-width: 768px) {
+  .inline-ask-card,
+  .cost-notice-bar {
+    max-width: none;
+    margin-left: max(24px, calc((100% - var(--chat-reading-w, var(--chat-column-max, 760px))) / 2));
+    margin-right: max(24px, calc((100% - var(--chat-reading-w, var(--chat-column-max, 760px))) / 2));
+  }
+}
 
 /* ===== 越界访问授权卡（复用 inline-ask-card 骨架，仅加"警示"语义的强调色）===== */
 .inline-auth-icon { color: var(--color-warning, #b45309); }

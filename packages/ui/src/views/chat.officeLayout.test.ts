@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 const chat = readFileSync(resolve(__dirname, 'Chat.vue'), 'utf8');
 const css = readFileSync(resolve(__dirname, 'chat.css'), 'utf8');
 const skin = readFileSync(resolve(__dirname, '../styles/skin.css'), 'utf8');
+const msgList = readFileSync(resolve(__dirname, '../components/chat/ChatMessageList.vue'), 'utf8');
 
 describe('chat reading column layout', () => {
   it('uses one shared, user-adjustable reading rail in every desktop mode', () => {
@@ -32,5 +33,28 @@ describe('chat reading column layout', () => {
     expect(css).toContain('.main-agent-result-content { padding: 0; }');
     expect(skin).not.toContain('[data-skin="on"] .main-agent-result,');
     expect(skin).not.toContain('[data-skin="on"] .main-agent-result::before');
+  });
+
+  it('★ 后台任务面板与内嵌轨迹也收进同一条阅读列（2026-12-31 用户实报「宽度不跟内容和输入框」）', () => {
+    // ① 两条对齐规则存在，且用的是与 .input-area 完全同一条 max() 公式（拖宽手柄同步生效）
+    const rail = 'max(24px, calc((100% - var(--chat-reading-w, var(--chat-column-max, 760px))) / 2))';
+    expect(css).toMatch(/\.chat-column section\.background-jobs\s*\{[^}]*\}/);
+    expect(css.match(/\.chat-column section\.background-jobs\s*\{[^}]*\}/)![0]).toContain(rail);
+    expect(css).toMatch(/\.chat-column div\.chat-traj-embed\s*\{[^}]*\}/);
+    expect(css.match(/\.chat-column div\.chat-traj-embed\s*\{[^}]*\}/)![0]).toContain(rail);
+    // ② 收在桌面 ≥768px 档内（不能压掉移动端窄屏留白：后台任务移动端仍是 0 10px 6px）
+    const mediaStart = css.indexOf('@media (min-width: 768px)');
+    expect(mediaStart).toBeGreaterThan(-1);
+    expect(css.indexOf('.chat-column section.background-jobs')).toBeGreaterThan(mediaStart);
+    const panel = readFileSync(resolve(__dirname, '../components/chat/BackgroundJobsPanel.vue'), 'utf8');
+    expect(panel).toContain('.background-jobs { margin: 0 10px 6px; }');
+  });
+
+  it('★ ask_user 确认卡 / 费用条也收进阅读列（2026-12-31 用户实报布局乱），移动端窄屏维持 85% 居中', () => {
+    expect(msgList).toMatch(/@media \(min-width: 768px\) \{[^]*?\.inline-ask-card,[^]*?\.cost-notice-bar \{[^]*?max-width: none;[^]*?var\(--chat-reading-w/);
+    // 基础规则保留：窄屏仍是 85% 居中
+    expect(msgList).toContain('max-width: 85%');
+    // 内滚条收细
+    expect(msgList).toContain('.inline-ask-body::-webkit-scrollbar { width: 6px; }');
   });
 });

@@ -18,6 +18,7 @@ import {
   type ToolAccessGrant,
 } from './agent-tool-access.js';
 import { RESIDENT_TOOL_NAMES } from './tool-presentation.js';
+import { PAGE_AGENT_L0_BROWSER_TOOLS, PAGE_AGENT_SUPPORT_TOOLS } from '@yan-zhi/shared';
 
 export const CONSOLIDATED_DISCOVERY_TOOLS = [
   'tool_list', 'tool_search', 'tool_detail', 'tool_activate',
@@ -106,6 +107,20 @@ export function convergeAgentToolMounts(agentId: string, tools: readonly unknown
   )];
   if (!isBuiltinConvergedAgent(agentId) || clean.length <= MAX_RESIDENT_TOOL_MOUNTS) return clean;
   if (clean.length <= MAX_RESIDENT_TOOL_MOUNTS) return clean;
+
+  // ★ pageAgent 豁免 16 上限（2026-12-31 工具面分级）：常驻挂载 = L0 闭环（11 个 browser）
+  //   + support 底座（17 个），其余 browser_* 走 toolAccess 授权按需激活。
+  //   子智能体工具面只认 builtin_tool_ids（不走 toolAccess 扩展），L0/support 不挂载
+  //   会让委派路径直接失去 type/fill_form/task_step 等底座 —— 必须在挂载层保证。
+  if (agentId === 'a_builtin_page_agent') {
+    const resident = new Set<string>(clean.filter((name) => RESIDENT_TOOL_NAMES.has(name)));
+    for (const name of clean) {
+      if (PAGE_AGENT_L0_BROWSER_TOOLS.includes(name as never) || PAGE_AGENT_SUPPORT_TOOLS.includes(name as never)) {
+        resident.add(name);
+      }
+    }
+    return clean.filter((name) => resident.has(name));
+  }
 
   const chosen = new Set<string>(clean.filter((name) => RESIDENT_TOOL_NAMES.has(name)));
   for (const name of ROLE_PRIMARY_TOOLS[agentId] || []) {

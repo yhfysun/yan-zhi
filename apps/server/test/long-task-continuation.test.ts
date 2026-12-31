@@ -187,17 +187,18 @@ describe('④ 步数上下限必须放开', () => {
     expect(LTM, '★ 未放开到更高上限').toMatch(/Math\.min\(Math\.floor\(cfgSteps\),\s*(500|1000)\)/);
   });
 
-  it('★★★ 默认步数必须够长（用户 2026-09-29：「默认 500 步吧，50 步不太够啊」→ 2026-10-09 提到 1000）', () => {
-    // 后端：共享常量 + 两处使用（liveMaxSteps 与 getAgentLiveParams）
-    expect(LTM, '★ 未定义默认步数常量').toMatch(/DEFAULT_MAX_REACT_STEPS\s*=\s*1000/);
-    expect(LTM, '★ liveMaxSteps 未使用默认常量').toMatch(/params\.maxSteps \|\| live \|\| DEFAULT_MAX_REACT_STEPS/);
-    expect(LTM, '★ 智能体参数回显仍写死旧值（界面与实际执行不一致）')
-      .not.toMatch(/maxReActSteps: config\?\.maxReActSteps \|\| 100/);
-    // 前端：回落值必须与后端同值（否则前端 500 会被当"显式传入"覆盖掉后端 1000 默认）
+  it('★★★ 步数硬闸移除（用户 2026-12-31：「这就 500 步了？限制去掉」→ 对标 Codex/Claude Code 无硬步数闸）', () => {
+    // 后端：默认 0 = 不限；liveMaxSteps 走 capOf（0/缺省/坏值 → Infinity），显式 >0 仍尊重
+    expect(LTM, '★ 默认步数常量必须为 0（不限）').toMatch(/DEFAULT_MAX_REACT_STEPS\s*=\s*0/);
+    expect(LTM, '★ liveMaxSteps 必须用 capOf 判定（0/缺省 = 不限）').toMatch(/capOf\(DEFAULT_MAX_REACT_STEPS\)/);
+    expect(LTM, '★ 禁止恢复 || 500 / || 1000 兜底写法').not.toMatch(/\|\|\s*(500|1000)\b/);
+    // 前端：回落值必须与后端同语义（0 = 不限），否则 UI 的显式回落会覆盖后端默认
     const i = anchor(CHAT_STORE, 'function getMaxReActSteps', 'getMaxReActSteps');
     const body = CHAT_STORE.slice(i, i + 900);
-    expect(body, '★ 前端默认仍与后端不同值（默认 1000 步从 UI 生效不了）').toMatch(/return 1000;/);
-    expect(body, '★ 前端仍回落旧值 500').not.toMatch(/return 500;/);
+    expect(body, '★ 前端回落必须与后端同值（0 = 不限）').toMatch(/return 0;/);
+    expect(body, '★ 前端禁止恢复硬上限 1000/500').not.toMatch(/return (500|1000);/);
+    // 种子：builtin 智能体不得再配 500 硬闸
+    expect(LTM, '★ 种子里不得残留 maxReActSteps: 500').not.toMatch(/maxReActSteps:\s*500\b/);
   });
 });
 

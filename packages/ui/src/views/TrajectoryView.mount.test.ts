@@ -60,6 +60,25 @@ vi.mock('../api/client', () => {
           },
         };
       }
+      // 间隙归类会话：工具步带 resultAt（执行窗 6s），结尾等用户 30s（2026-12-31 用户实报回归）
+      if (url.includes('conversationId=c_gap')) {
+        const gs: any[] = [{ id: 'g0', type: 'user', text: '开始', createdAt: 0, tokens: 1 }];
+        let t = 1000;
+        for (let i = 1; i <= 12; i++) {
+          gs.push({ id: 'g' + i, type: 'tool', text: 't' + i, createdAt: t, durationMs: 500, tokens: 5, subAgent: null, toolCalls: [{ id: 'gc' + i, name: 'pwsh', args: '{}', result: 'r', resultAt: t + 6500 }] });
+          t += 7500;
+          gs.push({ id: 'ga' + i, type: 'assistant', text: 'a' + i, createdAt: t, durationMs: 500, tokens: 5, subAgent: null, toolCalls: [] });
+          t += 1000;
+        }
+        gs.push({ id: 'gu', type: 'user', text: '继续', createdAt: t + 30000, tokens: 1 });
+        return {
+          data: {
+            conversation: { id: 'c_gap', title: '间隙会话', username: 'guest', model_name: 'deepseek', platform_name: 'DS' },
+            steps: gs,
+            summary: { turns: 2, calls: 12, toolCalls: 12, totalTokens: 130, promptTokens: 60, completionTokens: 70, cachedTokens: 0, subAgents: [], firstAt: 0, lastAt: 133000 },
+          },
+        };
+      }
       return {
         data: {
           conversation: { id: 'c1', title: '测试会话', username: 'guest', model_name: 'deepseek', platform_name: 'DS' },
@@ -543,6 +562,129 @@ describe('TrajectoryView', () => {
     expect(text).toContain('重试');
     // 出错时不该呈现空的控件条
     expect(document.querySelector('.dim-row')).toBeFalsy();
+    app.unmount();
+  });
+
+  // ── 2026-12-31 用户实报回归锁：等待泳道把工具执行时间也画成“等待”（误归类）──
+  // 现口径：工具步 [生成结束 → 结果落库] = 工具执行（浅色斜纹，工具泳道）；
+  // 等待泳道只剩真正的空闲 / 等待用户输入。
+  it('时间轴间隙归类：工具执行窗进工具泳道，等待泳道只剩空闲/等待用户', async () => {
+    document.body.innerHTML = '';
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const app: App = createApp({ render: () => h(TrajectoryView as never, { conversationId: 'c_gap' }) });
+    app.use(pinia);
+    app.use(ElementPlus);
+    for (const [name, component] of Object.entries(Icons)) app.component(name, component as never);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    app.mount(host);
+    await settle();
+
+    // 12 个工具步各有一个执行窗，挂在工具泳道、带「工具执行」提示
+    const execBlks = Array.from(document.querySelectorAll<HTMLElement>('.tl-blk.tool.exec'));
+    expect(execBlks.length).toBe(12);
+    expect(execBlks[0].title).toContain('工具执行');
+    // 等待泳道只剩 1 块（等用户 30s），且里面不该再出现工具执行块
+    const gapLane = document.querySelector('.tl-lane.gap-lane') as HTMLElement;
+    expect(gapLane).toBeTruthy();
+    const gapBlks = Array.from(gapLane.querySelectorAll<HTMLElement>('.tl-blk'));
+    expect(gapBlks.length).toBe(1);
+    expect(gapBlks[0].title).toContain('等待用户输入');
+    expect(gapLane.querySelectorAll('.tl-blk.exec').length).toBe(0);
+    app.unmount();
+  });
+
+  it('时间轴可折叠隐藏（收起后泳道与刻度不再显示）', async () => {
+    document.body.innerHTML = '';
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const app: App = createApp({ render: () => h(TrajectoryView as never, { conversationId: 'c_gap' }) });
+    app.use(pinia);
+    app.use(ElementPlus);
+    for (const [name, component] of Object.entries(Icons)) app.component(name, component as never);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    app.mount(host);
+    await settle();
+
+    const tl = document.querySelector('.timeline') as HTMLElement;
+    expect(tl).toBeTruthy();
+    const scroll = tl.querySelector('.tl-scroll') as HTMLElement;
+    expect(scroll.style.display).not.toBe('none');
+    const toggle = tl.querySelector('.tl-toggle') as HTMLElement;
+    expect(toggle).toBeTruthy();
+    toggle.click();
+    await settle();
+    expect(scroll.style.display).toBe('none');
+    toggle.click();
+    await settle();
+    expect(scroll.style.display).not.toBe('none');
+    app.unmount();
+  });
+
+  it('时长维度时间轴可放大（横向滚动出现）并可还原；其他维度不给缩放', async () => {
+    document.body.innerHTML = '';
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const app: App = createApp({ render: () => h(TrajectoryView as never, { conversationId: 'c_gap' }) });
+    app.use(pinia);
+    app.use(ElementPlus);
+    for (const [name, component] of Object.entries(Icons)) app.component(name, component as never);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    app.mount(host);
+    await settle();
+
+    const inner = document.querySelector('.tl-inner') as HTMLElement;
+    expect(inner.style.width).toBe('100%');
+    const findZoomBtn = (label: string) =>
+      Array.from(document.querySelectorAll<HTMLElement>('.tl-zoom button')).find((b) => (b.textContent || '').trim() === label);
+    const plus = findZoomBtn('＋');
+    expect(plus).toBeTruthy();
+    plus!.click();
+    await settle();
+    expect(parseFloat(inner.style.width)).toBeGreaterThan(100);
+    const reset = findZoomBtn('⤾');
+    expect(reset).toBeTruthy();
+    reset!.click();
+    await settle();
+    expect(inner.style.width).toBe('100%');
+    // 切到轮次维度 → 缩放按钮整组隐藏（缩放只对线性时间轴有意义）
+    const turnBtn = btnByText('轮次');
+    expect(turnBtn).toBeTruthy();
+    turnBtn!.click();
+    await settle();
+    expect(document.querySelector('.tl-zoom')).toBeFalsy();
+    app.unmount();
+  });
+
+  // ── 2026-12-31 用户实报：总轮次没有显示、每个步骤行不知道自己属于第几轮 ──
+  it('控件条右侧显示总轮次，每个步骤行带「第N轮」标注', async () => {
+    document.body.innerHTML = '';
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const app: App = createApp({ render: () => h(TrajectoryView as never, { conversationId: 'c_gap' }) });
+    app.use(pinia);
+    app.use(ElementPlus);
+    for (const [name, component] of Object.entries(Icons)) app.component(name, component as never);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    app.mount(host);
+    await settle();
+
+    // c_gap：开头 1 条 user + 结尾 1 条 user → 共 2 轮
+    const total = document.querySelector('.dim-total');
+    expect(total).toBeTruthy();
+    expect(total!.textContent).toContain('共 2 轮');
+
+    // 每个步骤行都有轮次标注，且第一行（user）属于第 1 轮
+    const rounds = Array.from(document.querySelectorAll<HTMLElement>('.steps .step .sh-round'))
+      .map((e) => (e.textContent || '').trim());
+    expect(rounds.length).toBe(26);
+    expect(rounds[0]).toBe('第 1 轮');
+    expect(rounds).toContain('第 2 轮'); // 结尾「继续」之后的行
+    expect(new Set(rounds).size).toBe(2);
     app.unmount();
   });
 });

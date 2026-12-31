@@ -90,12 +90,110 @@ export const PAGE_AGENT_SUPPORT_TOOLS = [
   'api_experience_read', 'api_experience_write',
 ] as const;
 
-export const PAGE_AGENT_SKILL_IDS = [WEB_PAGE_OPERATION_SKILL_ID] as const;
+/** 低频族工具的使用知识（何时用 + 防坑流程）拆到 4 个族 skill，triggers 命中才注入正文。 */
+export const PAGE_AGENT_FAMILY_SKILL_IDS = [
+  'skill_browser_data_extraction',
+  'skill_browser_file_transfer',
+  'skill_browser_automation_recipes',
+  'skill_browser_page_navigation',
+] as const;
+
+export const PAGE_AGENT_SKILL_IDS = [WEB_PAGE_OPERATION_SKILL_ID, ...PAGE_AGENT_FAMILY_SKILL_IDS] as const;
+
+/**
+ * ★ 2026-12-31 工具面分级（L0 常驻 + 分族按需激活）：
+ *   pageAgent 常驻挂载只保留「看页 → 操作 → 等待 → 验证」最小闭环（L0），
+ *   其余 browser_* 按 3 个功能族分页：未激活族不可见也不可调用，
+ *   由 tool_catalog({ action:'list'|'detail'|'search'|'activate' }) 按需查询与激活。
+ *   授权面不变：PAGE_AGENT_BROWSER_TOOLS 全量仍经 toolAccess（browser 分类）授权，
+ *   catalog 的可发现集合 = 挂载 ∪ 授权，因此所有工具都能被 list/search/detail 查到。
+ */
+export const PAGE_AGENT_L0_BROWSER_TOOLS = [
+  'browser_navigate',
+  'browser_click',
+  'browser_type',
+  'browser_fill_form',
+  'browser_submit_form',
+  'browser_get_page_content',
+  'browser_get_page_info',
+  'browser_wait_for',
+  'browser_screenshot',
+  'browser_get_tabs',
+  'browser_new_tab',
+] as const;
+
+/** 分页族（命名空间 → 工具清单）。与 L0 合计必须恰好等于 PAGE_AGENT_BROWSER_TOOLS（守门测试钉住）。 */
+export const PAGE_AGENT_PAGED_BROWSER_FAMILIES = {
+  'browser-read': [
+    'browser_get_dom',
+    'browser_get_text',
+    'browser_get_visible_text',
+    'browser_observe',
+    'browser_visual_locate',
+    'browser_get_debug_state',
+    'browser_get_page_capabilities',
+  ],
+  'browser-work': [
+    'browser_extract_list',
+    'browser_get_api_data',
+    'browser_get_network_log',
+    'browser_get_console_log',
+    'browser_run_script',
+    'browser_list_upload_inputs',
+    'browser_upload',
+    'browser_download',
+    'browser_switch_tab',
+    'browser_close_tab',
+    'browser_open_external',
+    'browser_search',
+    'browser_next_page',
+    'browser_prev_page',
+    'browser_hover',
+    'browser_press_key',
+    'browser_scroll',
+    'browser_scroll_into_view',
+    'browser_is_visible',
+    'browser_drag',
+    'browser_select_option',
+    'browser_check',
+    'browser_uncheck',
+    'browser_wait',
+    'browser_wait_for_request',
+  ],
+  'browser-automation': [
+    'browser_run_recipe',
+    'browser_run_page_operation',
+    'browser_run_loop',
+    'browser_login_saved',
+    'browser_identity_list',
+    'browser_identity_use',
+    'browser_forge_from_trajectory',
+    'browser_forge_test',
+  ],
+} as const;
+
+/** 族命名空间清单（catalog 提示与守门测试共用） */
+export const PAGE_AGENT_BROWSER_FAMILY_NAMESPACES = Object.keys(PAGE_AGENT_PAGED_BROWSER_FAMILIES) as Array<keyof typeof PAGE_AGENT_PAGED_BROWSER_FAMILIES>;
+
+/** pageAgent 常驻呈现名单（分页永不隐藏）：L0 browser + 全部 support 工具。 */
+export const PAGE_AGENT_RESIDENT_PRESENTATION_NAMES = new Set<string>([
+  ...PAGE_AGENT_L0_BROWSER_TOOLS,
+  ...PAGE_AGENT_SUPPORT_TOOLS,
+]);
+
+/** pageAgent 工具面分页说明（拼进系统提示词；正文不得含反引号——模板串截断雷区）。 */
+export const PAGE_AGENT_PAGED_PROMPT_BLOCK = `【工具面分页（重要）】
+你的常驻工具面只保留 L0 基础闭环：browser_navigate / click / type / fill_form / submit_form / get_page_content / get_page_info / wait_for / screenshot / get_tabs / new_tab，以及文件/执行/交互底座。其余 browser_* 工具按 3 个功能族分页，未激活的族**不可见也不可调用**：
+- browser-read：深读页（get_dom 层级树 / observe / visual_locate / debug_state / capabilities）
+- browser-work：批量提取与文件进出（extract_list / get_api_data / run_script / upload / download / 翻页 / 细粒度交互）
+- browser-automation：确定性自动化（run_recipe / run_page_operation / run_loop / login_saved / 身份管理 / forge）
+需要时先 tool_catalog({ action: "list", category: "browser" }) 查看全族清单（支持 page 翻页与 query 关键词搜索，action: "detail" 查单工具参数），再 tool_catalog({ action: "activate", namespace: "<族名>" }) 整族激活（下一轮生效，最多同时 3 个族）。族内工具的详细用法见已挂载的族 skill（按任务场景自动加载）。`;
 
 /** 所有非 pageAgent 智能体共享的浏览器入口约束。 */
 export const BROWSER_DELEGATION_PROMPT = `【网页登录与页面操作 · 委派 pageAgent】
 - 浏览器操作唯一入口是 pageAgent，其他智能体不得直接调用 browser_*。
 - 只有 pageAgent（${PAGE_AGENT_ID}）可以直接调用 browser_* 工具；其他智能体不得直接操作浏览器，也不得维护自己的页面动作。
+- pageAgent 的低频工具族（深读页/批量提取/上传下载/配方自动化）按分类分页，它会自行用 tool_catalog 查询与激活，委派 input 不需要为此做任何事。
 - 外层主智能体负责整条业务任务，并用自己的 task_plan/task_step 管理全部阶段；需要浏览器时，把当前阶段整理成一次自包含的 call_agent。
 - pageAgent 只在本次委派内规划浏览器子任务，它的 task_plan/task_step 与外层业务计划隔离，绝不会覆盖外层计划。
 - 多步浏览器任务要拆成多个可独立验收的阶段。一次 call_agent 到步数边界仍有剩余工作时，先接收它的阶段回执与检查点，再由外层主智能体发起下一次委派；不要重复已经完成的下载、上传或提交动作。
@@ -180,6 +278,15 @@ export const WEB_PAGE_OPERATION_BODY = `# 网页登录与页面操作
 - 富文本用 contenteditable 字段填写；联动下拉先填上游，再等下游选项出现。
 - 表单出现校验提示时按原文补齐它点名的字段，同一提示连续两次不消失就停止并向用户报告。
 - 弹窗、portal、iframe、Shadow DOM 里的元素以 browser_get_page_content 的编号为准；DOM 找不到时再用截图 + image_analyze 做视觉兜底。
+
+## 操作规程（2026-12-31 从工具描述外移的防坑硬规则）
+- 批量填表：同一页 ≥2 个待填字段必须一次 browser_fill_form 填完（checkbox/select/radio 并入同批），禁止逐个 browser_type / browser_click；已是目标值的字段不动。不适用控件：自定义下拉/组件库伪控件（role=combobox|listbox|switch 或 class 含 el-select/ant-select 等）、联想输入（aria-autocomplete）、只读字段 —— browser_click 展开后按 index 选。登录表单必须 submit:true（或指定登录按钮），填写与点登录一次完成。
+- 幂等与熔断：fill_form / browser_type 写前先读，当前值已等于/包含目标值时不清空重填（unchanged）；同字段连续 2 次未生效返回 forceStop —— 必须停止重填，回读确认现场并汇报。browser_click 点原生 checkbox 被拒（rejected 附候选清单）改用 fill_form；同目标被拒 2 次后放行。
+- 定位与重试：selector 文本漂移自动按「同标签+相似文本」重定位（autoRelocated=fuzzy-text）；index 失效先按 selector 快照、再文本模糊降级；同一工具同参数连续两次无变化就换定位方式或重新读页。
+- browser_run_script：只用于批量提取/循环检查/一次脚本内自洽的多步流程；单点交互必须用 click/type/fill_form（脚本无重定位/防循环/回读核验保护，选择器失效直接抛错）。同页连续 8 次附 warning、12 次拒绝（code=script_loop）—— 找元素用 get_page_content 拿编号后 click，不要写脚本穷举选择器。
+- browser_run_recipe：发布/封面/评论环节一律先试配方，不要逐页手工点；submit 默认 false，仅当用户明确要求发布时传 submit:true。被验证码/滑块拦住返回 blockedByVerification + resumeStep：先 ask_user，用户确认后带同一 resumeStep 续跑，不要重跑全流程或重新上传。配方失败返回失败步骤与页面现场，不要重复运行同一配方。验证过的多步固定流程可用 file_write 写成配方 JSON 落盘 <工作目录>/recipes/ 沉淀（字段与内置配方同构：id/description/params/steps/hosts，≤30 步；内置优先，同名文件被忽略）。
+- browser_upload：uploaded=false + code=not_started 按 fileInputs 用 index 精确指定再试；同文件同页连续 2 次熔断（code=upload_loop）—— 换入口或用 index 指定，不要原样重试。
+- browser_download：只有 status=completed 且 verified=true 算成功；file_empty/file_missing/interrupted/cancelled 是失败，no_download/timeout 表示本次窗口未完成 —— 先重新观察页面，不要重复点导出。
 
 ## 委派模板
 call_agent { agentId: "a_builtin_page_agent", input: "目标站点：...；当前页面/登录状态：...；要完成的动作：...；成功判据：...；遇到扫码/验证码/滑块请先 ask_user，由用户接管" }`;

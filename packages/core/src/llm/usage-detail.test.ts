@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { parseSSE } from './stream.js';
 import { parseAnthropicSSE, anthropicResponseToChunk } from './anthropic.js';
 import { parseResponsesSSE } from './responses.js';
+import { normalizeOpenAiUsage } from '@yan-zhi/shared';
 
 /**
  * ★ 归一化的**核心验收**（2026-10-17）：同样的实际用量，三家报法不同，归一化后必须**殊途同归**。
@@ -117,5 +118,50 @@ describe('三协议用量归一化：殊途同归', () => {
       usage: { input_tokens: 600, output_tokens: 200, cache_read_input_tokens: 400 },
     }) as any).usage?.detail;
     expect(d).toMatchObject(EXPECTED);
+  });
+});
+
+/**
+ * ★ DeepSeek 系国产协议兼容（2026-12-31）：缓存命中报在**顶层** `prompt_cache_hit_tokens`
+ *   （配套 `prompt_cache_miss_tokens`，prompt = hit + miss），不在 prompt_tokens_details 里。
+ *   部分中转站只透传顶层字段 ⇒ 只读 details 的旧实现会把命中读成 0 ——
+ *   UI 命中率 0%、费用按全价重复计，与 ccswitch 记录对不上。
+ *
+ * ★ 变异验证：把 readOpenAiCachedTokens 的顶层回落删掉 ⇒ 本组用例必须打红。
+ */
+describe('DeepSeek 顶层缓存字段兼容（readOpenAiCachedTokens）', () => {
+  it('仅顶层 prompt_cache_hit_tokens（中转站只透传顶层字段）', async () => {
+    const chunks = await drain(parseSSE(streamOf([
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":200,"prompt_cache_hit_tokens":400,"prompt_cache_miss_tokens":600}}',
+      '',
+    ].join('\n'))));
+    const u = chunks.find((c) => c.usage)?.usage;
+    // 旧字段（喂状态栏命中率）：顶层回落生效
+    expect(u.cachedTokens).toBe(400);
+    // detail（喂计价）：全价输入 = prompt - hit = 600
+    expect(u.detail).toMatchObject(EXPECTED);
+  });
+
+  it('details 与顶层同时存在时优先 details（OpenAI 原生口径）', () => {
+    const d = normalizeOpenAiUsage({
+      prompt_tokens: 1000,
+      completion_tokens: 200,
+      prompt_tokens_details: { cached_tokens: 400 },
+      prompt_cache_hit_tokens: 999, // 乱报的顶层字段，不得覆盖 details
+    });
+    expect(d.cacheReadTokens).toBe(400);
+    expect(d.inputTokens).toBe(600);
+  });
+
+  it('顶层命中量超过 prompt 时钳制（防御中转站乱报）', () => {
+    const d = normalizeOpenAiUsage({ prompt_tokens: 500, prompt_cache_hit_tokens: 800 });
+    expect(d.cacheReadTokens).toBe(500);
+    expect(d.inputTokens).toBe(0);
+  });
+
+  it('两处都没有 → 0（维持旧行为，不凭空造命中）', () => {
+    const d = normalizeOpenAiUsage({ prompt_tokens: 1000, completion_tokens: 200 });
+    expect(d.cacheReadTokens).toBe(0);
+    expect(d.inputTokens).toBe(1000);
   });
 });

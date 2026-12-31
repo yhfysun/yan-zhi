@@ -108,7 +108,7 @@ export const opsModeAgentDefs: Array<Record<string, unknown>> = [
     system_prompt: OPS_AGENT_SYSTEM_PROMPT,
     // 内置定义由代码收敛：工具挂载/提示词以代码为准，强制同步旧库残留
     force_sync: true,
-    config_json: JSON.stringify({ maxReActSteps: 500 }),
+    config_json: JSON.stringify({ maxReActSteps: 0 }),
   },
 ];
 

@@ -54,6 +54,7 @@
           @click="focusSubAgent(sa.id)">{{ sa.name }} ({{ sa.calls }})</button>
       </template>
       <button v-if="focusSub" class="dim-clear" @click="focusSub = ''">✕ 看全部</button>
+      <span class="dim-total">共 {{ totalTurns }} 轮</span>
       <div v-if="embedded" class="dim-right">
         <span v-if="live" class="live-chip">● 实时跟随</span>
         <div class="th-search">
@@ -67,50 +68,60 @@
       </div>
     </div>
 
-    <!-- 泳道时间轴 -->
-    <div v-if="viewMode === 'traj' && hasTimeline" class="timeline" ref="tlRef">
-      <div class="tl-lanes">
-        <div class="tl-lane">
-          <span class="tl-tag in">输入<i>{{ timeline.counts.input }}</i></span>
-          <div class="tl-track">
-            <span v-for="(b, i) in timeline.input" :key="'i' + i" class="tl-blk in"
-              :style="blkStyle(b)" :title="b.tip" @click="focusStep(b.id)"></span>
-          </div>
+    <!-- 泳道时间轴：可折叠隐藏；时长维度支持横向缩放（按钮 / Ctrl+滚轮），缩放后出现横向滚动条 -->
+    <div v-if="viewMode === 'traj' && hasTimeline" class="timeline" ref="tlRef" @wheel="onTlWheel">
+      <div class="tl-bar">
+        <button type="button" class="tl-toggle" @click="tlCollapsed = !tlCollapsed">
+          <span class="tl-arrow">{{ tlCollapsed ? '▸' : '▾' }}</span><span>时间轴</span>
+        </button>
+        <div v-if="!tlCollapsed && dim === 'duration'" class="tl-zoom">
+          <button type="button" title="缩小" @click="zoomStep(-1)">−</button>
+          <button type="button" title="放大（Ctrl+滚轮亦可）" @click="zoomStep(1)">＋</button>
+          <button v-if="tlZoom > 1" type="button" title="还原 1:1" @click="tlZoom = 1">⤾</button>
         </div>
-        <div class="tl-lane">
-          <span class="tl-tag model">模型<i>{{ timeline.counts.model }}</i></span>
-          <div class="tl-track">
-            <span v-for="(b, i) in timeline.model" :key="'m' + i" class="tl-blk model"
-              :style="blkStyle(b)" :title="b.tip" @click="focusStep(b.id)"></span>
+      </div>
+      <div v-show="!tlCollapsed" class="tl-scroll">
+        <div class="tl-inner" :style="{ width: tlZoom * 100 + '%' }">
+          <div class="tl-lanes">
+            <div class="tl-lane">
+              <span class="tl-tag in">输入<i>{{ timeline.counts.input }}</i></span>
+              <div class="tl-track">
+                <span v-for="(b, i) in timeline.input" :key="'i' + i" class="tl-blk in"
+                  :style="blkStyle(b)" :title="b.tip" @click="focusStep(b.id)"></span>
+              </div>
+            </div>
+            <div class="tl-lane">
+              <span class="tl-tag model">模型<i>{{ timeline.counts.model }}</i></span>
+              <div class="tl-track">
+                <span v-for="(b, i) in timeline.model" :key="'m' + i" class="tl-blk model"
+                  :style="blkStyle(b)" :title="b.tip" @click="focusStep(b.id)"></span>
+              </div>
+            </div>
+            <div class="tl-lane">
+              <span class="tl-tag tool">工具<i>{{ timeline.counts.tool }}</i></span>
+              <div class="tl-track">
+                <span v-for="(b, i) in timeline.tool" :key="'t' + i" class="tl-blk tool" :class="{ exec: b.exec }"
+                  :style="blkStyle(b)" :title="b.tip" @click="focusStep(b.id)"></span>
+              </div>
+            </div>
+            <div v-if="timeline.gaps.length" class="tl-lane gap-lane">
+              <span class="tl-tag gapw">等待<i>{{ timeline.gaps.length }}</i></span>
+              <div class="tl-track">
+                <span v-for="(g, i) in timeline.gaps" :key="'g' + i" class="tl-blk gap" :class="{ wait: g.waitingUser }"
+                  :style="{ left: g.left + '%', width: g.width + '%' }" :title="g.tip" @click="focusStep(g.id)"></span>
+              </div>
+            </div>
           </div>
-        </div>
-        <div class="tl-lane">
-          <span class="tl-tag tool">工具<i>{{ timeline.counts.tool }}</i></span>
-          <div class="tl-track">
-            <span v-for="(b, i) in timeline.tool" :key="'t' + i" class="tl-blk tool"
-              :style="blkStyle(b)" :title="b.tip" @click="focusStep(b.id)"></span>
-          </div>
-        </div>
-        <div v-if="timeline.gaps.length" class="tl-lane gap-lane">
-          <span class="tl-tag gapw">等待<i>{{ timeline.gaps.length }}</i></span>
-          <div class="tl-track">
-            <span v-for="(g, i) in timeline.gaps" :key="'g' + i" class="tl-blk gap" :class="{ wait: g.waitingUser }"
-              :style="{ left: g.left + '%', width: g.width + '%' }" :title="g.tip" @click="focusStep(g.id)"></span>
+          <!-- 时间刻度：随缩放倍数加密，保证任何视窗下都有可读刻度 -->
+          <div class="tl-ruler">
+            <span class="tl-ruler-pad"></span>
+            <div class="tl-ruler-track">
+              <span v-for="(t, ti) in tlTicks" :key="'tk' + ti" class="tr-t" :class="t.cls" :style="t.style">{{ fmtTime(t.at) }}</span>
+            </div>
           </div>
         </div>
       </div>
-      <!-- 时间刻度：没有刻度就只知道“这里密”，不知道“这是几点” -->
-      <div class="tl-ruler">
-        <span class="tl-ruler-pad"></span>
-        <div class="tl-ruler-track">
-          <span class="tr-t start">{{ fmtTime(tlRange.start) }}</span>
-          <span class="tr-t q1">{{ fmtTime(tlRange.q1) }}</span>
-          <span class="tr-t mid">{{ fmtTime(tlRange.mid) }}</span>
-          <span class="tr-t q3">{{ fmtTime(tlRange.q3) }}</span>
-          <span class="tr-t end">{{ fmtTime(tlRange.end) }}</span>
-        </div>
-      </div>
-      <div v-if="tlHint || tlAggregated" class="tl-hint">
+      <div v-if="!tlCollapsed && (tlHint || tlAggregated)" class="tl-hint">
         <span v-if="tlHint">{{ tlHint }}</span>
         <span v-if="tlHint && tlAggregated" class="tl-hint-sep">·</span>
         <span v-if="tlAggregated">步数较多，已按密度聚合为离散柱：柱越实＝该段步数越密</span>
@@ -160,6 +171,7 @@
             <span class="step-badge" :class="row.s.type">{{ typeLabel(row.s) }}</span>
             <span v-if="row.s.subAgent" class="step-sub" :title="'只看 ' + row.s.subAgent.name" @click.stop="focusSubAgent(row.s.subAgent.id)">{{ row.s.subAgent.name }}</span>
             <span class="sh-sum">{{ stepSummary(row.s) }}</span>
+            <span class="sh-round">第 {{ stepPos[row.s.id]?.turn || 1 }} 轮</span>
             <span v-if="row.s.tokens" class="sh-tok">{{ fmtNum(row.s.tokens) }}</span>
             <span v-if="row.s.durationMs" class="sh-dur">{{ (row.s.durationMs / 1000).toFixed(1) }}s</span>
             <span class="sh-time">{{ fmtTime(row.s.createdAt) }}</span>
@@ -236,8 +248,20 @@
       <span v-if="summary.subAgents?.length">{{ summary.subAgents.length }} 个子智能体</span>
     </div>
 
-    <el-dialog v-model="snapVisible" title="系统提示词快照" width="720px" top="6vh">
-      <pre class="snap-pre">{{ snapText || '（未记录）' }}</pre>
+    <!-- 快照查看器（2026-12-31 用户实报渲染格式差）：JSON 格式化/原始切换 + 复制 + 全屏；
+         pre 自带 resize:both（拖右下角自由改大小）＋ 86vw/4vh 大画布小边距 -->
+    <el-dialog v-model="snapVisible" :width="snapMax ? '96vw' : '86vw'" :top="snapMax ? '2vh' : '4vh'" class="snap-dialog">
+      <template #header>
+        <div class="snap-head">
+          <span class="snap-title">系统提示词快照</span>
+          <div class="snap-head-actions">
+            <el-button size="small" text @click="snapPretty = !snapPretty">{{ snapPretty ? '原始' : '格式化' }}</el-button>
+            <el-button size="small" text @click="snapMax = !snapMax">{{ snapMax ? '还原' : '全屏' }}</el-button>
+            <el-button size="small" text @click="copySnapshot">复制</el-button>
+          </div>
+        </div>
+      </template>
+      <pre class="snap-pre">{{ snapDisplay || '（未记录）' }}</pre>
     </el-dialog>
   </div>
 </template>
@@ -245,7 +269,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Back, Search, Download } from '@element-plus/icons-vue';
+import { ElMessage } from 'element-plus';
 import { api } from '../api/client';
+import { computeTrajGaps } from '../utils/traj-timeline';
 
 const props = defineProps<{
   conversationId: string; live?: boolean; refreshSignal?: number; streamingText?: string;
@@ -276,8 +302,40 @@ const visibleCount = ref(120);
 const stepsRef = ref<HTMLElement | null>(null);
 const tlRef = ref<HTMLElement | null>(null);
 
+/* 时间轴折叠 / 缩放（2026-12-31 用户实报：整条轴挤在一起看不出啥，要能放大细看，也要能收起来让位给步骤流） */
+const tlCollapsed = ref(false);
+const tlZoom = ref(1);
+function zoomStep(dir: number) {
+  const next = dir > 0 ? tlZoom.value * 1.3 : tlZoom.value / 1.3;
+  tlZoom.value = next < 1.02 ? 1 : Math.min(24, next);
+}
+function onTlWheel(e: WheelEvent) {
+  if (tlCollapsed.value || dim.value !== 'duration') return;
+  if (!(e.ctrlKey || e.metaKey)) return; // 普通滚动留给页面；触控板捏合 = ctrl+wheel
+  e.preventDefault();
+  zoomStep(e.deltaY < 0 ? 1 : -1);
+}
+// 缩放只对线性时间轴（时长维度）有意义，切维度即还原
+watch(dim, () => { tlZoom.value = 1; });
+
 const snapVisible = ref(false);
-const snapText = ref('');
+const snapRaw = ref('');
+const snapPretty = ref(true);
+const snapMax = ref(false);
+/** 格式化优先：JSON 能解析就缩进渲染（渲染格式好点，2026-12-31 用户实报）；解析不了退原始文本 */
+const snapDisplay = computed(() => {
+  const s = snapRaw.value;
+  if (!s || s === '加载中…' || s === '（未记录）') return s;
+  if (!snapPretty.value) return s;
+  try { return JSON.stringify(JSON.parse(s), null, 2); } catch { return s; }
+});
+async function copySnapshot(): Promise<void> {
+  if (!snapDisplay.value) return;
+  try {
+    await navigator.clipboard.writeText(snapDisplay.value);
+    ElMessage.success('已复制');
+  } catch { ElMessage.warning('复制失败，请手动选择文本'); }
+}
 
 function fmtNum(n: any): string {
   const v = Number(n) || 0;
@@ -351,6 +409,12 @@ const stepPos = computed<Record<string, { turn: number; idx: number }>>(() => {
   return map;
 });
 const selPos = computed(() => stepPos.value[selId.value] || { turn: 0, idx: 0 });
+/** 会话总轮次（= user 消息数），控件条右侧展示 */
+const totalTurns = computed(() => {
+  let t = 0;
+  for (const s of steps.value) if (s.type === 'user') t += 1;
+  return Math.max(t, 1);
+});
 
 function selectStep(s: any) {
   selId.value = s.id;
@@ -504,7 +568,8 @@ function bucketizeLane(arr: any[]): { blocks: any[]; aggregated: boolean } {
     x.left = Math.max(0, mid - unit / 2);
     x.width = unit;
     x.density = x.count / maxC;
-    x.tip = `${x.count} 步 · ${x.tip}`;
+    // 工具执行窗不是"步"，不叠加「N 步 ·」前缀
+    x.tip = x.exec ? x.tip : `${x.count} 步 · ${x.tip}`;
   }
   return { blocks, aggregated: true };
 }
@@ -537,7 +602,6 @@ const timeline = computed(() => {
   }
   const turnCount = new Array(totalTurns).fill(0);
   turnIdx.forEach((ti) => { turnCount[ti] = (turnCount[ti] || 0) + 1; });
-  const spans: { left: number; right: number }[] = [];
   list.forEach((s, idx) => {
     let left: number, width: number;
     if (dim.value === 'duration') {
@@ -563,7 +627,6 @@ const timeline = computed(() => {
     }
     const tag = dim.value === 'sub' && s.subAgent ? ` ${s.subAgent.name}` : '';
     const blk = { id: s.id, left: Math.max(0, Math.min(99, left)), width: Math.max(0.5, Math.min(100 - left, width)), idx, tip: `${typeLabel(s)}${tag} ${fmtTime(s.createdAt)} ${stepSummary(s).slice(0, 40)}` };
-    spans[idx] = { left: blk.left, right: blk.left + blk.width };
     if (s.type === 'user') { out.input.push(blk); counts.input++; }
     else if (s.type === 'tool') { out.tool.push(blk); counts.tool++; }
     else { out.model.push(blk); counts.model++; }
@@ -587,25 +650,18 @@ const timeline = computed(() => {
     }
   }
   deoverlapLane(out.input); deoverlapLane(out.model); deoverlapLane(out.tool);
-  // ★ 空闲时段：时长轴上「上一步结束 → 下一步开始」之间的空白要有归属，否则看着像卡死。
-  //   若空白之后紧跟一条 user 消息，即「等待用户输入」——正是用户反馈的「停这么久不知道干啥」。
+  // ★ 间隙归类（2026-12-31 用户实报：等待泳道把工具执行时间也画成“等待”）。口径见 utils/traj-timeline.ts：
+  //   工具步 [生成结束 → 结果落库] = 工具执行（浅色斜纹，画进工具泳道）；其后到下一步开始才是空闲/等待用户。
+  //   位置直接按线性时间轴算（时长维度），不借用消叠后的块位置——消叠会挪块，快照必然错位。
   if (dim.value === 'duration') {
-    const minGapMs = Math.max(15000, span * 0.015);
-    for (let i = 0; i < n - 1; i++) {
-      const cur = list[i], next = list[i + 1];
-      const curEnd = cur.createdAt + (cur.durationMs || 0);
-      const gapMs = next.createdAt - curEnd;
-      if (gapMs < minGapMs) continue;
-      const left = spans[i] ? spans[i].right : 0;
-      const right = spans[i + 1] ? spans[i + 1].left : 100;
-      const w = right - left;
-      if (w < 0.8) continue;
-      const waitingUser = next.type === 'user';
-      out.gaps.push({
-        id: next.id, left, width: Math.min(w, 100 - left), ms: gapMs, waitingUser,
-        tip: `${waitingUser ? '等待用户输入' : '空闲'} ${fmtDur(gapMs)}（${fmtTime(curEnd)} → ${fmtTime(next.createdAt)}）`
-      });
-    }
+    const g = computeTrajGaps(list, {
+      t0, span,
+      minGapMs: Math.max(15000, span * 0.015),
+      minToolMs: Math.max(5000, span * 0.005),
+      fmtTime, fmtDur,
+    });
+    out.tool.push(...g.exec);
+    out.gaps.push(...g.gaps);
   }
   const bIn = bucketizeLane(out.input); const bM = bucketizeLane(out.model); const bT = bucketizeLane(out.tool);
   return {
@@ -640,6 +696,25 @@ const tlRange = computed(() => {
   const last = l[l.length - 1];
   const b = (last.createdAt + (last.durationMs || 0)) || a + 1;
   return { start: a, q1: Math.round(a + (b - a) * 0.25), mid: Math.round((a + b) / 2), q3: Math.round(a + (b - a) * 0.75), end: b };
+});
+// 时间刻度：随缩放倍数加密（1x → 5 格，n 倍 → ~4n 格，上限 25 防糊）。
+// 线性时间轴，等分位置 = 等分时刻；刻度在缩放容器内，跟着一起放大 → 任何视窗都有可读刻度。
+const tlTicks = computed(() => {
+  const r = tlRange.value;
+  if (!r.start || !r.end || r.end <= r.start) return [] as { at: number; cls: string; style: Record<string, string> }[];
+  const n = Math.max(5, Math.min(25, Math.round(tlZoom.value * 4) + 1));
+  const out: { at: number; cls: string; style: Record<string, string> }[] = [];
+  for (let i = 0; i < n; i++) {
+    const f = i / (n - 1);
+    out.push({
+      at: Math.round(r.start + (r.end - r.start) * f),
+      cls: i === 0 ? 'start' : i === n - 1 ? 'end' : i === Math.round((n - 1) / 2) ? 'mid' : 'qt',
+      style: i === 0 ? { left: '0%' }
+        : i === n - 1 ? { left: '100%', transform: 'translateX(-100%)' }
+        : { left: (f * 100).toFixed(4) + '%', transform: 'translateX(-50%)' },
+    });
+  }
+  return out;
 });
 // 与维度无关：每条 user 消息距上一步结束等了多久（≥15s 才标）。让人一眼看出「停这么久是在等人」
 const waitBefore = computed(() => {
@@ -703,10 +778,10 @@ const cacheHitPct = computed(() => {
 
 async function openSnapshot(msgId: string) {
   snapVisible.value = true;
-  snapText.value = '加载中…';
+  snapRaw.value = '加载中…';
   const r = await api.get(`/llm/logs/${msgId}/detail`);
   const snap = r && (r as any).data ? (r as any).data.systemPromptSnapshot : null;
-  snapText.value = typeof snap === 'string' ? snap : JSON.stringify(snap, null, 2);
+  snapRaw.value = typeof snap === 'string' ? snap : JSON.stringify(snap, null, 2);
 }
 
 function exportMd() {
@@ -865,16 +940,20 @@ onMounted(load);
 /* ── 工具条（布局/维度/子智能体） ── */
 .dim-row { display: flex; align-items: center; gap: 2px; margin-bottom: 10px; flex-wrap: wrap; border-bottom: 1px solid var(--glass-border); }
 .dim-row { flex: none; }
-.dim-label { font-size: 11.5px; font-weight: 600; color: var(--color-text-secondary); display: inline-flex; align-items: center; height: 26px; margin-right: 4px; }
-.dim-row button { display: inline-flex; align-items: center; height: 26px; line-height: 1; border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 0 10px; font-size: 12.5px; font-weight: 500; cursor: pointer; color: var(--color-text-secondary); transition: color .15s ease, border-color .15s ease; }
-.dim-row button:hover { color: var(--color-primary); }
-.dim-row button.on { color: var(--color-primary); border-bottom-color: var(--color-primary); font-weight: 600; }
+/* 经典下划线页签：按钮比容器线高 1px（margin-bottom:-1px），选中态 2px 下划线正好
+   盖在容器线上，不再「指示条和分隔线挤成一坨」；悬停加浅底给反馈。 */
+.dim-label { font-size: 11.5px; font-weight: 600; color: var(--color-text-secondary); display: inline-flex; align-items: center; height: 32px; margin-right: 2px; }
+.dim-row button { display: inline-flex; align-items: center; height: 32px; line-height: 1; border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 0 12px; margin-bottom: -1px; font-size: 12.5px; font-weight: 500; cursor: pointer; color: var(--color-text-secondary); border-radius: 8px 8px 0 0; transition: color .15s ease, border-color .15s ease, background .15s ease; }
+.dim-row button:hover { color: var(--color-primary); background: var(--el-fill-color-light, rgba(124,58,237,.06)); }
+.dim-row button.on { color: var(--color-primary); border-bottom-color: var(--color-primary); font-weight: 600; background: transparent; }
 .dim-row button.dis { opacity: .38; }
-/* 内嵌态并进行：搜索 / 导出靠右，与维度 tab 同一行 */
-.dim-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-.dim-right .th-search { height: 26px; padding: 0 8px; }
+.dim-row button.dis:hover { background: transparent; }
+/* 内嵌态并进行：搜索 / 导出靠右，与维度 tab 同一行（总轮次占用推右的 auto 边距） */
+.dim-total { margin-left: auto; flex: none; padding: 0 4px; font-size: 12px; font-weight: 600; color: var(--color-text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dim-right { display: flex; align-items: center; gap: 8px; }
+.dim-right .th-search { height: 32px; padding: 0 10px; }
 .dim-right .th-search input { width: 148px; font-size: 12px; }
-.dim-sep { width: 1px; height: 18px; background: var(--glass-border); margin: 0 4px; }
+.dim-sep { width: 1px; height: 18px; background: var(--glass-border); margin: 0 8px; }
 .dim-clear { border: none !important; color: #e6a23c !important; background: transparent !important; }
 .focus-bar { font-size: 12.5px; color: var(--color-text-secondary); padding: 7px 12px; margin-bottom: 8px; border-radius: 10px; background: rgba(16,185,129,.1); border: 1px solid rgba(16,185,129,.25); }
 .fb-link { color: var(--color-primary); cursor: pointer; font-weight: 600; }
@@ -899,6 +978,21 @@ onMounted(load);
 .tl-blk.gap { background: repeating-linear-gradient(45deg, rgba(148,163,184,.28), rgba(148,163,184,.28) 4px, rgba(148,163,184,.14) 4px, rgba(148,163,184,.14) 8px); }
 .tl-blk.gap.wait { background: repeating-linear-gradient(45deg, rgba(59,130,246,.32), rgba(59,130,246,.32) 4px, rgba(59,130,246,.16) 4px, rgba(59,130,246,.16) 8px); }
 .tl-lane.gap-lane { opacity: .92; }
+/* 折叠/缩放工具条 + 横向滚动容器（缩放后轨道超出可视宽 → 原生横向滚动条） */
+.tl-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 7px; }
+.tl-toggle { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; cursor: pointer; padding: 1px 4px; font-size: 11.5px; font-weight: 700; letter-spacing: .4px; color: var(--color-text-secondary); }
+.tl-toggle:hover { color: var(--color-primary); }
+.tl-toggle .tl-arrow { font-size: 10px; }
+.tl-zoom { display: inline-flex; gap: 3px; }
+.tl-zoom button { min-width: 22px; height: 20px; padding: 0 4px; border: 1px solid var(--glass-border); background: transparent; border-radius: 6px; cursor: pointer; color: var(--color-text-secondary); font-size: 12px; line-height: 1; }
+.tl-zoom button:hover { color: var(--color-primary); border-color: var(--color-primary); }
+.tl-scroll { overflow-x: auto; overflow-y: hidden; }
+.tl-inner { min-width: 100%; }
+.tl-scroll::-webkit-scrollbar { height: 8px; }
+.tl-scroll::-webkit-scrollbar-thumb { background: var(--glass-border); border-radius: 999px; }
+.tl-scroll::-webkit-scrollbar-thumb:hover { background: var(--color-text-secondary); }
+/* 工具执行窗：模型发出调用 → 结果落库的真实执行时间（斜纹浅色，区别于实心的「生成调用」块） */
+.tl-blk.tool.exec { background: repeating-linear-gradient(45deg, rgba(245,158,11,.42), rgba(245,158,11,.42) 4px, rgba(180,83,9,.2) 4px, rgba(180,83,9,.2) 8px); }
 .traj-page.is-embedded {
   /* 内嵌聊天页：必须让位给同列的输入区。原 height:100% 是给全屏抽屉写的，
      在外层用 .chat-column .chat-traj-embed 覆盖会和这条同特异性、谁赢取决于样式注入顺序
@@ -915,7 +1009,7 @@ onMounted(load);
 .tr-t { position: absolute; top: 0; white-space: nowrap; }
 .tr-t.start { left: 0; } .tr-t.mid { left: 50%; transform: translateX(-50%); } .tr-t.end { right: 0; }
 .tr-t.q1 { left: 25%; transform: translateX(-50%); opacity: .62; } .tr-t.q3 { left: 75%; transform: translateX(-50%); opacity: .62; }
-@media (max-width: 1180px) { .tr-t.q1, .tr-t.q3 { display: none; } }
+@media (max-width: 1180px) { .tr-t.q1, .tr-t.q3, .tr-t.qt { display: none; } }
 .tl-hint { margin-top: 3px; font-size: 11.5px; color: var(--color-text-secondary); display: flex; gap: 6px; flex-wrap: wrap; }
 .tl-hint-sep { opacity: .5; }
 
@@ -948,6 +1042,7 @@ onMounted(load);
 .step-sub:hover { text-decoration: underline; }
 .sh-sum { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text); font-size: 13px; }
 .sh-tok, .sh-dur { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; padding: 0; border-radius: 0; }
+.sh-round { flex: none; font-size: 11px; color: var(--color-text-secondary); opacity: .8; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sh-tok { color: var(--color-text-secondary); opacity: .85; }
 .sh-dur { color: #92400e; }
 .sh-time { flex: none; width: 62px; text-align: right; font-size: 11px; color: var(--color-text-secondary); opacity: .7; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -1009,8 +1104,9 @@ onMounted(load);
 .td-chips { display: flex; gap: 6px; flex-wrap: wrap; padding: 9px 12px 0; }
 .td-chips button { border: 1px solid var(--glass-border); background: transparent; border-radius: 999px; padding: 2px 10px; font-size: 11.5px; cursor: pointer; color: var(--color-text-secondary); }
 .td-chips button.on { border-color: var(--color-primary); color: var(--color-primary); background: rgba(124,58,237,.08); }
-.td-tabs { display: flex; gap: 2px; padding: 9px 12px 0; border-bottom: 1px solid var(--glass-border); }
-.td-tabs button { border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 5px 10px; font-size: 12.5px; cursor: pointer; color: var(--color-text-secondary); }
+.td-tabs { display: flex; gap: 2px; padding: 8px 12px 0; border-bottom: 1px solid var(--glass-border); }
+.td-tabs button { border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; padding: 6px 10px; font-size: 12.5px; cursor: pointer; color: var(--color-text-secondary); border-radius: 8px 8px 0 0; transition: color .15s ease, border-color .15s ease, background .15s ease; }
+.td-tabs button:hover { color: var(--color-primary); background: var(--el-fill-color-light, rgba(124,58,237,.06)); }
 .td-tabs button:hover { color: var(--color-primary); }
 .td-tabs button.on { color: var(--color-primary); border-bottom-color: var(--color-primary); font-weight: 600; }
 .td-body { flex: 1; overflow-y: auto; min-height: 0; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
@@ -1034,7 +1130,7 @@ onMounted(load);
   .th-search { min-width: 0; height: 40px; padding: 0 8px; }
   .th-search input { width: 100%; min-width: 0; }
   .th-right > .el-button { margin: 0; padding: 0 6px; }
-  .dim-row { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
+  .dim-row { flex-wrap: nowrap; overflow-x: auto; }
   .dim-row > * { flex: none; }
   .dim-row button { min-height: 40px; padding: 0 8px; }
   .dim-right { margin-left: 0; }
@@ -1048,7 +1144,11 @@ onMounted(load);
   .status-bar { gap: 4px 0; padding-top: 6px; }
   .status-bar span { padding: 0 8px; font-size: 10.5px; }
 }
-.snap-pre { max-height: 62vh; overflow: auto; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.6; margin: 0; padding: 14px; border-radius: 12px; background: var(--el-fill-color-lighter, rgba(0,0,0,.03)); }
+.snap-pre { max-height: calc(92vh - 110px); min-height: 40vh; resize: both; overflow: auto; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.55; margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--el-fill-color-lighter, rgba(0,0,0,.03)); }
+/* 快照查看器头部：标题 + 工具钮（格式化/全屏/复制） */
+.snap-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-right: 20px; }
+.snap-title { font-size: 16px; font-weight: 700; color: var(--color-text); }
+.snap-head-actions { display: flex; align-items: center; gap: 2px; }
 
 /* 深色模式 */
 [data-theme="dark"] .timeline, [data-theme="dark"] .chat-bubble.assistant, [data-theme="dark"] .th-search, [data-theme="dark"] .sb-pre, [data-theme="dark"] .sb-snap { background: var(--el-fill-color-blank, #181a24); }
@@ -1060,4 +1160,10 @@ onMounted(load);
 [data-theme="dark"] .step.sel { background: rgba(255,255,255,.07); }
 [data-theme="dark"] .step-badge.tool { background: rgba(245,158,11,.14); }
 [data-theme="dark"] .tl-hint { opacity: .8; }
+</style>
+
+<!-- 快照弹窗的壳层样式：el-dialog teleport 到 body，scoped 够不到，必须全局 -->
+<style>
+.snap-dialog .el-dialog__header { padding: 14px 18px 6px; margin-right: 0; }
+.snap-dialog .el-dialog__body { padding: 6px 14px 14px; }
 </style>

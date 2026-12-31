@@ -1,22 +1,26 @@
 import {
   createTask,
   emitConversationEvent,
+  enqueueRuntimeContextUpdate,
   findRunningTaskId,
   getLatestTaskRowForConversation,
   getTaskRow,
-  injectUserMessage,
-  insertMessage,
 } from '../llm-task-manager.js';
+import type { RuntimeContextUpdateKind } from './runtime-context.js';
 import type { BackgroundJob, BackgroundJobEvent } from './background-jobs.js';
 
 export interface BackgroundJobWakeDeps {
   findRunningTaskId: (conversationId: string, userId: string) => string | null;
-  injectUserMessage: (conversationId: string, content: string, userId: string, clientMsgId?: string) => {
-    status: 'injected' | 'no-task';
-    msgId?: string;
-    duplicate?: boolean;
-  };
-  insertMessage: (conversationId: string, userId: string, role: string, content: string) => string;
+  /**
+   * 运行中任务的唤醒通道（2026-12-31 改）：走**运行时上下文队列**（下一个模型步注入
+   * system 消息），不再 injectUserMessage —— 后者会以用户气泡出现在聊天流里
+   * （用户实报"后台任务还输出到用户交互里？？"）。
+   */
+  enqueueRuntimeContextUpdate: (
+    conversationId: string,
+    userId: string,
+    input: { kind: RuntimeContextUpdateKind; content: string; label?: string; clientId?: string },
+  ) => { status: 'queued' | 'no-task'; updateId?: string; duplicate?: boolean };
   emitConversationEvent: (conversationId: string, event: Record<string, unknown>) => void;
   getTaskRow: (taskId: string) => any;
   getLatestTaskRowForConversation?: (conversationId: string, userId?: string) => any;
@@ -25,9 +29,7 @@ export interface BackgroundJobWakeDeps {
 
 const defaultDeps: BackgroundJobWakeDeps = {
   findRunningTaskId,
-  injectUserMessage,
-  insertMessage: (conversationId, userId, role, content) =>
-    insertMessage(conversationId, userId, role, content),
+  enqueueRuntimeContextUpdate,
   emitConversationEvent: (conversationId, event) =>
     emitConversationEvent(conversationId, event as any),
   getTaskRow,
@@ -110,13 +112,18 @@ function emitTerminal(job: BackgroundJob, event: BackgroundJobEvent, deps: Backg
   }
 }
 
-function notify(job: BackgroundJob, event: BackgroundJobEvent, deps: BackgroundJobWakeDeps, prefix = ''): void {
-  const text = `${prefix}${buildBackgroundJobWakeText(job, event)}`;
-  const msgId = deps.insertMessage(job.conversationId, job.userId, 'assistant', text);
-  deps.emitConversationEvent(job.conversationId, {
-    type: 'message:added',
-    message: { id: msgId, role: 'assistant', content: text },
-  });
+/**
+ * 自动续跑任务的系统提示词附录：机器唤醒全文挂进**系统层**（不落消息表、聊天流零痕迹）。
+ * 完成信息由智能体自己的响应带出来 —— 这是智能体的功能，不是系统往用户交互里灌文案
+ * （2026-12-31 用户实报"用户这边不需要文案"）。
+ */
+function buildResumeAppendix(job: BackgroundJob, event: BackgroundJobEvent): string {
+  return [
+    '## 后台任务事件（系统通知，非用户发言）',
+    '读取产物、继续收尾；不要重启同一任务，不要复述本段元数据。',
+    '',
+    buildBackgroundJobWakeText(job, event),
+  ].join('\n');
 }
 
 function resumeInNewTask(
@@ -130,16 +137,15 @@ function resumeInNewTask(
   const params = parseTaskParams(row);
   const platformId = typeof params.platformId === 'string' ? params.platformId : '';
   const modelId = typeof params.modelId === 'string' ? params.modelId : '';
-  if (!platformId || !modelId) {
-    notify(job, event, deps, '后台任务已结束，但原任务没有可继承的模型配置，未自动续跑。\n\n');
-    return;
-  }
+  // 无可继承模型配置 ⇒ 不自动续跑。用户侧**零文案**：后台任务面板（emitTerminal）已是通知面。
+  if (!platformId || !modelId) return;
   deps.createTask({
     conversationId: job.conversationId,
     userId: job.userId,
     platformId,
     modelId,
-    userContent: buildBackgroundJobWakeText(job, event),
+    // ★ 不传 userContent ⇒ 不落用户消息、聊天流零痕迹；唤醒全文走系统提示词附录。
+    systemPromptAppendix: buildResumeAppendix(job, event),
     agentId: params.agentId || null,
     origin: 'background_job',
     includeUiTools: true,
@@ -159,21 +165,45 @@ export function wakeConversationForBackgroundJob(
 ): void {
   emitTerminal(job, event, deps);
   const manual = event.type === 'job.manual_wake';
-  if (!manual && job.wakePolicy === 'silent') return;
-  if (!manual && job.wakePolicy === 'notify') {
-    notify(job, event, deps);
-    return;
+  // ★ 用户/智能体主动取消（2026-12-31 用户要求）：**不受 wakePolicy 限制**，必须让智能体知道
+  //   它依赖的任务没了；但「无运行中任务」时绝不自动续跑一个已取消的任务。
+  if (job.status === 'cancelled') {
+    const activeTaskId = deps.findRunningTaskId(job.conversationId, job.userId);
+    if (!activeTaskId) return;
+    const queued = deps.enqueueRuntimeContextUpdate(
+      job.conversationId,
+      job.userId,
+      {
+        kind: 'background-job',
+        content: buildBackgroundJobWakeText(job, event),
+        label: statusTitle(job),
+        clientId: `wake:${job.id}:${job.terminalVersion}`,
+      },
+    );
+    if (queued.status === 'queued') return;
+    return; // no-task 竞态：同样不 resume 已取消任务
   }
+  if (!manual && job.wakePolicy === 'silent') return;
+  // notify 档：**零聊天文案**（2026-12-31 用户实报）。用户侧通知面 = 「后台任务」面板
+  // （emitTerminal 已发 background_job:terminal，面板会显示终态与产物）。
+  if (!manual && job.wakePolicy === 'notify') return;
 
   const activeTaskId = deps.findRunningTaskId(job.conversationId, job.userId);
   if (activeTaskId) {
-    const injected = deps.injectUserMessage(
+    // ★ 机器 → 模型走运行时上下文队列：下一个模型步以 system 消息注入，
+    //   不落消息表、不发 message:added —— 聊天流里看不到（幂等键沿用终态版本号）。
+    //   no-task（竞态：任务刚好结束）⇒ 落到 resumeInNewTask 兜底。
+    const queued = deps.enqueueRuntimeContextUpdate(
       job.conversationId,
-      buildBackgroundJobWakeText(job, event),
       job.userId,
-      `wake:${job.id}:${job.terminalVersion}`,
+      {
+        kind: 'background-job',
+        content: buildBackgroundJobWakeText(job, event),
+        label: statusTitle(job),
+        clientId: `wake:${job.id}:${job.terminalVersion}`,
+      },
     );
-    if (injected.status === 'injected') return;
+    if (queued.status === 'queued') return;
   }
   resumeInNewTask(job, event, deps);
 }

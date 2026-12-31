@@ -112,7 +112,7 @@
 import { watch, onBeforeUnmount, nextTick, computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { FolderChecked } from '@element-plus/icons-vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage } from 'element-plus';
 import { useChat } from '../composables/chat/useChat';
 import { useResizable } from '../composables/useResizable';
 import LeadToggle from '../components/workbench/LeadToggle.vue';
@@ -171,17 +171,8 @@ watch(
 );
 
 async function handleBackgroundJobControl(jobId: string, operation: 'pause' | 'resume' | 'cancel') {
-  if (operation === 'cancel') {
-    try {
-      await ElMessageBox.confirm('取消后未完成的产物可能不可用，确定取消这个后台任务？', '取消后台任务', {
-        type: 'warning',
-        confirmButtonText: '取消任务',
-        cancelButtonText: '继续运行',
-      });
-    } catch {
-      return;
-    }
-  }
+  // ★ 2026-12-31 用户实报「取消不要全屏弹窗」：取消确认已改为 BackgroundJobsPanel
+  //   内锚定按钮的轻量气泡（el-popover），这里不再弹 ElMessageBox 全屏遮罩，直接执行。
   const result = await backgroundJobs.control(jobId, operation);
   if (!result.ok) ElMessage.error(result.error || '后台任务控制失败');
 }

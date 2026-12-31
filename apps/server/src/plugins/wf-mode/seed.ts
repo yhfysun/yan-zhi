@@ -98,6 +98,6 @@ export const wfModeAgentDefs: Array<Record<string, unknown>> = [
     system_prompt: WORKFLOW_ASSISTANT_SYSTEM_PROMPT,
     // 工作流要跑很久（循环 + 媒体生成），步数给宽一点；提示词/工具挂载以代码为准
     force_sync: true,
-    config_json: JSON.stringify({ maxReActSteps: 500 }),
+    config_json: JSON.stringify({ maxReActSteps: 0 }),
   },
 ];

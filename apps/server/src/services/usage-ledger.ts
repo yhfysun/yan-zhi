@@ -25,6 +25,7 @@ import {
   UPSERT_CONVERSATION_USAGE,
   INSERT_USAGE_EVENT,
   UPDATE_NOTICE_STATE,
+  SET_NOTICE_MUTED,
 } from '../usage-ledger-sql.js';
 import {
   addUsageDetail,
@@ -86,6 +87,8 @@ export interface ConversationUsage {
   unpricedCalls: number;
   costNoticedUnits: number;
   costWarnedAt: number;
+  /** 「本会话不再提醒」（2026-12-31）：true = 本会话提醒彻底静默（记账照旧） */
+  costNoticeMuted: boolean;
 }
 
 /**
@@ -302,6 +305,7 @@ function rowToUsage(row: any): ConversationUsage | undefined {
     unpricedCalls: Number(row.unpriced_calls) || 0,
     costNoticedUnits: Number(row.cost_noticed_units) || 0,
     costWarnedAt: Number(row.cost_warned_at) || 0,
+    costNoticeMuted: Number(row.cost_notice_muted) > 0,
   };
 }
 
@@ -323,6 +327,11 @@ export function saveNoticeState(conversationId: string, next: CostNoticeState): 
   db.prepare(UPDATE_NOTICE_STATE).run(conversationId, now, next.noticedUnits, next.warned ? now : 0);
 }
 
+/** 「本会话不再提醒」（2026-12-31）：写库持久化；会话还没账时 upsert 建零行 */
+export function setConversationNoticeMuted(conversationId: string, muted: boolean): void {
+  db.prepare(SET_NOTICE_MUTED).run(conversationId, Date.now(), muted ? 1 : 0);
+}
+
 /**
  * 判定「本次要不要提醒」并**顺手写回去重状态**。
  *
@@ -333,7 +342,12 @@ export function checkAndSaveNotice(
   conversationId: string,
   cfg: CostBudgetConfig | undefined,
 ): ReturnType<typeof maybeNoticeCost> {
-  const used = getConversationUsage(conversationId)?.costCny || 0;
+  const usage = getConversationUsage(conversationId);
+  // 「本会话不再提醒」⇒ 静默（去重状态原样返回，不写库；记账不受影响）
+  if (usage?.costNoticeMuted) {
+    return { kind: null, next: getNoticeState(conversationId), units: usage.costNoticedUnits };
+  }
+  const used = usage?.costCny || 0;
   const state = getNoticeState(conversationId);
   const r = maybeNoticeCost(used, cfg, state);
   // 只有状态真的变了才写库（避免每轮无条件 UPDATE）

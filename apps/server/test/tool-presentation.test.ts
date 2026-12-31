@@ -17,7 +17,16 @@ const t = (name: string, description = '') => ({ function: { name, description }
 
 describe('tool namespace mapping', () => {
   it('maps high-fan-out tool families and keeps control tools resident', () => {
-    expect(namespaceOfTool('browser_click')).toBe('browser');
+    // ★ 2026-12-31 pageAgent browser_* 细分：L0 → browser-core（永不分页），其余按功能族
+    expect(namespaceOfTool('browser_click')).toBe('browser-core');
+    expect(namespaceOfTool('browser_navigate')).toBe('browser-core');
+    expect(namespaceOfTool('browser_fill_form')).toBe('browser-core');
+    expect(namespaceOfTool('browser_get_dom')).toBe('browser-read');
+    expect(namespaceOfTool('browser_run_script')).toBe('browser-work');
+    expect(namespaceOfTool('browser_upload')).toBe('browser-work');
+    expect(namespaceOfTool('browser_run_recipe')).toBe('browser-automation');
+    // 未登记的 browser_* 走通用前缀兜底，不丢目录
+    expect(namespaceOfTool('browser_future_tool')).toBe('browser');
     expect(namespaceOfTool('mcp_abcd1234__search')).toBe('mcp:abcd1234');
     expect(namespaceOfTool('mail_send_reply')).toBe('office');
     expect(namespaceOfTool('contact_add')).toBe('office');
@@ -53,10 +62,9 @@ describe('tool namespace mapping', () => {
 describe('tool namespace paging', () => {
   const noise = Array.from({ length: 40 }, (_, i) => t(`resident_tool_${i}`, 'resident'));
   const browser = [
-    t('browser_navigate'),
-    t('browser_click'),
-    t('browser_type'),
-    t('browser_screenshot'),
+    t('browser_get_dom'),
+    t('browser_run_script'),
+    t('browser_run_recipe'),
   ];
 
   it('does not page a small tool surface in auto mode', () => {
@@ -74,8 +82,8 @@ describe('tool namespace paging', () => {
       activatedNamespaces: [],
     });
     expect(result.pageApplied).toBe(true);
-    expect(result.hiddenNamespaces).toContain('browser');
-    expect(result.tools.map((item) => item.function.name)).not.toContain('browser_click');
+    expect(result.hiddenNamespaces).toContain('browser-work');
+    expect(result.tools.map((item) => item.function.name)).not.toContain('browser_run_script');
     expect(result.tools.map((item) => item.function.name)).toContain('tool_catalog');
     expect(result.estimatedTokensAfter).toBeLessThan(result.estimatedTokensBefore);
   });
@@ -85,9 +93,9 @@ describe('tool namespace paging', () => {
       function: { name: `resident_heavy_${i}`, description: '读取文件内容并自动识别编码'.repeat(120) },
     }));
     const lazy = [
-      { function: { name: 'browser_click', description: '点击页面元素'.repeat(20) } },
-      { function: { name: 'browser_type', description: '输入文本'.repeat(20) } },
-      { function: { name: 'browser_screenshot', description: '截取当前页'.repeat(20) } },
+      { function: { name: 'browser_run_script', description: '点击页面元素'.repeat(20) } },
+      { function: { name: 'browser_get_dom', description: '输入文本'.repeat(20) } },
+      { function: { name: 'browser_run_recipe', description: '截取当前页'.repeat(20) } },
     ];
     const result = applyToolPresentation([...heavy, ...lazy], {
       mode: 'auto',
@@ -95,19 +103,19 @@ describe('tool namespace paging', () => {
     });
     expect(result.tools.length).toBeLessThanOrEqual(40);
     expect(result.pageApplied).toBe(true);
-    expect(result.hiddenNamespaces).toContain('browser');
+    expect(result.hiddenNamespaces).toContain('browser-work');
   });
 
   it('restores only activated namespace tools', () => {
     const result = applyToolPresentation([...noise, ...browser, t('news_get_feed')], {
       mode: 'paged',
-      activatedNamespaces: ['browser'],
+      activatedNamespaces: ['browser-work'],
     });
     const names = result.tools.map((item) => item.function.name);
-    expect(names).toContain('browser_click');
+    expect(names).toContain('browser_run_script');
     expect(names).not.toContain('news_get_feed');
     expect(result.hiddenNamespaces).toContain('news');
-    expect(result.hiddenNamespaces).not.toContain('browser');
+    expect(result.hiddenNamespaces).not.toContain('browser-work');
   });
 
   it('L0 常驻底座不被分页隐藏，激活分类后整批恢复', () => {
@@ -125,6 +133,40 @@ describe('tool namespace paging', () => {
     expect(opened.tools.map((x) => x.function.name)).toContain('office_create');
     expect(opened.tools.map((x) => x.function.name)).toContain('office_write');
     expect(opened.tools.map((x) => x.function.name)).not.toContain('plugin_computer-use__computer_screenshot');
+  });
+
+  it('★ pageAgent residentNames 覆盖：L0 browser + support 永不分页，未激活族隐藏（2026-12-31）', () => {
+    const resident = new Set([
+      'browser_navigate', 'browser_click', 'browser_type', 'browser_fill_form',
+      'browser_get_page_content', 'file_read', 'python_exec', 'task_plan',
+    ]);
+    const tools = [
+      ...[...resident].map((n) => t(n)),
+      t('browser_run_script'), t('browser_upload'), t('browser_run_recipe'),
+    ];
+    const result = applyToolPresentation(tools, {
+      mode: 'paged',
+      activatedNamespaces: [],
+      residentNames: resident,
+    });
+    const names = result.tools.map((x) => x.function.name);
+    // L0 + support 常驻：即使映射到族命名空间（browser-core）也不隐藏
+    expect(names).toContain('browser_navigate');
+    expect(names).toContain('browser_fill_form');
+    expect(names).toContain('task_plan');
+    // 未激活族隐藏
+    expect(names).not.toContain('browser_run_script');
+    expect(names).not.toContain('browser_upload');
+    expect(names).not.toContain('browser_run_recipe');
+    expect(result.hiddenNamespaces).toEqual(['browser-automation', 'browser-work']);
+    // 激活 browser-work 后恢复
+    const opened = applyToolPresentation(tools, {
+      mode: 'paged',
+      activatedNamespaces: ['browser-work'],
+      residentNames: resident,
+    });
+    expect(opened.tools.map((x) => x.function.name)).toContain('browser_run_script');
+    expect(opened.tools.map((x) => x.function.name)).not.toContain('browser_run_recipe');
   });
 });
 

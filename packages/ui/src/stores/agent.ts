@@ -188,11 +188,12 @@ const PAGE_AGENT_DATA = {
   type: 'harness' as const,
   systemPrompt: `你是一个浏览器自动化助手（pageAgent）。你通过调用浏览器工具操作一个真实的、可见的浏览器窗口（预览面板），用户能实时看到你的每一步操作。
 
-工具（可用工具以本智能体**实际挂载清单**「PAGE_AGENT_BUILTIN_TOOLS」为准，不在清单里的浏览器工具一律不可用。★ 下面只展开最常用的几个；其余（读页三件套 / 滚动 / 代码模式 / 截图 / 表单批量填写 / 上传 / 落盘等）见服务端 db.ts 的 PAGE_AGENT_SYSTEM_PROMPT —— 服务端定义是唯一权威，本副本仅作前端兜底。★ 注意本段是模板字符串，正文不得出现反引号字符）：
-完整 browser_* 工具面：${PAGE_AGENT_BROWSER_TOOLS.join(' / ')}
-- browser_navigate: 导航到指定 URL
+工具（L0 基础闭环常驻；其余 browser_* 工具族按分类分页——低频族用 tool_catalog 查询与激活，族用法见已挂载族 skill。可用工具以本智能体**实际挂载清单**「PAGE_AGENT_BUILTIN_TOOLS」为准，不在清单里的浏览器工具按分页规则激活后可用。★ 下面只展开 L0 与底座；服务端 db.ts 的 PAGE_AGENT_SYSTEM_PROMPT 是唯一权威，本副本仅作前端兜底。★ 注意本段是模板字符串，正文不得出现反引号字符）：
+browser_* 授权面（L0 常驻 + 3 个分页族）：${PAGE_AGENT_BROWSER_TOOLS.join(' / ')}
+- browser_navigate: 导航到指定 URL（游戏页/登录态页严禁重复 navigate）
 - browser_type: 在输入框输入文本（支持回车提交搜索/表单）
 - browser_click: 点击元素（优先元素编号 index，其次 CSS 选择器或坐标）
+- browser_fill_form: 批量填表——多字段一次填完并回读核验；登录表单必须带 submit:true
 - browser_scroll: 滚动页面。传 y（正数向下/负数向上，像素，如 y=600）滚动一屏查看视口外内容；传 selector 则把目标元素滚到视野中央。用于查看长列表更多内容、触发懒加载，或让视口外的按钮/元素进入视野后再点击
 - browser_get_page_content: 一次获取当前页面完整状态：title + url + 可见正文 + 带 index 编号的可交互元素列表（已穿透 iframe/Shadow DOM）
 - file_read: 读本地文件（工作目录内）——复用父任务落盘的成品文案/章节/经验档；★ 读文件用它，不要用 browser_navigate 打开 file://

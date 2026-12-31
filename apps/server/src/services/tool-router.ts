@@ -107,6 +107,12 @@ export function dynamicToolRoute(
     minRelevanceScore?: number;
     /** 角色主能力保底名单：仅在候选池中存在且相关性未选中时补入，仍受 token 预算约束 */
     minimumTools?: readonly string[];
+    /**
+     * ★ 调用方扩展核心集（2026-12-31）：pageAgent 传入 L0 browser ∪ support ∪
+     *   已激活命名空间的工具名 —— 已激活族不能被相关性二次裁掉（否则激活白做）。
+     *   与 TOOL_ROUTE_CORE（全局常驻）取并集。
+     */
+    coreNames?: ReadonlySet<string>;
   },
 ): { tools: typeof tools; dropped: string[] } {
   const threshold = opts?.threshold ?? TOOL_ROUTE_THRESHOLD;
@@ -117,7 +123,7 @@ export function dynamicToolRoute(
   // 无任务文本 → 无打分信号，不裁（宁可多给，不做无信号的主观决策）
   if (keywords.length === 0) return { tools, dropped: [] };
 
-  const isCore = (n: string) => TOOL_ROUTE_CORE.has(n) || n.startsWith('custom_') || n.startsWith('mcp_');
+  const isCore = (n: string) => TOOL_ROUTE_CORE.has(n) || !!opts?.coreNames?.has(n) || n.startsWith('custom_') || n.startsWith('mcp_');
   const coreKept: typeof tools = [];
   const scored: Array<{ t: typeof tools[number]; s: number }> = [];
   for (const t of tools) {

@@ -7,6 +7,7 @@
 
 import { estimateTextTokens } from './tool-schema-diet.js';
 import { classifyToolCategory, TOOL_CATEGORIES } from './tool-catalog.js';
+import { PAGE_AGENT_L0_BROWSER_TOOLS, PAGE_AGENT_PAGED_BROWSER_FAMILIES } from '@yan-zhi/shared';
 
 export type ToolPresentationMode = 'full' | 'auto' | 'paged';
 export type WorkingFactKind = 'constraint' | 'decision' | 'failed';
@@ -53,6 +54,22 @@ interface NamespaceRule {
   namespace: string;
 }
 
+/**
+ * ★ pageAgent browser_* 细分命名空间（2026-12-31）：此前全部 browser_* 挤在同一个
+ *   `browser` namespace，激活 = 51 个全回来、不激活 = 全消失 —— 「分类激活」在
+ *   pageAgent 上没有可用粒度（12-30 回归根因）。现在按 L0 / 三族精确映射，
+ *   通用 `browser_` 前缀规则兜底（新增未登记工具仍归 browser，不丢目录）。
+ */
+const BROWSER_L0_NAMESPACE = 'browser-core';
+const BROWSER_TOOL_NAMESPACE_MAP: ReadonlyMap<string, string> = (() => {
+  const map = new Map<string, string>();
+  for (const t of PAGE_AGENT_L0_BROWSER_TOOLS) map.set(t, BROWSER_L0_NAMESPACE);
+  for (const [ns, tools] of Object.entries(PAGE_AGENT_PAGED_BROWSER_FAMILIES)) {
+    for (const t of tools) map.set(t, ns);
+  }
+  return map;
+})();
+
 const PREFIX_RULES: readonly NamespaceRule[] = [
   { prefix: 'api_marketplace_', namespace: 'marketplace' },
   { prefix: 'api_custom_tool_', namespace: 'tool-admin' },
@@ -98,6 +115,10 @@ export function namespaceOfTool(name: string): string | null {
 
   const mcp = clean.match(/^mcp_([a-z0-9]{1,16})__/i);
   if (mcp) return `mcp:${mcp[1].toLowerCase()}`;
+
+  // ★ pageAgent browser_* 精确族映射优先于通用前缀（含 L0 → browser-core 常驻族）
+  const family = BROWSER_TOOL_NAMESPACE_MAP.get(clean);
+  if (family) return family;
 
   // 插件工具按插件 id 分命名空间（plugin_<id>__<tool>）；computer-use 同样按需激活，不无条件常驻。
   const plugin = clean.match(/^plugin_([a-z0-9-]+)__/i);
@@ -151,6 +172,12 @@ export interface ApplyToolPresentationOptions {
   mode: ToolPresentationMode;
   activatedNamespaces: readonly string[];
   enabled?: boolean;
+  /**
+   * ★ 调用方可覆盖「永不分页」名单（2026-12-31）：pageAgent 传入
+   *   RESIDENT_TOOL_NAMES ∪ L0 browser ∪ support 工具，让 L0 闭环与底座
+   *   在 paged 模式下始终可见；缺省仍用全局 RESIDENT_TOOL_NAMES，其他智能体零变化。
+   */
+  residentNames?: ReadonlySet<string>;
 }
 
 export interface ToolPresentationResult<T extends FunctionToolLike> {
@@ -182,9 +209,17 @@ export function applyToolPresentation<T extends FunctionToolLike>(
     };
   }
 
+  // 调用方可覆盖永不分页名单：命中者按「无命名空间」处理，paged 模式下始终保留
+  const resident = opts.residentNames ?? RESIDENT_TOOL_NAMES;
+  const namespaceOf = (tool: T): string | null => {
+    const name = toolNameOf(tool);
+    if (resident.has(name)) return null;
+    return namespaceOfTool(name);
+  };
+
   const active = new Set(opts.activatedNamespaces.map(normalizeNamespace).filter(Boolean));
   const lazyCandidates = tools.filter((tool) => {
-    const namespace = namespaceOfTool(toolNameOf(tool));
+    const namespace = namespaceOf(tool);
     return !!namespace && !active.has(namespace);
   });
   const lazyNamespaces = new Set(lazyCandidates.map((tool) => namespaceOfTool(toolNameOf(tool))!).filter(Boolean));
@@ -216,7 +251,7 @@ export function applyToolPresentation<T extends FunctionToolLike>(
   }
 
   const kept = tools.filter((tool) => {
-    const namespace = namespaceOfTool(toolNameOf(tool));
+    const namespace = namespaceOf(tool);
     return !namespace || active.has(namespace);
   });
   const after = estimateToolSchemaTokensTotal(kept);

@@ -1211,6 +1211,14 @@
               {{ updaterState.update.releaseNotes }}
             </span>
           </div>
+          <!-- 检查失败时：原始报错收进折叠区（排障用），不弹大红横幅（2026-12-31 用户实报） -->
+          <details
+            v-if="updaterState?.status === 'error' && updaterState?.error"
+            class="updater-error-detail"
+          >
+            <summary>错误详情（排障用）</summary>
+            <code class="about-code">{{ updaterState.error }}</code>
+          </details>
           <el-progress
             v-if="updaterState?.status === 'downloading'"
             :percentage="Math.max(0, Math.min(100, Number(updaterState.progress?.percent || 0)))"
@@ -1458,11 +1466,36 @@ const updaterStatusText = computed(() => {
     case 'downloading': return '正在下载更新';
     case 'downloaded': return '更新已下载';
     case 'not-available': return '当前已是最新版本';
-    case 'error': return state.error || '检查更新失败';
-    case 'disabled': return state.error || '当前环境不支持自动更新';
+    case 'error': return friendlyUpdaterError(state.error);
+    case 'disabled': return state.error ? friendlyUpdaterError(state.error) : '当前环境不支持自动更新';
     default: return state.status || '未知状态';
   }
 });
+
+/**
+ * 把 electron-updater 的原始报错翻译成一句人话（2026-12-31 用户实报：
+ * 「Cannot find channel "latest" … HttpError 404 … Headers {…}」整段大红横幅）。
+ * 渠道 404 = 服务端还没发布该渠道的更新元数据，属于正常状态而非故障；
+ * 原始报错保留在「错误详情」折叠区里供排障。
+ */
+function friendlyUpdaterError(raw?: string | null): string {
+  const text = String(raw || '').trim();
+  if (!text) return '检查更新失败';
+  if (/cannot find channel/i.test(text) && /404/.test(text)) {
+    return '当前渠道暂无更新元数据（服务端 404）：该渠道还没有发布更新包';
+  }
+  if (/HttpError|status code/i.test(text) && /40[134]/.test(text)) {
+    return '升级服务拒绝访问（服务端 4xx）：请检查地址与鉴权配置';
+  }
+  if (/ENOTFOUND|ECONNREFUSED|EAI_AGAIN|fetch failed|network/i.test(text)) {
+    return '无法连接升级服务：请检查网络或升级地址';
+  }
+  if (/timeout|timed?\s?out/i.test(text)) {
+    return '升级服务响应超时：请稍后重试';
+  }
+  const line = text.split(/\r?\n/)[0] || text;
+  return line.length > 80 ? `${line.slice(0, 80)}…` : line;
+}
 
 const updaterStatusType = computed<'success' | 'warning' | 'info' | 'danger'>(() => {
   const status = updaterState.value?.status;
@@ -1488,7 +1521,7 @@ async function checkForUpdater(showMessage = true) {
   if (!showMessage) return;
   if (result?.ok && state?.status === 'not-available') ElMessage.success('当前已是最新版本');
   else if (result?.ok && state?.status === 'available') ElMessage.info(`发现新版本 v${state.update?.version || ''}`);
-  else if (!result?.ok) ElMessage.error(result?.error || state?.error || '检查更新失败');
+  else if (!result?.ok) ElMessage.warning(friendlyUpdaterError(result?.error || state?.error));
 }
 
 async function saveUpdaterServer() {
@@ -1502,7 +1535,7 @@ async function saveUpdaterServer() {
     const result = await api.setServerUrl(updaterServerDraft.value);
     const state = applyUpdaterResult(result);
     if (!result?.ok) {
-      ElMessage.error(result?.error || state?.error || '升级地址格式不正确');
+      ElMessage.warning(friendlyUpdaterError(result?.error || state?.error) || '升级地址格式不正确');
       return;
     }
     updaterDraftTouched.value = false;
@@ -1524,7 +1557,7 @@ async function resetUpdaterServer() {
     const result = await api.resetServerUrl();
     const state = applyUpdaterResult(result);
     if (!result?.ok) {
-      ElMessage.error(result?.error || state?.error || '恢复默认地址失败');
+      ElMessage.warning(friendlyUpdaterError(result?.error || state?.error) || '恢复默认地址失败');
       return;
     }
     updaterDraftTouched.value = false;
@@ -1542,7 +1575,7 @@ async function downloadUpdaterUpdate() {
     const result = await api.download();
     const state = applyUpdaterResult(result);
     if (!result?.ok && state?.status !== 'downloaded') {
-      ElMessage.error(result?.error || state?.error || '下载更新失败');
+      ElMessage.warning(friendlyUpdaterError(result?.error || state?.error) || '下载更新失败');
     }
   } finally {
     updaterDownloading.value = false;
@@ -1563,7 +1596,7 @@ async function installUpdaterUpdate() {
   }
   const result = await api.install();
   if (!result?.ok) {
-    ElMessage.error(result?.error || result?.state?.error || '启动更新安装器失败');
+    ElMessage.warning(friendlyUpdaterError(result?.error || result?.state?.error) || '启动更新安装器失败');
   }
 }
 
@@ -3954,6 +3987,28 @@ onMounted(async () => {
 .updater-server-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 6px; }
 .updater-server-row .el-input { width: min(100%, 480px); }
 .updater-status-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+/* 更新检查失败：给一句人话 + 可折叠的原始错误详情，不弹原始 HttpError 大红横幅 */
+.updater-error-detail { margin: 6px 0 0; }
+.updater-error-detail summary {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--color-surface-hover, rgba(0, 0, 0, 0.04));
+  color: var(--color-text-secondary, inherit);
+  font-size: 11px;
+  cursor: pointer;
+  user-select: none;
+}
+.updater-error-detail summary:hover { color: var(--color-text, inherit); }
+.updater-error-detail code.about-code {
+  display: block;
+  margin-top: 6px;
+  max-height: 120px;
+  overflow: auto;
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
 .updater-version { font-family: var(--font-mono, monospace); font-size: 13px; color: var(--color-text); }
 .updater-notes { flex-basis: 100%; font-size: 12px; line-height: 1.55; color: var(--color-text-secondary); white-space: pre-wrap; word-break: break-word; }
 .updater-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }

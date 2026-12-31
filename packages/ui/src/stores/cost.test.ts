@@ -103,6 +103,48 @@ describe('SSE 事件：只进 store，不产生消息', () => {
   });
 });
 
+describe('本会话不再提醒（2026-12-31）', () => {
+  it('★ muteNotice：PUT 落库 + 置静默 + 收起当前提醒（持久，区别于 dismiss）', async () => {
+    apiMocks.put.mockResolvedValue({ data: { conversationId: 'c1', noticeMuted: true } });
+    const s = useCostStore();
+    s.applyNoticeEvent('c1', { kind: 'exceeded', text: '超档', usedCny: 5.2, limitCny: 5, units: 1 });
+    expect(s.activeNotice('c1')).not.toBeNull();
+    expect(await s.muteNotice('c1')).toBe(true);
+    expect(apiMocks.put).toHaveBeenCalledWith('/cost-budget/conversation/c1/notice-mute', { muted: true });
+    expect(s.usageOf('c1').noticeMuted).toBe(true);
+    expect(s.activeNotice('c1')).toBeNull();
+  });
+
+  it('★ 静默后 task:cost_notice 事件被兜层拦下（后端漏静默/竞态也不弹）', async () => {
+    apiMocks.put.mockResolvedValue({ data: { conversationId: 'c1', noticeMuted: true } });
+    const s = useCostStore();
+    await s.muteNotice('c1');
+    s.applyNoticeEvent('c1', { kind: 'exceeded', text: '不该出现', usedCny: 6, limitCny: 5, units: 1 });
+    expect(s.activeNotice('c1')).toBeNull();
+  });
+
+  it('★ 静默不吞 task:cost：金额小字照常刷新（只是不提醒，不是不记账）', () => {
+    const s = useCostStore();
+    s.usageOf('c1').noticeMuted = true;
+    s.applyCostEvent('c1', { usedCny: 6, limitCny: 5 });
+    expect(s.costOf('c1')).toBe(6);
+  });
+
+  it('loadUsage 读回 noticeMuted（刷新/换端后静默态不丢）', async () => {
+    apiMocks.get.mockResolvedValue({ data: { conversationId: 'c1', costCny: 0.5, noticeMuted: true } });
+    const s = useCostStore();
+    await s.loadUsage('c1');
+    expect(s.usageOf('c1').noticeMuted).toBe(true);
+  });
+
+  it('★ PUT 失败返回 false 且不置静默（不假装成功）', async () => {
+    apiMocks.put.mockRejectedValue(new Error('500'));
+    const s = useCostStore();
+    expect(await s.muteNotice('c1')).toBe(false);
+    expect(s.usageOf('c1').noticeMuted).toBe(false);
+  });
+});
+
 describe('预算配置：读与存', () => {
   it('loadBudget 拉取配置', async () => {
     apiMocks.get.mockResolvedValue({ data: { enabled: true, limitCny: 12, warnRatio: 0.9, hardStopCny: 0, usdToCny: 7.2 } });

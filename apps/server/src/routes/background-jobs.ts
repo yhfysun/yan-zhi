@@ -25,6 +25,7 @@ import {
   refreshDramaProductionJob,
 } from '../services/drama-production-jobs.js';
 import { getDramaProject } from '../services/drama-store.js';
+import { enqueueRuntimeContextUpdate } from '../llm-task-manager.js';
 
 const router = Router();
 
@@ -379,6 +380,24 @@ router.post('/:id/control', async (req: Request, res: Response) => {
       data: result.job ? publicJob(result.job) : undefined,
     });
     return;
+  }
+  // ★ 用户主动 暂停/恢复（2026-12-31 用户要求）：必须让运行中的智能体知道 ——
+  //   取消走终态 wake（background-job-wake 里对 cancelled 破例直通），这里补 暂停/恢复 两个非终态动作。
+  //   运行时上下文注入，聊天流零痕迹；失败不影响控制结果本身。
+  if ((operation === 'pause' || operation === 'resume') && result.job?.conversationId) {
+    try {
+      enqueueRuntimeContextUpdate(String(result.job.conversationId), req.user!.userId, {
+        kind: 'background-job',
+        label: operation === 'pause' ? '后台任务暂停' : '后台任务恢复',
+        content: [
+          `后台任务「${result.job.title}」已被用户${operation === 'pause' ? '暂停' : '恢复'}。`,
+          operation === 'pause'
+            ? '在用户恢复它之前不会有产出，请调整计划（改用其他方案或告知用户），不要原地空等。'
+            : '它会继续执行并在完成后自动通知。',
+        ].join('\n'),
+        clientId: `jobctl:${result.job.id}:${operation}`,
+      });
+    } catch { /* 通知失败不影响控制 */ }
   }
   res.json({
     data: {

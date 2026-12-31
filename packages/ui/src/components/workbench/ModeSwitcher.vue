@@ -525,9 +525,9 @@ export default { name: 'ModeSwitcher' };
 }
 
 .mode-group-tab.active {
-  background: color-mix(in srgb, var(--group-accent) 13%, transparent);
+  background: color-mix(in srgb, var(--group-accent) 15%, transparent);
   color: var(--color-text);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--group-accent) 22%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--group-accent) 30%, transparent);
 }
 
 .mode-group-dot {
@@ -536,7 +536,7 @@ export default { name: 'ModeSwitcher' };
   flex: none;
   border-radius: 50%;
   background: var(--group-accent);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--group-accent) 12%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--group-accent) 14%, transparent);
 }
 
 .mode-group-copy {
@@ -638,17 +638,27 @@ export default { name: 'ModeSwitcher' };
 .mode-card:hover:not(:disabled),
 .mode-card:focus-visible {
   outline: none;
-  border-color: color-mix(in srgb, var(--group-accent) 38%, var(--color-border));
-  background: color-mix(in srgb, var(--group-accent) 6%, var(--color-surface));
+  border-color: color-mix(in srgb, var(--group-accent) 45%, var(--color-border));
+  background: color-mix(in srgb, var(--group-accent) 10%, transparent);
 }
 
 .mode-card:active:not(:disabled) {
   transform: translateY(1px);
 }
 
+/* ★ 2026-12-31 用户实报「模式没光了」：旧选中态是 accent 混 --color-surface 的 10%，
+ *   浅色主题下（surface≈白）几乎不可见，只剩一圈淡边。改为透明底混色（主题无关可见）
+ *   + 加一档描边强度 + 外圈辉光，让「当前模式」一眼可辨。 */
 .mode-card.active {
-  border-color: color-mix(in srgb, var(--group-accent) 46%, var(--color-border));
-  background: color-mix(in srgb, var(--group-accent) 10%, var(--color-surface));
+  border-color: color-mix(in srgb, var(--group-accent) 60%, var(--color-border));
+  background: color-mix(in srgb, var(--group-accent) 14%, transparent);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--group-accent) 16%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--group-accent) 30%, transparent);
+}
+
+.mode-card.active .mode-card-icon {
+  background: color-mix(in srgb, var(--group-accent) 20%, transparent);
 }
 
 .mode-card.disabled {

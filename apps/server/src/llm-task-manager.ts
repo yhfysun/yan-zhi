@@ -14,6 +14,9 @@ import {
   isMissingUsage,
   estimateTokens,
   PAGE_AGENT_ID,
+  PAGE_AGENT_L0_BROWSER_TOOLS,
+  PAGE_AGENT_RESIDENT_PRESENTATION_NAMES,
+  PAGE_AGENT_SUPPORT_TOOLS,
   WEB_PAGE_OPERATION_SKILL_ID,
   isWebSessionProtocol,
   summarizeExecutionReceipt,
@@ -102,6 +105,7 @@ import {
   recordStandaloneUsage, estimateUsageDetail,
 } from './services/usage-ledger.js';
 import { getPageAsset, preparePageAssetRun, recordPageAssetRun, resolvePageAssets } from './services/page-assets.js';
+import { listBackgroundJobs } from './services/background-jobs.js';
 import {
   createPublishContent,
   ensurePublishingForLegacyQueueId,
@@ -326,11 +330,13 @@ const WORKFLOW_DELIVERY_TIMEOUT_MS = 30 * 1000;
  * 单轮 ReAct 最大步数的**默认值**（智能体未配置 maxReActSteps 时生效）。
  *
  * ★ 2026-09-29：100 → 500（用户诉求「默认 500 步吧，50 步不太够啊」）。
- *   实测长任务（《驭兽斋》有声小说多章流水线）跑满 100 步后仍有大量未完成步骤 ——
- *   默认值偏小 → 频繁触顶 → 即使有自动接力也来回停顿，用户体感就是"老断"。
- * ★ 2026-10-09：500 → 1000（推文产线实测主任务 500 步也会撞顶）。用户显式配更小的值仍须尊重。
+ * ★ 2026-10-09：500 → 1000（推文产线实测主任务 500 步也会撞顶）。
+ * ★ 2026-12-31：**1000 → 0（0 = 不限步数）**（用户实报「这就 500 步了？限制去掉」——
+ *   对标 Codex / Claude Code：没有硬步数闸，靠 防失控闸门 + 费用预算 + 任务预算 + 用户停止 收口；
+ *   本批收尾保持/唤醒修复落地后，"步数不够就断"的场景已经没有存在的理由）。
+ *   显式配更小的值仍须尊重（0 也视为显式"不限"）。
  */
-const DEFAULT_MAX_REACT_STEPS = 1000;
+const DEFAULT_MAX_REACT_STEPS = 0;
 
 /**
  * 空转断路器阈值（P6 提升为模块级导出，2026-10-04）：连续 N 次空参调用判定为退化。
@@ -678,6 +684,12 @@ interface LlmTask {
   discoveredAgents?: Set<string>;
   /** 当前工具面因命名空间分页而被隐藏的命名空间；执行层据此拦住“凭名字直调未激活工具”。 */
   pagedToolNamespaces?: Set<string>;
+  /**
+   * ★ 子智能体工具面被分页隐藏的命名空间（2026-12-31）：与 pagedToolNamespaces 取并集生效。
+   *   pageAgent 作为子智能体时的 browser 族隐藏与主面隐藏互不覆盖（主面重建会重置
+   *   pagedToolNamespaces，子面的隐藏清单单独存放）。
+   */
+  subPagedToolNamespaces?: Set<string>;
   seq: number;
   step: number;
   origin?: string;
@@ -2020,6 +2032,12 @@ export function createTask(params: {
     modelType: string;
   };
   origin?: string;
+  /**
+   * 系统提示词附录（2026-12-31）：机器 → 模型的任务上下文（如后台任务唤醒全文）。
+   * ★ 与 userContent 的区别：不落消息表、不发 message:added —— 聊天流里**零痕迹**，
+   *   完成信息由智能体自己的响应带出来（用户实报"用户这边不需要文案"）。
+   */
+  systemPromptAppendix?: string;
   /** 目标模式：本任务属于哪个目标和批次。 */
   goalId?: string;
   goalBatchId?: string;
@@ -2319,7 +2337,7 @@ export async function appCreateTask(task: LlmTask, args: any): Promise<string> {
         topP: modelParams.topP,
         reasoningEffort: modelParams.reasoningEffort,
       },
-      maxSteps: modelParams.maxReActSteps || 500,
+      maxSteps: modelParams.maxReActSteps ?? 0,
       // pathGuard 同样继承父任务档位（不升级）；createTask 会对非法值兜底 ask
       pathGuard: task.pathGuard,
       executionProfile: task.executionProfile,
@@ -3079,6 +3097,33 @@ async function waitForBackgroundSubAgents(task: LlmTask): Promise<void> {
       task.abortController.signal.addEventListener('abort', onAbort, { once: true });
     });
     task.backgroundDrainWaiter = undefined;
+  }
+}
+
+/** 会话后台任务（resume 档）的就地等待上限：超过视为异常长任务，放行收尾（wake 自动续新任务兜底） */
+export const BACKGROUND_JOB_HOLD_MS = 10 * 60_000;
+
+/**
+ * 等本会话的后台 job（wakePolicy='resume' 档）到终态（2026-12-31 用户实报）。
+ *
+ * ★ 为什么必须有：此前任务可以带着"还没跑完的后台 job"直接结束，job 完成后走
+ *   resumeInNewTask —— 全上下文重建、重跑一遍，同一交付物写两份，平白烧百万 token。
+ *   就地等待期间各 job 的唤醒走运行时上下文队列，全部到齐后**一个模型步批量消化**。
+ *
+ * ★ 为什么轮询而不是事件挂起：job 终态由 wakeConversationForBackgroundJob 自己入队，
+ *   这里只需要"等它们都结束"，2s 轮询足够。
+ *
+ * @param capMs 等待上限（默认 10 分钟）；测试可注入小值
+ */
+export async function waitForConversationBackgroundJobs(task: LlmTask, capMs: number = BACKGROUND_JOB_HOLD_MS): Promise<void> {
+  const deadline = Date.now() + capMs;
+  while (Date.now() < deadline) {
+    if (task.abortController.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+    await waitIfPaused(task);
+    const active = listBackgroundJobs({ conversationId: task.conversationId, activeOnly: true, limit: 50 })
+      .filter((j) => j.wakePolicy === 'resume');
+    if (!active.length) return;
+    await new Promise<void>((r) => setTimeout(r, 2000));
   }
 }
 
@@ -4705,6 +4750,8 @@ async function runReActLoop(task: LlmTask, params: {
   opsContext?: OpsContextInput;
   /** 模式切换（four-mode 2b.5）：只注入系统提示词 */
   modeSwitch?: { from: string; to: string; fromLabel?: string; toLabel?: string };
+  /** 系统提示词附录（2026-12-31）：机器 → 模型上下文，不落消息表、聊天流零痕迹 */
+  systemPromptAppendix?: string;
 }) {
   const { conversationId: convId, userId, options } = params;
   // ★★★ 运行参数（温度/最大输出/最大步数）**每轮实时读库**，不再用创建任务时的快照。
@@ -4760,14 +4807,19 @@ async function runReActLoop(task: LlmTask, params: {
       reasoningEffort: options?.reasoningEffort ?? live.reasoningEffort ?? modelDefaults.reasoningEffort,
     };
   };
-  /** 每轮的步数预算：显式传入 > 智能体现值 > 500 */
-  const liveMaxSteps = () => {
+  /** 每轮的步数预算：显式传入 > 智能体现值 > 默认不限。
+   *  ★ 0 / 缺省 / 坏值 = **不限步数**（2026-12-31 用户拍板去掉硬步数闸；收口靠
+   *    防失控闸门 + 费用/任务预算 + 用户停止，与 Codex / Claude Code 同形态）。 */
+  const liveMaxSteps = (): number => {
+    const capOf = (v: unknown): number => {
+      const n = Number(v);
+      // 0 / 缺省 / NaN = 不限（Infinity 让 for 循环与预算提示天然退化为"无上限"）
+      return Number.isFinite(n) && n > 0 ? Math.floor(n) : Number.POSITIVE_INFINITY;
+    };
+    if (params.maxSteps !== undefined) return capOf(params.maxSteps);
     const live = readLiveParams().maxReActSteps;
-    // ★ 默认 100 → 500（2026-09-29 用户诉求：「默认 500 步吧，50 步不太够啊」）。
-    //   实测长任务（有声小说多章流水线）跑满 100 步仍有大量未完成步骤 →
-    //   默认值偏小会让任务**频繁触顶**，即使有自动接力也来回停顿。
-    //   上限仍是 500（见 clampMaxSteps），这里只是把"未配置时"的默认抬到上限。
-    return params.maxSteps || live || DEFAULT_MAX_REACT_STEPS;
+    if (live !== undefined) return capOf(live);
+    return capOf(DEFAULT_MAX_REACT_STEPS);
   };
   /** 任务预算自动停配置：会话按钮(params.taskBudget) > 智能体 config.taskBudget > 全局 > 默认(off)。
    *  ★ 每轮现读，切换/改设置下轮即生效（照 getCostBudgetConfig 现读范式）；默认全关 ⇒ 行为零变化。 */
@@ -4991,6 +5043,10 @@ async function runReActLoop(task: LlmTask, params: {
       ].join('\n');
     } else if (task.remoteWorkspaceError) {
       systemPromptBuilt += `\n\n## 远程任务目录不可用\n${task.remoteWorkspaceError}\n项目文件与命令工具已阻断，不得回退到本机目录。`;
+    }
+    // 系统提示词附录（2026-12-31）：机器 → 模型上下文，不落消息表、聊天流零痕迹
+    if (params.systemPromptAppendix) {
+      systemPromptBuilt += `\n\n${params.systemPromptAppendix}`;
     }
     // ★ 2026-12-29：稳定记忆索引 / 记忆地图 L0 不再无条件进 system 前缀，
     // 改为按需工具（api_memory_search / api_memory_outline）；本轮相关记忆仍按语义召回注入后续 system。
@@ -5945,6 +6001,21 @@ async function runReActLoop(task: LlmTask, params: {
               emit(task, { type: 'message:added', message: { id, role: 'user', content: r.text } });
             }
             continue; // 下一轮模型能看到后台结果并继续
+          }
+          // ★★★ 会话还有活跃后台任务（resume 档）⇒ 就地等它们完成再收尾（2026-12-31 用户实报
+          //   「后台还有任务就结束了」）。此前直接结束 → 每个 job 完成后 resume 一个新任务，
+          //   全上下文重建重跑：同一交付物写两份、平白烧百万 token。
+          //   等待期间 job 唤醒走运行时上下文队列，全部到齐后**一个模型步批量消化**。
+          //   零文案（用户拍板）：就地等待不发任何提示消息。
+          await waitForConversationBackgroundJobs(task);
+          if (task.abortController.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+          {
+            const stillActive = listBackgroundJobs({ conversationId: convId, activeOnly: true, limit: 50 })
+              .filter((j) => j.wakePolicy === 'resume');
+            // job 全部到终态且唤醒已入队（或用户插话）⇒ 续一轮消化；等满上限仍有活跃 job
+            // ⇒ 照旧结束（job 完成后 wake 会自动续新任务兜底），不让主循环被失控扫描无限挂死。
+            // ★ 没有新上下文时**必须**落回 finish，否则空转死循环。
+            if (!stillActive.length && (task.runtimeContextUpdates.length > 0 || task.pendingInjects.length > 0)) continue;
           }
           // 空回复兜底：模型返回空内容（常见于工具全失败，或首轮就被掐断）→ 补提示避免用户看到空白。
           // ★ 2026-10-10 修正两处（实测 20:21 用户现场"继续后又断了"）：
@@ -6986,8 +7057,10 @@ async function executeTool(
   const hiddenToolNamespace = namespaceOfTool(toolName);
   if (
     hiddenToolNamespace
-    && task.pagedToolNamespaces?.has(hiddenToolNamespace)
-    && !getActiveToolNamespaceNames(task.conversationId).includes(hiddenToolNamespace)
+    && (
+      (task.pagedToolNamespaces?.has(hiddenToolNamespace) || task.subPagedToolNamespaces?.has(hiddenToolNamespace))
+      && !getActiveToolNamespaceNames(task.conversationId).includes(hiddenToolNamespace)
+    )
   ) {
     return `工具 \`${toolName}\` 属于尚未激活的命名空间 \`${hiddenToolNamespace}\`。`
       + `请先调用 tool_catalog({ action: "activate", namespace: "${hiddenToolNamespace}" })，下一轮再调用该工具。`;
@@ -9817,6 +9890,60 @@ async function runSubAgentImpl(
     });
   }
 
+  // ★ 2026-12-31 pageAgent 子智能体工具面分级（L0 挂载 + 分族授权按需激活）：
+  //   子智能体面只认 builtin_tool_ids 挂载，不走 buildToolsForBackend 的 toolAccess 扩展 ——
+  //   若不做这一步，挂载收敛后 pageAgent 作为子智能体被委派时（= 绝大多数真实调用）
+  //   会失去全部低频族工具（run_recipe / run_script / upload / download …），novel-tuiwen
+  //   等配方发布链路直接断。做法：按 toolAccess 授权面展开 browser 族 → applyToolPresentation
+  //   分页（L0 ∪ support 常驻，未激活族隐藏）；激活经 tool_catalog 写会话状态，
+  //   executeTool 闸随即放行（执行面本轮即可直调，schema 下一轮可见——同主链路语义）。
+  let subPagedHidden: string[] = [];
+  if (canUseBrowserTools) {
+    const access = loadAgentToolAccess(task.userId, resolvedId, task.conversationId);
+    if (hasAgentToolAccess(access)) {
+      const allNames = new Set<string>(registry.names());
+      for (const list of getApiToolRegistry().values()) for (const def of list) allNames.add(def.name);
+      for (const name of expandToolAccess(access, [...allNames])) {
+        if (seen.has(name)) continue;
+        const def = registry.get(name);
+        if (def) {
+          seen.add(name);
+          subTools.push({ type: 'function', function: { name, description: def.description, parameters: def.inputSchema } });
+          continue;
+        }
+        for (const apiTools of getApiToolRegistry().values()) {
+          const apiDef = apiTools.find(t => t.name === name);
+          if (apiDef) {
+            seen.add(name);
+            subTools.push({ type: 'function', function: { name: apiDef.name, description: apiDef.description, parameters: apiDef.inputSchema } });
+            break;
+          }
+        }
+      }
+    }
+    if (PAGE_AGENT_PAGED_ENABLED && task.conversationId) {
+      const presented = applyToolPresentation(subTools, {
+        mode: toolPresentationModeFromEnv() === 'full' ? 'full' : 'paged',
+        activatedNamespaces: getActiveToolNamespaceNames(task.conversationId),
+        residentNames: PAGE_AGENT_RESIDENT_PRESENTATION_NAMES,
+      });
+      if (presented.pageApplied) {
+        subTools.length = 0;
+        subTools.push(...presented.tools);
+        subPagedHidden = presented.hiddenNamespaces;
+        // 子面隐藏清单并入任务级集合（与主面 pagedToolNamespaces 并集生效，互不覆盖）
+        task.subPagedToolNamespaces = new Set([
+          ...(task.subPagedToolNamespaces || []),
+          ...subPagedHidden,
+        ]);
+        logger.info(
+          `[tool-presentation][sub] conv=${task.conversationId} sub=${resolvedId} tools=${presented.estimatedTokensBefore}->${presented.estimatedTokensAfter}`
+          + ` hidden=${presented.hiddenNamespaces.join(',') || '-'}`,
+        );
+      }
+    }
+  }
+
   // 子智能体只要具备浏览器/命令执行能力，也必须看得见统一后台任务状态与控制入口；
   // 否则它启动大文件下载或打包后只能重复启动，或误以为任务已经丢失。
   if (builtinIds.some(name => name.startsWith('browser_') || name === 'python_exec' || name === 'cmd_exec')) {
@@ -12017,11 +12144,16 @@ function buildCustomToolDescLines(agentId: string | null, userId: string, includ
 /** B1-3：这 4 个元工具由 tool_catalog 单一入口替代常驻，执行面仍保留兼容旧调用 */
 const CONSOLIDATED_DISCOVERY_TOOLS = new Set(['tool_list', 'tool_search', 'tool_detail', 'tool_activate']);
 
-/** pageAgent 主能力保底：低信号任务文本下仍能完成「看页 → 操作 → 等待 → 验证」最小闭环。 */
-const PAGE_AGENT_MINIMUM_BROWSER_TOOLS = [
-  'browser_click', 'browser_type', 'browser_get_page_content', 'browser_get_tabs',
-  'browser_wait_for', 'browser_screenshot', 'browser_new_tab', 'browser_run_page_operation',
-] as const;
+/**
+ * pageAgent 主能力保底（2026-12-31 与 L0 同源）：低信号任务文本下仍能完成
+ * 「看页 → 操作 → 等待 → 验证」最小闭环。分页开启时它只是双保险
+ * （L0 已由 presentation residentNames + route coreNames 双重豁免）；
+ * 分页关闭（YZ_PAGE_AGENT_PAGED=0）时它是唯一的 browser 保底。
+ */
+const PAGE_AGENT_MINIMUM_BROWSER_TOOLS = PAGE_AGENT_L0_BROWSER_TOOLS;
+
+/** pageAgent 工具面分页灰度开关：YZ_PAGE_AGENT_PAGED=0 回到「全量可见 + 相关性裁剪」旧行为。 */
+const PAGE_AGENT_PAGED_ENABLED = process.env.YZ_PAGE_AGENT_PAGED !== '0';
 
 export function buildToolsForBackend(agentId: string | null, userId: string, opts?: {
   conversationId?: string | null;
@@ -12273,17 +12405,23 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
   const consolidatedTools = tools.filter((t) => !CONSOLIDATED_DISCOVERY_TOOLS.has(String(t?.function?.name || '')));
 
   // 5.9) 工具命名空间分页：先按会话已激活命名空间收掉重工具族，再做相关性裁剪。
+  // ★ 2026-12-31 pageAgent 纳入分页（YZ_PAGE_AGENT_PAGED=0 回退旧行为）：
+  //   browser_* 已细分 L0（browser-core，永不分页）+ 3 个功能族（read/work/automation），
+  //   L0 ∪ support 走 residentNames 永不隐藏；未激活族由 runtime 闸引导 tool_catalog 激活。
+  const activeToolNamespaces = opts?.conversationId
+    ? getActiveToolNamespaceNames(opts.conversationId)
+    : [];
+  const pageAgentPaged = agentId === PAGE_AGENT_ID && PAGE_AGENT_PAGED_ENABLED;
   const presentedTools = applyToolPresentation(consolidatedTools, {
     // 有分类授权的内置角色强制分页：首轮只给 L0 + 角色常驻 + 已激活分类，
     // 否则 auto 模式在工具数未超 40 时会把授权分类全部放出（违背「最多十几个」）。
     mode: toolPresentationModeFromEnv() === 'full'
       ? 'full'
-      : (hasAccess ? 'paged' : toolPresentationModeFromEnv()),
-    activatedNamespaces: opts?.conversationId
-      ? getActiveToolNamespaceNames(opts.conversationId)
-      : [],
-    // pageAgent 本来就只以 browser_* 为主工作面，不能把它的主工具全扣在激活门后。
-    enabled: !!opts?.conversationId && agentId !== PAGE_AGENT_ID,
+      : (pageAgentPaged || hasAccess ? 'paged' : toolPresentationModeFromEnv()),
+    activatedNamespaces: activeToolNamespaces,
+    // 旧注释（12-30）：pageAgent 不能把主工具全扣在激活门后 —— 现由 L0 常驻 + 细分族解决。
+    enabled: !!opts?.conversationId && (pageAgentPaged || agentId !== PAGE_AGENT_ID),
+    residentNames: pageAgentPaged ? PAGE_AGENT_RESIDENT_PRESENTATION_NAMES : undefined,
   });
   if (presentedTools.pageApplied) {
     logger.info(
@@ -12308,11 +12446,25 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
       })
     : presentedTools.tools;
   const routed = dynamicToolRoute(routedPool, opts?.userContent, {
-    // pageAgent 已跳过命名空间分页，且主能力不能被泛化任务文本裁光（2026-12-30 实测
-    // 「帮我处理一个任务」时 browser_* 归零）。保底最小浏览器操作面，不扩阈值。
+    // pageAgent 主能力保底（与 L0 同源）：泛化任务文本裁不掉「看页→操作→等待→验证」闭环。
     minimumTools: agentId === PAGE_AGENT_ID ? PAGE_AGENT_MINIMUM_BROWSER_TOOLS : undefined,
-    // pageAgent 的 12 个 L0 底座 + 8 个浏览器主能力需要独立预算，避免被通用 3000 截断操作类工具
-    tokenBudget: agentId === PAGE_AGENT_ID ? 6000 : undefined,
+    // pageAgent 的 L0 闭环 + support 底座 + 3 个已激活族需要独立预算，避免被通用 3000 截断操作类工具
+    tokenBudget: agentId === PAGE_AGENT_ID ? 8000 : undefined,
+    // ★ 分页开启时（2026-12-31）：常驻面 ~30 个 > 默认阈值 20，必须抬阈值；
+    //   coreNames 豁免 L0 ∪ support ∪ 已激活族 —— 已激活的工具不能被相关性二次裁掉（否则激活白做）。
+    threshold: pageAgentPaged ? 46 : undefined,
+    coreNames: pageAgentPaged
+      ? (() => {
+          const names = new Set<string>([...PAGE_AGENT_RESIDENT_PRESENTATION_NAMES]);
+          const activeSet = new Set(activeToolNamespaces);
+          for (const t of routedPool as any[]) {
+            const n = String(t?.function?.name || '');
+            if (!n) continue;
+            if (activeSet.has(namespaceOfTool(n))) names.add(n);
+          }
+          return names;
+        })()
+      : undefined,
   });
   if (routed.dropped.length) {
     logger.info(`[tool-router] 工具面 ${routedPool.length} > 阈值，按任务相关性裁剪 ${routed.dropped.length} 个: ${routed.dropped.join('、')}`);

@@ -24,13 +24,19 @@ async function ensureConversation(): Promise<void> {
 }
 
 describe('首轮工具面 ≤16 + 分类授权按需激活', () => {
-  it('★ 所有内置智能体常驻挂载不超过 16 个', async () => {
+  it('★ 所有内置智能体常驻挂载不超过 16 个（pageAgent 豁免：L0 闭环 11 + support 底座 17 = 26）', async () => {
     const { db } = await import('../src/db.js');
     const rows = db.prepare("SELECT id, builtin_tool_ids FROM agent WHERE id LIKE 'a_builtin_%' OR id = 'a_default_assistant'")
       .all() as Array<{ id: string; builtin_tool_ids?: string | null }>;
     expect(rows.length).toBeGreaterThan(20);
     for (const row of rows) {
       const ids: string[] = JSON.parse(row.builtin_tool_ids || '[]');
+      if (row.id === 'a_builtin_page_agent') {
+        // ★ 2026-12-31 工具面分级：pageAgent 常驻挂载 = L0 browser（11）+ support（17）。
+        //   子智能体工具面只认 builtin_tool_ids（不走 toolAccess 扩展），L0/support 必须实挂。
+        expect(ids.length, 'pageAgent 常驻挂载应为 L0+support=26').toBe(26);
+        continue;
+      }
       expect(ids.length, `${row.id} 常驻挂载 ${ids.length} > 16`).toBeLessThanOrEqual(16);
     }
   });
@@ -78,5 +84,76 @@ describe('首轮工具面 ≤16 + 分类授权按需激活', () => {
     expect(prompt).toContain('media（媒体·音视频·图像）');
     expect(prompt).toContain('tool_catalog');
     expect(prompt).not.toContain('api_video_generate');
+  });
+
+  it('★ pageAgent 工具面分级：L0+support 常驻，未激活族隐藏，activate 后恢复（2026-12-31）', async () => {
+    await ensureConversation();
+    const { buildToolsForBackend } = await import('../src/llm-task-manager.js');
+    const { PAGE_AGENT_L0_BROWSER_TOOLS, PAGE_AGENT_PAGED_BROWSER_FAMILIES } = await import('@yan-zhi/shared');
+
+    // 未激活态：L0 全在 + support 底座在 + tool_catalog 在；三个族全部隐藏
+    // （includeUiTools=true：交互任务带前端在线，task_plan/image_analyze 等 UI 工具才进面）
+    const base = buildToolsForBackend('a_builtin_page_agent', 'guest', {
+      conversationId: CONV,
+      includeUiTools: true,
+      userContent: '帮我处理一个任务',
+    }).map((t: any) => t.function.name);
+    for (const l0 of PAGE_AGENT_L0_BROWSER_TOOLS) {
+      expect(base, `L0 工具 ${l0} 必须常驻`).toContain(l0);
+    }
+    expect(base).toContain('tool_catalog');
+    expect(base).toContain('task_plan');
+    expect(base).toContain('file_read');
+    for (const family of Object.values(PAGE_AGENT_PAGED_BROWSER_FAMILIES)) {
+      for (const tool of family) {
+        expect(base, `未激活族工具 ${tool} 不应出现在首轮工具面`).not.toContain(tool);
+      }
+    }
+
+    // 泛化任务文本（12-30 回归场景）：L0 不能被 route 裁掉
+    expect(base).toContain('browser_click');
+    expect(base).toContain('browser_fill_form');
+
+    // 激活 browser-work 族：下一轮 run_script / upload 出现，且其他族仍隐藏
+    const { activateConversationToolNamespace } = await import('../src/services/conversation-tool-state.js');
+    activateConversationToolNamespace(CONV, 'browser-work');
+    const opened = buildToolsForBackend('a_builtin_page_agent', 'guest', {
+      conversationId: CONV,
+      includeUiTools: true,
+      userContent: '帮我处理一个任务',
+    }).map((t: any) => t.function.name);
+    for (const tool of PAGE_AGENT_PAGED_BROWSER_FAMILIES['browser-work']) {
+      expect(opened, `激活后 ${tool} 应恢复可见`).toContain(tool);
+    }
+    expect(opened, '未激活的 browser-automation 族仍隐藏').not.toContain('browser_run_recipe');
+    expect(opened, '未激活的 browser-read 族仍隐藏').not.toContain('browser_get_dom');
+  });
+
+  it('★ tool_catalog list 支持分页：pageAgent 全量 browser 族可完整枚举（2026-12-31）', async () => {
+    await ensureConversation();
+    const { executeApiTool } = await import('../src/mcp/api-tool-executor.js');
+    const { PAGE_AGENT_BROWSER_TOOLS } = await import('@yan-zhi/shared');
+    // 翻完所有页收集工具，断言不重不漏覆盖全量 browser_*
+    const seen = new Set<string>();
+    let page = 1;
+    let header = '';
+    for (let i = 0; i < 20; i++) {
+      const r = await executeApiTool('tool_catalog', { action: 'list', category: 'browser', page }, 'guest', 'a_builtin_page_agent', undefined, CONV);
+      const body = JSON.parse(r.content?.[0]?.text || '{}');
+      header = String(body.text || '');
+      for (const m of header.matchAll(/^- ([a-z0-9_]+)/gim)) seen.add(m[1]);
+      const totalPages = Number(header.match(/第 \d+\/(\d+) 页/)?.[1] || 1);
+      if (page >= totalPages) break;
+      page += 1;
+    }
+    expect(header, '分页头应存在').toMatch(/共 \d+ 个，第 \d+\/\d+ 页/);
+    const missing = PAGE_AGENT_BROWSER_TOOLS.filter((n) => !seen.has(n));
+    expect(missing, `分页枚举漏掉的 browser_* 工具：${missing.join(', ')}`).toEqual([]);
+    // detail 能查到分页族内工具（detail 返回结构化 JSON：name/description/参数 schema）
+    const detail = await executeApiTool('tool_catalog', { action: 'detail', toolName: 'browser_run_recipe' }, 'guest', 'a_builtin_page_agent', undefined, CONV);
+    const detailBody = JSON.parse(detail.content?.[0]?.text || '{}');
+    expect(detailBody.name).toBe('browser_run_recipe');
+    expect(detailBody.found).toBe(true);
+    expect(String(detailBody.description)).toContain('确定性配方');
   });
 });
