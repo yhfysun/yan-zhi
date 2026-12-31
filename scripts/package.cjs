@@ -85,6 +85,7 @@
  * ★ 安卓路径会自动复用新鲜的 `apps/server/dist`（跳过编译）；陈旧则先真编译。
  */
 const fs = require('node:fs');
+const { safeRmSync } = require('./lib/safe-remove.cjs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const readline = require('node:readline');
@@ -240,7 +241,7 @@ function prepareLearningContentSelection() {
     args.push(`--subjects=${subjects.join(',')}`, '--default=excluded');
   }
   if (fs.existsSync(CONTENT_OUT_DIR)) {
-    fs.rmSync(CONTENT_OUT_DIR, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+    safeRmSync(CONTENT_OUT_DIR, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
   }
   const pnpm = resolvePnpm([
     '--filter',
@@ -625,7 +626,7 @@ const spin = (ms) => { const end = Date.now() + ms; while (Date.now() < end) {} 
 
 /** rename 带锁重试：仅对 LOCK_CODES 重试，其余错误立即抛出 */
 function moveWithRetry(src, dest, retries = 4, delayMs = 1200) {
-  fs.rmSync(dest, { recursive: true, force: true });
+  safeRmSync(dest, { recursive: true, force: true });
   for (let i = 0; ; i++) {
     try {
       fs.renameSync(src, dest);
@@ -1723,7 +1724,7 @@ function cleanupTmp() {
   if (KEEP_TMP || DRY || !tmpBackupDir) return;
   step('清理临时备份');
   try {
-    fs.rmSync(tmpBackupDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 300 });
+    safeRmSync(tmpBackupDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 300 });
     if (fs.existsSync(tmpBackupDir)) throw new Error('目录仍存在（可能被句柄占用）');
     ok('已清理临时备份');
   } catch (e) {
@@ -1753,7 +1754,7 @@ function cleanStaleBuildArtifacts() {
       if (name.startsWith('_pkgbak_') || /^_pkg_.*\.ps1$/.test(name)) {
         const p = path.join(TMP, name);
         try {
-          fs.rmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 300 });
+          safeRmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 300 });
           removed.push(p);
         } catch { /* 占用则跳过，下次再清 */ }
       }
@@ -1766,7 +1767,7 @@ function cleanStaleBuildArtifacts() {
       if (/^dist-release-\d{10,}$/.test(name)) {
         const p = path.join(ROOT, name);
         try {
-          fs.rmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 300 });
+          safeRmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 300 });
           removed.push(p);
         } catch { /* 占用则跳过，下次再清 */ }
       }
@@ -1788,7 +1789,7 @@ function cleanFreshRoot() {
   if (!fs.existsSync(p)) return;
   step('清理换根产物目录');
   try {
-    fs.rmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 300 });
+    safeRmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 300 });
     ok(`已清理换根目录 ${FRESH_ROOT_USED}（交付物已拷回 ${DEFAULT_RELEASE_ROOT}/）`);
   } catch {
     warn(`换根目录清理失败，可手动删除: ${path.relative(ROOT, p)}`);
@@ -1855,7 +1856,7 @@ function cleanFreshRoot() {
     ok('selection.manifest.json 已生成');
   } else if (CONTENT_FLAG === null && !DRY && fs.existsSync(CONTENT_OUT_DIR)) {
     step('清理上次科目选择清单');
-    fs.rmSync(CONTENT_OUT_DIR, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+    safeRmSync(CONTENT_OUT_DIR, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
     ok('已恢复全量科目模式');
   }
 

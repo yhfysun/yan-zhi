@@ -29,6 +29,7 @@
  *   --fail-on-leak    未选插件入口没裁干净时非零退出
  */
 const fs = require('node:fs');
+const { safeRmSync } = require('./lib/safe-remove.cjs');
 const path = require('node:path');
 const {
   pruneServerDist,
@@ -169,7 +170,7 @@ function main() {
         throw new Error('--to 不能等于 apps/server/dist（会污染共享产物）');
       }
     }
-    if (fs.existsSync(to)) fs.rmSync(to, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    if (fs.existsSync(to)) safeRmSync(to, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     copyTree(from, to);
     distRoot = to;
     log(`[prune-backend] 已拷贝副本: ${path.relative(ROOT, from)} → ${path.relative(ROOT, to)}`);

@@ -7,6 +7,7 @@
  */
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const { safeRmSync } = require('./lib/safe-remove.cjs');
 const path = require('node:path');
 
 const root = path.resolve(__dirname, '..');
@@ -35,7 +36,7 @@ function sha256(file) {
 }
 
 function main() {
-  if (fs.existsSync(transferDir)) fs.rmSync(transferDir, { recursive: true, force: true });
+  if (fs.existsSync(transferDir)) safeRmSync(transferDir, { recursive: true, force: true });
   const files = [];
   for (const name of apkNames) files.push(copyRequired(path.join(apkDir, name), path.join(transferDir, 'apk')));
   for (const name of signingNames) {

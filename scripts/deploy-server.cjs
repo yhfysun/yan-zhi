@@ -16,6 +16,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { assertReleaseReady } = require('./release-metadata.cjs');
+const { safeRmSync } = require('./lib/safe-remove.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const CONFIG_FILE = path.join(__dirname, 'deploy-server.config.json');
@@ -265,7 +266,7 @@ function buildServerCodePackage() {
   const stamp = `${Date.now()}-${process.pid}`;
   const stage = path.join(SERVER_CODE_OUT_ROOT, `.stage-${stamp}`);
   const archive = path.join(SERVER_CODE_OUT_ROOT, `yan-zhi-server-app-${stamp}.tar.gz`);
-  fs.rmSync(stage, { recursive: true, force: true });
+  safeRmSync(stage, { recursive: true, force: true });
   fs.mkdirSync(stage, { recursive: true });
   try {
     fs.cpSync(distDir, path.join(stage, 'dist'), { recursive: true, force: true });
@@ -284,7 +285,7 @@ function buildServerCodePackage() {
     }
     run('tar', ['-czf', tarPath(archive), '-C', tarPath(stage), '.']);
   } finally {
-    fs.rmSync(stage, { recursive: true, force: true });
+    safeRmSync(stage, { recursive: true, force: true });
   }
   return archive;
 }

@@ -14,6 +14,7 @@
  */
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const { safeRmSync } = require('./lib/safe-remove.cjs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
@@ -385,9 +386,9 @@ function stagePackage({ outRoot, stageDir, withWeb, withNode, withPython, name, 
   const stage = path.join(stageRoot, identity.base);
   fs.mkdirSync(stageRoot, { recursive: true });
   if (path.resolve(stageRoot) !== path.resolve(outRoot)) {
-    fs.rmSync(path.join(outRoot, identity.base), { recursive: true, force: true });
+    safeRmSync(path.join(outRoot, identity.base), { recursive: true, force: true });
   }
-  fs.rmSync(stage, { recursive: true, force: true });
+  safeRmSync(stage, { recursive: true, force: true });
   fs.mkdirSync(stage, { recursive: true });
 
   copyDir(path.join(SERVER_DIR, 'dist'), path.join(stage, 'dist'), 'server dist');
@@ -436,8 +437,8 @@ function stagePackage({ outRoot, stageDir, withWeb, withNode, withPython, name, 
 function archivePackage({ outRoot, stage, identity }) {
   const archive = path.join(outRoot, identity.archiveName);
   const shaFile = path.join(outRoot, identity.sha256Name);
-  fs.rmSync(archive, { force: true });
-  fs.rmSync(shaFile, { force: true });
+  safeRmSync(archive, { force: true });
+  safeRmSync(shaFile, { force: true });
   run('tar', ['-czf', archive, '-C', path.dirname(stage), path.basename(stage)]);
   const digest = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
   fs.writeFileSync(shaFile, `${digest}  ${identity.archiveName}\n`, 'utf8');

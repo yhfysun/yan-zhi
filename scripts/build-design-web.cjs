@@ -11,6 +11,7 @@
  */
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
+const { safeRmSync } = require('./lib/safe-remove.cjs');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -34,12 +35,12 @@ function removeUnneededPublicOutput() {
   const keepTopLevel = new Set(['index.html', 'logo.png', 'assets', 'design-studio']);
   for (const entry of fs.readdirSync(OUT_DIR)) {
     if (keepTopLevel.has(entry)) continue;
-    fs.rmSync(path.join(OUT_DIR, entry), { recursive: true, force: true });
+    safeRmSync(path.join(OUT_DIR, entry), { recursive: true, force: true });
   }
 }
 
 function main() {
-  fs.rmSync(OUT_DIR, { recursive: true, force: true });
+  safeRmSync(OUT_DIR, { recursive: true, force: true });
   const nodeOptions = process.env.NODE_OPTIONS || '--max-old-space-size=8192';
   run(
     process.execPath,
