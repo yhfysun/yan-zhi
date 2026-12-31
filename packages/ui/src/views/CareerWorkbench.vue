@@ -434,6 +434,11 @@
       @add-story="openStoryDialog()"
       @edit-story="openStoryDialog"
     />
+    <CareerInterviewStudio
+      v-else-if="activeTab === 'interview'"
+      :jobs="jobs"
+      @toast="toastMessage = $event"
+    />
     <CareerAnalytics
       v-else
       :jobs="jobs"
@@ -551,6 +556,7 @@ import {
   FileBadge2,
   Link2,
   MessagesSquare,
+  Mic,
   RefreshCw,
   Settings2,
   ShieldCheck,
@@ -575,6 +581,7 @@ import CareerBrowserPreview from '../components/career/CareerBrowserPreview.vue'
 import CareerJobDiscovery from '../components/career/CareerJobDiscovery.vue';
 import CareerDiscoveryPreview from '../components/career/CareerDiscoveryPreview.vue';
 import CareerAiRecommendations from '../components/career/CareerAiRecommendations.vue';
+import CareerInterviewStudio from '../components/career/CareerInterviewStudio.vue';
 import { getPlatformAdapter } from '@yan-zhi/core';
 import { extractResumeText, parseResumeText } from '../components/career/career-resume-parser';
 import { importCareerChatResumes } from '../components/career/career-chat-resume';
@@ -617,7 +624,7 @@ import { leadOf, setLead } from '../stores/mode';
 import { useChatStore } from '../stores/chat';
 import '../components/career/career-workbench.css';
 
-type CareerTab = 'jobs' | 'resume' | 'stories' | 'analytics';
+type CareerTab = 'jobs' | 'resume' | 'stories' | 'interview' | 'analytics';
 const ChatMessageList = defineAsyncComponent(() => import('../components/chat/ChatMessageList.vue'));
 const ChatInputArea = defineAsyncComponent(() => import('../components/chat/ChatInputArea.vue'));
 const ChatDialogs = defineAsyncComponent(() => import('../components/chat/ChatDialogs.vue'));
@@ -629,6 +636,7 @@ const tabs = [
   { key: 'jobs' as const, label: '职位漏斗', shortLabel: '职位', icon: BriefcaseBusiness },
   { key: 'resume' as const, label: '简历资产', shortLabel: '简历', icon: FileBadge2 },
   { key: 'stories' as const, label: '面试故事', shortLabel: '故事', icon: MessagesSquare },
+  { key: 'interview' as const, label: '模拟面试', shortLabel: '模拟', icon: Mic },
   { key: 'analytics' as const, label: '求职复盘', shortLabel: '复盘', icon: ChartNoAxesCombined },
 ];
 const activeTab = ref<CareerTab>('jobs');
