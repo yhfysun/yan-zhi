@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from 'express';
+import * as http from 'node:http';
 import { authMiddleware } from '../auth.js';
 import { db } from '../db.js';
 import {
@@ -8,6 +9,8 @@ import {
   findGenericPlatform,
   isGenericSubscriptionPresetKey,
 } from '../services/subscription-generic-adapter.js';
+import { ensureTencentFromLocal, readLocalTencentAuth } from '../services/subscription-tencent-local.js';
+import { syncTraeModels } from '../services/subscription-trae.js';
 import { listSubscriptionAdapterPresetKeys } from '../services/subscription-adapters.js';
 import {
   cancelCodexLogin,
@@ -164,6 +167,205 @@ router.delete('/generic/platform/:presetKey', (req: Request, res: Response) => {
   db.prepare('DELETE FROM model WHERE platform_id = ? AND user_id = ?').run(platform.id, uid);
   db.prepare('DELETE FROM platform WHERE id = ? AND user_id = ?').run(platform.id, uid);
   res.json({ ok: true });
+});
+
+/* ── 腾讯系（CodeBuddy / WorkBuddy）本机登录态接入 ──
+ * ★ 只读本机桌面客户端自己的登录文件（*.info），不做登录、不碰密码；
+ *   临期自动用 refreshToken 刷新并原子写回原文件（与桌面端自身行为一致）。 */
+
+router.get('/generic/tencent/local-status', async (req: Request, res: Response) => {
+  try {
+    const auth = await readLocalTencentAuth();
+    if (!auth) {
+      res.json({ data: { found: false } });
+      return;
+    }
+    res.json({
+      data: {
+        found: true,
+        account: auth.nickname || auth.uid || 'local',
+        uid: auth.uid,
+        enterpriseId: auth.enterpriseId,
+        expiresAt: auth.expiresAt,
+        nearExpiry: Date.now() + 60_000 >= auth.expiresAt,
+        file: auth.file,
+      },
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error?.message || '读取本机登录态失败' });
+  }
+});
+
+router.post('/generic/tencent/import-local', async (req: Request, res: Response) => {
+  const presetKey = String(req.body?.presetKey || 'codebuddy-subscription');
+  if (presetKey !== 'codebuddy-subscription' && presetKey !== 'workbuddy-subscription') {
+    res.status(400).json({ error: '腾讯系仅支持 codebuddy-subscription / workbuddy-subscription' });
+    return;
+  }
+  try {
+    const result = await ensureTencentFromLocal(userId(req), presetKey, {
+      ...(Array.isArray(req.body?.modelIds) ? { modelIds: req.body.modelIds.map((m: unknown) => String(m)) } : {}),
+    });
+    res.json({ data: result });
+  } catch (error: any) {
+    res.status(400).json({ error: error?.message || '导入腾讯本机登录态失败' });
+  }
+});
+
+/* ── Trae CN（官方授权 + AES-GCM 信封协议 + 每日签到）──
+ * ★ 授权走官方页面由用户人工完成；签到只经显式调用（不自动签）；
+ *   风控码 4017 直接停止请求，不重试。 */
+
+const traePendingLogins = new Map<string, {
+  userId: string;
+  attemptId: string;
+  traceId: string;
+  identityPromise: Promise<import('../services/subscription-trae.js').TraeIdentity>;
+  status: 'pending' | 'connected' | 'error';
+  servers: http.Server[];
+  timer: NodeJS.Timeout;
+  error?: string;
+}>();
+
+router.post('/trae/auth/start', async (req: Request, res: Response) => {
+  const { resolveTraeIdentity, buildTraeAuthorizationUrl, credentialFromTraeCallback, persistTraeCredential } =
+    await import('../services/subscription-trae.js');
+  const uid = userId(req);
+  const attemptId = `trae_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const traceId = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+  const identity = await resolveTraeIdentity();
+  const port = 1458;
+  const servers: http.Server[] = [];
+  const entry = {
+    userId: uid,
+    attemptId,
+    traceId,
+    identityPromise: Promise.resolve(identity),
+    status: 'pending' as const,
+    servers,
+    timer: setTimeout(() => {
+      const pending = traePendingLogins.get(attemptId);
+      if (pending && pending.status === 'pending') {
+        pending.status = 'error';
+        pending.error = '授权超时（180 秒内未收到官方回调）';
+      }
+      for (const s of servers) s.close();
+    }, 180_000),
+  };
+  traePendingLogins.set(attemptId, entry as any);
+
+  const handleCallback = async (query: URLSearchParams, respond: (html: string) => void): Promise<void> => {
+    const pending = traePendingLogins.get(attemptId);
+    try {
+      const credential = await credentialFromTraeCallback(query);
+      persistTraeCredential(uid, credential);
+      // 目录拉取失败不回滚授权：默认清单已铺底，用户可在设置里手动刷新
+      try {
+        await syncTraeModels(uid);
+      } catch { /* 默认清单兜底 */ }
+      if (pending) pending.status = 'connected';
+      respond('<!doctype html><meta charset="utf-8"><h1>Trae 授权成功</h1><p>可以关闭此页面并返回言智。</p>');
+    } catch (error: any) {
+      if (pending) {
+        pending.status = 'error';
+        pending.error = error?.message || '授权失败';
+      }
+      respond(`<!doctype html><meta charset="utf-8"><h1>Trae 授权失败</h1><p>${String(error?.message || '授权失败').replace(/[<>&]/g, '')}</p>`);
+    } finally {
+      for (const s of servers) s.close();
+      clearTimeout((traePendingLogins.get(attemptId) as any)?.timer);
+    }
+  };
+
+  try {
+    const server = http.createServer((request, response) => {
+      const url = new URL(String(request.url), 'http://127.0.0.1');
+      if (url.pathname === '/authorize') {
+        void handleCallback(url.searchParams, (html) => {
+          response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+          response.end(html);
+        });
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, '127.0.0.1', () => resolve());
+    });
+    servers.push(server);
+    const callbackUrl = `http://127.0.0.1:${port}/authorize`;
+    const authUrl = buildTraeAuthorizationUrl(callbackUrl, identity, traceId);
+    res.status(201).json({ data: { attemptId, authUrl, callbackUrl, expiresAt: Date.now() + 180_000 } });
+  } catch (error: any) {
+    clearTimeout(entry.timer);
+    traePendingLogins.delete(attemptId);
+    res.status(500).json({ error: error?.message || '发起 Trae 授权失败' });
+  }
+});
+
+router.get('/trae/auth/:attemptId', (req: Request, res: Response) => {
+  const pending = traePendingLogins.get(req.params.attemptId);
+  if (!pending || pending.userId !== userId(req)) {
+    res.status(404).json({ error: '授权尝试不存在或已过期' });
+    return;
+  }
+  res.json({ data: { status: pending.status, ...(pending.error ? { error: pending.error } : {}) } });
+});
+
+router.delete('/trae/auth/:attemptId', (req: Request, res: Response) => {
+  const pending = traePendingLogins.get(req.params.attemptId);
+  if (!pending || pending.userId !== userId(req)) {
+    res.status(404).json({ error: '授权尝试不存在或已过期' });
+    return;
+  }
+  pending.status = 'error';
+  pending.error = '已取消';
+  for (const s of pending.servers) s.close();
+  clearTimeout(pending.timer);
+  traePendingLogins.delete(req.params.attemptId);
+  res.json({ ok: true });
+});
+
+router.get('/trae/usage', async (req: Request, res: Response) => {
+  try {
+    const { loadTraeCredentialOrThrow, fetchTraeUsage } = await import('../services/subscription-trae.js');
+    const credential = await (loadTraeCredentialOrThrow ?? (async () => {
+      throw new Error('unreachable');
+    })())(userId(req));
+    res.json({ data: await fetchTraeUsage(credential) });
+  } catch (error: any) {
+    res.status(400).json({ error: error?.message || '读取 Trae 余额失败' });
+  }
+});
+
+router.post('/trae/refresh-models', async (req: Request, res: Response) => {
+  try {
+    const mod = await import('../services/subscription-trae.js');
+    res.json({ data: { models: await mod.syncTraeModels(userId(req)) } });
+  } catch (error: any) {
+    res.status(400).json({ error: error?.message || '刷新 Trae 模型目录失败' });
+  }
+});
+
+router.get('/trae/checkin', async (req: Request, res: Response) => {
+  try {
+    const mod = await import('../services/subscription-trae.js');
+    const credential = await mod.loadTraeCredentialOrThrow(userId(req));
+    res.json({ data: await mod.fetchTraeCheckinStatus(credential) });
+  } catch (error: any) {
+    res.status(400).json({ error: error?.message || '读取 Trae 签到状态失败' });
+  }
+});
+router.post('/trae/checkin/claim', async (req: Request, res: Response) => {
+  try {
+    const mod = await import('../services/subscription-trae.js');
+    const credential = await mod.loadTraeCredentialOrThrow(userId(req));
+    res.json({ data: await mod.claimTraeCheckin(credential) });
+  } catch (error: any) {
+    res.status(400).json({ error: error?.message || 'Trae 签到失败' });
+  }
 });
 
 export default router;

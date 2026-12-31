@@ -12,6 +12,7 @@ import type { ChatChunk } from '@yan-zhi/shared';
 import type { ToolChoiceOption } from '@yan-zhi/core';
 import { streamCodexSubscriptionChat } from './subscription-codex-adapter.js';
 import { streamGenericSubscriptionChat, GENERIC_SUBSCRIPTION_PROVIDERS } from './subscription-generic-adapter.js';
+import { streamTraeSubscriptionChat } from './subscription-trae.js';
 
 export interface SubscriptionStreamInput {
   userId: string;
@@ -65,3 +66,6 @@ registerSubscriptionAdapter('codex-subscription', streamCodexSubscriptionChat);
 for (const meta of GENERIC_SUBSCRIPTION_PROVIDERS) {
   registerSubscriptionAdapter(meta.presetKey, streamGenericSubscriptionChat);
 }
+
+// ---- 已接入 provider：Trae CN（官方授权页 + AES-GCM 信封 + SSE 帧协议，来源见 subscription-trae.ts）----
+registerSubscriptionAdapter('trae-subscription', streamTraeSubscriptionChat);

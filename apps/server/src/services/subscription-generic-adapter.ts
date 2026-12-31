@@ -23,10 +23,10 @@ export interface GenericSubscriptionProviderMeta {
   provider: 'generic';
 }
 
-/** C 类渠道清单（注册表与设置页共用单一来源；端点一律由用户在创建时提供） */
+/** C 类渠道清单（注册表与设置页共用单一来源；端点一律由用户在创建时提供）
+ * ★ trae 已升级为专属 adapter（subscription-trae.ts），不再走 generic 手填 */
 export const GENERIC_SUBSCRIPTION_PROVIDERS: GenericSubscriptionProviderMeta[] = [
   { presetKey: 'codebuddy-subscription', displayName: 'CodeBuddy 订阅账号', provider: 'generic' },
-  { presetKey: 'trae-subscription', displayName: 'Trae 订阅账号', provider: 'generic' },
   { presetKey: 'qcode-subscription', displayName: 'QCode 订阅账号', provider: 'generic' },
   { presetKey: 'qwen-office-subscription', displayName: '千问办公账号', provider: 'generic' },
   { presetKey: 'workbuddy-subscription', displayName: 'WorkBuddy 账号', provider: 'generic' },
@@ -47,6 +47,12 @@ function genericPlatformId(userId: string, presetKey: string): string {
 export interface GenericCredential {
   apiKey: string;
   baseUrl: string;
+  /**
+   * 额外鉴权头（2026-12-31 腾讯系接入）：如 CodeBuddy/WorkBuddy 的
+   * x-user-id / x-enterprise-id / x-tenant-id / x-domain。请求时合并到
+   * 默认头之后（可覆盖）；加密后随凭据一起落库，绝不出服务端。
+   */
+  headers?: Record<string, string>;
 }
 
 /** 平台行（generic provider） */
@@ -77,7 +83,7 @@ export function findGenericAccount(userId: string, platformId: string): { id: st
 export async function ensureGenericPlatform(
   userId: string,
   presetKey: string,
-  input: { baseUrl: string; apiKey: string; modelIds?: string[]; displayName?: string },
+  input: { baseUrl: string; apiKey: string; modelIds?: string[]; displayName?: string; headers?: Record<string, string> },
 ): Promise<{ platformId: string; enabled: boolean; models: string[] }> {
   const meta = genericProviderMeta(presetKey);
   if (!meta) throw new Error(`未知的通用订阅 provider：${presetKey}`);
@@ -106,7 +112,11 @@ export async function ensureGenericPlatform(
   const accountIdRow = db.prepare(
     `SELECT id FROM subscription_account WHERE user_id = ? AND platform_id = ? AND provider = 'generic' LIMIT 1`,
   ).get(userId, id) as { id: string } | undefined;
-  const credentialEnc = encrypt(JSON.stringify({ apiKey, baseUrl } satisfies GenericCredential));
+  const credentialEnc = encrypt(JSON.stringify({
+    apiKey,
+    baseUrl,
+    ...(input.headers && Object.keys(input.headers).length ? { headers: input.headers } : {}),
+  } satisfies GenericCredential));
   if (accountIdRow) {
     db.prepare(
       `UPDATE subscription_account SET status = 'connected', credential_enc = ?, updated_at = ? WHERE id = ?`,
@@ -171,6 +181,7 @@ export async function* streamGenericSubscriptionChat(input: SubscriptionStreamIn
       authorization: `Bearer ${cred.apiKey}`,
       accept: 'text/event-stream',
       'content-type': 'application/json',
+      ...(cred.headers || {}),
     },
     body: JSON.stringify({
       model: input.model,
