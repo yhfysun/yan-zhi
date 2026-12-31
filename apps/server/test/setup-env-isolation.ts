@@ -26,6 +26,54 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll } from 'vitest';
 
+/**
+ * 启动时清扫「陈旧」的 yz-* 测试临时目录（含 yz-test-data-*）。
+ *
+ * ★ 为什么需要（2026-12-31 真实故障）：C 盘爆满，%TEMP% 下堆了 9589 个
+ *   yz-test-data-* 目录（每个 ~8MB：data.db + wal + shm），合计 ~70GB。
+ *   根源：每个测试文件在模块体里 mkdtempSync 建临时库，靠 afterAll 的
+ *   rmSync 兜底。但测试进程一旦被强杀/崩溃（超时、Ctrl-C、内存爆掉），
+ *   afterAll 根本不执行，目录就永久留下。累计跑几百次测试就堆到 70GB。
+ *
+ * ★ 为什么按 mtime 判定「陈旧」而不是「全删」：
+ *   并发跑多个测试文件时，同一时刻可能有别的 vitest 进程正在用某个
+ *   yz-test-data-*；全删会误伤正在运行的测试。只清「30 分钟前」的
+ *   （接近 hookTimeout 上限的陈旧残留）即可，完全不碰活跃目录。
+ *
+ * ★ 只匹配 yz-test-data- 前缀：这是 SQLite 测试库的大头（~8MB/个），
+ *   其余 yz-* 前缀（yz-acc-、yz-clip-、yz-unity- 等）多为轻量空目录或
+ *   小夹具，一并清也无害，但保守起见只清大头 + 保证 afterAll 兜底不受影响。
+ *
+ * ★ 清理失败绝不能让测试失败（try/catch 全包；单个目录 rm 失败不影响其他）。
+ */
+export function sweepStaleTestTmp(root: string = os.tmpdir(), ttlMs: number = 30 * 60 * 1000): number {
+  let entries: fs.Dirent[] = [];
+  try {
+    entries = fs.readdirSync(root, { withFileTypes: true });
+  } catch {
+    return 0; // tmpdir 不可读，直接跳过
+  }
+  let removed = 0;
+  const cutoff = Date.now() - ttlMs;
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !entry.name.startsWith('yz-test-data-')) continue;
+    const full = path.join(root, entry.name);
+    try {
+      const st = fs.statSync(full);
+      if (st.mtimeMs < cutoff) {
+        fs.rmSync(full, { recursive: true, force: true });
+        removed++;
+      }
+    } catch {
+      /* 单个失败不影响其他，也不该让测试失败 */
+    }
+  }
+  return removed;
+}
+
+// 在 setup 阶段（每次 vitest 进程启动）跑一次，清掉历史崩跑残留。
+sweepStaleTestTmp();
+
 // 仅当调用方没有显式指定时才兜底 —— 已隔离的测试（自己 mkdtemp 并设 DATA_DIR）
 // 保持原样，避免把它们的预期目录改掉。
 if (!process.env.DATA_DIR || !process.env.DATA_DIR.trim()) {

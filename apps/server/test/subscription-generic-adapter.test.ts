@@ -124,7 +124,7 @@ describe('通用 OpenAI 兼容订阅渠道（C 类）', () => {
   });
 
   it('上游 401 报 LlmUpstreamError，错误信息不泄露 apiKey', async () => {
-    const platformId = (await ensureGenericPlatform(USER_ID, 'trae-subscription', { baseUrl, apiKey: 'test-free-key' })).platformId;
+    const platformId = (await ensureGenericPlatform(USER_ID, 'qcode-subscription', { baseUrl, apiKey: 'test-free-key' })).platformId;
     await expect(async () => {
       const chunks = [];
       for await (const chunk of streamSubscriptionChat({

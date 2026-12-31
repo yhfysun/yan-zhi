@@ -33,6 +33,7 @@
 - 语音任务动作前会重新观察目标窗口，界面变化时丢弃旧计划；Drive 默认关闭，需在插件配置中显式设置 `voiceAllowDrive=true`。
 
 ### Fixed
+- **测试临时目录陈旧残留清扫（2026-12-31）**：根因是每个测试文件在模块体里 mkdtempSync 建 yz-test-data-* 临时库、靠 afterAll 兜底删除，进程被强杀/崩溃后 afterAll 不执行，%TEMP% 下累计 9589 个目录约 70GB 撑爆 C 盘。现 `setup-env-isolation.ts` 在每次 vitest 进程启动时按 mtime 清扫 30 分钟前的陈旧 `yz-test-data-*`（不碰并发活跃目录，失败静默不影响测试），配套 5 项单测；另将 generic 订阅渠道测试的 `ensureGenericPlatform` 用例从已升级为专属 adapter 的 `trae-subscription` 改为 `qcode-subscription`。
 - **桌面个人版与企业版统一同一套 data.db（2026-12-30）**：根因是端口、userData、server-data 目录全版本一致，唯独 `productDatabaseFileName()` 按 `YZ_PRODUCT_MODE` 把 personal 指向 `personal.db`、enterprise 指向 `data.db`，且桌面端缺少跨版本迁移；同机从企业版覆盖安装成个人版后界面显示「暂无任务」，实际 149 会话 / 35728 消息仍在 `data.db`。现桌面主进程统一注入 `YZ_DESKTOP_SHARED_DB=1` 使两版恒用 `data.db`，启动前自动接管旧 `personal.db`（`data.db` 不存在时）或按主键并入并归档（共存时），移动端独立 `personal.db` 语义不变；打包脚本新增后缀与 `productMode` 一致性校验，配套 4 项正式测试与变异验证。
 - **pageAgent 浏览器主能力被泛化任务文本裁光（2026-12-30）**：挂载收口后 pageAgent 虽跳过命名空间分页，但 66 个挂载在动态路由阶段按任务相关性裁剪，实测「帮我处理一个任务」时 `browser_*` 归零、专用智能体主工作面消失。现仅对 pageAgent 传入最小浏览器工具保底名单（点击/输入/读页/标签/等待/截图/新标签/页面操作配方）与独立 6000 token 预算，不广播、不扩工具数阈值；同时动态路由非核心入选门槛提至 ≥2 分，泛化单字命中不再塞满预算。实测 pageAgent 泛化文本保留 10 个 `browser_*`（20 工具 / 5779 tok），办公助手泛化文本从 18 工具 / 4965 tok 降至 12 工具 / 2975 tok。
 - **系统提示词重复段落（2026-12-30）**：`a_default_assistant.system_prompt` 被两代迁移重复追加「【网页登录与页面操作 · 委派 pageAgent】」，新增 `prompt-dedup.ts` 并在启动时只保留最新版（7,423 → 6,673 字符，生产库当前 2,537 字符、仅 1 处）。
