@@ -1,6 +1,6 @@
 {
   "edition": "pro",
-  "defaultEdition": "basic",
+  "defaultEdition": "pro",
   "label": "高级版",
   "modes": [
     "office",
@@ -79,8 +79,8 @@
     "shino",
     "sakurada"
   ],
-  "artifactSuffix": "-pro",
+  "artifactSuffix": "-local-enterprise",
   "authMode": "multi",
   "productMode": "enterprise",
-  "releaseChannel": "desktop-pro"
+  "releaseChannel": "local-enterprise"
 }
