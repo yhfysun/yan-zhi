@@ -50,14 +50,7 @@
     </template>
     <template v-else>
       <!-- 「设置」大标题已统一去掉（用户拍板）：tab 栏本身就是页头，标题只占一行高度；
-           宠物 tab 此前就不显示标题，其余 tab 保持一致后高度也省出来了。 -->
-      <!-- 功能入口九宫格只在非移动外壳首层显示；进入二级分组后不能再占内容区。 -->
-      <div v-if="!pageShell && tab !== 'pet'" class="yz-quick-grid">
-        <button v-for="q in visibleQuickLinks" :key="q.path" class="yz-quick" @click="$router.push(q.path)">
-          <span class="yz-quick-t">{{ q.label }}</span>
-          <span class="yz-quick-d">{{ q.desc }}</span>
-        </button>
-      </div>
+           顶部入口九宫格也已去掉：与顶栏导航重复、白占两行高度。 -->
       <!-- 二级子页内的页内子分段（仅多 tab 分组显示） -->
       <div v-if="pageShell && mobileGroup && mobileGroup.tabs.length > 1" class="mobile-sub-tabs">
         <button
@@ -69,10 +62,35 @@
           @click="tab = t.name"
         >{{ t.label }}</button>
       </div>
+      <!-- 桌面设置按语义合并为 7 个一级分组 + 组内子分段（与移动端分组同口径），
+           19 个 tab 不再横向滚动；el-tab-pane 内容与权限门控保持原样不动。
+           宠物不进设置导航：统一由顶栏「更多 → 宠物伴星」直达 ?pane=pet，只渲染配置内容、不显示分组栏。 -->
+      <div class="settings-shell" :class="{ 'is-grouped': desktopGrouped }">
+        <div v-if="desktopGrouped && tab !== 'pet' && visibleDesktopGroups.length > 1" class="settings-group-bar">
+          <button
+            v-for="g in visibleDesktopGroups"
+            :key="g.key"
+            type="button"
+            class="settings-group-tab"
+            :class="{ active: activeDesktopGroup?.key === g.key }"
+            @click="selectDesktopGroup(g.key)"
+          >{{ g.label }}</button>
+        </div>
+        <div v-if="desktopGrouped && tab !== 'pet' && activeDesktopTabs.length > 1" class="settings-sub-bar">
+          <button
+            v-for="t in activeDesktopTabs"
+            :key="t.name"
+            type="button"
+            class="settings-sub-tab"
+            :class="{ active: tab === t.name }"
+            @click="tab = t.name"
+          >{{ t.label }}</button>
+        </div>
       <el-tabs
         v-model="tab"
         class="glass-tabs"
         :class="{
+          'is-grouped': desktopGrouped,
           'is-pane': isPaneMode || (pageShell && !!mobileGroup),
           'is-mobile-group': pageShell && !!mobileGroup,
         }"
@@ -1281,6 +1299,7 @@
         </div>
       </el-tab-pane>
       </el-tabs>
+      </div>
     </template>
   </MobilePageShell>
 </template>
@@ -1667,21 +1686,6 @@ const SYSTEM_SETTINGS_TABS = new Set([
   'localip', 'marketplace', 'lan', 'shared', 'verification', 'extensions',
   'voicepack', 'localmodel', 'gateway', 'logs',
 ]);
-const quickLinks = [
-  { path: '/contacts', label: '通讯录', desc: '联系人 · 扫码识图' },
-  { path: '/mail', label: '邮件', desc: '收信 · 一键退订' },
-  { path: '/efficiency', label: '效率', desc: '笔记 · 任务 · 随手记' },
-  { path: '/task-board', label: '任务看板', desc: '项目 · 议题 · 甘特' },
-  { path: '/knowledge', label: '知识库', desc: '文档与条目' },
-  { path: '/memory', label: '记忆管理', desc: 'AI 长期记忆' },
-];
-const visibleQuickLinks = computed(() => quickLinks.filter((item) => {
-  if (!authStore.authRequired) return true;
-  if (item.path === '/efficiency') return authStore.hasPermission('menu.efficiency');
-  if (item.path === '/knowledge') return authStore.hasPermission('menu.knowledge');
-  if (item.path === '/memory') return authStore.hasPermission('menu.memory');
-  return authStore.hasPermission('menu.office');
-}));
 const tab = ref('general');
 // 深链：/settings?pane=lan 直达某分区（插件管理「授权码」等外部入口跳转用）。
 // 仅 /settings 独立路由页生效 —— embedded / pane 模式由宿主显式传 prop，不吃 query。
@@ -1695,7 +1699,7 @@ function applyQueryPane() {
   // 只接受真实存在的分区名（内置组 + 插件贡献的设置页签），防 ?pane=xxx 打开空白
   const valid = new Set<string>([
     ...MOBILE_GROUPS_BASE.flatMap((g) => g.tabs.map((t) => t.name)),
-    'models', 'agents', 'skills', 'tools',
+    'models', 'agents', 'skills', 'tools', 'shared',
     ...(HAS_PET_ASSETS ? ['pet'] : []),
     ...pluginStore.settingsTabs.map((t) => String((t as { name?: string }).name || '')),
   ]);
@@ -1791,6 +1795,80 @@ interface SettingsGroup {
 }
 // P5 灰度：shadow/off 模式隐藏扩展管理入口
 const extensionsMode = ref<'on' | 'shadow' | 'off'>('on');
+
+/* 桌面设置分组（2027-01-01）：19 个平铺 tab 合并为 7 个一级分组 + 组内子分段，
+   与下方 MOBILE_GROUPS_BASE 同口径；只改导航层，所有 el-tab-pane 内容与权限门控保持不变。 */
+interface DesktopSettingTab { name: string; label: string }
+interface DesktopSettingGroup { key: string; label: string; tabs: DesktopSettingTab[] }
+const DESKTOP_GROUPS: DesktopSettingGroup[] = [
+  { key: 'general', label: '通用与快捷键', tabs: [
+    { name: 'general', label: '通用' },
+    { name: 'shortcuts', label: '快捷键' },
+  ] },
+  { key: 'tools', label: '工具与扩展', tabs: [
+    { name: 'userhooks', label: '工具钩子' },
+    { name: 'extensions', label: '扩展管理' },
+  ] },
+  { key: 'data', label: '数据与记忆', tabs: [
+    { name: 'data', label: '数据' },
+    { name: 'memory', label: '记忆管理' },
+    { name: 'logs', label: '日志' },
+    { name: 'm1wallet', label: '卡包' },
+  ] },
+  { key: 'service', label: '服务与网络', tabs: [
+    { name: 'localip', label: '本机 IP' },
+    { name: 'marketplace', label: '商城服务端' },
+    { name: 'lan', label: '局域网访问' },
+    { name: 'shared', label: '共享服务' },
+    { name: 'verification', label: '短信验证码' },
+  ] },
+  { key: 'local', label: '本地能力', tabs: [
+    { name: 'voicepack', label: '语音包' },
+    { name: 'localmodel', label: '本地模型' },
+    { name: 'gateway', label: '本地网关' },
+  ] },
+  { key: 'appearance', label: '外观', tabs: [{ name: 'skin', label: '皮肤' }] },
+  { key: 'about', label: '关于', tabs: [{ name: 'about', label: '关于' }] },
+];
+// 独立 /settings 路由才启用分组导航；pane / 移动 / 内嵌抽屉维持各自的导航形态
+const desktopGrouped = computed(() => !pageShell.value && !isPaneMode.value && !props.embedded);
+/** 与 el-tab-pane 的 v-if 条件一一对应，避免分组栏列出不可达子页 */
+function isDesktopTabVisible(name: string): boolean {
+  if (SYSTEM_SETTINGS_TABS.has(name)) {
+    if (!canViewSystemSettings.value) return false;
+    if (name === 'shared' && !isDesktopHost.value) return false;
+    if (name === 'extensions' && extensionsMode.value !== 'on') return false;
+    return true;
+  }
+  return true;
+}
+const visibleDesktopGroups = computed<DesktopSettingGroup[]>(() => DESKTOP_GROUPS
+  .map((g) => ({ ...g, tabs: g.tabs.filter((t) => isDesktopTabVisible(t.name)) }))
+  .filter((g) => g.tabs.length > 0));
+// 一级分组由当前 tab 反查；仅点击分组栏时短暂固定，避免切组与深链互相打架
+const pinnedDesktopGroup = ref<string | null>(null);
+const activeDesktopGroup = computed(() => {
+  const pinned = pinnedDesktopGroup.value
+    ? visibleDesktopGroups.value.find((g) => g.key === pinnedDesktopGroup.value)
+    : undefined;
+  if (pinned) return pinned;
+  return visibleDesktopGroups.value.find((g) => g.tabs.some((t) => t.name === tab.value))
+    || visibleDesktopGroups.value[0];
+});
+const activeDesktopTabs = computed(() => activeDesktopGroup.value?.tabs || []);
+function selectDesktopGroup(key: string) {
+  const group = visibleDesktopGroups.value.find((g) => g.key === key);
+  if (!group) return;
+  pinnedDesktopGroup.value = key;
+  if (!group.tabs.some((t) => t.name === tab.value) && group.tabs[0]) tab.value = group.tabs[0].name;
+}
+// 深链 ?pane=lan / 程序化切 tab 落到别组时，解除固定让分组跟随 tab
+watch(tab, (name) => {
+  const pinned = pinnedDesktopGroup.value
+    ? visibleDesktopGroups.value.find((g) => g.key === pinnedDesktopGroup.value)
+    : undefined;
+  if (pinned && !pinned.tabs.some((t) => t.name === name)) pinnedDesktopGroup.value = null;
+});
 const MOBILE_GROUPS_BASE: SettingsGroup[] = [
   { key: 'general', label: '通用与快捷键', desc: '默认模型 · 候选池 · 费用 · 输入与快捷键', icon: Setting, tabs: [{ name: 'general', label: '通用' }, { name: 'shortcuts', label: '快捷键' }] },
   {
@@ -1851,13 +1929,10 @@ const MOBILE_GROUPS_BASE: SettingsGroup[] = [
   },
   {
     key: 'appearance',
-    label: '外观与宠物',
-    desc: '主题色 · 皮肤包 · 桌面宠物',
+    label: '外观',
+    desc: '主题色 · 皮肤包',
     icon: Brush,
-    tabs: [
-      { name: 'skin', label: '皮肤' },
-      ...(HAS_PET_ASSETS ? [{ name: 'pet', label: '宠物' }] : []),
-    ],
+    tabs: [{ name: 'skin', label: '皮肤' }],
   },
   // ★ 直达项（2026-10-25 用户反馈"埋太深没人找得到"）：不进子页，直接开 /remote 控制端。
   //   enterMobileGroup 里对 key==='remote' 特判路由跳转；tabs 空数组仅满足类型（不会进入）。
@@ -3439,14 +3514,8 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-/* 功能入口九宫格（移动端「我」页直达核心功能） */
-.yz-quick-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px; }
-.yz-quick { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; text-align: left; border: 1px solid var(--el-border-color-lighter); background: var(--el-bg-color-overlay); border-radius: 12px; padding: 12px 14px; cursor: pointer; transition: border-color .15s, transform .15s; min-height: 56px; }
-.yz-quick:hover { border-color: var(--el-color-primary-light-5); transform: translateY(-1px); }
-.yz-quick-t { font-weight: 600; font-size: 14px; color: var(--el-text-color-primary); }
-.yz-quick-d { font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.3; }
 /* 全局模型候选池 */
-.pool-global-grid { display: flex; flex-direction: column; gap: 6px; width: 460px; max-width: 100%; }
+.pool-global-grid { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 100%; }
 .pool-global-row { display: flex; align-items: center; gap: 8px; }
 .pool-global-label { width: 52px; flex-shrink: 0; font-size: 12px; color: var(--el-text-color-secondary); }
 .pool-routing-control { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
@@ -3457,9 +3526,59 @@ onMounted(async () => {
 
 /* .page / .page-title come from App.vue global */
 .page-title { margin-bottom: 24px; }
-.glass-tabs { background: var(--glass-bg); backdrop-filter: var(--glass-filter); border-radius: var(--radius-md); padding: 12px 16px 16px; }
+/* 桌面分组导航：外层壳承载玻璃底，分组胶囊与子分段各占一行 */
+.settings-shell { display: contents; }
+.settings-shell.is-grouped {
+  display: block;
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-filter);
+  border-radius: var(--radius-md);
+  padding: 10px 16px 14px;
+}
+.settings-group-bar,
+.settings-sub-bar {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(128,128,128,.10);
+  margin-bottom: 8px;
+  overflow-x: auto;
+}
+.settings-sub-bar {
+  background: rgba(128,128,128,.06);
+  border-radius: 10px;
+  padding: 3px;
+  margin-bottom: 10px;
+}
+.settings-group-tab,
+.settings-sub-tab {
+  border: none;
+  background: transparent;
+  color: var(--color-text, #1c1f20);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  padding: 7px 14px;
+  border-radius: 9px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.settings-group-tab:hover,
+.settings-sub-tab:hover { color: var(--color-primary, #4f6bff); background: rgba(128,128,128,.10); }
+.settings-group-tab.active { color: #fff; background: var(--color-primary, #4f6bff); }
+.settings-sub-tab.active { color: var(--color-primary, #4f6bff); background: var(--glass-bg); font-weight: 600; }
+.glass-tabs.is-grouped {
+  background: transparent;
+  backdrop-filter: none;
+  border-radius: 0;
+  padding: 0;
+}
+.glass-tabs.is-grouped > :deep(.el-tabs__header) { display: none; }
+.glass-tabs { background: var(--glass-bg); backdrop-filter: var(--glass-filter); border-radius: var(--radius-md); padding: 10px 16px 14px; }
 /* 分段胶囊 tab：去默认下划线，选中填色圆角，紧凑省高 */
-.glass-tabs > :deep(.el-tabs__header) { margin-bottom: 14px; }
+.glass-tabs > :deep(.el-tabs__header) { margin-bottom: 10px; }
 .glass-tabs > :deep(.el-tabs__header .el-tabs__nav) { border: none; background: rgba(128,128,128,.10); border-radius: 12px; padding: 4px; gap: 2px; }
 .glass-tabs > :deep(.el-tabs__header .el-tabs__nav-wrap::after) { display: none; }
 .glass-tabs > :deep(.el-tabs__header .el-tabs__active-bar) { display: none; }
@@ -3836,14 +3955,14 @@ onMounted(async () => {
 
 .data-section { display: flex; gap: 12px; }
 .settings-form {
-  max-width: 600px;
+  max-width: 1040px;
   --setting-row-label-width: 176px;
 }
 /* 说明已统一排在控件下方，行距收紧；分组靠 subhead 留白区分，不靠大块行距 */
-.settings-form :deep(.setting-row) { margin-bottom: 12px; }
+.settings-form :deep(.setting-row) { margin-bottom: 8px; }
 .settings-form :deep(.el-input-number) { width: 140px; }
 .settings-subhead {
-  margin: 22px 0 10px;
+  margin: 16px 0 8px;
   padding: 0 0 6px;
   border-bottom: 1px solid var(--glass-border);
   font-size: 12px;
@@ -3858,7 +3977,7 @@ onMounted(async () => {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 12px;
-  margin: -2px 0 14px var(--setting-row-label-width, 176px);
+  margin: -2px 0 10px var(--setting-row-label-width, 176px);
 }
 .cost-saved-hint {
   font-size: 12px;
@@ -3866,15 +3985,15 @@ onMounted(async () => {
 }
 
 /* ===== 剪贴板分区（2026-10-29）：卡片式，与面板视觉统一 ===== */
-.clip-subhead { margin-top: 22px; }
+.clip-subhead { margin-top: 16px; }
 .clip-section {
   max-width: 100%;
-  padding: 16px 16px 2px;
+  padding: 14px 16px 2px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--color-surface-hover) 30%, var(--color-surface));
 }
-.clip-section :deep(.setting-row) { margin-bottom: 16px; }
+.clip-section :deep(.setting-row) { margin-bottom: 10px; }
 .clip-section :deep(.setting-row-label) { font-size: 13.5px; color: var(--color-text-secondary); }
 .clip-btn-row { display: inline-flex; gap: 8px; }
 .clip-chipgroup { display: inline-flex; flex-wrap: wrap; gap: 8px; }
@@ -3909,7 +4028,7 @@ onMounted(async () => {
   margin: 0 0 14px calc(var(--setting-row-label-width, 160px));
 }
 .clip-hint { font-size: 12px; color: var(--el-text-color-secondary, #909399); }
-.lan-section { max-width: 600px; }
+.lan-section { max-width: 1040px; }
 .lan-tip { color: var(--color-text-secondary); font-size: 13px; margin-bottom: 16px; }
 /* 共享服务 pane（2026-11-08）：行式布局复用 lan-section 宽度 */
 .shared-row {
@@ -4016,7 +4135,7 @@ onMounted(async () => {
 .connect-url-box code { font-family: monospace; font-size: 13px; color: var(--color-primary); }
 
 /* ===== 短信验证码 ===== */
-.sms-section { max-width: 600px; }
+.sms-section { max-width: 1040px; }
 .sms-card { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 22px 16px; margin-bottom: 16px; background: var(--glass-bg); border: 1px solid var(--glass-border); border-radius: 12px; }
 .sms-card.empty { border-style: dashed; }
 .sms-code { font-family: "JetBrains Mono", monospace; font-size: 34px; font-weight: 700; letter-spacing: 6px; color: var(--color-primary); }
@@ -4065,6 +4184,43 @@ onMounted(async () => {
 </style>
 
 <style>
+/* 宽桌面双列紧凑排布（2027-01-01 用户反馈「右边空这么多、往下滚太多」）：
+   仅独立设置路由页且视口 ≥1280px 生效；成对简单设置项并排显示，
+   分组标题、保存行及宽控件行显式占满整行，避免挤压或错位。 */
+@media (min-width: 1280px) {
+  .glass-tabs:not(.is-pane):not(.is-mobile-group)
+    > .el-tabs__content
+    > .el-tab-pane
+    > .settings-form {
+    max-width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 28px;
+    align-items: start;
+  }
+  .glass-tabs:not(.is-pane):not(.is-mobile-group)
+    > .el-tabs__content
+    > .el-tab-pane
+    > .settings-form
+    > :is(
+      .settings-subhead,
+      .settings-actions,
+      .clip-section,
+      :has(.pool-global-grid),
+      :has(.theme-grid),
+      :has(.ds-model-config),
+      :has(.clip-chipgroup),
+      :has(.server-base-row .el-input)
+    ) {
+    grid-column: 1 / -1;
+  }
+  /* 占满整行的宽控件自身也不再留固定上限，避免行内右侧又空一大块 */
+  .glass-tabs:not(.is-pane):not(.is-mobile-group) .pool-global-grid,
+  .glass-tabs:not(.is-pane):not(.is-mobile-group) .ds-model-config {
+    max-width: 100%;
+  }
+}
+
 /* ===== 移动端设置页视觉优化（2026-12-27 用户反馈「设置页面很丑」）=====
    统一设计语言：整卡分组列表 + 圆角图标 + 分段胶囊子页签 + 全宽控件 + 卡片化二级页。
    兼容旧版 Android WebView：border/box-shadow 里不直接写 color-mix(var())（会回退成黑色）。 */
@@ -4383,7 +4539,7 @@ onMounted(async () => {
   font-size: 13px;
 }
 
-/* ---- 外观与宠物 / 皮肤页 ---- */
+/* ---- 外观 / 皮肤页 ---- */
 .platform-mobile .mps .skin-page { gap: 14px; }
 .platform-mobile .mps .skin-page-tip {
   padding: 12px 14px;

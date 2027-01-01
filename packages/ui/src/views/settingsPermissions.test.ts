@@ -20,8 +20,9 @@ describe('普通用户设置页权限收敛', () => {
     expect(source).toContain("t === 'about' && canViewSystemSettings.value");
   });
 
-  it('快捷入口按当前账号菜单权限过滤，移动端分组同步过滤系统页签', () => {
-    expect(source).toContain('v-for="q in visibleQuickLinks"');
+  it('桌面不再渲染与顶栏重复的入口九宫格，移动端分组按当前账号权限过滤系统页签', () => {
+    expect(source).not.toContain('yz-quick-grid');
+    expect(source).not.toContain('visibleQuickLinks');
     expect(source).toContain('SYSTEM_SETTINGS_TABS.has(t.name)');
     expect(source).toContain("g.key !== 'remote' || canViewSystemSettings.value || authStore.isLoggedIn");
   });

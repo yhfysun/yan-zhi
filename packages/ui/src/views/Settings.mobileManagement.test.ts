@@ -51,8 +51,9 @@ describe('移动设置 · 模型与智能管理入口', () => {
     expect(SOURCE).not.toContain('settings-link-pane');
   });
 
-  it('移动二级分组隐藏首层快捷宫格，避免设置子页重复铺入口', () => {
-    expect(SOURCE).toContain('<div v-if="!pageShell && tab !== \'pet\'" class="yz-quick-grid">');
+  it('桌面与移动二级分组都不再渲染首层快捷宫格，所有设置 tab 保持一致且省出两行高度', () => {
+    expect(SOURCE).not.toContain('yz-quick-grid');
+    expect(SOURCE).not.toContain('visibleQuickLinks');
   });
 
   it('三个管理页面未被 Capacitor 重功能路由名单拦截', () => {

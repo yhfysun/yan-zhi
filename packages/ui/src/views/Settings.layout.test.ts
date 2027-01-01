@@ -44,7 +44,7 @@ describe('通用设置页 · 分组、标签与控件对齐', () => {
   it('用空 label 行放保存按钮的写法已全部清掉', () => {
     expect(generalPane).not.toContain('<SettingRow label=" ">');
     expect(SETTINGS).toContain('.settings-actions');
-    expect(SETTINGS).toMatch(/\.settings-actions\s*\{[\s\S]*?margin:\s*-2px 0 14px var\(--setting-row-label-width, 176px\)/);
+    expect(SETTINGS).toMatch(/\.settings-actions\s*\{[\s\S]*?margin:\s*-2px 0 10px var\(--setting-row-label-width, 176px\)/);
   });
 
   it('费用与上下文按语义分组，无孤立的「高级」小标题', () => {
@@ -71,6 +71,37 @@ describe('通用设置页 · 分组、标签与控件对齐', () => {
   it('数字输入宽度由表单统一控制，不再散落行内宽度', () => {
     expect(SETTINGS).toMatch(/\.settings-form :deep\(\.el-input-number\)\s*\{\s*width:\s*140px/);
     expect(generalPane).not.toMatch(/<el-input-number[^>]*style="width:/);
+  });
+
+  it('桌面分组收纳全部内置 tab，无平铺遗漏', () => {
+    const paneNames = [...SETTINGS.matchAll(/<el-tab-pane\b[\s\S]*?\bname="([a-z0-9_-]+)"/g)].map((m) => m[1]);
+    const groupsBlock = SETTINGS.slice(SETTINGS.indexOf('const DESKTOP_GROUPS'), SETTINGS.indexOf('// 独立 /settings 路由才启用分组导航'));
+    const groupedNames = [...groupsBlock.matchAll(/\bname: '([a-z0-9_-]+)'/g)].map((m) => m[1]);
+    // pet 由顶栏「更多 → 宠物伴星 → 宠物设置」深链直达，不进设置分组导航
+    const paneOnly = new Set(['models', 'agents', 'skills', 'tools', 'features', 'pet']);
+    for (const name of paneNames) {
+      if (paneOnly.has(name)) continue;
+      expect(groupedNames, `tab ${name} 必须归属某个桌面分组`).toContain(name);
+    }
+    expect(groupedNames, '宠物不得出现在设置分组导航中').not.toContain('pet');
+    expect(new Set(groupedNames).size, '分组内不得重复收纳同一 tab').toBe(groupedNames.length);
+  });
+
+  it('宽桌面设置表单铺满可用宽度、双列紧凑排布，不再右侧大面积留白', () => {
+    expect(SETTINGS).not.toContain('yz-quick-grid');
+    expect(SETTINGS).toMatch(/\.settings-form\s*\{\s*max-width:\s*1040px/);
+    expect(SETTINGS).toContain('.lan-section { max-width: 1040px; }');
+    expect(SETTINGS).toContain('.sms-section { max-width: 1040px; }');
+    expect(SETTINGS).toContain('width: 100%; max-width: 100%;');
+    expect(SETTINGS).toContain('.ds-model-config {\n    max-width: 100%;');
+    expect(SETTINGS).toMatch(/@media \(min-width: 1280px\)[\s\S]*?grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/);
+    for (const wideRow of [
+      '.settings-subhead', '.settings-actions', '.clip-section',
+      ':has(.pool-global-grid)', ':has(.theme-grid)', ':has(.ds-model-config)',
+      ':has(.clip-chipgroup)', ':has(.server-base-row .el-input)',
+    ]) {
+      expect(SETTINGS, wideRow).toContain(wideRow);
+    }
   });
 });
 
