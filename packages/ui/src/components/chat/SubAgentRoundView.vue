@@ -66,6 +66,9 @@
                 @open-sources="openResearchTab"
               />
               <div v-if="toolOpen[idPrefix + '-' + si + '-' + idx]" class="tool-item-body">
+                <div v-if="stepModelChip(step)" class="tool-item-model" :title="stepModelChip(step)!.hover">
+                  调用模型：{{ stepModelChip(step)!.name }}
+                </div>
                 <div v-if="!isResearchTool(tc)" class="tool-item-section">
                   <div class="tool-item-label">参数</div>
                   <pre class="tool-item-json">{{ resolveToolArgs(tc) }}</pre>
@@ -94,9 +97,10 @@
 import { ref, computed } from 'vue';
 import { CaretRight, CaretBottom, ArrowDown, ArrowRight, CircleCheck } from '@element-plus/icons-vue';
 import { useChat } from '../../composables/chat/useChat';
-import { useChatStore } from '../../stores';
+import { useChatStore, usePlatformStore } from '../../stores';
 import type { SubAgentRound, AgentStep } from '../../composables/chat/useChat';
 import { stepRenderRange, ROUND_STEP_RENDER_LIMIT } from '../../composables/chat/message-rounds';
+import { resolveModelTag } from '../../utils/model-display';
 import DeepThinkBadge from './DeepThinkBadge.vue';
 import ResearchToolStep from './ResearchToolStep.vue';
 import { researchActionOf, researchToolName } from '../../utils/research-sources';
@@ -105,8 +109,14 @@ const props = defineProps<{ round: SubAgentRound; idPrefix: string }>();
 
 const {
   renderMarkdown, resolveToolDisplay, resolveToolArgs, toolTargetHint, openResearchTab, openResearchSource,
+  modelDisplayModels,
 } = useChat();
 const chatStore = useChatStore();
+const platformStore = usePlatformStore();
+
+function stepModelChip(step?: AgentStep | null) {
+  return resolveModelTag(modelDisplayModels.value, platformStore.platforms as any, step?.modelId);
+}
 
 const isRunning = computed(() => chatStore.isToolCallRunning(props.round.toolCallId));
 

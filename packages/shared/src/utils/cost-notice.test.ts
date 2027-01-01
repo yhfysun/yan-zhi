@@ -85,6 +85,15 @@ describe('开关与边界', () => {
     expect(maybeNoticeCost(100, { ...cfg, limitCny: 0 }, fresh()).kind).toBeNull();
   });
 
+  it('★★ 硬停独立于 enabled / limitCny：关掉提醒也照样硬停（方案 A 唯一自动停）', () => {
+    expect(maybeNoticeCost(8, { ...cfg, enabled: false, hardStopCny: 8 }, fresh()).kind).toBe('hard_stop');
+    expect(maybeNoticeCost(8, { ...cfg, limitCny: 0, hardStopCny: 8 }, fresh()).kind).toBe('hard_stop');
+  });
+
+  it('★ 硬停线低于预警线 ⇒ 直接 hard_stop，不会先发提醒', () => {
+    expect(maybeNoticeCost(3, { ...cfg, hardStopCny: 3 }, fresh()).kind).toBe('hard_stop');
+  });
+
   it('负数 / NaN / 脏输入不炸，且不当成已超阈值', () => {
     expect(maybeNoticeCost(-5, cfg, fresh()).kind).toBeNull();
     expect(maybeNoticeCost(Number.NaN, cfg, fresh()).kind).toBeNull();
@@ -137,5 +146,12 @@ describe('文案：模板生成，零模型调用', () => {
     expect(formatCostNotice(5.03, 5, { kind: 'exceeded' })).toContain('已超过');
     // 不传 kind 兼容旧调用（默认 exceeded 口径）
     expect(formatCostNotice(5.03, 5)).toContain('已超过');
+  });
+
+  it('★ hard_stop 文案说「任务已停止」，不得再说「不会自动停止」', () => {
+    const t = formatCostNotice(8, 5, { kind: 'hard_stop', hardStopCny: 8 });
+    expect(t).toContain('任务已停止');
+    expect(t).toContain('¥8.00');
+    expect(t).not.toContain('不会自动停止');
   });
 });

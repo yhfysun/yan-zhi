@@ -7,9 +7,11 @@
 //   2) `resolveFailoverChain`：当前模型必须排**最前**（上下文已按它建立，只有它真失败才换），
 //      当前模型不在池里（用户手选池外模型）时整池作后备，不"纠正"用户选择
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { openSqlite, type YzSqliteDb } from '../src/services/sqlite-driver.js';
 import { resolveFailoverChain } from '../src/services/model-pools.js';
-import { isPoolFailoverable } from '../src/llm-task-manager.js';
+import { isPoolFailoverable, modelUnreachableGuideSteps, formatModelUnreachableError } from '../src/llm-task-manager.js';
 
 async function mkDb() {
   const { db } = await openSqlite(':memory:');
@@ -109,5 +111,47 @@ describe('resolveFailoverChain · 候选链顺序', () => {
     );
     const chain = resolveFailoverChain(db, { userId: 'u1', agentId: 'a1' }, 'm-pro', 'llm');
     expect(new Set(chain.map((e) => e.model.id)).size).toBe(chain.length);
+  });
+});
+
+describe('故障转移可见留痕与失败错误去重（2027-01-01）', () => {
+  const src = readFileSync(resolve(__dirname, '../src/llm-task-manager.ts'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/^[ \t]*\/\/.*$/gm, ' ');
+
+  it('★ 故障转移往过程区插可见切换记录，带实际执行 modelId', () => {
+    const i = src.indexOf('function insertModelSwitchNote');
+    expect(i).toBeGreaterThan(-1);
+    const fn = src.slice(i, i + 520);
+    expect(fn).toMatch(/insertMessage\([^)]*'assistant'[^)]*note/);
+    expect(fn).toMatch(/type:\s*'message:added'/);
+    expect(fn).toMatch(/modelId:\s*toModelId/);
+    expect((src.match(/insertModelSwitchNote\(task,/g) || []).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('★ 失败只由 catch 写一条权威错误，recordTaskProgress 不再插「⚠️ 任务失败」', () => {
+    const i = src.indexOf('async function recordTaskProgress');
+    expect(i).toBeGreaterThan(-1);
+    const fn = src.slice(i, i + 1000);
+    expect(fn).not.toContain('⚠️ 任务失败：');
+    expect(fn).toMatch(/if\s*\(outcome === 'aborted'\)/);
+    expect(src).toMatch(/formatModelUnreachableError\(task\.error\s*\|\|/);
+  });
+
+  it('★ 模型连不上：任务流给 3 步程序化引导，不用技术黑话甩一句报错', () => {
+    const steps = modelUnreachableGuideSteps();
+    expect(steps).toHaveLength(3);
+    expect(steps[0]).toContain('连接模型');
+    expect(steps[1]).toContain('本机网络');
+    expect(steps[2]).toContain('接入模型');
+    expect(steps.join('')).not.toMatch(/MODEL_UNREACHABLE|本机网络正常，问题在模型平台侧|任选 Trae CN/);
+
+    const text = formatModelUnreachableError('当前模型服务连不上，可换一种接入方式');
+    expect(text).toContain('模型暂时没连上');
+    expect(text).toContain('@@REASON@@\n当前模型服务连不上');
+    expect(text).toContain('[[PLATFORM_CONFIG:create]]');
+    expect(text).not.toContain('模型服务不可达');
+    expect(src).toContain("err.code = 'MODEL_UNREACHABLE'");
+    expect(src).toMatch(/if \(e\?\.code === 'MODEL_UNREACHABLE'\)[\s\S]{0,400}modelUnreachableGuideSteps\(\)/);
   });
 });

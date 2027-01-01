@@ -485,4 +485,61 @@ describe('资讯中心', () => {
     await vi.waitFor(() => expect(document.querySelector('.news-quote-overlay')).toBeFalsy());
     expect(host.hasAttribute('inert')).toBe(false);
   });
+
+  // ── 桌面三栏左右拖动（用户实报「这个拖动又没了？左右的」）：
+  //    左条控制左栏宽、右条反向控制右栏宽，拖动后立即生效并写入 localStorage。
+  function stubWideScreen(): void {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('min-width: 901px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }));
+  }
+
+  function dragSplitter(splitter: Element, fromX: number, toX: number): void {
+    splitter.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: fromX }));
+    document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: toX }));
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: toX }));
+  }
+
+  it('桌面三栏左右边界可拖动调宽，并记住两侧宽度', async () => {
+    localStorage.removeItem('news.feedWidth');
+    localStorage.removeItem('news.marketWidth');
+    stubWideScreen();
+    const host = await mountNews();
+    const layout = host.querySelector<HTMLElement>('.news-layout')!;
+    const left = host.querySelector('.news-splitter-left');
+    const right = host.querySelector('.news-splitter-right');
+    expect(left).toBeTruthy();
+    expect(right).toBeTruthy();
+    expect(layout.style.getPropertyValue('--news-feed-width')).toBe('390px');
+    expect(layout.style.getPropertyValue('--news-market-width')).toBe('280px');
+
+    dragSplitter(left!, 100, 180);
+    await nextTick();
+    expect(layout.style.getPropertyValue('--news-feed-width')).toBe('470px');
+    expect(localStorage.getItem('news.feedWidth')).toBe('470');
+
+    // 右侧 invert：鼠标右移 40px 使右栏收窄 40px
+    dragSplitter(right!, 500, 540);
+    await nextTick();
+    expect(layout.style.getPropertyValue('--news-market-width')).toBe('240px');
+    expect(localStorage.getItem('news.marketWidth')).toBe('240');
+  });
+
+  it('刷新后还原已记住的左右栏宽度', async () => {
+    localStorage.setItem('news.feedWidth', '460');
+    localStorage.setItem('news.marketWidth', '320');
+    stubWideScreen();
+    const host = await mountNews();
+    const layout = host.querySelector<HTMLElement>('.news-layout')!;
+    await nextTick();
+    expect(layout.style.getPropertyValue('--news-feed-width')).toBe('460px');
+    expect(layout.style.getPropertyValue('--news-market-width')).toBe('320px');
+  });
 });

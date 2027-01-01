@@ -20,7 +20,6 @@ const { apiGet, apiPost, storeMock } = vi.hoisted(() => ({
 
 vi.mock('../../api/client', () => ({ api: { get: (...a: any[]) => apiGet(...a), post: (...a: any[]) => apiPost(...a) } }));
 vi.mock('../../stores', () => ({ usePlatformStore: () => storeMock }));
-vi.mock('../PlatformConfigCard.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('../SubscriptionProvidersDialog.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('../SubscriptionPlatformDialog.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('../WebSessionPlatformDialog.vue', () => ({ default: { template: '<div />' } }));
@@ -137,6 +136,17 @@ describe('ModelOnboardingWizard · 程序化模型接入向导', () => {
     expect(host.textContent).toContain('密钥无效或已过期');
     expect(host.textContent).toContain('用本机登录 / 免费渠道');
     expect(host.textContent).not.toContain('接入未完成 · 可直接换一条路');
+    app.unmount();
+    host.remove();
+  });
+
+  it('API 直连通道只走向导，不再嵌旧手动表单', async () => {
+    const { host, app } = mountWizard();
+    await flush();
+    clickText(host, '.mow-method', 'API Token 直连');
+    await flush();
+    expect(host.textContent).not.toContain('手动填写完整表单');
+    expect(host.querySelector('.mow-toggle')).toBeNull();
     app.unmount();
     host.remove();
   });

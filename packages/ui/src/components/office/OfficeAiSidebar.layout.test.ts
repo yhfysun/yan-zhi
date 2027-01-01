@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 
 const SOURCE = readFileSync(resolve(__dirname, 'OfficeAiSidebar.vue'), 'utf8');
 const CSS = SOURCE.slice(SOURCE.indexOf('<style scoped>'));
+const CHAT_CSS = readFileSync(resolve(__dirname, '../../views/chat.css'), 'utf8');
 
 describe('OfficeAiSidebar 高度分配', () => {
   it('不显示重复的办公 AI / 当前智能体头部状态块', () => {
@@ -54,5 +55,14 @@ describe('OfficeAiSidebar 高度分配', () => {
     expect(SOURCE).toContain('aria-label="最近任务"');
     expect(CSS).toMatch(/\.oai-current-dot\s*\{[\s\S]*?animation:\s*oai-current-pulse/);
     expect(CSS).toMatch(/\.oai-running-ring\s*\{[\s\S]*?animation:\s*oai-running-spin/);
+  });
+
+  it('最近任务与任务树的标题、分组头和计数共用同一字号 token', () => {
+    expect(CSS).toMatch(/\.oai-recent-title\s*\{[\s\S]*?font-size:\s*var\(--font-size-base\);/);
+    expect(CHAT_CSS).toMatch(/\.conv-item \.conv-title\s*\{[\s\S]*?font-size:\s*var\(--font-size-base\);/);
+    expect(CSS).toMatch(/\.oai-recent > header\s*\{[\s\S]*?font-size:\s*var\(--font-size-sm\);/);
+    expect(CHAT_CSS).toMatch(/\.tree-node-label\s*\{[\s\S]*?font-size:\s*var\(--font-size-sm\);/);
+    expect(CSS).toMatch(/\.oai-recent > header small\s*\{[\s\S]*?font-size:\s*var\(--font-size-xs\);/);
+    expect(CHAT_CSS).toMatch(/\.tree-count\s*\{[\s\S]*?font-size:\s*var\(--font-size-xs\);/);
   });
 });

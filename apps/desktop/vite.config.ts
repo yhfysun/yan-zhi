@@ -1,7 +1,7 @@
 import { defineConfig, type Plugin } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import { resolve } from 'path';
-import { existsSync, readFileSync, readdirSync, rmSync } from 'fs';
+import { cpSync, existsSync, readFileSync, readdirSync, rmSync } from 'fs';
 
 /**
  * 宠物资源裁剪（--pets → YZ_BUILD_PETS）。
@@ -93,10 +93,41 @@ function petSelectionPlugin(): Plugin | null {
 
 const petPlugin = petSelectionPlugin();
 
+/**
+ * Vditor 离线资源：RichNoteEditor 以 `${origin}/vditor` 为 cdn，运行时请求
+ * `/vditor/dist/js/i18n/zh_CN.js` 等，但 apps/web/public/vditor/dist 从未落地 ⇒ 404 报错条。
+ * dev 中间件与打包产物统一从 packages/ui/node_modules/vditor/dist 供给，不把 24MB 塞进 git。
+ */
+function vditorDistPlugin(): Plugin {
+  const distDir = resolve(__dirname, '../../packages/ui/node_modules/vditor/dist');
+  return {
+    name: 'vditor-dist-assets',
+    configureServer(server) {
+      server.middlewares.use('/vditor/dist', (req, res, next) => {
+        const rel = decodeURIComponent((req.url || '/').split('?')[0]).replace(/^\/+/, '');
+        const file = resolve(distDir, rel);
+        if (!file.startsWith(distDir + '\\') && !file.startsWith(distDir + '/')) return next();
+        if (!existsSync(file)) return next();
+        const type = file.endsWith('.js') ? 'application/javascript; charset=utf-8'
+          : file.endsWith('.css') ? 'text/css; charset=utf-8'
+          : file.endsWith('.svg') ? 'image/svg+xml'
+          : 'application/octet-stream';
+        res.setHeader('Content-Type', type);
+        res.end(readFileSync(file));
+      });
+    },
+    closeBundle() {
+      if (!existsSync(distDir)) return;
+      cpSync(distDir, resolve(__dirname, 'dist/vditor/dist'), { recursive: true, force: true });
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     // ★ 必须在 vue 插件之前（enforce: 'pre'）：pet-assets.ts 要被整体替换，不能先被别的插件读过。
     ...(petPlugin ? [petPlugin] : []),
+    vditorDistPlugin(),
     // 关键：<webview> 是 Electron 提供的自定义元素（custom element），
     // 不在 HTML 标准标签集里，Vue 默认会尝试当组件解析 → "Failed to resolve component: webview"。
     // 注册到 isCustomElement 后编译器跳过它、走原生 createElement，渲染层才能拿到 Electron 提供的 webview 实例。

@@ -9,7 +9,6 @@ export { useAgentTeamStore } from './agentTeam';
 export { useModelPoolStore } from './model-pool';
 export { useCostStore } from './cost';
 export type { ConvUsage, CostNotice } from './cost';
-export { useTaskBudgetStore } from './taskBudget';
 export { useSettingsStore } from './settings';
 export { useAuthStore } from './auth';
 export { useLicenseStore } from './license';

@@ -421,8 +421,7 @@ onMounted(async () => {
 }
 
 /* ===== 表单 =====
-   env 页保持「标签在上、控件居中、说明在下」的纵向形态：对公共 SettingRow 做局部覆盖
-   （提权到 .env .env-body 确保覆盖组件内默认的横向 el-form-item 形态） */
+   env 页保持「标签在上、控件在下」的纵向形态：说明走公共 SettingRow 的 hover 图标 */
 .env-body :deep(.setting-row) {
   flex-direction: column;
   align-items: stretch;
@@ -431,6 +430,7 @@ onMounted(async () => {
 }
 .env-body :deep(.setting-row-label) {
   width: auto;
+  justify-content: flex-start;
   padding-right: 0;
   text-align: left;
   font-size: 12px;
@@ -439,7 +439,6 @@ onMounted(async () => {
   color: var(--color-text, #1a1a1a);
 }
 .env-body :deep(.setting-row-content) { min-height: 0; }
-.env-body :deep(.setting-row-tip) { font-size: 11px; color: var(--color-text-tertiary, #9c9b94); }
 .env-input-row { display: flex; gap: 6px; }
 .env-pick {
   height: 32px; padding: 0 12px; flex-shrink: 0; cursor: pointer;

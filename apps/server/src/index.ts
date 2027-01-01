@@ -26,6 +26,7 @@ import feedbackRoutes from './routes/feedback.js';
 import promoRoutes from './routes/promo.js';
 import desktopUpdateRoutes from './routes/desktop-updates.js';
 import dramaMediaRoutes from './routes/drama-media.js';
+import visualStudioRoutes from './routes/visual-studio.js';
 import { platformWorkspacesRouter, publicWorkspaceRouter, workspaceAdminRouter } from './routes/workspaces.js';
 import { ensureDefaultWorkspace } from './services/enterprise-workspace.js';
 import { ensureDemoAccounts } from './demo-accounts.js';
@@ -614,6 +615,8 @@ if (isLicenseGuardEnabled()) {
 app.use('/api/conversations', conversationRoutes);
 app.use('/api/background-jobs', backgroundJobRoutes);
 app.use('/api/drama', authMiddleware, dramaMediaRoutes);
+// 视觉创作项目（商品详情页 / 主图 / 海报）：含共享 BrandKit 路由，不依赖 shop-ops 插件。
+app.use('/api/visual', visualStudioRoutes);
 // 剪辑接口已随 clip-mode 插件挂载：/api/plugin/clip-mode/*（mode-pluginization P4）
 app.use('/api/conversations', fileRoutes);
 // 语音操控录音可到 120 秒，base64 后需要高于全局 10MB；路由内仍按原始字节严格限 15MB。

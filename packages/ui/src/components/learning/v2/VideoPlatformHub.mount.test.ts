@@ -100,4 +100,30 @@ describe('VideoPlatformHub 视频馆', () => {
       url: 'https://higher.smartedu.cn',
     });
   });
+
+  it('点卡片任意位置即可进入，删除按钮不误触发打开', async () => {
+    const { container, opened } = mountHub();
+    const card = container.querySelector('[data-open="bilibili"]')?.closest('[data-platform-card]') as HTMLElement;
+    expect(card).toBeTruthy();
+    (card.querySelector('header b') as HTMLElement).click();
+    expect(opened.value).toHaveLength(1);
+    expect(opened.value[0]).toMatchObject({ platform: 'bilibili' });
+
+    card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(opened.value).toHaveLength(2);
+
+    // 自定义平台：点「删除」只删平台，不能顺带打开
+    (container.querySelector('.vhub-add') as HTMLButtonElement).click();
+    await nextTick();
+    const form = container.querySelector('[data-hub-form]')!;
+    setNativeValue(form.querySelectorAll('input')[0], '得到');
+    setNativeValue(form.querySelectorAll('input')[1], 'https://www.dedao.cn');
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await nextTick();
+    const before = opened.value.length;
+    (container.querySelector('[aria-label="删除平台 得到"]') as HTMLButtonElement).click();
+    await nextTick();
+    expect(opened.value).toHaveLength(before);
+    expect(container.textContent).not.toContain('得到');
+  });
 });

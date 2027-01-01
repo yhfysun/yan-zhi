@@ -354,3 +354,47 @@ describe('⑧ 子智能体执行中：主内容区摊开实时过程，不再只
       .toContain('!liveSubAgentRound(vr.round)');
   });
 });
+
+/**
+ * ⑨ 多模型卡片头与工具归因（2027-01-01）：
+ *   一轮里主模型 + 备用模型都要显示；hover 列模型名/平台明细；
+ *   工具展开详情显示发起工具的实际模型；程序生成消息不贴模型胶囊。
+ */
+describe('⑨ 多模型卡片头与工具调用归因', () => {
+  it('★★★ 卡片头按 roundModelTags 渲染多个模型标签，hover 带明细', () => {
+    expect(TEMPLATE).toMatch(/v-for="tag in roundModelTags\(vr\.round\)"/);
+    expect(TEMPLATE).toMatch(/:content="tag\.hover"/);
+    expect(SCRIPT).toContain('function roundModelTags(');
+    expect(SCRIPT).toMatch(/for \(const id of round\.modelIds \|\| \[\]\)/);
+    expect(SCRIPT).toContain('resolveModelHoverInfo');
+  });
+
+  it('★★★ 工具展开详情显示实际调用模型', () => {
+    expect(TEMPLATE).toMatch(/class="tool-item-model"[\s\S]{0,160}调用模型：/);
+    expect(TEMPLATE).toMatch(/stepModelChip\(step\)/);
+    expect(SCRIPT).toContain('function stepModelChip(');
+    const sub = readFileSync(resolve(REPO, 'packages/ui/src/components/chat/SubAgentRoundView.vue'), 'utf8');
+    expect(sub, '★ 子智能体展开工具详情同样要显示调用模型').toMatch(/class="tool-item-model"[\s\S]{0,160}调用模型：/);
+    expect(sub).toMatch(/stepModelChip\(step\)/);
+  });
+
+  it('★★★ 消息模型名不再回退会话模型（程序消息只显示智能体名）', () => {
+    const fn = SCRIPT.slice(SCRIPT.indexOf('function messageModelName('), SCRIPT.indexOf('function messageModelHover('));
+    expect(fn).toMatch(/return resolveModelDisplayName\(modelDisplayModels\.value,\s*msg\?\.modelId\)/);
+    expect(fn).not.toContain('currentConvModel');
+    const hover = SCRIPT.slice(SCRIPT.indexOf('function messageModelHover('), SCRIPT.indexOf('function stepModelChip('));
+    expect(hover).not.toContain('find((c) => c.id === store.currentConvId)');
+  });
+});
+
+describe('⑦ 任务对话里的可编辑表格/图表围栏（```chart）', () => {
+  it('★★★ 抽出围栏交给 NoteChartBlock、正文剥离围栏、改值存本机不污染原始消息', () => {
+    expect(TEMPLATE).toMatch(/<NoteChartBlock[\s\S]{0,240}roundNoteCharts\(vr\.round\)/);
+    expect(TEMPLATE).toMatch(/onChatChartEdit\(vr\.round\.finalAssistant\?\.id \|\| ''/);
+    expect(TEMPLATE).toMatch(/:deletable="false"/);
+    expect(SCRIPT).toContain('extractNoteChartBlocks');
+    expect(SCRIPT).toContain('stripNoteChartBlocks');
+    expect(SCRIPT).toMatch(/stripNoteChartBlocks\(stripInfographicBlocks\(/);
+    expect(SCRIPT).toContain('yz.chat.chart-edits.v1');
+  });
+});

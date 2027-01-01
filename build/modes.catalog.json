@@ -204,8 +204,8 @@
       "route": "/learning-v2",
       "entry": "views/LearningV2.vue",
       "pluginId": "learning-mode",
-      "views": ["views/LearningV2.vue"],
-      "markers": ["LearningSessionShell"]
+      "views": ["views/LearningV2.vue", "views/GuardianWorkbench.vue"],
+      "markers": ["LearningSessionShell", "data-guardian-workbench"]
     },
     "visual-learning": {
       "label": "视觉学习模式",

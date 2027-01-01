@@ -50,7 +50,7 @@
       </div>
     </nav>
 
-    <div class="news-layout">
+    <div ref="layoutRoot" class="news-layout" :style="layoutVars">
       <div class="news-feed-panel">
         <NewsFeedList
           :items="feed?.items || []"
@@ -63,6 +63,14 @@
           @retry="loadFeed(activeCategory, true)"
         />
       </div>
+
+      <KbSplitter
+        v-model="feedWidth"
+        class="news-splitter news-splitter-left"
+        storage-key="news.feedWidth"
+        :min="FEED_MIN"
+        :max="maxFeedWidth"
+      />
 
       <!-- 桌面宽屏：行情工作台内嵌中间栏（替代文章面板），不再用弹窗 -->
       <section v-if="isWideLayout" class="news-detail-panel" aria-label="资讯正文">
@@ -90,6 +98,15 @@
           @retry="selectedItem && openArticle(selectedItem, true)"
         />
       </section>
+
+      <KbSplitter
+        v-model="marketWidth"
+        class="news-splitter news-splitter-right"
+        storage-key="news.marketWidth"
+        :min="MARKET_MIN"
+        :max="maxMarketWidth"
+        invert
+      />
 
       <aside class="news-market-panel">
         <MarketPulse
@@ -173,6 +190,7 @@ import MarketPulse from '../components/news/MarketPulse.vue';
 import NewsQuoteDetail from '../components/news/NewsQuoteDetail.vue';
 import NewsDigestDialog from '../components/news/NewsDigestDialog.vue';
 import NewsSectorPanel from '../components/news/NewsSectorPanel.vue';
+import KbSplitter from '../components/knowledge/workbench/KbSplitter.vue';
 import { listenMobileTabRoot } from '../composables/mobileTabRoot';
 import './news-app.css';
 
@@ -223,6 +241,44 @@ const userSelectedArticle = ref(false);
 let articleRequestId = 0;
 const media = typeof window !== 'undefined' ? window.matchMedia('(min-width: 901px)') : null;
 const isWideLayout = ref(media?.matches ?? true);
+// 三栏可拖动宽度（与 KbSplitter 共用 localStorage 键，刷新后还原）
+const FEED_MIN = 300;
+const FEED_MAX = 620;
+const MARKET_MIN = 220;
+const MARKET_MAX = 440;
+const MIN_DETAIL_WIDTH = 420;
+const SPLITTER_WIDTH = 5;
+function readStoredWidth(key: string, fallback: number, min: number, max: number): number {
+  try {
+    const saved = Number(localStorage.getItem(key));
+    return Number.isFinite(saved) && saved >= min ? Math.min(max, saved) : fallback;
+  } catch { return fallback; }
+}
+const layoutRoot = ref<HTMLElement | null>(null);
+const layoutWidth = ref(1600);
+const feedWidth = ref(readStoredWidth('news.feedWidth', 390, FEED_MIN, FEED_MAX));
+const marketWidth = ref(readStoredWidth('news.marketWidth', 280, MARKET_MIN, MARKET_MAX));
+const layoutVars = computed(() => ({
+  '--news-feed-width': `${feedWidth.value}px`,
+  '--news-market-width': `${marketWidth.value}px`,
+}));
+const maxFeedWidth = computed(() => Math.max(
+  FEED_MIN,
+  Math.min(FEED_MAX, layoutWidth.value - marketWidth.value - MIN_DETAIL_WIDTH - SPLITTER_WIDTH * 2),
+));
+const maxMarketWidth = computed(() => Math.max(
+  MARKET_MIN,
+  Math.min(MARKET_MAX, layoutWidth.value - feedWidth.value - MIN_DETAIL_WIDTH - SPLITTER_WIDTH * 2),
+));
+watch([maxFeedWidth, maxMarketWidth], () => {
+  if (feedWidth.value > maxFeedWidth.value) feedWidth.value = maxFeedWidth.value;
+  if (marketWidth.value > maxMarketWidth.value) marketWidth.value = maxMarketWidth.value;
+});
+let layoutResizeObserver: ResizeObserver | null = null;
+function syncLayoutWidth(): void {
+  const width = layoutRoot.value?.clientWidth ?? 0;
+  if (width > 0) layoutWidth.value = width;
+}
 const mobileReaderRoot = ref<HTMLElement | null>(null);
 let readerHistoryPushed = false;
 let quoteRequestId = 0;
@@ -665,6 +721,13 @@ watch([selectedItem, activeQuote, isWideLayout], async ([item, quote, wide]) => 
 }, { immediate: true });
 
 onMounted(() => {
+  syncLayoutWidth();
+  if (typeof ResizeObserver !== 'undefined' && layoutRoot.value) {
+    layoutResizeObserver = new ResizeObserver(syncLayoutWidth);
+    layoutResizeObserver.observe(layoutRoot.value);
+  } else {
+    window.addEventListener('resize', syncLayoutWidth);
+  }
   media?.addEventListener('change', onWideLayoutChange);
   window.addEventListener('keydown', onKeydown);
   window.addEventListener('popstate', onPopState);
@@ -677,6 +740,9 @@ onUnmounted(() => {
   unlockApplicationShell();
   removeMobileTabRootListener?.();
   removeMobileTabRootListener = null;
+  layoutResizeObserver?.disconnect();
+  layoutResizeObserver = null;
+  window.removeEventListener('resize', syncLayoutWidth);
   media?.removeEventListener('change', onWideLayoutChange);
   window.removeEventListener('keydown', onKeydown);
   window.removeEventListener('popstate', onPopState);

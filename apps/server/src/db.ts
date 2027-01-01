@@ -5811,6 +5811,7 @@ AI 做界面最可靠的失败模式是只交付 **Populated**（有数据时的
 ## 其它通道（按需）
 - **要交互**（筛选、切图、翻页）→ **data_query_view { table 或 base, title }**：内嵌可交互明细 + 折线/柱/饼/散点，可导出 PNG
 - **只要一张静态图**（截图/配图）→ 直接输出 **SVG 围栏**（三个反引号 + svg），或写 PNG 后按图片引用
+- **小表 / 折线·柱状·饼图且用户要就地改数值**（<=12 行、不需落盘取数）→ 直接输出 **\`\`\`chart 围栏**（JSON：\`{"chart":"table"|"line"|"bar"|"pie","columns":["类别","系列 1"],"rows":[["甲","12"]]}\`），前端渲染成可编辑表格 + AntV 信息图
 
 ## 禁止
 - 把 SVG/HTML 源码裸贴成正文（用户看到的是代码，不是图）
@@ -10534,3 +10535,147 @@ try {
     );
   `);
 } catch { /* 旧库/表已存在等：忽略 */ }
+
+// ═══ 成长守护（2027-01-01，docs/题了个题调研与言智融入方案-2026-12-30.md）═══════
+// 独立守护域，不改存量 learning_* 表。所有业务表统一以 child_id 做租户列，
+// 避免与 user_id 维度的词书/课程进度串数据；owner_user_id 表示家长归属。
+// 判分 / 解锁 / SRS 排期的唯一实现在 learning/guardian/{grading,entitlement}.ts
+// 与 learning/srs.ts，这里只放 schema。
+db.exec(`
+  CREATE TABLE IF NOT EXISTS guardian_child (
+    id TEXT PRIMARY KEY,
+    owner_user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    grade TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_guardian_child_owner ON guardian_child(owner_user_id);
+
+  CREATE TABLE IF NOT EXISTS guardian_parent_pin (
+    owner_user_id TEXT PRIMARY KEY,
+    salt TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS guardian_rule (
+    child_id TEXT PRIMARY KEY,
+    template TEXT NOT NULL DEFAULT 'study_first',
+    daily_quota_min INTEGER NOT NULL DEFAULT 30,
+    allowed_windows_json TEXT NOT NULL DEFAULT '[]',
+    unlock_requirement_json TEXT NOT NULL DEFAULT '{"questions":5,"minCorrect":0}',
+    reward_min INTEGER NOT NULL DEFAULT 15,
+    calendar_json TEXT NOT NULL DEFAULT '{}',
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS guardian_device (
+    id TEXT PRIMARY KEY,
+    child_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    platform TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'offline',
+    capability_level INTEGER NOT NULL DEFAULT 0,
+    last_heartbeat_at INTEGER,
+    created_at INTEGER NOT NULL,
+    UNIQUE(child_id, device_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_guardian_device_child ON guardian_device(child_id);
+
+  CREATE TABLE IF NOT EXISTS guardian_package (
+    id TEXT PRIMARY KEY,
+    child_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'ai',
+    grade TEXT NOT NULL DEFAULT '',
+    subject TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'draft',
+    published_at INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_guardian_package_child ON guardian_package(child_id, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS guardian_question (
+    id TEXT PRIMARY KEY,
+    package_id TEXT NOT NULL,
+    child_id TEXT NOT NULL,
+    ord INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL,
+    stem TEXT NOT NULL,
+    options_json TEXT NOT NULL DEFAULT '[]',
+    answer_json TEXT NOT NULL DEFAULT 'null',
+    explanation TEXT NOT NULL DEFAULT '',
+    rubric TEXT NOT NULL DEFAULT '',
+    knowledge_tags_json TEXT NOT NULL DEFAULT '[]',
+    difficulty TEXT NOT NULL DEFAULT '基础',
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_guardian_question_package ON guardian_question(package_id, ord);
+  CREATE INDEX IF NOT EXISTS idx_guardian_question_child ON guardian_question(child_id);
+
+  CREATE TABLE IF NOT EXISTS guardian_session (
+    child_id TEXT PRIMARY KEY,
+    status TEXT NOT NULL DEFAULT 'study',
+    earned_min INTEGER NOT NULL DEFAULT 0,
+    used_min INTEGER NOT NULL DEFAULT 0,
+    study_min INTEGER NOT NULL DEFAULT 0,
+    free_until INTEGER,
+    pause_until INTEGER,
+    override_min INTEGER NOT NULL DEFAULT 0,
+    unlocked_until INTEGER,
+    unlock_scope TEXT NOT NULL DEFAULT '',
+    cycle_answered INTEGER NOT NULL DEFAULT 0,
+    cycle_correct INTEGER NOT NULL DEFAULT 0,
+    last_answer_at INTEGER,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS guardian_answer (
+    id TEXT PRIMARY KEY,
+    child_id TEXT NOT NULL,
+    question_id TEXT NOT NULL,
+    package_id TEXT NOT NULL,
+    submitted_answer TEXT NOT NULL,
+    ocr_text TEXT NOT NULL DEFAULT '',
+    ai_draft_json TEXT,
+    final_score INTEGER,
+    correct INTEGER,
+    reviewer_user_id TEXT,
+    reviewed_at INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_guardian_answer_child ON guardian_answer(child_id, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS guardian_review (
+    child_id TEXT NOT NULL,
+    question_id TEXT NOT NULL,
+    box INTEGER NOT NULL DEFAULT 1,
+    due_at INTEGER,
+    streak INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (child_id, question_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_guardian_review_due ON guardian_review(child_id, due_at);
+
+  CREATE TABLE IF NOT EXISTS guardian_unlock (
+    id TEXT PRIMARY KEY,
+    child_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    minutes INTEGER NOT NULL DEFAULT 0,
+    valid_until INTEGER,
+    operator_user_id TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_guardian_unlock_child ON guardian_unlock(child_id, created_at DESC);
+
+  -- 学生端扫码绑定：一次性配对码，5 分钟有效，兑换后即删
+  CREATE TABLE IF NOT EXISTS guardian_pair_code (
+    code TEXT PRIMARY KEY,
+    child_id TEXT NOT NULL,
+    owner_user_id TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+`);

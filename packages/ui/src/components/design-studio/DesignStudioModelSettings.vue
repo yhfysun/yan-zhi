@@ -1,7 +1,12 @@
 <template>
   <div class="ds-model-config">
     <label v-for="field in fields" :key="field.key" class="ds-model-field">
-      <span class="ds-model-label">{{ field.label }}</span>
+      <span class="ds-model-label">
+        {{ field.label }}
+        <el-tooltip :content="field.hint" placement="top" :show-after="100">
+          <el-icon class="ds-model-tip-icon"><InfoFilled /></el-icon>
+        </el-tooltip>
+      </span>
       <el-select
         v-model="form[field.key]"
         filterable
@@ -19,18 +24,14 @@
           />
         </el-option-group>
       </el-select>
-      <small>{{ field.hint }}</small>
     </label>
-    <div class="ds-model-actions">
-      <span>留空即按默认策略自动选择；这里的配置会同时作用于简单模式与专业模式。</span>
-      <el-button size="small" type="primary" :loading="saving" @click="save">保存设计模型</el-button>
-    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
+import { InfoFilled } from '@element-plus/icons-vue';
 import { api } from '../../api/client';
 import { useModelPoolStore, usePlatformStore } from '../../stores';
 import {
@@ -150,15 +151,22 @@ async function save(): Promise<void> {
     });
     if (res && typeof res === 'object' && 'error' in res) {
       ElMessage.error(String((res as { error?: string }).error || '保存设计模型配置失败'));
-      return;
     }
-    ElMessage.success('智造设计模型配置已保存');
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '保存设计模型配置失败');
   } finally {
     saving.value = false;
   }
 }
+
+// 修改即实时保存（防抖 300ms，跳过初始加载）
+const ready = ref(false);
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+watch(form, () => {
+  if (!ready.value) return;
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => { void save(); }, 300);
+}, { deep: true });
 
 onMounted(async () => {
   await Promise.all([
@@ -168,48 +176,45 @@ onMounted(async () => {
       : platformStore.loadPlatforms().catch(() => {}),
   ]);
   await loadConfig();
+  ready.value = true;
 });
 </script>
 
 <style scoped>
 .ds-model-config {
   width: 100%;
-  max-width: 760px;
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
+  max-width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 6px 16px;
+  align-items: start;
 }
 .ds-model-field {
   display: grid;
-  grid-template-columns: 76px minmax(0, 1fr);
+  grid-template-columns: 104px minmax(0, 1fr);
   align-items: center;
   column-gap: 8px;
-  row-gap: 2px;
 }
 .ds-model-label {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  white-space: nowrap;
   color: var(--color-text-secondary);
   font-size: 12px;
 }
+.ds-model-tip-icon {
+  flex: none;
+  font-size: 13px;
+  color: var(--el-text-color-placeholder);
+  cursor: help;
+}
+.ds-model-label .ds-model-tip-icon:hover { color: var(--el-color-primary); }
 .ds-model-select {
   width: 100%;
-  max-width: 360px;
 }
-.ds-model-field small {
-  grid-column: 2;
-  color: var(--color-text-tertiary);
-  font-size: 10px;
-  line-height: 1.45;
-}
-.ds-model-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding-top: 2px;
-}
-.ds-model-actions span {
-  color: var(--color-text-tertiary);
-  font-size: 10px;
-  line-height: 1.5;
+@media (max-width: 760px) {
+  .ds-model-config { grid-template-columns: 1fr; }
 }
 </style>

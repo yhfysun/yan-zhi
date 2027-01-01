@@ -119,8 +119,8 @@ describe('⑤ 切换模型与消息模型标签都跟随跨平台全量清单', 
 
   it('消息卡片解析模型别名时使用跨平台展示清单', () => {
     const code = strip(read('components/chat/ChatMessageList.vue'));
-    expect(code).toMatch(/resolveModelDisplayName\(modelDisplayModels\.value,\s*conv\?\.modelId\)/);
     expect(code).toMatch(/resolveModelDisplayName\(modelDisplayModels\.value,\s*msg\?\.modelId\)/);
+    expect(code).toMatch(/resolveModelTag\(modelDisplayModels\.value,/);
   });
 
   it('故障转移后同步落库和前端消息标签', () => {
@@ -147,7 +147,7 @@ describe('⑤ 切换模型与消息模型标签都跟随跨平台全量清单', 
     const helper = read('utils/model-display.ts');
     expect(helper).toContain('resolveModelHoverInfo');
     expect(helper).toContain('平台：');
-    expect(list).toMatch(/:content="messageModelHover\(/);
+    expect(list).toMatch(/:content="tag\.hover"/);
     expect(list).not.toContain('agent-card-model-fix');
     expect(traj).toContain('stepModelChip');
     expect(traj).toContain('tv-model-chip');

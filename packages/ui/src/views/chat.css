@@ -215,12 +215,12 @@
 /* 置顶分组的星标图标（2026-10-09）：与「任务」(primary) / 空间(warning) 区分开 */
 .tree-pinned .tree-node-icon { color: var(--color-primary); }
 .tree-space .tree-node-icon { color: var(--color-warning); }
-.tree-node-label { font-size: 13px; font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-node-label { font-size: var(--font-size-sm); font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 批量模式下目录/任务节点头右侧的多选框：整组一键选/取消 */
 .tree-select-all { flex-shrink: 0; height: 18px; margin: 0; }
 .tree-select-all .el-checkbox__label { display: none; }
 .tree-count {
-  font-size: 11px; color: var(--color-text-secondary);
+  font-size: var(--font-size-xs); color: var(--color-text-secondary);
   background: var(--glass-bg-hover); border-radius: 10px;
   padding: 1px 7px; flex-shrink: 0;
 }
@@ -235,7 +235,7 @@
 /* 子目录（子空间，2026-10-17 父任务目录层级）：整体右缩进 + 字重降一级，
    与 .tree-children 的 10px 缩进叠加后视觉上明确"挂在父目录下面" */
 .tree-subspace > .tree-node-head { padding-left: 16px; }
-.tree-subspace > .tree-node-head .tree-node-label { font-weight: 500; font-size: 12.5px; }
+.tree-subspace > .tree-node-head .tree-node-label { font-weight: 500; font-size: var(--font-size-sm); }
 /* 「移动到空间」列表里的子目录前缀（└ 与侧栏层级呼应） */
 .move-child-prefix { color: var(--color-text-secondary); }
 .tree-empty { font-size: 12px; color: var(--color-text-secondary); padding: 6px 10px 6px 30px; }
@@ -268,7 +268,7 @@
   flex-shrink: 0;
 }
 .batch-bar span:first-child { font-weight: 600; }
-.conv-title { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.conv-title { font-size: var(--font-size-base); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .pin-icon { color: var(--color-warning); }
 
 /* ===== 主区 ===== */
@@ -906,6 +906,7 @@
 .tool-item-chevron { color: var(--color-text-secondary); flex-shrink: 0; }
 
 .tool-item-body { padding: 0 6px 8px 20px; }
+.tool-item-model { font-size: 10.5px; color: var(--color-text-secondary); margin-top: 6px; }
 /* 工具产出的图片/视频：贴在工具卡片上、折叠体之外 —— 工具收起时也常显（生图结果一眼可见）。
    左内边距与 .tool-item-body 对齐，视觉上仍归属这条工具。 */
 .tool-item-media-inline { padding: 0 12px 8px 26px; }
@@ -2871,7 +2872,7 @@
   color: var(--color-primary);
 }
 .conv-item.active .conv-title { font-weight: 500; }
-.conv-item .conv-title { font-size: 13px; line-height: 1.35; }
+.conv-item .conv-title { font-size: var(--font-size-base); line-height: 1.35; }
 /* 单行式：标题与时间分层表达，但共享一行高度，长列表更紧凑。 */
 .conv-main {
   flex: 1; min-width: 0; display: grid;
@@ -2913,8 +2914,8 @@
 .conv-item.active > .el-icon,
 .conv-item:hover > .el-icon { color: var(--color-primary); }
 .tree-node-head { border-radius: 8px; }
-.tree-node-label { font-size: 12.5px; }
-.tree-count { font-size: 10.5px; }
+.tree-node-label { font-size: var(--font-size-sm); }
+.tree-count { font-size: var(--font-size-xs); }
 @keyframes conv-run-spin {
   to { transform: rotate(360deg); }
 }

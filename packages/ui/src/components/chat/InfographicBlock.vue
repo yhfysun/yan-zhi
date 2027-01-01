@@ -5,8 +5,8 @@
 - 由 ChatMessageList 异步引入 → 仅出现信息图时才加载（首屏不背这包）。
 -->
 <template>
-  <div class="ig-card">
-    <div class="ig-head">
+  <div class="ig-card" :class="{ bare }">
+    <div v-if="!bare" class="ig-head">
       <el-icon class="ig-head-icon"><Picture /></el-icon>
       <span class="ig-title">{{ title || '信息图' }}</span>
       <span class="ig-tag">信息图</span>
@@ -30,7 +30,7 @@ import { Picture } from '@element-plus/icons-vue';
 import { Infographic } from '@antv/infographic';
 import { exportFileName } from '../../utils/download-name';
 
-const props = defineProps<{ syntax: string; title?: string; height?: number }>();
+const props = defineProps<{ syntax: string; title?: string; height?: number; bare?: boolean }>();
 
 const el = ref<HTMLElement | null>(null);
 const error = ref('');
@@ -108,6 +108,8 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .ig-card { border: 1px solid var(--el-border-color-lighter); border-radius: 8px; background: var(--el-fill-color-blank); overflow: hidden; margin: 8px 0; }
+.ig-card.bare { border: 0; border-radius: 0; margin: 0; background: transparent; }
+.ig-card.bare .ig-canvas { padding: 0; overflow-x: auto; overflow-y: hidden; }
 .ig-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--el-border-color-lighter); background: var(--el-fill-color-lighter); }
 .ig-head-icon { color: var(--el-color-primary); }
 .ig-title { font-size: 13px; font-weight: 600; color: var(--color-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

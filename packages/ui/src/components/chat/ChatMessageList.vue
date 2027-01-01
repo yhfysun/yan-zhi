@@ -105,9 +105,14 @@
                 <AgentAvatar :id="messageAgent(vr.round.finalAssistant).id" :name="messageAgent(vr.round.finalAssistant).name" :avatar="messageAgent(vr.round.finalAssistant).avatar" :icon-size="15" />
               </span>
               <span class="agent-card-name">{{ messageAgent(vr.round.finalAssistant).name }}</span>
-              <el-tooltip v-if="messageModelName(vr.round.finalAssistant)" :content="messageModelHover(vr.round.finalAssistant)" placement="top" :show-after="150">
-                <span class="agent-card-model">{{ messageModelName(vr.round.finalAssistant) }}</span>
-              </el-tooltip>
+              <!-- 一轮内若发生故障转移/子智能体换模型，按实际使用顺序显示多个模型标签；
+                   hover 显示模型名、ID、平台明细。程序生成消息（无 modelId）不挂模型标签，
+                   卡片头只显示智能体名（2027-01-01）。 -->
+              <template v-for="tag in roundModelTags(vr.round)" :key="tag.modelId">
+                <el-tooltip :content="tag.hover" placement="top" :show-after="150">
+                  <span class="agent-card-model">{{ tag.name }}</span>
+                </el-tooltip>
+              </template>
               <span v-if="vr.round.finalAssistant?.createdAt" class="agent-card-time">{{ formatTime(vr.round.finalAssistant.createdAt) }}</span>
             </div>
             <div v-show="collapsedMessages[vr.round.finalAssistant?.id || '']" class="msg-collapsed-placeholder">
@@ -266,6 +271,9 @@
                           :findings="secFindingsOf(getStepToolResult(step, tc.id))"
                         />
                         <div v-if="isToolItemOpen(tc.id, 'agent-step-' + vr.ri + '-' + si + '-' + idx)" class="tool-item-body">
+                          <div v-if="stepModelChip(step)" class="tool-item-model" :title="stepModelChip(step)!.hover">
+                            调用模型：{{ stepModelChip(step)!.name }}
+                          </div>
                           <div v-if="!isResearchTool(tc)" class="tool-item-section">
                             <div class="tool-item-label">参数</div>
                             <pre class="tool-item-json">{{ resolveToolArgs(tc) }}</pre>
@@ -486,6 +494,14 @@
                         :key="vr.round.finalAssistant.id + '-ig-' + i"
                         :syntax="ig.syntax"
                         :title="ig.title"
+                      />
+                      <!-- 可编辑表格/图表围栏块：聊天里直接改数值出信息图，改动仅存本机 -->
+                      <NoteChartBlock
+                        v-for="(ch, ci) in roundNoteCharts(vr.round)"
+                        :key="(vr.round.finalAssistant?.id || '') + '-chart-' + ci"
+                        :model-value="ch"
+                        :deletable="false"
+                        @update:model-value="(md: string) => onChatChartEdit(vr.round.finalAssistant?.id || '', ci, md)"
                       />
                       <!-- 文档类型卡片：模型输出 document 围栏（JSON），前端渲染并可导出 Word -->
                       <template v-for="(d, i) in roundDocuments(vr.round)" :key="vr.round.finalAssistant.id + '-doc-' + i">
@@ -929,6 +945,8 @@ import { isImage } from '../../utils/conversation-file-media';
 import DataQueryWorkbench from './DataQueryWorkbench.vue';
 // 信息图只在消息里出现 ```infographic 围栏时才加载（AntV Infographic 包体大，不进首屏）
 const InfographicBlock = defineAsyncComponent(() => import('./InfographicBlock.vue'));
+// 可编辑表格/信息图：只在消息里出现 ```chart 围栏时按需加载（复用笔记块同一实现）
+const NoteChartBlock = defineAsyncComponent(() => import('../notes/NoteChartBlock.vue'));
 // 文档类型卡片：同样按需加载（内含图表/信息图渲染与 Word 导出）
 const DocumentCard = defineAsyncComponent(() => import('./DocumentCard.vue'));
 // 学习模式场景结算卡：[SCENE_END] + ```scene_result 围栏
@@ -942,6 +960,7 @@ const PartFileCard = defineAsyncComponent(() => import('./PartFileCard.vue'));
 import { collectChartDsls } from '../../utils/chart-file';
 import { collectParts } from '../../utils/part-file';
 import { extractInfographicBlocks, stripInfographicBlocks } from '../../utils/infographic-blocks';
+import { extractNoteChartBlocks, stripNoteChartBlocks } from '../../utils/note-table-block';
 import { extractDocumentBlocks, stripDocumentBlocks } from '../../utils/document-blocks';
 import { extractSceneResultBlocks, stripSceneResultBlocks } from '../../utils/scene-result';
 import { extractDashboardBlocks, stripDashboardBlocks, extractToolDashboardBlocks } from '../../utils/ydash-blocks';
@@ -972,7 +991,7 @@ import {
 import { splitUserContent, type UserAttachment, type UserQuotedLink } from '../../utils/user-attachments';
 import { researchActionOf, researchToolName } from '../../utils/research-sources';
 import { exportMarkdownDocx, absoluteMediaSrc, mediaOfTool, type MediaTarget } from '../../composables/useMediaPreview';
-import { resolveModelDisplayName, resolveModelHoverInfo } from '../../utils/model-display';
+import { resolveModelDisplayName, resolveModelHoverInfo, resolveModelTag } from '../../utils/model-display';
 import { sanitizeUserFacingError } from '../../utils/user-facing-errors';
 import { firstLocalPath } from '../../utils/file-open';
 import { resolveMessageAgent } from '../../utils/message-agent';
@@ -1058,6 +1077,25 @@ function roundInfographics(round: MessageRound) {
   const content = round.finalAssistant?.content || '';
   return content ? extractInfographicBlocks(content) : [];
 }
+// ===== 可编辑表格/图表围栏块（```chart）=====
+// 与笔记共用 NoteChartBlock：聊天里直接改数值出图，改动按「消息 id + 序号」存本机，不改写原始消息。
+const CHAT_CHART_EDITS_KEY = 'yz.chat.chart-edits.v1';
+function loadChartEdits(): Record<string, string> {
+  try { return JSON.parse(localStorage.getItem(CHAT_CHART_EDITS_KEY) || '{}') as Record<string, string>; }
+  catch { return {}; }
+}
+const chartEdits = ref<Record<string, string>>(loadChartEdits());
+function onChatChartEdit(msgId: string, idx: number, md: string) {
+  const next = { ...chartEdits.value, [`${msgId}:${idx}`]: md };
+  chartEdits.value = next;
+  try { localStorage.setItem(CHAT_CHART_EDITS_KEY, JSON.stringify(next)); } catch { /* 内存态 */ }
+}
+function roundNoteCharts(round: MessageRound) {
+  const content = round.finalAssistant?.content || '';
+  if (!content) return [];
+  const msgId = round.finalAssistant?.id || '';
+  return extractNoteChartBlocks(content).map((payload, i) => chartEdits.value[`${msgId}:${i}`] || payload);
+}
 function roundDataView(round: MessageRound) {
   return round.dataView || round.finalAssistant?.dataView || null;
 }
@@ -1132,7 +1170,7 @@ function roundSvgs(round: MessageRound) {
 }
 function renderRoundContent(content: string): string {
   return renderAssistantMarkdown(
-    stripInfographicBlocks(stripSvgBlocks(stripDashboardBlocks(stripDocumentBlocks(stripSceneResultBlocks(sanitizeUserFacingError(content)))))),
+    stripNoteChartBlocks(stripInfographicBlocks(stripSvgBlocks(stripDashboardBlocks(stripDocumentBlocks(stripSceneResultBlocks(sanitizeUserFacingError(content))))))),
   );
 }
 
@@ -1178,27 +1216,36 @@ function isLongToolResult(text?: string | null): boolean {
 // ── 费用提醒条（2026-10-17，D4：只提醒、任务不停）────────────────────────────
 // ★ 提示条是**旁路 UI**，不落消息流：落进消息会进上下文，提醒自身在推高它提醒的数字（坑 #15）。
 const costNotice = computed(() => costStore.activeNotice(store.currentConvId));
-/** 当前会话使用的模型：卡片头展示用；没选模型时为空，不占位 */
-const currentConvModel = computed(() => {
-  const conv = (store.conversations as Array<{ id: string; modelId?: string }>).find((c) => c.id === store.currentConvId);
-  return resolveModelDisplayName(modelDisplayModels.value, conv?.modelId);
-});
+/** 由真实执行模型 id 解析展示名与 hover 明细；无 modelId 返回 null（程序消息不冒充模型输出） */
+function modelTagOf(modelId?: string | null) {
+  return resolveModelTag(modelDisplayModels.value, platformStore.platforms as any, modelId);
+}
 
-/**
- * 单条 assistant 消息卡片头应显示的模型名。
- * ★ 修复：优先用该消息**真实执行**的模型（message.model_id），这样切换选择器/新开会话后，
- *   历史消息仍显示当时真正用的那个；旧数据没有该字段时才回退到「会话当前模型」。
- */
+/** 卡片头多模型标签：按本轮实际执行顺序去重；程序生成消息（无 modelId）一个都不挂 */
+function roundModelTags(round: MessageRound): Array<{ modelId: string; name: string; hover: string }> {
+  const out: Array<{ modelId: string; name: string; hover: string }> = [];
+  const seen = new Set<string>();
+  for (const id of round.modelIds || []) {
+    const tag = modelTagOf(id);
+    if (tag && !seen.has(tag.modelId)) { seen.add(tag.modelId); out.push(tag); }
+  }
+  return out;
+}
+
+/** 单条 assistant 消息的真实执行模型名（不再回退会话模型，避免给程序消息贴模型标签） */
 function messageModelName(msg?: { modelId?: string } | null): string {
-  const perMsg = resolveModelDisplayName(modelDisplayModels.value, msg?.modelId);
-  return perMsg || currentConvModel.value;
+  return resolveModelDisplayName(modelDisplayModels.value, msg?.modelId);
 }
 
 /** hover 显示真实模型名、模型 ID、所属平台与接口地址（无平台数据时只显示模型名） */
 function messageModelHover(msg?: { modelId?: string } | null): string {
-  const ref = msg?.modelId || (store.conversations as Array<{ id: string; modelId?: string }>)
-    .find((c) => c.id === store.currentConvId)?.modelId;
-  return resolveModelHoverInfo(modelDisplayModels.value, platformStore.platforms as any, ref)?.tooltip || '';
+  return resolveModelHoverInfo(modelDisplayModels.value, platformStore.platforms as any, msg?.modelId)?.tooltip || '';
+}
+
+/** 工具调用归因：展开详情时显示发起该工具的步骤实际使用模型 */
+function stepModelChip(step?: { modelId?: string } | null): { name: string; hover: string } | null {
+  const tag = modelTagOf(step?.modelId);
+  return tag ? { name: tag.name, hover: tag.hover } : null;
 }
 
 /** 消息头智能体身份：消息/会话 agent_id 先按模式归位，再按 消息 → 会话 → 模式主智能体 解析 */

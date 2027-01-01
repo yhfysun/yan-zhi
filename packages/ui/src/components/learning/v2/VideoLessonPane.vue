@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { Clock3, ExternalLink, FileText, ImagePlus, Network, PenLine, Play, Pause, Plus, Share2, Sparkles, X, PictureInPicture2 } from 'lucide-vue-next';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { Clock3, ExternalLink, FileText, ImagePlus, Network, PenLine, Play, Pause, Plus, Share2, Sparkles, Table2, X, PictureInPicture2 } from 'lucide-vue-next';
 import { openChildWindow, putChildWindowPayload, isChildWindowContext } from '../../../utils/childWindow';
 import type { LearningV2VideoRef } from '@yan-zhi/shared/learning/v2-types';
 import { formatVideoClock, parseVideoClock, videoPlatformLabel } from '@yan-zhi/shared/learning/video-source';
 import BlockNoteEditor from '../../notes/BlockNoteEditor.vue';
+import { makeNoteTableFence } from '../../../utils/note-table-block';
 import { api } from '../../../api/client';
 
 /**
@@ -372,15 +373,9 @@ function insertTimestamp() {
   insertAtCursor(`${timestampLink()} `);
 }
 
-// 编辑器右键菜单：就地插入时间点（用户明确要「右击加时间戳」）
-const ctxMenu = ref<{ x: number; y: number } | null>(null);
-function onEditorContext(event: MouseEvent) {
-  event.preventDefault();
-  ctxMenu.value = { x: event.clientX, y: event.clientY };
-}
-function ctxInsertTs() {
-  ctxMenu.value = null;
-  insertTimestamp();
+// 表格插入：与图片/时间点/导图一样落进同一份文档正文，生成可编辑表格块，下方仍可继续打字
+function insertTable() {
+  insertAtCursor(makeNoteTableFence('table'));
 }
 
 async function uploadImageFile(file: File) {
@@ -786,6 +781,8 @@ function openMindFromNotes() {
   } else {
     insertAtCursor(fence);
   }
+  // 导图插入后光标直接落到画布下方的空文本段，换行即可继续写正文
+  void nextTick(() => void nextTick(() => rneRef.value?.focus?.()));
 }
 
 function exportDocument() {
@@ -998,28 +995,25 @@ const watchedLabel = computed(() => `已记录观看 ${formatVideoClock(watchedS
 
         <div class="lvp-note-toolbar">
           <button type="button" :disabled="!hasPlayer" title="在光标处插入当前视频时间点" @click="insertTimestamp"><Clock3 :size="13" />时间点</button>
+          <button type="button" title="插入表格" @click="insertTable"><Table2 :size="13" />表格</button>
           <button type="button" :disabled="uploadingImg" title="插入图片（截图/照片）" @click="fileInput?.click()"><ImagePlus :size="13" />{{ uploadingImg ? '上传中…' : '图片' }}</button>
           <button type="button" title="把笔记大纲就地转成可编辑导图（与普通文字同一画布，无源码）" @click="openMindFromNotes"><Network :size="13" />思维导图</button>
           <input ref="fileInput" type="file" accept="image/*" class="lvp-file" @change="onPickImage" />
         </div>
 
         <!-- 单一状态：渲染即编辑，无「编辑/预览」双态切换、无围栏源码；
-             文本段所见即所得，导图段与文本同画布就地改字（工具条已隐藏）。 -->
-        <div class="lvp-vditor" @contextmenu="onEditorContext">
+             文本段所见即所得，导图段与文本同画布就地改字，右键菜单含时间点/表格/图表/图片/手写。 -->
+        <div class="lvp-vditor">
           <BlockNoteEditor
             ref="rneRef"
             compact
             :model-value="activeDoc?.content || ''"
+            :timestamp="timestampLink"
             placeholder="直接写笔记：回车自动续编号；点「时间点」或右键插入 ⏱ 回跳标记；截图 Ctrl+V 直接贴…"
             @update:model-value="updateContent"
             @jump="seekTo"
           />
         </div>
-
-        <div v-if="ctxMenu" class="lvp-ctx" :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }" data-ctx-menu>
-          <button type="button" data-ctx-ts @click="ctxInsertTs"><Clock3 :size="12" />插入时间点 {{ timeLabel }}</button>
-        </div>
-        <div v-if="ctxMenu" class="lvp-ctx-backdrop" @click="ctxMenu = null" @contextmenu.prevent="ctxMenu = null" />
 
         <button type="button" class="lvp-export" :disabled="!activeDoc?.content.trim()" @click="exportDocument">
           <Share2 :size="14" />存入我的笔记
@@ -1487,36 +1481,6 @@ const watchedLabel = computed(() => `已记录观看 ${formatVideoClock(watchedS
 }
 .lvp-vditor :deep(.vditor) { height: 100% !important; }
 .lvp-vditor :deep(.vditor-ir .vditor-reset) { font-size: 12.5px; line-height: 1.85; }
-
-/* 编辑器右键菜单 */
-.lvp-ctx {
-  position: fixed;
-  z-index: 60;
-  display: grid;
-  min-width: 150px;
-  padding: 4px;
-  border: 1px solid var(--lv2-line, #d8ded9);
-  border-radius: 8px;
-  background: var(--lv2-surface, #fff);
-  box-shadow: 0 8px 24px rgba(15, 30, 22, 16%);
-}
-
-.lvp-ctx button {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  padding: 7px 9px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font-size: 10.5px;
-  cursor: pointer;
-  text-align: left;
-}
-
-.lvp-ctx button:hover { background: color-mix(in srgb, var(--lv2-accent, #3f8a67) 10%, transparent); }
-.lvp-ctx-backdrop { position: fixed; inset: 0; z-index: 59; }
 
 .lvp-export {
   display: inline-flex;

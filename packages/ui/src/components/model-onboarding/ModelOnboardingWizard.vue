@@ -170,16 +170,6 @@
                   <div class="mow-opt-desc mow-mono">{{ p.baseUrl || '中转站 / 私有部署 / 任意兼容端点' }}</div>
                 </button>
               </div>
-              <div class="mow-toggle">
-                <button type="button" class="mow-link" @click="showManual = !showManual">
-                  {{ showManual ? '收起完整表单' : '高级：手动填写完整表单' }}
-                </button>
-              </div>
-              <PlatformConfigCard
-                v-if="showManual"
-                mode="create"
-                @saved="onManualSaved"
-              />
             </template>
             <template v-else>
               <div class="mow-form">
@@ -335,7 +325,6 @@ import {
 } from '@yan-zhi/shared';
 import { api } from '../../api/client';
 import { usePlatformStore } from '../../stores';
-import PlatformConfigCard from '../PlatformConfigCard.vue';
 import SubscriptionProvidersDialog from '../SubscriptionProvidersDialog.vue';
 import SubscriptionPlatformDialog from '../SubscriptionPlatformDialog.vue';
 import WebSessionPlatformDialog from '../WebSessionPlatformDialog.vue';
@@ -392,7 +381,6 @@ const apiKey = ref('');
 const apiUrl = ref('');
 const apiStep = ref(1);
 const testResult = ref<{ ok: boolean; msg: string } | null>(null);
-const showManual = ref(false);
 const webChoice = ref('');
 
 const orderedChannels = computed(() => preflight.value?.recommended?.length ? preflight.value.recommended : DEFAULT_ORDER);
@@ -467,7 +455,6 @@ function setChannel(ch: Channel) {
   step.value = 1;
   testResult.value = null;
   apiStep.value = 1;
-  showManual.value = false;
 }
 
 function pickPreset(p: ModelProviderPreset) {
@@ -635,9 +622,6 @@ async function runLocalConnect() {
   }
 }
 
-function onManualSaved(payload: { platformId: string; modelId?: string }) {
-  void finishWithPlatform(payload.platformId, '手动配置平台');
-}
 function onSubSaved(platformId: string) {
   showSubscriptionProviders.value = false;
   showCodexDialog.value = false;
@@ -771,7 +755,6 @@ onMounted(() => {
   color: var(--color-text-primary, #162033); font: inherit; font-size: 12.5px; outline: none;
 }
 .mow-input:focus { border-color: var(--color-primary, #3b5bdb); }
-.mow-toggle { margin-top: 11px; }
 .mow-state {
   display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 10px;
   border: 1px solid var(--color-border, rgba(128,128,128,.2)); margin-bottom: 12px;

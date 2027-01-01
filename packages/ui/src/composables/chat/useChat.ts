@@ -2979,6 +2979,14 @@ async function healStalePlatform() {
         }
       }
     }
+    // 配置完成即收起内嵌向导卡片：删掉带 [[PLATFORM_CONFIG:...]] 标记的引导消息，
+    // 用户提问原样保留，不自动续发（续发走卡片上的「继续发送刚才的消息」）。
+    const guide = [...store.currentMessages].reverse().find(
+      (m) => m.role === 'assistant' && typeof m.content === 'string' && m.content.includes('[[PLATFORM_CONFIG:'),
+    );
+    if (guide) {
+      try { await delMsg(guide); } catch { /* 删除失败不阻断配置完成 */ }
+    }
     ElMessage.success(
       payload.modelId
         ? '平台已配置并选中模型，请重新发送消息'
@@ -4231,11 +4239,16 @@ ${q.text}
       const needsPlatformCard = isConfigIssue || isQuotaIssue;
       const msgs = store.currentMessages;
       const last = msgs[msgs.length - 1];
-      // 服务端任务失败时已把「（调用失败：…）」写入会话（message:updated 先于 task:error 到达），
-      // 非配置类错误（400/429 等）不再重复追加前端提示；配置类错误仍追加引导卡片。
-      const serverReported = !!(last && last.role === 'assistant' &&
-        typeof last.content === 'string' && last.content.startsWith('（调用失败：'));
-      if (needsPlatformCard || !serverReported) {
+      // 服务端任务失败时已把「（调用失败：…）」或带分步接入向导的引导正文写入会话
+      // （message:updated 先于 task:error 到达），不再重复追加前端提示。
+      // ★ 同时认「⚠️ 任务失败：」前缀（历史会话/其它失败路径），避免同一句错误出现两遍。
+      // ★ 服务端已给 [[PLATFORM_CONFIG:...]] 引导卡片时，绝不追加第二条「⚠️ 调用失败。」。
+      const lastContent = last && last.role === 'assistant' && typeof last.content === 'string' ? last.content : '';
+      const hasServerGuide = lastContent.includes('[[PLATFORM_CONFIG:');
+      const serverReported = !!lastContent && (
+        lastContent.startsWith('（调用失败：') || lastContent.startsWith('⚠️ 任务失败：') || hasServerGuide
+      );
+      if (!hasServerGuide && (needsPlatformCard || !serverReported)) {
         const tipText = isConfigIssue
           ? '⚠️ 平台无法访问，请在下方修正平台配置。'
           : isQuotaIssue

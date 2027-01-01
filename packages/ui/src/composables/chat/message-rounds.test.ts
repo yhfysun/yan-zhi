@@ -352,3 +352,43 @@ describe('数据看板契约提到回合级（2026-10-26）', () => {
     expect(rounds[0].dataView?.title).toBe('三');
   });
 });
+
+/** ⑨ 多模型归因与程序消息身份（2027-01-01 用户实报：备用模型切换看不到、程序消息挂主模型胶囊） */
+describe('⑨ 本轮实际模型清单与工具归因', () => {
+  it('★★★ 一轮内主模型 + 备用模型 → modelIds 按首次出现顺序去重，工具步骤各自带 modelId', () => {
+    const rounds = build([
+      M({ id: 'u1', role: 'user', content: '跑一下' }),
+      M({ id: 'a1', role: 'assistant', modelId: 'm-primary', toolCalls: [{ id: 'c1', function: { name: 'file_read' } }] }),
+      M({ id: 't1', role: 'tool', toolCallId: 'c1', content: 'ok' }),
+      M({ id: 'sw', role: 'assistant', modelId: 'm-backup', content: '↪ 备用模型切换：Flash → Pro' }),
+      M({ id: 'a2', role: 'assistant', modelId: 'm-backup', toolCalls: [{ id: 'c2', function: { name: 'file_write' } }] }),
+      M({ id: 't2', role: 'tool', toolCallId: 'c2', content: 'ok' }),
+      M({ id: 'a3', role: 'assistant', modelId: 'm-backup', content: '完成' }),
+    ]);
+    expect(rounds).toHaveLength(1);
+    expect(rounds[0].modelIds).toEqual(['m-primary', 'm-backup']);
+    const toolSteps = rounds[0].steps.filter((s) => s.toolCalls.length);
+    expect(toolSteps.map((s) => s.modelId)).toEqual(['m-primary', 'm-backup']);
+    expect(rounds[0].finalAssistant?.modelId).toBe('m-backup');
+  });
+
+  it('★★★ 程序生成消息（无 modelId）不产生模型清单，finalAssistant 也不冒充模型', () => {
+    const rounds = build([
+      M({ id: 'u1', role: 'user', content: '问一句' }),
+      M({ id: 'p1', role: 'assistant', content: '（调用失败：模型服务不可达）' }),
+    ]);
+    expect(rounds[0].modelIds).toEqual([]);
+    expect(rounds[0].finalAssistant?.modelId).toBeUndefined();
+  });
+
+  it('子智能体步骤的模型也纳入本轮清单（去重）', () => {
+    const rounds = build([
+      M({ id: 'u1', role: 'user', content: '委托' }),
+      M({ id: 'a1', role: 'assistant', modelId: 'm-parent', toolCalls: [{ id: 'call1', function: { name: 'call_agent' } }] }),
+      M({ id: 's1', role: 'assistant', parentToolCallId: 'call1', modelId: 'm-sub', content: '子智能体产出' }),
+      M({ id: 't1', role: 'tool', toolCallId: 'call1', content: '子智能体已完成' }),
+      M({ id: 'a2', role: 'assistant', modelId: 'm-parent', content: '汇总完成' }),
+    ]);
+    expect(rounds[0].modelIds).toEqual(['m-parent', 'm-sub']);
+  });
+});

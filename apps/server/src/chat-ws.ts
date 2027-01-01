@@ -65,8 +65,6 @@ interface ClientMsg {
   maxSteps?: number;
   memoryExtractPlatformId?: string;
   memoryExtractModelId?: string;
-  /** 任务预算（会话级覆盖，2026-12-15）：就一个金额，透传进 createTask params.taskBudget */
-  taskBudget?: { maxCostCny?: number };
   ontologyIds?: string[];
   workspaceDir?: string;
   pathGuard?: string;
@@ -124,7 +122,6 @@ function createTaskOrInject(
     includeUiTools: true,
     memoryExtractPlatformId: payload.memoryExtractPlatformId,
     memoryExtractModelId: payload.memoryExtractModelId,
-    taskBudget: payload.taskBudget && typeof payload.taskBudget === 'object' ? payload.taskBudget : undefined,
     ontologyIds: Array.isArray(payload.ontologyIds) ? payload.ontologyIds.map(String) : undefined,
     workspaceDir: typeof payload.workspaceDir === 'string' ? payload.workspaceDir : undefined,
     pathGuard: (payload.pathGuard === 'strict' || payload.pathGuard === 'off' || payload.pathGuard === 'ask') ? payload.pathGuard : undefined,

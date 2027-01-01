@@ -635,6 +635,7 @@ const MODE_ROUTE_KEYS: Record<string, AppMode> = {
   '/shop': 'shop',
   '/learning': 'learning',
   '/learning-v2': 'learning',
+  '/learning/guardian': 'learning',
   '/visual-learning': 'visual-learning',
   '/visual-mode-author': 'visual-learning',
   '/director': 'director',

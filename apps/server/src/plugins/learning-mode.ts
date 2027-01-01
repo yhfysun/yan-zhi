@@ -25,6 +25,7 @@ export const learningModeManifest: PluginManifest = {
     routes: [
       { path: '/learning', name: 'learning', component: 'views/LearningV2.vue' },
       { path: '/learning-v2', name: 'learning-v2', component: 'views/LearningV2.vue' },
+      { path: '/learning/guardian', name: 'learning-guardian', component: 'views/GuardianWorkbench.vue' },
     ],
   },
 };

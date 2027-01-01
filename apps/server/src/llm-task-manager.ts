@@ -28,7 +28,6 @@ import {
 import { LlmClient, getToolRegistry, getApiToolRegistry, canonicalToolName, ContextWindow, adviceForTruncatedArgs, runCodeDiagnostics, invalidateDiagnosticsCache, resolveToolPath, setBrowserToolConversationId, setBrowserToolWorkspaceDir, setBrowserToolJobContext, DEFAULT_SKIP_DIRS, BrowserRunRecipeTool, type SummaryCache } from '@yan-zhi/core';
 import { db, dataDir, MESSAGE_LIST_COLS, getLatestMessageSummary, loadEffectiveTaskTypes, recordTokenSuccess, recordTokenOverflow } from './db.js';
 import { isTokenOverflowError } from '@yan-zhi/shared';
-import { resolveTaskBudget, shouldAutoStop, type TaskBudgetConfig } from '@yan-zhi/shared';
 import { WEB_CONNECTOR_AGENT_ID } from './builtin-web-agents.js';
 import { resolvePool, resolveFailoverChain, resolveFirstModel, selectSubAgentModelIdPriority, SLOTS, type Slot } from './services/model-pools.js';
 import { shouldRetryStatus, TOKEN_DEAD_PLATFORM_IDS_SQL } from './services/token-pool.js';
@@ -100,7 +99,6 @@ import { loadSpaceMemoryForConversation, formatSpaceMemoryContext, appendTaskDec
 // 费用账本（2026-10-17）：会话级累计 + 逐次明细的唯一写入口；阈值**只提醒不停**（D4）
 import {
   recordUsage, getConversationUsage, checkAndSaveNotice, getCostBudgetConfig, summarizeByModel, resolveModelPricing,
-  getTaskBudgetConfig,
   recordStandaloneUsage, estimateUsageDetail,
 } from './services/usage-ledger.js';
 import { getPageAsset, preparePageAssetRun, recordPageAssetRun, resolvePageAssets } from './services/page-assets.js';
@@ -708,7 +706,6 @@ interface LlmTask {
   /** 创建任务时的显式参数快照，供重启恢复与审计。 */
   maxSteps?: number;
   /** 任务预算自动停（会话/智能体级覆盖；持久化进 params_json 供重启续跑重放）。 */
-  taskBudget?: Partial<TaskBudgetConfig>;
   modeFlags?: { thinking?: boolean; plan?: boolean; answerOnly?: boolean; goal?: boolean };
   webConnector?: {
     connectorId: string;
@@ -1462,6 +1459,15 @@ export function updateMessageModel(msgId: string, modelId: string) {
   db.prepare('UPDATE message SET model_id = ? WHERE id = ?').run(modelId, msgId);
 }
 
+/** 故障转移可见留痕：往过程区插一条切换记录，刷新后与轨迹视图都能看到切到了哪个备用模型。 */
+function insertModelSwitchNote(task: LlmTask, fromLabel: string, toLabel: string, toModelId: string) {
+  const note = `↪ 备用模型切换：${fromLabel} → ${toLabel}`;
+  try {
+    const id = insertMessage(task.conversationId, task.userId, 'assistant', note, { modelId: toModelId });
+    emit(task, { type: 'message:added', message: { id, role: 'assistant', content: note, modelId: toModelId } });
+  } catch { /* 留痕失败不阻断故障转移 */ }
+}
+
 function mergeProviderState(
   target: Record<string, unknown> | undefined,
   incoming: Record<string, unknown> | undefined,
@@ -2061,7 +2067,6 @@ export function createTask(params: {
   memoryExtractModelId?: string;
   ontologyIds?: string[];
   /** 任务预算自动停（会话级覆盖，2026-12-15 开关化）；未下发则回落 agent.config_json > 全局 > 默认(off) */
-  taskBudget?: Partial<TaskBudgetConfig>;
   /** 前端显式下发的工作目录：优先于全局 serverState.workspaceDir 注入 system prompt */
   workspaceDir?: string;
   /**
@@ -2178,7 +2183,6 @@ export function createTask(params: {
     goalBatchId: params.goalBatchId,
     heartbeatAt: Date.now(),
     maxSteps: params.maxSteps,
-    taskBudget: params.taskBudget,
     modeFlags: params.modeFlags,
     webConnector: params.webConnector,
     offlinePolicy: params.offlinePolicy,
@@ -3110,14 +3114,34 @@ async function pauseAndWaitForNetworkRecovery(task: LlmTask, _apiUrl?: string | 
 }
 
 /**
+ * 模型连不上时的程序化任务流引导（不经过大模型）：
+ * 在过程区 / 轨迹留下真实诊断与下一步动作，而不是只甩一句技术报错。
+ */
+export function modelUnreachableGuideSteps(): string[] {
+  return [
+    '① 连接模型：当前模型与备用模型都没连上，先停止反复空等',
+    '② 已检查本机网络：正常 → 问题在模型服务侧，不是你的操作',
+    '③ 下一步：在下方「接入模型」选一条路（官方授权登录 / 免费 Token / 本地模型），配好后点「继续发送」就能接着刚才的问题跑',
+  ];
+}
+
+/**
+ * 失败结果的权威文案：人话 + 可点击的分步接入向导标记。
+ * `[[PLATFORM_CONFIG:create]]` 由前端程序化渲染 ModelOnboardingWizard，不经过大模型。
+ */
+export function formatModelUnreachableError(reason: string): string {
+  return '模型暂时没连上，这步先停一下。按下面的引导换个可用模型，配好后点「继续发送」即可接着刚才的问题。'
+    + `\n@@REASON@@\n${reason}\n[[PLATFORM_CONFIG:create]]`;
+}
+
+/**
  * 模型网络失败收口：本机公网正常 ⇒ 是模型服务侧不通，快速失败并引导重新配置模型；
  * 只有本机确实断网才交给「网络异常暂停」等待恢复。
+ * 展示文案与分步引导统一由 catch 走下列两个纯函数输出（唯一出口，避免多处各写一份）。
  */
 async function failFastIfModelUnreachable(task: LlmTask): Promise<void> {
   if (await isLocalNetworkReachable({ signal: task.abortController.signal })) {
-    const err: any = new Error(
-      '模型服务不可达（本机网络正常，问题在模型平台侧）。请点击底部模型下拉框 →「配置模型」，任选 Trae CN 官方授权 / 免费 Token / API Key 接入可用模型，或切换其它可用模型后重试。',
-    );
+    const err: any = new Error('当前模型服务连不上，可换一种接入方式');
     err.code = 'MODEL_UNREACHABLE';
     throw err;
   }
@@ -4177,7 +4201,6 @@ function persistTaskRow(task: LlmTask): void {
       ontologyIds: task.ontologyIds || [],
       toolEnv: task.toolEnv || {},
       maxSteps: task.maxSteps ?? null,
-      taskBudget: task.taskBudget ?? null,
       modeFlags: task.modeFlags || {},
     };
     db.prepare(
@@ -4669,7 +4692,6 @@ export function autoResumeResumableTasks(opts: { maxN?: number } = {}): number {
           options: undefined,
           modeFlags: p.modeFlags,
           maxSteps: p.maxSteps ?? undefined,
-          taskBudget: p.taskBudget ?? undefined,
           memoryExtractPlatformId: p.memoryExtractPlatformId || undefined,
           memoryExtractModelId: p.memoryExtractModelId || undefined,
           ontologyIds: Array.isArray(p.ontologyIds) ? p.ontologyIds : undefined,
@@ -4807,14 +4829,14 @@ async function runReActLoop(task: LlmTask, params: {
     if (!params.agentId) return { temperature: undefined as number | undefined, maxTokens: undefined as number | undefined,
       topP: undefined as number | undefined, frequencyPenalty: undefined as number | undefined,
       presencePenalty: undefined as number | undefined, reasoningEffort: undefined as string | undefined,
-      maxReActSteps: undefined as number | undefined, taskBudget: undefined as Partial<TaskBudgetConfig> | undefined };
+      maxReActSteps: undefined as number | undefined };
     try {
       // 参数列 + config_json 一次读全（reasoningEffort / maxReActSteps 在 config_json 里）
       const row = db.prepare(
         'SELECT temperature, max_tokens, top_p, frequency_penalty, presence_penalty, config_json FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)',
       ).get(params.agentId, userId) as any;
       if (!row) return { temperature: undefined, maxTokens: undefined, topP: undefined,
-        frequencyPenalty: undefined, presencePenalty: undefined, reasoningEffort: undefined, maxReActSteps: undefined, taskBudget: undefined as Partial<TaskBudgetConfig> | undefined };
+        frequencyPenalty: undefined, presencePenalty: undefined, reasoningEffort: undefined, maxReActSteps: undefined };
       const cfg = (() => { try { return JSON.parse(row.config_json || '{}'); } catch { return {}; } })();
       return {
         temperature: typeof row.temperature === 'number' ? row.temperature : undefined,
@@ -4824,10 +4846,9 @@ async function runReActLoop(task: LlmTask, params: {
         presencePenalty: typeof row.presence_penalty === 'number' ? row.presence_penalty : undefined,
         reasoningEffort: typeof cfg?.reasoningEffort === 'string' ? cfg.reasoningEffort : undefined,
         maxReActSteps: typeof cfg?.maxReActSteps === 'number' && cfg.maxReActSteps > 0 ? cfg.maxReActSteps : undefined,
-        taskBudget: (cfg?.taskBudget && typeof cfg.taskBudget === 'object') ? cfg.taskBudget as Partial<TaskBudgetConfig> : undefined,
       };
     } catch { /* 读库失败按显式传入值 */ return { temperature: undefined, maxTokens: undefined, topP: undefined,
-      frequencyPenalty: undefined, presencePenalty: undefined, reasoningEffort: undefined, maxReActSteps: undefined, taskBudget: undefined as Partial<TaskBudgetConfig> | undefined }; }
+      frequencyPenalty: undefined, presencePenalty: undefined, reasoningEffort: undefined, maxReActSteps: undefined }; }
   };
 
   /** 合并出一轮的生效参数：显式传入 > 智能体显式设置 > 模型侧配置 > 厂商默认（不发字段） */
@@ -4852,13 +4873,6 @@ async function runReActLoop(task: LlmTask, params: {
     //   上限仍是 500（见 clampMaxSteps），这里只是把"未配置时"的默认抬到上限。
     return params.maxSteps || live || DEFAULT_MAX_REACT_STEPS;
   };
-  /** 任务预算自动停配置：会话按钮(params.taskBudget) > 智能体 config.taskBudget > 全局 > 默认(off)。
-   *  ★ 每轮现读，切换/改设置下轮即生效（照 getCostBudgetConfig 现读范式）；默认全关 ⇒ 行为零变化。 */
-  const liveTaskBudget = (): TaskBudgetConfig => resolveTaskBudget({
-    session: (params as { taskBudget?: Partial<TaskBudgetConfig> }).taskBudget,
-    task: readLiveParams().taskBudget,
-    global: getTaskBudgetConfig(),
-  });
   // 当前轮的助手占位消息 id：LLM 调用失败（429/超时/网络错误等）时把错误写进该占位消息落库，
   // 否则刷新后占位消息内容为空，用户看不到"调用失败"的痕迹。
   let activeAssistantMsgId: string | null = null;
@@ -4993,6 +5007,7 @@ async function runReActLoop(task: LlmTask, params: {
         const nextPlatform = loadPlatform(next.platformId, userId);
         if (!nextPlatform) continue;
         const previousModelId = model?.id || '';
+        const previousModelLabel = model?.alias || model?.modelId || previousModelId;
         model = next.model;
         platform = nextPlatform;
         client = new LlmClient(nextPlatform, next.model);
@@ -5006,6 +5021,7 @@ async function runReActLoop(task: LlmTask, params: {
           reason: 'failover',
           messageId: activeAssistantMsgId || undefined,
         });
+        insertModelSwitchNote(task, previousModelLabel, next.model.alias || next.model.modelId || next.model.id, next.model.id);
         return next.model.id;
       }
       return null;
@@ -5339,7 +5355,6 @@ async function runReActLoop(task: LlmTask, params: {
     let costHardStop: { used: number; limit: number } | null = null;
     // ★ 任务预算自动停触达（2026-12-15 开关化）：默认 autoStop=false ⇒ 永为 null，行为零变化；
     //   仅当用户开启自动停且某阈值命中时置位 → 走停止路径（比照 costHardStop 的接法）。
-    let taskBudgetStop: { reason: string } | null = null;
     // 累计已消耗步数（跨自动接力批次），用于 step 事件与日志的连续计数
     let emittedStep = 0;
     // ★ 循环闸门硬停标记（2026-10-10）：同一工具被反复拦截达阈值 → 置位 → 跳出内层循环走收尾
@@ -6307,14 +6322,6 @@ async function runReActLoop(task: LlmTask, params: {
           break;
         }
 
-        // ── 轮末任务预算（¥ 金额）自动停（2026-12-15；默认 0 ⇒ stop 恒 false，零回归）──
-        const tbVerdict = shouldAutoStop(liveTaskBudget(), getConversationUsage(task.conversationId)?.costCny || 0);
-        if (tbVerdict.stop) {
-          taskBudgetStop = { reason: tbVerdict.reason || '任务预算触达，已停止。' };
-          logger.warn(`[llm-task] 任务预算自动停: conv=${task.conversationId} ${taskBudgetStop.reason}`);
-          break;
-        }
-
         // 继续下一轮 ReAct
         emittedStep++;
       }
@@ -6336,9 +6343,6 @@ async function runReActLoop(task: LlmTask, params: {
         // ★ D4 唯一例外：费用硬停（用户自填 hardStopCny，出厂默认 0 = 永不触发）。
         //   措辞必须点明"这是你自己设的上限"—— 默认配置下用户永远看不到这句。
         ? `已达到费用硬停上限（本会话累计约 ¥${costHardStop.used.toFixed(2)} / 上限 ¥${costHardStop.limit.toFixed(2)}），任务已停止。如需继续：调高「设置 → 费用预算 → 硬停上限」后把任务要求再发一次；设为 0 表示永不停（只提醒）。`
-        : taskBudgetStop
-        // ★ 任务预算自动停（开关化）：仅用户开启自动停且阈值命中时出现；默认关 ⇒ 永不见此句。
-        ? `${taskBudgetStop.reason} 如需继续：关闭本次任务的「自动停」或调高预算上限。`
         : `已达到最大循环数（${budgetReached}），请检查任务是否需要拆分或调高工具配置。`;
       let summaryText = '';
       if (isWebSessionProtocol(platform.protocol)) {
@@ -6400,7 +6404,7 @@ async function runReActLoop(task: LlmTask, params: {
         //   token/墙钟只做可观测，不再参与停/续判定。
         //   防失控兜底不变：autoContinueHardCap(30 批) + 停滞判定 + 4h 总时长硬顶 + 2h 回收看门狗。
         //   费用硬停（costHardStop）是唯一例外：它本来就是用户自设的"到此为止"，不接力。
-        if (expectedContinue && !aborted && !degenerate && !costHardStop && !taskBudgetStop) {
+        if (expectedContinue && !aborted && !degenerate && !costHardStop) {
           continuationCount++;
           // ★★★ 总时长失控闸（2026-10-09）：弹性墙钟（每批一份）之后，批次数不足以兜底 ——
           //   计划已被清空的会话里停滞闸会失效（noPlanTracked 恒真），只剩 30 批 × 15 分钟 = 最坏 7.5h。
@@ -6571,9 +6575,21 @@ async function runReActLoop(task: LlmTask, params: {
       task.error = e?.message || String(e);
       void recordTaskProgress(task, 'failed', `${task.error}｜${lastAssistantText(convId)}`);
       scheduleMemoryExtraction(task, 'failed');
+      // 模型服务不可达：往任务流（过程区 / 轨迹）插 3 条程序化引导步骤，
+      // 结果与正文挂 [[PLATFORM_CONFIG:create]] 直接出分步接入向导，不靠大模型写安慰话。
+      if (e?.code === 'MODEL_UNREACHABLE') {
+        for (const content of modelUnreachableGuideSteps()) {
+          try {
+            const guideId = insertMessage(convId, userId, 'assistant', content);
+            emit(task, { type: 'message:added', message: { id: guideId, role: 'assistant', content } });
+          } catch { /* 引导留痕失败不阻断错误上报 */ }
+        }
+      }
       // 失败留痕：LLM 调用失败（429/401/超时/网络错误等）也要落库——本轮助手占位消息
       // 内容为空时直接把错误写进去，前端实时可见、刷新后也有记录；无占位消息则新增一条。
-      const errText = `（调用失败：${task.error}）`;
+      const errText = e?.code === 'MODEL_UNREACHABLE'
+        ? formatModelUnreachableError(task.error || '当前模型服务连不上，可换一种接入方式')
+        : `（调用失败：${task.error}）`;
       try {
         if (activeAssistantMsgId) {
           updateMessageContent(activeAssistantMsgId, errText);
@@ -10270,6 +10286,7 @@ async function runSubAgentImpl(
           // ★ 候选池故障转移：父模型真失败 → 换池中下一个候选重跑本轮
           recordModelFailure(db, task.userId, platform.id, model.id, e?.message || e);
           const previousModelId = model.id;
+          const previousModelLabel = model.alias || model.modelId || previousModelId;
           const nextId = switchSubModel();
           if (nextId) {
             updateMessageModel(assistantMsgId, nextId);
@@ -10280,6 +10297,7 @@ async function runSubAgentImpl(
               reason: 'failover',
               messageId: assistantMsgId,
             });
+            insertModelSwitchNote(task, previousModelLabel, model.alias || model.modelId || nextId, nextId);
             logger.warn(
               `[sub-agent] 模型调用失败，切换到候选池下一模型重试：${subFailoverChain[subFailoverCursor - 1]?.model.id} → ${nextId}` +
               `（第 ${subFailoverCursor + 1}/${subFailoverChain.length} 个候选）sub=${resolvedId} conv=${task.conversationId} err=${e?.message || e}`,
@@ -10842,13 +10860,13 @@ async function recordTaskProgress(
   extra?: { steps?: number; continuation?: string },
 ): Promise<void> {
   persistTaskStatus(task);
-  // 非正常结束（被中断/失败）时补一条可见提示：此前这类收尾在对话里没有留痕，
+  // 中断时补一条可见提示：此前这类收尾在对话里没有留痕，
   // 用户只看到"任务没了"，不知道发生了什么、要不要重发（2026-10-07）。
-  if (outcome === 'aborted' || outcome === 'failed') {
+  // ★ 失败不再在此插消息（2027-01-01）：catch 已把 `（调用失败：...）` 写进助手消息，
+  //   这里再插 `⚠️ 任务失败：...` 与前端 task:error 提示构成三处重复报错。
+  if (outcome === 'aborted') {
     try {
-      const note = outcome === 'aborted'
-        ? `⚠️ 任务已中断（${task.error || '服务重启或手动终止'}）。已完成产物与任务记录仍在，回复「继续」即可接着做。`
-        : `⚠️ 任务失败：${task.error || '未知错误'}`;
+      const note = `⚠️ 任务已中断（${task.error || '服务重启或手动终止'}）。已完成产物与任务记录仍在，回复「继续」即可接着做。`;
       const msgId = insertMessage(task.conversationId, task.userId, 'assistant', note);
       emit(task, { type: 'message:added', message: { id: msgId, role: 'assistant', content: note } });
     } catch { /* 补提示失败不影响收尾 */ }

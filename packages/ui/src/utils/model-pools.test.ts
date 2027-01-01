@@ -291,15 +291,20 @@ describe('候选池数据源 · 必须独立于 platformStore.models', () => {
 });
 
 describe('渲染接线 · 设置页排版与候选池入口', () => {
-  it('★ 设置页：提示独占一行、按钮独立成行（不得挤在同一行，用户截图实报）', () => {
+  it('★ 设置页：说明收进 hover 图标，保存按钮已去掉、改动自动保存', () => {
     const src = read('views/Settings.vue');
-    // 结构：hint 与 button-row 是两个块级兄弟，不再共处一个 flex 行
-    expect(src).toMatch(/class="pool-global-hint"/);
-    expect(src).toMatch(/class="pool-global-btn-row"/);
-    expect(src).toMatch(/\.pool-global-hint\s*\{[^}]*display:\s*block/);
-    expect(src).toMatch(/\.pool-global-btn-row\s*\{[^}]*justify-content:\s*flex-end/);
-    // 旧的「同一行塞提示 + 按钮」类名不得再用于该处
-    expect(src).not.toMatch(/class="pool-first-tag"/);
+    expect(src).toMatch(/class="pool-global-tip-icon"/);
+    expect(src).toMatch(/<el-tooltip\s+content="顺序即优先级/);
+    expect(src).not.toMatch(/class="pool-global-hint"/);
+    expect(src).not.toMatch(/保存候选池/);
+    expect(src).toMatch(/autoSave\(\(\) => globalPools\.value/);
+  });
+
+  it('★ 设置页候选池：槽位 auto-fit 填满整行，不固定 2 列留半边空白', () => {
+    const src = read('views/Settings.vue');
+    expect(src).toMatch(/class="pool-global-slots"/);
+    expect(src).toMatch(/\.pool-global-slots\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(240px,\s*1fr\)\)/);
+    expect(src).toMatch(/\.pool-global-grid\s*\{[^}]*max-width:\s*100%/);
   });
 
   it('★ 智能体平台页（/agents）候选池弹窗：说明"对所有智能体生效" + 按平台分组 + 有保存出口', () => {

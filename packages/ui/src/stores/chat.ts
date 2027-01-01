@@ -23,7 +23,6 @@ import { useAgentStore } from './agent';
 import { useCostStore } from './cost';
 import { useToolsStore } from './tools';
 import { useSettingsStore } from './settings';
-import { useTaskBudgetStore } from './taskBudget';
 import { useFileStore } from './file';
 import { chainBrowserOp, dropBrowserOpChain, type BrowserOpChains } from './browser-op-queue';
 import { useBrowserStore } from './browser';
@@ -4656,9 +4655,6 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
         memoryExtractPlatformId: appSettings.memoryExtractPlatformId || undefined,
         memoryExtractModelId: appSettings.memoryExtractModelId || undefined,
         maxSteps,
-        // 任务预算自动停（2026-12-15 开关化）：会话顶部按钮的临时覆盖；未设则不下发，
-        // 后端按「agent.config_json.taskBudget > 全局 > 默认(off)」回落。
-        taskBudget: useTaskBudgetStore().overrideFor(convId),
         // 显式下发工作目录：后端优先使用此值注入 system prompt，避免多会话/多项目并发时全局单例互相覆盖
         workspaceDir: appSettings.workspaceDir || undefined,
         // 工作目录边界守卫档位（2026-10-01）：后端据此决定越界时弹窗 / 直接拒绝 / 不检查。

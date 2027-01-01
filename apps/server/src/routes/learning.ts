@@ -1446,4 +1446,9 @@ router.post('/lesson-progress', (req, res) => {
   } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
 });
 
+// 成长守护：独立域挂在 /api/learning/guardian 下，复用同一鉴权与授权门禁。
+// 业务规则收口在 learning/guardian/{grading,entitlement,service}.ts，本文件不参与复算。
+import guardianRoutes from '../learning/guardian/routes.js';
+router.use('/guardian', guardianRoutes);
+
 export default router;

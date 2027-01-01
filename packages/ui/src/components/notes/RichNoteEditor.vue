@@ -22,16 +22,53 @@ const props = withDefaults(defineProps<{
   showToolbar?: boolean;
   /** 块编辑器内嵌时按内容自适应高度（#29） */
   autoHeight?: boolean;
+  /** 挂载完成（Vditor 异步就绪）后立即把光标放进正文，避免点击渲染文本后焦点落空 */
+  autoFocus?: boolean;
   /** 本地 cdn 根（离线打包时传 vditor dist 的可访问 URL）；留空用 Vditor 默认 CDN */
   cdn?: string;
-}>(), { placeholder: '开始写…', height: '100%', compact: false, showToolbar: true, autoHeight: false });
+}>(), { placeholder: '开始写…', height: '100%', compact: false, showToolbar: true, autoHeight: false, autoFocus: false });
 
-const emit = defineEmits<{ 'update:modelValue': [md: string]; focus: [] }>();
+const emit = defineEmits<{ 'update:modelValue': [md: string]; focus: []; ready: [] }>();
 
 const el = ref<HTMLElement | null>(null);
 const vditor = shallowRef<any>(null);
 const failed = ref('');
 let ignoreNext = false; // 外部 setValue 后不回抛，避免受控回环
+let pendingFocus = false; // 异步加载期间收到的 focus 请求，Vditor 就绪后补上
+let pendingCmd: { cmd: string; arg?: string } | null = null; // 就绪前收到的格式命令
+
+// 隐藏宿主工具栏时仍保留 Vditor 内部命令按钮（CSS 隐藏），供块编辑器共享格式栏 exec 驱动
+const COMMAND_TOOLBAR = ['headings', 'bold', 'italic', 'strike', '|', 'list', 'ordered-list', 'check', '|', 'quote', 'line', 'code', 'inline-code', '|', 'link', 'image', 'table', '|', 'undo', 'redo'];
+
+function focusEditor(v: any) {
+  try { v?.focus(); } catch { /* ignore */ }
+}
+
+function runToolbarCommand(v: any, cmd: string, arg?: string): boolean {
+  try {
+    focusEditor(v);
+    const root = v.vditor?.toolbar?.element as HTMLElement | undefined;
+    if (!root) return false;
+    let btn: Element | null;
+    if (cmd === 'heading' && !arg) {
+      // 正文：让 Vditor 走「取消标题」分支（processHeading(vditor, "")）
+      btn = root.querySelector('[data-type="headings"]');
+      if (btn instanceof HTMLElement) {
+        btn.classList.add('vditor-menu--current');
+        btn.click();
+        btn.classList.remove('vditor-menu--current');
+        return true;
+      }
+      return false;
+    }
+    btn = arg
+      ? root.querySelector(`[data-tag="${arg}"]`)
+      : root.querySelector(`[data-type="${cmd}"]`);
+    if (!(btn instanceof HTMLElement)) return false;
+    btn.click();
+    return true;
+  } catch { return false; }
+}
 
 async function init() {
   if (!el.value) return;
@@ -39,11 +76,11 @@ async function init() {
     const mod = await import('vditor');
     await import('vditor/dist/index.css');
     const Vditor = (mod as any).default || (mod as any).Vditor || mod;
-    const toolbar = !props.showToolbar
-      ? []
-      : props.compact
+    const toolbar = props.showToolbar
+      ? (props.compact
         ? ['bold', 'italic', '|', 'list', 'ordered-list', '|', 'quote', '|', 'image', '|', 'undo', 'redo']
-        : ['headings', 'bold', 'italic', 'strike', '|', 'list', 'ordered-list', 'check', '|', 'quote', 'line', 'code', 'inline-code', '|', 'link', 'image', 'table', '|', 'edit-mode', 'outline', '|', 'undo', 'redo'];
+        : ['headings', 'bold', 'italic', 'strike', '|', 'list', 'ordered-list', 'check', '|', 'quote', 'line', 'code', 'inline-code', '|', 'link', 'image', 'table', '|', 'edit-mode', 'outline', '|', 'undo', 'redo'])
+      : COMMAND_TOOLBAR;
     const v = new Vditor(el.value, {
       mode: 'ir',
       value: props.modelValue || '',
@@ -82,7 +119,18 @@ async function init() {
         emit('update:modelValue', md);
       },
       focus: () => emit('focus'),
-      after: () => { vditor.value = v; },
+      after: () => {
+        vditor.value = v;
+        if (pendingCmd) {
+          const { cmd, arg } = pendingCmd;
+          pendingCmd = null;
+          runToolbarCommand(v, cmd, arg);
+        } else if (props.autoFocus || pendingFocus) {
+          pendingFocus = false;
+          focusEditor(v);
+        }
+        emit('ready');
+      },
     });
   } catch (e: any) {
     failed.value = `富编辑器加载失败：${String(e?.message || e).slice(0, 100)}`;
@@ -124,11 +172,20 @@ onMounted(init);
 onBeforeUnmount(() => { try { vditor.value?.destroy(); } catch { /* ignore */ } vditor.value = null; });
 
 defineExpose({
-  focus: () => { try { vditor.value?.focus(); } catch { /* ignore */ } },
+  focus: () => {
+    if (vditor.value) focusEditor(vditor.value);
+    else pendingFocus = true; // Vditor 异步加载中，after 回调补聚焦
+  },
   /** 返回是否真的插入了（Vditor 未就绪返回 false，调用方需兜底直接改文档） */
   insert: (text: string): boolean => {
     if (!vditor.value) return false;
     try { vditor.value.insertValue(text); return true; } catch { return false; }
+  },
+  /** 驱动 Vditor 隐藏工具栏命令（格式栏/右键菜单统一入口）；未就绪时排队，after 后执行 */
+  exec: (cmd: string, arg?: string): boolean => {
+    const v = vditor.value;
+    if (!v) { pendingCmd = { cmd, arg }; return false; }
+    return runToolbarCommand(v, cmd, arg);
   },
   ready: () => !!vditor.value,
 });

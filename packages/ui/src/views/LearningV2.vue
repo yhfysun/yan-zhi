@@ -9,7 +9,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   BookOpen, Box, Brain, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck,
-  Ellipsis, Library, ListChecks, Maximize2, Minimize2, NotebookPen, PackageOpen, Play, Plus, Search, Sparkles, Video, Wrench, X,
+  Ellipsis, Library, ListChecks, Maximize2, Minimize2, NotebookPen, PackageOpen, Play, Plus, Search, ShieldCheck, Sparkles, Video, Wrench, X,
 } from 'lucide-vue-next';
 import { useRouter } from 'vue-router';
 import {
@@ -2746,6 +2746,7 @@ onBeforeUnmount(() => {
               <button type="button" data-page="review" @click="selectPage('review')"><Brain :size="16" />复习</button>
               <button type="button" data-page="coach" @click="selectPage('coach')"><NotebookPen :size="16" />陪练</button>
               <button v-if="selectedSubjectKey === 'english'" type="button" data-vocab-entry data-mobile-vocab-entry @click="vocabOpen = true"><BookOpen :size="16" />单词</button>
+              <button type="button" data-guardian-entry data-mobile-guardian-entry @click="appRouter.push('/learning/guardian')"><ShieldCheck :size="16" />守护</button>
             </div>
 
             <section class="lv2-mobile-course-strip">
@@ -2781,6 +2782,12 @@ onBeforeUnmount(() => {
                 data-vocab-entry
                 @click="vocabOpen = true"
               >英语单词 · 单词卡 / 听写 / 考试倒数</button>
+              <button
+                type="button"
+                class="lv2-vocab-entry"
+                data-guardian-entry
+                @click="appRouter.push('/learning/guardian')"
+              >成长守护 · 学完再看，进步看得见</button>
               <button class="lv2-continue" type="button" @click="selectPage('lesson')">
                 <span class="lv2-continue-body">
                   <span class="lv2-continue-eyebrow">继续学习 · {{ selectedCourse?.trackName }}<em>第 {{ selectedCourseOrder }} / {{ courses.length }} 课</em></span>

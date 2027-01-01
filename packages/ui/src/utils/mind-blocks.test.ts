@@ -47,6 +47,29 @@ describe('mind-blocks 渲染即编辑切分（#29）', () => {
     expect(afterDel.length).toBe(1);
     expect(afterDel[0]).toMatchObject({ type: 'text', md: '' });
     const two = splitNoteBlocks('保留\n```mind\n# A\n```');
-    expect(removeNoteBlock(two, two[1].id).map((b) => b.md)).toEqual(['保留\n']);
+    expect(removeNoteBlock(two, two[1].id).map((b) => b.md)).toEqual(['保留\n', '']);
+  });
+
+  it('导图块之后始终保留可输入的空文本段，序列化不污染原文', () => {
+    const md = '前面文字\n\n```mind\n# 根\n- 甲\n```\n';
+    const blocks = splitNoteBlocks(md);
+    expect(blocks.map((b) => b.type)).toEqual(['text', 'mind', 'text']);
+    expect(blocks[2].md).toBe('');
+    const round = joinNoteBlocks(blocks);
+    expect(round).toContain('前面文字');
+    expect(round).toContain('```mind\n# 根\n- 甲\n```');
+    expect(splitNoteBlocks(round).map((b) => b.type)).toEqual(['text', 'mind', 'text']);
+  });
+
+  it('```chart 围栏切成表格/图表块，与导图块共存且序列化可逆', () => {
+    const md = '开头\n```mind\n# 根\n```\n```chart\n{"chart":"bar"}\n```\n结尾';
+    const blocks = splitNoteBlocks(md);
+    expect(blocks.map((b) => b.type)).toEqual(['text', 'mind', 'chart', 'text']);
+    expect(blocks[2].md).toBe('{"chart":"bar"}');
+    expect(blocks[3].md).toBe('\n结尾');
+    const round = joinNoteBlocks(blocks);
+    expect(round).toContain('```chart\n{"chart":"bar"}\n```');
+    expect(splitNoteBlocks(round).map((b) => b.type)).toEqual(['text', 'mind', 'chart', 'text']);
+    expect(removeNoteBlock(blocks, blocks[2].id).some((b) => b.type === 'chart')).toBe(false);
   });
 });

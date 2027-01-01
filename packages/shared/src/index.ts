@@ -112,3 +112,8 @@ export * from './design-ontology/design-geometry-contract';
 // ★ 用命名空间导出：内核的 box / pipe / section / Model 等短名与既有模块重名风险高，
 //   经 export * 平铺会静默覆盖（项目一贯判据）。统一走 ygeo.xxx。
 export * as ygeo from './geometry/index';
+
+// 视觉创作项目契约（VisualProject / VisualPlan / VisualTemplate / VisualAsset 与纯函数校验）。
+// 所有导出均以 Visual 前缀命名，已全仓 grep 确认无同名冲突。
+export * from './visual/visual-contracts';
+export * as visualContracts from './visual/visual-contracts';

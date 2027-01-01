@@ -20,6 +20,8 @@ export interface AgentStep {
   subAgentRounds?: SubAgentRound[];
   /** 关联的真实助手消息 id，用于匹配交付文件等按消息 id 索引的资源 */
   messageId?: string;
+  /** 该步**实际执行**的模型 id（message.model_id），用于工具调用归因与多模型展示 */
+  modelId?: string;
   /** 该步消息的创建时间（ms）。配合 toolResults[].at 可算每次工具调用的耗时（2026-10-23） */
   at?: number;
 }
@@ -59,6 +61,12 @@ export interface MessageRound {
   steps: AgentStep[];
   allToolCalls: any[];
   finalAssistant: Message | null;
+  /**
+   * 本轮实际用过的模型（按首次出现顺序去重）。
+   * 故障转移一轮内可能先后跑主模型与备用模型；卡片头按此渲染多个模型标签、
+   * hover 列全部模型名，而不是只剩 finalAssistant 上那一个（2027-01-01）。
+   */
+  modelIds?: string[];
   /**
    * 本轮内嵌的数据看板契约（data_query_view）。
    * ★ 2026-10-26：此前只看 finalAssistant.dataView —— 但 finalAssistant 是**重新合成的对象**
@@ -101,7 +109,7 @@ export function buildMessageRounds(
       ? (msg as { dataViews: InlineDataView[] }).dataViews
       : ((msg as { dataView?: InlineDataView }).dataView ? [(msg as { dataView: InlineDataView }).dataView] : []);
     if (msgViews.length) {
-      if (!currentRound) currentRound = { user: null, steps: [], allToolCalls: [], finalAssistant: null };
+      if (!currentRound) currentRound = { user: null, steps: [], allToolCalls: [], finalAssistant: null, modelIds: [] };
       const list = [...(currentRound.dataViews || [])];
       const keyOf = (v: InlineDataView) => `${v.title || ''}|${v.base || ''}|${v.table || ''}|${v.ontology || ''}`;
       for (const view of msgViews) {
@@ -129,7 +137,7 @@ export function buildMessageRounds(
         //   分页首拉（limit=50）经常整页都是子智能体的尾部消息（父步骤在更早的页），
         //   旧逻辑 `continue` 会把整页丢光 ⇒ rounds=0 ⇒ 会话内容空白（本次实报）。
         //   降级为普通步骤渲染：内容至少可见；父步骤在窗口内时仍走正常的子智能体分组。
-        if (!currentRound) currentRound = { user: null, steps: [], allToolCalls: [], finalAssistant: null };
+        if (!currentRound) currentRound = { user: null, steps: [], allToolCalls: [], finalAssistant: null, modelIds: [] };
         if (msg.role === 'assistant') {
           const step: AgentStep = {
             reasoningContent: msg.reasoningContent,
@@ -137,6 +145,7 @@ export function buildMessageRounds(
             toolResults: [],
             partialContent: msg.content || undefined,
             messageId: msg.id,
+            modelId: msg.modelId,
             at: msg.createdAt,
           };
           currentRound.steps.push(step);
@@ -178,6 +187,7 @@ export function buildMessageRounds(
           toolResults: [],
           partialContent: msg.content || undefined,
           messageId: msg.id,
+          modelId: msg.modelId,
           at: msg.createdAt,
         };
         subRound.steps.push(subStep);
@@ -202,7 +212,7 @@ export function buildMessageRounds(
     }
     if (msg.role === 'user') {
       if (currentRound) rounds.push(currentRound);
-      currentRound = { user: msg, steps: [], allToolCalls: [], finalAssistant: null };
+      currentRound = { user: msg, steps: [], allToolCalls: [], finalAssistant: null, modelIds: [] };
     } else if (msg.role === 'assistant') {
       // ★★★ 2026-10-12 修复「任务后期内容区整页空白」（用户实报，26:48 时白屏）：
       //
@@ -225,13 +235,14 @@ export function buildMessageRounds(
       //   ★ 渲染层已天然兼容 `user: null`：
       //     `ChatMessageList.vue` 用 `<div v-if="round.user" class="msg msg-user">` 守卫，
       //     且 `:key="round.user?.id || 'r' + ri"` 有兜底 —— 不会出现空气泡。
-      if (!currentRound) currentRound = { user: null, steps: [], allToolCalls: [], finalAssistant: null };
+      if (!currentRound) currentRound = { user: null, steps: [], allToolCalls: [], finalAssistant: null, modelIds: [] };
       const step: AgentStep = {
         reasoningContent: msg.reasoningContent,
         toolCalls: msg.toolCalls || [],
         toolResults: [],
         partialContent: msg.content || undefined,
         messageId: msg.id,
+        modelId: msg.modelId,
         at: msg.createdAt,
       };
       currentRound.steps.push(step);
@@ -285,6 +296,7 @@ export function buildMessageRounds(
         role: 'assistant',
         content: lastStep.partialContent || '',
         reasoningContent: lastStep.reasoningContent,
+        modelId: lastStep.modelId,
         createdAt: 0,
       };
       round.steps.pop();
@@ -302,6 +314,20 @@ export function buildMessageRounds(
         createdAt: 0,
       };
     }
+    // 本轮实际用过的模型：按步骤顺序去重（含子智能体步骤），供卡片头多模型标签与 hover 使用。
+    // 程序生成消息（提示/失败/中断）不带 modelId，不会混进真实模型清单。
+    const modelIds: string[] = [];
+    const collectModelId = (id?: string) => {
+      if (id && !modelIds.includes(id)) modelIds.push(id);
+    };
+    for (const step of round.steps) {
+      collectModelId(step.modelId);
+      for (const sub of step.subAgentRounds || []) {
+        for (const s of sub.steps) collectModelId(s.modelId);
+      }
+    }
+    collectModelId(round.finalAssistant?.modelId);
+    round.modelIds = modelIds;
     round.hasAgentProcess = round.steps.length > 0 || round.allToolCalls.length > 0;
     round.agentStats = {
       stepCount: round.steps.length,

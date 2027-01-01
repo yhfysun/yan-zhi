@@ -44,4 +44,13 @@ describe('DramaWorkbench dual-mode contract', () => {
     expect(SOURCE).not.toContain("router.push({ name: 'chat-detail'");
     expect(SOURCE).toContain("setLead('director', 'ai')");
   });
+
+  it('upgrades image creation type to project-based visual studio while keeping key and free-generation fallback', () => {
+    expect(SOURCE).toContain("key: 'image'");
+    expect(SOURCE).toContain("label: '视觉创作'");
+    expect(SOURCE).toContain("defineAsyncComponent");
+    expect(SOURCE).toContain("VisualCreationWorkbench.vue");
+    expect(SOURCE).toContain("imageSubMode = ref<'project' | 'free'>('project')");
+    expect(SOURCE).toContain('自由生成');
+  });
 });

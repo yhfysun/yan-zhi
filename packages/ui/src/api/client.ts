@@ -121,6 +121,11 @@ export const API_BASE = hasLocalBackend
         : '/api');
 const BASE_URL = API_BASE;
 
+/** 拼出带本机端口/远程基址的完整 API 地址，供图片等需要带授权头的裸请求使用。 */
+export function apiUrl(path: string): string {
+  return BASE_URL + path;
+}
+
 /**
  * 把 API 路径（如 `/plugin/ops-shell/term/ws`）转成 WebSocket URL。
  *

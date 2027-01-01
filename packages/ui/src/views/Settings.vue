@@ -139,14 +139,11 @@
                 :model-value="browserDownloadDir"
                 placeholder="未设置，首次下载会弹窗选择"
                 readonly
-                style="width: 340px"
+                style="flex: 1; min-width: 180px"
               />
               <el-button size="small" type="primary" plain :loading="browserDownloadDirBusy" @click="pickBrowserDownloadDir">选择目录</el-button>
               <el-button v-if="browserDownloadDir" size="small" text @click="clearBrowserDownloadDir">清除</el-button>
             </div>
-          </SettingRow>
-          <SettingRow label="深色模式" tip="切换深色/浅色主题" tip-after>
-            <el-switch v-model="darkMode" @change="toggleDarkMode" />
           </SettingRow>
           <SettingRow label="休息提醒" tip="长时间连续使用后提醒休息；与「效率 → 时间」中的开关共用同一份状态" tip-after>
             <el-switch
@@ -183,7 +180,7 @@
             <el-select
               :model-value="settingsStore.settings.layout"
               placeholder="选择布局"
-              style="width: 280px"
+              style="width: 220px"
               @change="setLayout"
             >
               <el-option label="默认布局" value="default" />
@@ -196,19 +193,19 @@
             </el-select>
           </SettingRow>
           <SettingRow label="默认平台">
-            <el-select v-model="defaultPlatformId" placeholder="选择默认平台" style="width: 280px" clearable @change="onPlatformChange">
+            <el-select v-model="defaultPlatformId" placeholder="选择默认平台" style="width: 220px" clearable @change="onPlatformChange">
               <el-option v-for="p in platformStore.platforms" :key="p.id" :label="p.name" :value="p.id" />
             </el-select>
           </SettingRow>
           <SettingRow label="默认模型">
-            <el-select v-model="defaultModelId" placeholder="选择默认模型" style="width: 280px" clearable :disabled="!defaultPlatformId">
+            <el-select v-model="defaultModelId" placeholder="选择默认模型" style="width: 220px" clearable :disabled="!defaultPlatformId">
               <el-option v-for="m in availableDefaultModels" :key="m.id" :label="m.alias || m.modelId" :value="m.id" />
             </el-select>
           </SettingRow>
           <!-- 模型候选池（model-candidate-pools）：全局默认层（第三层）。智能体未配 → 智能体平台默认池 → 这里；都没配自动兜底全部可见模型 -->
           <SettingRow label="全局模型候选池">
             <div class="pool-global-grid">
-              <div class="pool-global-row">
+              <div class="pool-global-strategy">
                 <span class="pool-global-label">策略</span>
                 <div class="pool-routing-control">
                   <el-radio-group v-model="globalPools.routing" size="small">
@@ -221,29 +218,32 @@
                     </el-radio-button>
                   </el-radio-group>
                 </div>
-              </div>
-              <div v-for="slot in POOL_SLOTS" :key="slot" class="pool-global-row">
-                <span class="pool-global-label">{{ POOL_LABELS[slot] }}</span>
-                <el-select
-                  v-model="globalPools[slot]"
-                  placeholder="可多选"
-                  filterable clearable multiple collapse-tags size="small"
-                  style="flex:1"
+                <el-tooltip
+                  content="顺序即优先级（第一个为首选）。智能体自己没有配候选池时，先看「智能体平台」页的默认池，再回退到这里；都没配置则自动使用全部可见模型。"
+                  placement="top"
+                  :show-after="100"
                 >
-                  <el-option-group v-for="g in poolSlotGroups[slot]" :key="g.platformId" :label="g.platformName">
-                    <el-option
-                      v-for="m in g.models"
-                      :key="m.id"
-                      :label="poolOptionLabel(m, modelPoolStore.healthByModelId[m.id]?.state)"
-                      :value="m.id"
-                    />
-                  </el-option-group>
-                </el-select>
+                  <el-icon class="pool-global-tip-icon"><InfoFilled /></el-icon>
+                </el-tooltip>
               </div>
-              <div class="pool-global-actions">
-                <span class="pool-global-hint">顺序即优先级（第一个为首选）。智能体自己没有配候选池时，先看「智能体平台」页的默认池，再回退到这里；都没配置则自动使用全部可见模型。</span>
-                <div class="pool-global-btn-row">
-                  <el-button size="small" type="primary" :loading="poolSaving" @click="saveGlobalPools">保存候选池</el-button>
+              <div class="pool-global-slots">
+                <div v-for="slot in POOL_SLOTS" :key="slot" class="pool-global-row">
+                  <span class="pool-global-label">{{ POOL_LABELS[slot] }}</span>
+                  <el-select
+                    v-model="globalPools[slot]"
+                    placeholder="可多选"
+                    filterable clearable multiple collapse-tags size="small"
+                    style="width: 100%"
+                  >
+                    <el-option-group v-for="g in poolSlotGroups[slot]" :key="g.platformId" :label="g.platformName">
+                      <el-option
+                        v-for="m in g.models"
+                        :key="m.id"
+                        :label="poolOptionLabel(m, modelPoolStore.healthByModelId[m.id]?.state)"
+                        :value="m.id"
+                      />
+                    </el-option-group>
+                  </el-select>
                 </div>
               </div>
             </div>
@@ -269,10 +269,13 @@
               </el-select>
             </div>
           </SettingRow>
-          <div class="settings-subhead">上下文与并发</div>
-          <SettingRow label="启用上下文压缩" tip="超长任务时自动摘要压缩" tip-after>
+          <div class="settings-subhead settings-subhead--switch">
+            <span class="subhead-switch-trigger" @click="enableCompression = !enableCompression">上下文与并发</span>
+            <el-tooltip content="超长任务时自动摘要压缩" placement="top" :show-after="100">
+              <el-icon class="subhead-tip-icon"><InfoFilled /></el-icon>
+            </el-tooltip>
             <el-switch v-model="enableCompression" />
-          </SettingRow>
+          </div>
           <SettingRow label="上下文保留条数" tip="触发压缩时保留的最近消息条数" tip-after>
             <el-input-number v-model="keepRecent" :min="2" :max="50" />
           </SettingRow>
@@ -283,13 +286,15 @@
           <SettingRow label="小说推文 · 合成并发" tip="分段并行编码段数：0=按 CPU 自动，1=关闭分段退回整片单次编码，上限 8" tip-after>
             <el-input-number v-model="novelComposeConcurrency" :min="0" :max="8" />
           </SettingRow>
-          <!-- 费用预算（2026-10-17 任务费用核算）：按会话累计 LLM 花费，到阈值**只提醒、不停任务**（D4）。
-               智能体上还可配更严的「单任务费用上限」（取更严者生效）。 -->
-          <div class="settings-subhead">会话费用预算</div>
-          <SettingRow label="费用预算" tip="按会话累计花费，到阈值只提醒、不会停止任务；关闭后仍统计，只是不提醒" tip-after>
+          <!-- 费用预算：提醒与硬停收口到同一组参数。硬停上限独立于提醒开关，是唯一自动停费用的配置 -->
+          <div class="settings-subhead settings-subhead--switch">
+            <span class="subhead-switch-trigger" @click="costForm.enabled = !costForm.enabled">费用预算</span>
+            <el-tooltip content="按会话累计花费提醒；关闭后仍统计、只是不再提醒，硬停上限照常生效" placement="top" :show-after="100">
+              <el-icon class="subhead-tip-icon"><InfoFilled /></el-icon>
+            </el-tooltip>
             <el-switch v-model="costForm.enabled" />
-          </SettingRow>
-          <SettingRow label="单会话提醒档位" tip="单位：元。每跨过一个档位提醒一次；0 = 只统计不提醒" tip-after>
+          </div>
+          <SettingRow label="提醒档位" tip="单位：元。每跨过一个档位提醒一次；0 = 只统计不提醒" tip-after>
             <el-input-number v-model="costForm.limitCny" :min="0" :max="100000" :precision="2" :step="1" />
           </SettingRow>
           <SettingRow label="预警比例" tip="累计到档位的该比例时先提醒一次（默认 80%）" tip-after>
@@ -298,28 +303,17 @@
           <SettingRow label="美元汇率" tip="USD→CNY；美元平台按调用当时的汇率折算；改汇率不重算历史账单" tip-after>
             <el-input-number v-model="costForm.usdToCny" :min="0.01" :max="1000" :precision="2" :step="0.1" />
           </SettingRow>
-          <SettingRow label="硬停上限" tip="单位：元，0 = 永不停。唯一会让任务停止的费用设置：用户自填才生效，默认 0 = 到阈值也只提醒（参考 Claude Code）" tip-after>
+          <SettingRow label="硬停上限" tip="单位：元，0 = 永不停。唯一会自动停止任务的配置，独立于上方提醒开关；累计花费达到即停" tip-after>
             <el-input-number v-model="costForm.hardStopCny" :min="0" :max="100000" :precision="2" :step="1" />
           </SettingRow>
-          <div class="settings-actions">
-            <el-button size="small" type="primary" :loading="costSaving" @click="saveCostBudget">保存费用预算</el-button>
-            <span class="cost-saved-hint">{{ costSavedHint }}</span>
-          </div>
-          <!-- 任务预算（2026-12-15）：就一个金额 ¥。填了 = 累计花费到该值自动停；0/留空 = 不停（同旧「只提醒不停」）。-->
-          <div class="settings-subhead">任务预算</div>
-          <SettingRow label="任务费用预算" tip="单位：元，0 = 不自动停。填个金额：某任务累计花费到达就自动停止接力；留 0 = 只提醒不停（默认）。会话里可临时改，会话优先" tip-after>
-            <el-input-number v-model="tbForm.maxCostCny" :min="0" :max="1000000" :precision="2" :step="1" />
-          </SettingRow>
-          <div class="settings-actions">
-            <el-button size="small" type="primary" :loading="tbSaving" @click="saveTaskBudget">保存任务预算</el-button>
-            <span class="cost-saved-hint">{{ tbSavedHint }}</span>
-          </div>
-          <!-- 独立审查（2026-12-05 · Agent 工程闭环）：只读审查员，按需触发不强制。
-               审查门禁默认关：编码任务完成后不会自动跑审查，开启后编排在「完成」前多一步独立复核。 -->
-          <div class="settings-subhead">独立审查</div>
-          <SettingRow label="启用独立审查" tip="编码任务可触发只读审查员复核（默认关，不强制）；审查只报告不修改代码" tip-after>
+          <!-- 独立审查（2026-12-05 · Agent 工程闭环）：只读审查员，按需触发不强制 -->
+          <div class="settings-subhead settings-subhead--switch">
+            <span class="subhead-switch-trigger" @click="reviewerForm.enabled = !reviewerForm.enabled">独立审查</span>
+            <el-tooltip content="编码任务可触发只读审查员复核（默认关，不强制）；审查只报告不修改代码" placement="top" :show-after="100">
+              <el-icon class="subhead-tip-icon"><InfoFilled /></el-icon>
+            </el-tooltip>
             <el-switch v-model="reviewerForm.enabled" />
-          </SettingRow>
+          </div>
           <SettingRow label="审查员模型" tip="留空则跟主智能体用同一个模型；审查是只读复核，可配轻量模型省钱" tip-after>
             <div style="display:flex;gap:8px;align-items:center">
               <el-select v-model="reviewerForm.platformId" placeholder="审查模型平台" style="width:140px" clearable @change="onReviewerPlatformChange">
@@ -330,10 +324,6 @@
               </el-select>
             </div>
           </SettingRow>
-          <div class="settings-actions">
-            <el-button size="small" type="primary" :loading="reviewerSaving" @click="saveReviewerSettings">保存审查设置</el-button>
-            <span class="cost-saved-hint">{{ reviewerSavedHint }}</span>
-          </div>
           <!-- 压缩触发阈值已移除：是否压缩由所选模型的上下文窗口配置自动决定 -->
           <!-- 桌面端截图 / 急停快捷键与聊天发送键已迁至独立「快捷键」分区（2026-10-17）：
                混在「通用」里层级太深，用户反馈"应该是个单独的菜单" -->
@@ -464,86 +454,89 @@
               </template>
             </div>
             <div v-else class="clip-section">
-              <SettingRow label="召唤快捷键" tip="全局生效，任意应用内可唤出面板；与截图 / AI 急停冲突时会提示" tip-after>
-                <el-input
-                  :model-value="clipAccelDisplay"
-                  readonly
-                  placeholder="点此框后按下组合键"
-                  style="width: 210px"
-                  @keydown.capture.prevent="onClipAccelKeyDown"
-                />
-                <div class="clip-btn-row">
-                  <el-button size="small" @click="resetClipAccel">恢复默认</el-button>
-                  <el-button size="small" :disabled="!clipAccel" @click="clearClipAccel">禁用</el-button>
+              <div class="clip-cols">
+                <div class="clip-col">
+                  <SettingRow label="召唤快捷键" tip="全局生效，任意应用内可唤出面板；与截图 / AI 急停冲突时会提示" tip-after>
+                    <el-input
+                      :model-value="clipAccelDisplay"
+                      readonly
+                      placeholder="点此框后按下组合键"
+                      style="width: 180px"
+                      @keydown.capture.prevent="onClipAccelKeyDown"
+                    />
+                    <div class="clip-btn-row">
+                      <el-button size="small" @click="resetClipAccel">恢复默认</el-button>
+                      <el-button size="small" :disabled="!clipAccel" @click="clearClipAccel">禁用</el-button>
+                    </div>
+                  </SettingRow>
+
+                  <SettingRow label="采集内容" tip="关掉的类型不再进入历史；已经记录下来的条目不受影响">
+                    <div class="clip-chipgroup">
+                      <span class="clip-chip" :class="{ on: clipCapture.text }" @click="toggleClipCapture('text', $event)">
+                        <el-switch v-model="clipCapture.text" size="small" @change="saveClipCapture" />
+                        <span>文本</span>
+                      </span>
+                      <span class="clip-chip" :class="{ on: clipCapture.image }" @click="toggleClipCapture('image', $event)">
+                        <el-switch v-model="clipCapture.image" size="small" @change="saveClipCapture" />
+                        <span>图片</span>
+                      </span>
+                      <span class="clip-chip" :class="{ on: clipCapture.file }" @click="toggleClipCapture('file', $event)">
+                        <el-switch v-model="clipCapture.file" size="small" @change="saveClipCapture" />
+                        <span>文件</span>
+                      </span>
+                    </div>
+                  </SettingRow>
+                  <SettingRow label="跳过敏感内容" tip="密码、私钥、AWS AK、API Key、JWT 等识别到时不写入历史" tip-after>
+                    <el-switch v-model="clipSkipSensitive" @change="saveClipSkip" />
+                  </SettingRow>
                 </div>
-              </SettingRow>
+                <div class="clip-col">
+                  <div class="clip-divider clip-divider--col" aria-hidden="true"></div>
+                  <SettingRow label="历史上限" tip="超出后淘汰最旧的非置顶条目，置顶永久保留" tip-after>
+                    <el-select v-model="clipMaxItems" style="width: 120px" @change="saveClipMax">
+                      <el-option :value="200" label="200 条" />
+                      <el-option :value="500" label="500 条" />
+                      <el-option :value="1000" label="1000 条" />
+                    </el-select>
+                  </SettingRow>
+                  <SettingRow label="保留时长" tip="超期未置顶的条目会被清理（启动时 + 每小时一次），置顶永久保留；默认「永久」= 不自动删任何记录" tip-after>
+                    <el-select v-model="clipRetentionDays" style="width: 120px" @change="saveClipRetention">
+                      <el-option :value="0" label="永久" />
+                      <el-option :value="7" label="7 天" />
+                      <el-option :value="30" label="30 天" />
+                      <el-option :value="90" label="90 天" />
+                    </el-select>
+                  </SettingRow>
 
-              <SettingRow label="采集内容" tip="关掉的类型不再进入历史；已经记录下来的条目不受影响">
-                <div class="clip-chipgroup">
-                  <span class="clip-chip" :class="{ on: clipCapture.text }" @click="toggleClipCapture('text', $event)">
-                    <el-switch v-model="clipCapture.text" size="small" @change="saveClipCapture" />
-                    <span>文本</span>
-                  </span>
-                  <span class="clip-chip" :class="{ on: clipCapture.image }" @click="toggleClipCapture('image', $event)">
-                    <el-switch v-model="clipCapture.image" size="small" @change="saveClipCapture" />
-                    <span>图片</span>
-                  </span>
-                  <span class="clip-chip" :class="{ on: clipCapture.file }" @click="toggleClipCapture('file', $event)">
-                    <el-switch v-model="clipCapture.file" size="small" @change="saveClipCapture" />
-                    <span>文件</span>
-                  </span>
+                  <div class="clip-divider" aria-hidden="true"></div>
+
+                  <!-- 跨设备同步（2026-12-10,P0）：与验证码中继共用同一份配对令牌；开启会把
+                       本地剪贴板送出本机，所以默认关闭且必须显式选择。远端条目只进历史面板
+                       不自动改写本机剪贴板 —— 用户手动粘贴才写回。 -->
+                  <SettingRow label="跨设备同步" tip="开启后，与本机后端配对的其它设备（如手机）复制的内容会出现在历史面板里；远端条目不自动改写本机剪贴板" tip-after>
+                    <el-switch v-model="clipSyncEnabled" @change="saveClipSyncEnabled" />
+                  </SettingRow>
+                  <template v-if="clipSyncEnabled">
+                    <SettingRow label="同步端点" tip="默认使用本机后端；手机与电脑共用同一后端时留空即可，指向对端节点时填 http://IP:端口">
+                      <el-input v-model="clipSyncEndpoint" placeholder="留空 = 本机后端" style="width: 240px" @change="saveClipSyncEndpoint" />
+                    </SettingRow>
+                    <SettingRow label="配对令牌" tip="与「手机验证码中继」共用同一份令牌，两端一致才能互通">
+                      <div class="clip-btn-row">
+                        <el-input v-model="clipSyncPairToken" placeholder="从对端设置页复制" show-password style="width: 180px" @change="saveClipSyncToken" />
+                        <el-button size="small" @click="fillClipSyncToken">一键填充</el-button>
+                      </div>
+                    </SettingRow>
+                    <SettingRow label="跳过敏感内容" tip="同步推送同样跳过密码、私钥、API Key 等敏感内容" tip-after>
+                      <el-switch v-model="clipSyncSkipSensitive" @change="saveClipSyncSkip" />
+                    </SettingRow>
+                    <div class="clip-actions">
+                      <span class="clip-hint">{{ clipSyncStatusText }}</span>
+                      <el-button size="small" plain @click="clearClipSyncPool">清空同步池</el-button>
+                      <el-button size="small" plain @click="resetClipSyncToken">重置令牌</el-button>
+                    </div>
+                  </template>
                 </div>
-              </SettingRow>
-              <SettingRow label="跳过敏感内容" tip="密码、私钥、AWS AK、API Key、JWT 等识别到时不写入历史" tip-after>
-                <el-switch v-model="clipSkipSensitive" @change="saveClipSkip" />
-              </SettingRow>
-
-              <div class="clip-divider" aria-hidden="true"></div>
-
-              <SettingRow label="历史上限" tip="超出后淘汰最旧的非置顶条目，置顶永久保留" tip-after>
-                <el-select v-model="clipMaxItems" style="width: 120px" @change="saveClipMax">
-                  <el-option :value="200" label="200 条" />
-                  <el-option :value="500" label="500 条" />
-                  <el-option :value="1000" label="1000 条" />
-                </el-select>
-              </SettingRow>
-              <SettingRow label="保留时长" tip="超期未置顶的条目会被清理（启动时 + 每小时一次），置顶永久保留；默认「永久」= 不自动删任何记录" tip-after>
-                <el-select v-model="clipRetentionDays" style="width: 120px" @change="saveClipRetention">
-                  <el-option :value="0" label="永久" />
-                  <el-option :value="7" label="7 天" />
-                  <el-option :value="30" label="30 天" />
-                  <el-option :value="90" label="90 天" />
-                </el-select>
-              </SettingRow>
-
-              <div class="clip-divider" aria-hidden="true"></div>
-
-              <!-- 跨设备同步（2026-12-10,P0）：与验证码中继共用同一份配对令牌；开启会把
-                   本地剪贴板送出本机，所以默认关闭且必须显式选择。远端条目只进历史面板
-                   不自动改写本机剪贴板 —— 用户手动粘贴才写回。 -->
-              <SettingRow label="跨设备同步" tip="开启后，与本机后端配对的其它设备（如手机）复制的内容会出现在历史面板里；远端条目不自动改写本机剪贴板" tip-after>
-                <el-switch v-model="clipSyncEnabled" @change="saveClipSyncEnabled" />
-              </SettingRow>
-              <template v-if="clipSyncEnabled">
-                <SettingRow label="同步端点" tip="默认使用本机后端；手机与电脑共用同一后端时留空即可，指向对端节点时填 http://IP:端口">
-                  <el-input v-model="clipSyncEndpoint" placeholder="留空 = 本机后端" style="width: 240px" @change="saveClipSyncEndpoint" />
-                </SettingRow>
-                <SettingRow label="配对令牌" tip="与「手机验证码中继」共用同一份令牌，两端一致才能互通">
-                  <div class="clip-btn-row">
-                    <el-input v-model="clipSyncPairToken" placeholder="从对端设置页复制" show-password style="width: 200px" @change="saveClipSyncToken" />
-                    <el-button size="small" @click="fillClipSyncToken">一键填充</el-button>
-                  </div>
-                </SettingRow>
-                <SettingRow label="跳过敏感内容" tip="同步推送同样跳过密码、私钥、API Key 等敏感内容" tip-after>
-                  <el-switch v-model="clipSyncSkipSensitive" @change="saveClipSyncSkip" />
-                </SettingRow>
-                <div class="clip-actions">
-                  <span class="clip-hint">{{ clipSyncStatusText }}</span>
-                  <el-button size="small" plain @click="clearClipSyncPool">清空同步池</el-button>
-                  <el-button size="small" plain @click="resetClipSyncToken">重置令牌</el-button>
-                </div>
-              </template>
-
+              </div>
               <div class="clip-actions">
                 <el-button size="small" type="primary" plain @click="openClipPanel">打开剪贴板面板</el-button>
                 <span class="clip-hint">单条快捷键：面板里右键条目 →「单条快捷键…」</span>
@@ -1133,6 +1126,7 @@
         </div>
       </el-tab-pane>
       <el-tab-pane label="关于" name="about" lazy>
+        <div class="about-grid">
         <div class="about-section about-hero">
           <div class="about-brand">
             <span class="about-logo">言</span>
@@ -1152,7 +1146,7 @@
           </div>
         </div>
 
-        <div v-if="canViewSystemSettings" class="about-section pressure-status-card" style="margin-top: 18px">
+        <div v-if="canViewSystemSettings" class="about-section pressure-status-card">
           <div class="pressure-status-head">
             <h3>电脑资源状态</h3>
             <div class="pressure-status-actions">
@@ -1197,7 +1191,7 @@
           <p v-else class="about-tip">读取中…</p>
         </div>
 
-        <div v-if="isElectronDesktop" class="about-section" style="margin-top: 18px">
+        <div v-if="isElectronDesktop" class="about-section">
           <h3>软件更新</h3>
           <p class="about-tip">
             当前渠道：{{ updaterState?.channelLabel || updaterState?.channel || '读取中' }}
@@ -1209,10 +1203,8 @@
               placeholder="https://vigorduovex.xyz 或 http://192.168.1.10:8080/update"
               clearable
               @input="updaterDraftTouched = true"
+              @change="saveUpdaterServer"
             />
-            <el-button size="small" type="primary" :loading="updaterSaving" @click="saveUpdaterServer">
-              保存并检查
-            </el-button>
             <el-button v-if="updaterState?.isCustomServer" size="small" :loading="updaterSaving" @click="resetUpdaterServer">
               恢复默认
             </el-button>
@@ -1280,7 +1272,7 @@
                真实数据），但此前「跑在哪套数据上」完全不可见 —— 用户切运行方式后看到另一套库，
                会误判成「数据丢了 / 平台没了」（issues/双库数据隔离造成丢失误判）。本区块把这个
                答案摆出来：当前实例类型 + 数据目录路径 + 库体积，并支持一键复制路径排障。 -->
-        <div v-if="canViewSystemSettings" class="about-section" style="margin-top: 18px">
+        <div v-if="canViewSystemSettings" class="about-section">
           <h3>当前数据目录</h3>
           <template v-if="dataDirInfo">
             <p class="about-tip">
@@ -1296,6 +1288,7 @@
             <p class="about-tip">数据库：{{ dataDirInfo.dbBytes ? formatBytes(dataDirInfo.dbBytes) : '（未找到 data.db）' }}</p>
           </template>
           <p v-else class="about-tip">读取中…</p>
+        </div>
         </div>
       </el-tab-pane>
       </el-tabs>
@@ -1395,7 +1388,7 @@ import {
 } from '../utils/model-pools';
 import type { ModelPools } from '@yan-zhi/shared';
 import { parseNetworkIpResponse, pickDefaultLanIp, sortLanIps, isVirtualNic } from '../utils/lanIp';
-import { useSettingsStore, usePlatformStore, useModelPoolStore, useCostStore, useTaskBudgetStore } from '../stores';
+import { useSettingsStore, usePlatformStore, useModelPoolStore, useCostStore } from '../stores';
 import { useLicenseStore, EDITION_LABELS } from '../stores/license';
 import { usePetStore, PET_SLOT_DEFS, PET_SLOT_DEFAULTS, setPetSlot } from '../stores/pet';
 import { useWellbeingStore } from '../stores/wellbeing';
@@ -1418,11 +1411,9 @@ import { pluginWindowHotkeyRows, syncPluginWindowHotkeys, type PluginWindowHotke
  *  抽屉内嵌（embedded）与独立子页 pane 用法保持原布局，桌面端完全不变 */
 const isMobileShellSettings = useMobileShell();
 const pageShell = computed(() => isMobileShellSettings.value && !props.embedded && !props.pane);
-/** 骨架头上的主题快捷切换（顶栏被骨架页替代后的补位入口），并同步本地开关 ref 防 UI 漂移 */
+/** 骨架头上的主题快捷切换（顶栏被骨架页替代后的补位入口） */
 function toggleThemeQuick() {
-  const next = !settingsStore.settings.darkMode;
-  darkMode.value = next;
-  settingsStore.update({ darkMode: next });
+  settingsStore.update({ darkMode: !settingsStore.settings.darkMode });
 }
 import type { ThemeName } from '../stores/settings';
 import { api, API_BASE, buildRequestHeaders, isCapacitor, isElectron, getMobileApiBase, setMobileApiBase, withMediaAuthQuery } from '../api/client';
@@ -1559,7 +1550,6 @@ async function saveUpdaterServer() {
     }
     updaterDraftTouched.value = false;
     updaterServerDraft.value = state?.serverUrl || result?.normalized || updaterServerDraft.value;
-    ElMessage.success('升级地址已保存');
     await checkForUpdater(false);
   } catch (e: any) {
     ElMessage.error(e?.message || '保存升级地址失败');
@@ -2072,7 +2062,6 @@ async function downloadSkinSource(s: SkinTheme) {
   }
 }
 
-const darkMode = ref(settingsStore.settings.darkMode);
 
 // ===== 服务器地址（multi 多用户 / 轻量壳远程后端，2026-11-01）=====
 // 改的是 localStorage yz_server_base（优先级高于打包内置地址）；保存后 reload 让所有模块重连。
@@ -2141,12 +2130,23 @@ const novelComposeConcurrency = ref(0);
 const enableCompression = ref(true);
 // 输入框下一步建议（2026-10-31）：默认开，关闭后前端不再请求 /suggest-next
 const nextStepSuggest = ref(true);
+/** 修改即实时保存：300ms 防抖；ready 跳过初始加载，避免把已存值又写一遍 */
+function autoSave<T>(source: () => T, apply: (v: T) => void | Promise<void>, ready: () => boolean) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  watch(source, (v) => {
+    if (!ready()) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => { void apply(v); }, 300);
+  }, { deep: true });
+}
+
 // ── 费用预算（2026-10-17）────────────────────────────────────────────────────
 // ★ 判定前**现读**（后端 getCostBudgetConfig 每次判定都查库）⇒ 这里保存后下一轮即生效，
-//   不存在"改了没反应"。表单与 store 双向：打开时拉一次，保存时整体 PUT。
+//   不存在"改了没反应"。表单改动自动防抖落库，不再需要保存按钮。
 const costStore = useCostStore();
 const costSaving = ref(false);
 const costSavedHint = ref('');
+const costReady = ref(false);
 const costForm = ref({ enabled: true, limitCny: 5, warnRatio: 0.8, hardStopCny: 0, usdToCny: 7.1 });
 
 async function loadCostBudget() {
@@ -2158,6 +2158,7 @@ async function loadCostBudget() {
       hardStopCny: b.hardStopCny, usdToCny: b.usdToCny,
     };
   }
+  costReady.value = true;
 }
 
 async function saveCostBudget() {
@@ -2166,26 +2167,10 @@ async function saveCostBudget() {
   const ok = await costStore.saveBudget(costForm.value);
   costSaving.value = false;
   costSavedHint.value = ok ? '已保存，下一轮判定即生效' : '保存失败，请重试';
+  if (!ok) ElMessage.error('费用预算保存失败，请重试');
 }
+autoSave(() => costForm.value, () => saveCostBudget(), () => costReady.value);
 
-// ── 任务预算（2026-12-15）：就一个金额 ¥，全局默认。0/留空 = 不自动停（同旧「费用只提醒不停」）。──
-const taskBudgetStore = useTaskBudgetStore();
-const tbSaving = ref(false);
-const tbSavedHint = ref('');
-const tbForm = ref({ maxCostCny: 0 });
-
-async function loadTaskBudget() {
-  await taskBudgetStore.loadGlobal();
-  const b = taskBudgetStore.globalConfig;
-  if (b) tbForm.value = { maxCostCny: b.maxCostCny };
-}
-async function saveTaskBudget() {
-  tbSaving.value = true;
-  tbSavedHint.value = '';
-  const ok = await taskBudgetStore.saveGlobal(tbForm.value);
-  tbSaving.value = false;
-  tbSavedHint.value = ok ? '已保存，下一轮判定即生效' : '保存失败，请重试';
-}
 const memoryExtractPlatformId = ref('');
 const memoryExtractModelId = ref('');
 
@@ -2194,6 +2179,7 @@ const memoryExtractModelId = ref('');
 // ★ 门禁默认关（用户拍板：审查不强制）；模型留空 = 跟主智能体一致。
 const reviewerSaving = ref(false);
 const reviewerSavedHint = ref('');
+const reviewerReady = ref(false);
 const reviewerForm = ref({ enabled: false, platformId: '', modelId: '' });
 
 // ★ 数据源必须是 modelPoolStore.allModels（跨全部平台的独立全量清单）——
@@ -2221,6 +2207,7 @@ async function loadReviewerSettings() {
       };
     }
   } catch { /* 加载失败保持默认（开关关、模型空），不打断设置页其它块 */ }
+  finally { reviewerReady.value = true; }
 }
 
 async function saveReviewerSettings() {
@@ -2236,10 +2223,12 @@ async function saveReviewerSettings() {
     reviewerSavedHint.value = '已保存，下一次触发审查即生效';
   } catch {
     reviewerSavedHint.value = '保存失败，请重试';
+    ElMessage.error('审查设置保存失败，请重试');
   } finally {
     reviewerSaving.value = false;
   }
 }
+autoSave(() => reviewerForm.value, () => saveReviewerSettings(), () => reviewerReady.value);
 
 // ===== 截图全局快捷键（仅桌面端）=====
 const canScreenshot = typeof window !== 'undefined' && !!(window as any).electronAPI?.screenshot;
@@ -2685,6 +2674,7 @@ const availableMemoryExtractModels = computed(() =>
 // POOL_SLOTS / POOL_LABELS / 分组口径统一取自 utils/model-pools.ts（唯一实现，避免各视图漂移）
 const globalPools = ref<ModelPools>({ llm: [], vision: [], image: [], video: [], routing: 'priority' });
 const poolSaving = ref(false);
+const poolsReady = ref(false);
 /**
  * 各槽位可选模型。
  * ★ 数据源必须是 modelPoolStore.allModels（跨全部平台的独立全量清单）——
@@ -2704,28 +2694,29 @@ async function saveGlobalPools() {
   try {
     const err = await modelPoolStore.saveGlobal(globalPools.value as any);
     if (err) ElMessage.error(err);
-    else ElMessage.success('候选池已保存');
   } finally {
     poolSaving.value = false;
   }
 }
+autoSave(() => globalPools.value, () => saveGlobalPools(), () => poolsReady.value);
 
 onMounted(async () => {
   await settingsStore.load();
   await platformStore.loadPlatforms();
   // 费用预算：与其它设置独立加载（失败不阻塞设置页其它块）
   void loadCostBudget();
-  void loadTaskBudget();
   // 独立审查设置：同样独立加载（失败保持默认：开关关、模型空）
   void loadReviewerSettings();
   // 全局候选池：platformStore.loadPlatforms 只拉平台列表不带模型；候选池要跨所有平台选，
   // 先拉全量模型（独立清单，不受 loadModels(pid) 影响），再读已保存的全局池
   await modelPoolStore.ensureModels().catch(() => {});
   await modelPoolStore.loadHealth().catch(() => {});
-  void modelPoolStore.load().then(() => { globalPools.value = { ...modelPoolStore.globalPools } as any; });
+  void modelPoolStore.load().then(() => {
+    globalPools.value = { ...modelPoolStore.globalPools } as any;
+    poolsReady.value = true;
+  });
   defaultPlatformId.value = settingsStore.settings.defaultPlatformId;
   defaultModelId.value = settingsStore.settings.defaultModelId;
-  darkMode.value = settingsStore.settings.darkMode;
   liteMode.value = settingsStore.settings.liteMode;
   keepRecent.value = settingsStore.settings.keepRecent;
   novelTtsConcurrency.value = Number(settingsStore.settings.novelTtsConcurrency) || 5;
@@ -2769,10 +2760,6 @@ function setSkin(s: string) {
 
 function setLayout(id: string) {
   settingsStore.update({ layout: id });
-}
-
-function toggleDarkMode() {
-  settingsStore.update({ darkMode: darkMode.value });
 }
 
 async function onPlatformChange() {
@@ -3514,15 +3501,23 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-/* 全局模型候选池 */
-.pool-global-grid { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 100%; }
-.pool-global-row { display: flex; align-items: center; gap: 8px; }
-.pool-global-label { width: 52px; flex-shrink: 0; font-size: 12px; color: var(--el-text-color-secondary); }
+/* 全局模型候选池：策略一行 + 槽位卡片按宽度自适应填满整行（auto-fit，不固定 2 列留白） */
+.pool-global-grid { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 100%; }
+.pool-global-strategy { display: flex; align-items: center; gap: 10px; }
+.pool-global-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.pool-global-row {
+  display: flex; flex-direction: column; align-items: stretch; gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  background: var(--el-fill-color-blank);
+}
+.pool-global-label { font-size: 12px; font-weight: 600; color: var(--el-text-color-regular); }
+.pool-global-strategy .pool-global-label { font-weight: 500; color: var(--el-text-color-secondary); }
 .pool-routing-control { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
-/* 提示独占一行、按钮右对齐 —— 挤在一行会互相压扁（截图实测） */
-.pool-global-actions { margin-top: 8px; }
-.pool-global-hint { display: block; font-size: 12px; line-height: 1.6; color: var(--el-text-color-secondary); }
-.pool-global-btn-row { display: flex; justify-content: flex-end; margin-top: 8px; }
+/* 说明收进图标 hover，改动自动保存 */
+.pool-global-tip-icon { flex: none; font-size: 13px; color: var(--el-text-color-placeholder); cursor: help; }
+@media (max-width: 760px) { .pool-global-slots { grid-template-columns: 1fr; } }
 
 /* .page / .page-title come from App.vue global */
 .page-title { margin-bottom: 24px; }
@@ -3533,23 +3528,23 @@ onMounted(async () => {
   background: var(--glass-bg);
   backdrop-filter: var(--glass-filter);
   border-radius: var(--radius-md);
-  padding: 10px 16px 14px;
+  padding: 6px 12px 8px;
 }
 .settings-group-bar,
 .settings-sub-bar {
   display: flex;
   gap: 4px;
-  padding: 4px;
+  padding: 3px;
   border-radius: 12px;
   background: rgba(128,128,128,.10);
-  margin-bottom: 8px;
+  margin-bottom: 4px;
   overflow-x: auto;
 }
 .settings-sub-bar {
   background: rgba(128,128,128,.06);
   border-radius: 10px;
-  padding: 3px;
-  margin-bottom: 10px;
+  padding: 2px;
+  margin-bottom: 6px;
 }
 .settings-group-tab,
 .settings-sub-tab {
@@ -3559,7 +3554,7 @@ onMounted(async () => {
   font-size: 13px;
   font-weight: 500;
   line-height: 1.2;
-  padding: 7px 14px;
+  padding: 5px 12px;
   border-radius: 9px;
   white-space: nowrap;
   cursor: pointer;
@@ -3899,10 +3894,10 @@ onMounted(async () => {
   .lan-actions .el-button { flex: 1 1 0; margin-left: 0; }
 }
 
-.theme-grid { display: flex; gap: 10px; flex-wrap: wrap; }
+.theme-grid { display: flex; gap: 8px; flex-wrap: wrap; }
 .theme-chip {
   display: flex; align-items: center; gap: 6px;
-  padding: 6px 12px;
+  padding: 4px 10px;
   border: 1px solid var(--glass-border);
   border-radius: 18px;
   cursor: pointer;
@@ -3958,26 +3953,47 @@ onMounted(async () => {
   max-width: 1040px;
   --setting-row-label-width: 176px;
 }
-/* 说明已统一排在控件下方，行距收紧；分组靠 subhead 留白区分，不靠大块行距 */
-.settings-form :deep(.setting-row) { margin-bottom: 8px; }
-.settings-form :deep(.el-input-number) { width: 140px; }
+/* 说明已统一排在控件下方，行距压紧；所有设置分区共用同一套紧凑行高 */
+.settings-form :deep(.setting-row),
+.clip-section :deep(.setting-row),
+.lan-section :deep(.setting-row),
+.sms-section :deep(.setting-row) { margin-bottom: 4px; }
+.settings-form :deep(.setting-row-label),
+.clip-section :deep(.setting-row-label),
+.lan-section :deep(.setting-row-label),
+.sms-section :deep(.setting-row-label) { padding: 2px 10px 2px 0; line-height: 1.35; }
+.settings-form :deep(.setting-row-label-text),
+.clip-section :deep(.setting-row-label-text) { white-space: nowrap; }
+.settings-form :deep(.setting-row-content),
+.clip-section :deep(.setting-row-content),
+.lan-section :deep(.setting-row-content),
+.sms-section :deep(.setting-row-content) { min-height: 28px; }
+.settings-form :deep(.el-input-number) { width: min(120px, 100%); }
 .settings-subhead {
-  margin: 16px 0 8px;
-  padding: 0 0 6px;
+  margin: 10px 0 5px;
+  padding: 0 0 4px;
   border-bottom: 1px solid var(--glass-border);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.05em;
+  white-space: nowrap;
   color: var(--color-text-secondary, var(--el-text-color-secondary, #909399));
 }
-.settings-subhead:first-child { margin-top: 4px; }
+.settings-subhead:first-child { margin-top: 2px; }
+/* 分区主开关紧贴标题（不甩到整行最右，眼睛不用横跨一屏去对准）；点标题也能切 */
+.settings-subhead--switch { display: flex; align-items: center; gap: 6px; }
+.settings-subhead--switch .subhead-switch-trigger { cursor: pointer; user-select: none; }
+.settings-subhead--switch .subhead-switch-trigger:hover { color: var(--color-text, var(--el-text-color-primary)); }
+.settings-subhead--switch .el-switch { margin-left: 6px; }
+.subhead-tip-icon { font-size: 12px; color: var(--el-text-color-placeholder); cursor: help; }
+.subhead-tip-icon:hover { color: var(--el-color-primary); }
 /* 保存按钮行：与控件列左对齐，不再用空 label 的 SettingRow 占一整行 */
 .settings-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 12px;
-  margin: -2px 0 10px var(--setting-row-label-width, 176px);
+  margin: -2px 0 6px var(--setting-row-label-width, 176px);
 }
 .cost-saved-hint {
   font-size: 12px;
@@ -3985,24 +4001,24 @@ onMounted(async () => {
 }
 
 /* ===== 剪贴板分区（2026-10-29）：卡片式，与面板视觉统一 ===== */
-.clip-subhead { margin-top: 16px; }
+.clip-subhead { margin-top: 8px; }
 .clip-section {
   max-width: 100%;
-  padding: 14px 16px 2px;
+  padding: 10px 12px 2px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--color-surface-hover) 30%, var(--color-surface));
 }
-.clip-section :deep(.setting-row) { margin-bottom: 10px; }
-.clip-section :deep(.setting-row-label) { font-size: 13.5px; color: var(--color-text-secondary); }
+.clip-section :deep(.setting-row-label) { font-size: 13px; color: var(--color-text-secondary); }
+.clip-cols { display: block; }
 .clip-btn-row { display: inline-flex; gap: 8px; }
 .clip-chipgroup { display: inline-flex; flex-wrap: wrap; gap: 8px; }
 .clip-chip {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 32px;
-  padding: 0 12px;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
   border: 1px solid var(--color-border);
   border-radius: 999px;
   background: var(--color-surface);
@@ -4019,17 +4035,29 @@ onMounted(async () => {
   color: var(--color-primary);
   font-weight: 600;
 }
-.clip-divider { height: 1px; margin: 2px 0 16px; background: var(--color-border); }
+.clip-divider { height: 1px; margin: 2px 0 8px; background: var(--color-border); }
 .clip-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
-  margin: 0 0 14px calc(var(--setting-row-label-width, 160px));
+  gap: 6px 10px;
+  margin: 0 0 8px calc(var(--setting-row-label-width, 160px));
 }
 .clip-hint { font-size: 12px; color: var(--el-text-color-secondary, #909399); }
+/* 宽桌面：剪贴板卡片内部也走双列，把跨整行后右半边的空白用起来 */
+@media (min-width: 1280px) {
+  .clip-cols {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 20px;
+    --setting-row-label-width: 92px;
+  }
+  .clip-divider--col { display: none; }
+  .clip-section :deep(.setting-row-label) { font-size: 12.5px; }
+  .clip-actions { margin-left: 0; }
+}
 .lan-section { max-width: 1040px; }
-.lan-tip { color: var(--color-text-secondary); font-size: 13px; margin-bottom: 16px; }
+.lan-tip { color: var(--color-text-secondary); font-size: 13px; margin-bottom: 8px; }
 /* 共享服务 pane（2026-11-08）：行式布局复用 lan-section 宽度 */
 .shared-row {
   display: flex;
@@ -4079,6 +4107,23 @@ onMounted(async () => {
 .lan-ip-preview-row { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .lan-ip-preview-label { flex-shrink: 0; font-size: 12px; color: var(--color-text-secondary); min-width: 130px; }
 .lan-ip-preview-row code { font-family: "JetBrains Mono", monospace; font-size: 12px; color: var(--color-text); word-break: break-all; }
+/* 关于页桌面端：两列自适应卡片 + 品牌行（此前只有移动端样式，桌面端「言」独占一行、右侧大片空白） */
+.about-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 14px; align-items: start; }
+@media (max-width: 900px) { .about-grid { grid-template-columns: 1fr; } }
+.about-section { min-width: 0; padding: 14px 18px; border: 1px solid var(--glass-border); border-radius: var(--radius-md); background: var(--glass-bg); }
+.about-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.about-logo {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 44px; height: 44px; border-radius: 12px; font-size: 22px; font-weight: 700;
+  color: #fff; background: var(--color-primary);
+}
+.about-brand-text { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.about-brand .about-brand-text h3 { margin: 0; font-size: 18px; }
+.about-brand-text em { font-style: normal; font-weight: 400; font-size: 13px; color: var(--color-text-secondary); }
+.about-version { font-size: 12px; color: var(--color-text-tertiary); }
+.about-meta { display: flex; flex-direction: column; gap: 4px; }
+.about-meta-row { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; }
+.about-meta-row > span { flex: 0 0 56px; color: var(--color-text-tertiary); }
 .about-section h3 { margin-bottom: 12px; }
 .about-section p { margin: 6px 0; color: var(--color-text-secondary); }
 .pressure-status-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
@@ -4184,9 +4229,9 @@ onMounted(async () => {
 </style>
 
 <style>
-/* 宽桌面双列紧凑排布（2027-01-01 用户反馈「右边空这么多、往下滚太多」）：
-   仅独立设置路由页且视口 ≥1280px 生效；成对简单设置项并排显示，
-   分组标题、保存行及宽控件行显式占满整行，避免挤压或错位。 */
+/* 宽桌面等宽自适应网格（瑞士极简 + 紧凑密度 9/10）：
+   auto-fill 按视口自动决定列数（1280px 下 4 列，数字项一行排满不落单），
+   列宽严格相等 ⇒ label 右对齐成列；下拉/输入等中等控件跨 2 列，宽块跨整行且内部自带多列。 */
 @media (min-width: 1280px) {
   .glass-tabs:not(.is-pane):not(.is-mobile-group)
     > .el-tabs__content
@@ -4194,31 +4239,100 @@ onMounted(async () => {
     > .settings-form {
     max-width: 100%;
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: 28px;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    column-gap: 12px;
     align-items: start;
+    --setting-row-label-width: 160px;
   }
   .glass-tabs:not(.is-pane):not(.is-mobile-group)
     > .el-tabs__content
     > .el-tab-pane
     > .settings-form
-    > :is(
-      .settings-subhead,
-      .settings-actions,
-      .clip-section,
-      :has(.pool-global-grid),
-      :has(.theme-grid),
-      :has(.ds-model-config),
-      :has(.clip-chipgroup),
-      :has(.server-base-row .el-input)
-    ) {
+    > :is(.setting-row, .settings-subhead, .settings-actions, .clip-section) {
+    min-width: 0;
+  }
+  /* 仅长文本输入/单选组跨 2 列；只匹配直接子级 .el-input，
+     不能写 :has(.el-input) —— el-input-number 内部也含 .el-input，会误伤所有数字项使其各占 2 列 */
+  .glass-tabs:not(.is-pane):not(.is-mobile-group)
+    > .el-tabs__content
+    > .el-tab-pane
+    > .settings-form
+    > .setting-row:not(:has(.pool-global-grid)):not(:has(.theme-grid)):not(:has(.ds-model-config)):is(:has(.server-base-row), :has(.el-radio-group), :has(.setting-row-content > .el-input)) {
+    grid-column: span 2;
+  }
+  /* 宽块必须跨整行：span 2 规则已显式排除宽块，避免 :has(.el-radio-group) 优先级更高压过整行 */
+  .glass-tabs:not(.is-pane):not(.is-mobile-group)
+    > .el-tabs__content
+    > .el-tab-pane
+    > .settings-form
+    > .setting-row:is(:has(.pool-global-grid), :has(.theme-grid), :has(.ds-model-config)) {
     grid-column: 1 / -1;
   }
-  /* 占满整行的宽控件自身也不再留固定上限，避免行内右侧又空一大块 */
-  .glass-tabs:not(.is-pane):not(.is-mobile-group) .pool-global-grid,
-  .glass-tabs:not(.is-pane):not(.is-mobile-group) .ds-model-config {
-    max-width: 100%;
+  .glass-tabs:not(.is-pane):not(.is-mobile-group)
+    > .el-tabs__content
+    > .el-tab-pane
+    > .settings-form
+    > :is(.settings-subhead, .settings-actions, .clip-section) {
+    grid-column: 1 / -1;
   }
+}
+
+/* ===== 窄屏响应式（<768px，Web 手机视口）：与移动端壳统一纵向卡片体系 =====
+   按 UI/UX Pro Max 规范：label 在上、控件 100% 宽、触控目标 ≥44px、禁止横向溢出。 */
+@media (max-width: 767px) {
+  .settings-form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    --setting-row-label-width: 100%;
+  }
+  .settings-form .setting-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    margin-bottom: 0;
+    padding: 12px 14px;
+    border: 1px solid var(--glass-border);
+    border-radius: 12px;
+    background: var(--glass-bg);
+  }
+  .settings-form .setting-row-label {
+    width: 100%;
+    justify-content: flex-start;
+    padding: 0;
+    text-align: left;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-text);
+  }
+  .settings-form .setting-row-label-text { white-space: normal; }
+  .settings-form .setting-row-body,
+  .settings-form .setting-row-content { width: 100%; }
+  .settings-form .setting-row-content { min-height: 0; }
+  .settings-form .setting-row-content > .el-select,
+  .settings-form .setting-row-content > .el-input,
+  .settings-form .setting-row-content > .el-input-number,
+  .settings-form .setting-row-content > .el-autocomplete,
+  .settings-form .setting-row-content > .el-date-editor { width: 100% !important; }
+  .settings-form .el-input__wrapper,
+  .settings-form .el-select__wrapper { min-height: 44px; }
+  .settings-form .el-button { min-height: 44px; }
+  /* 纯开关行整行卡片：标题左、开关右，44px 触控热区 */
+  .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch))) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 12px;
+    min-height: 48px;
+  }
+  .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch))) .setting-row-body,
+  .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch))) .setting-row-content { display: contents; }
+  .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch))) .setting-row-label { grid-column: 1; grid-row: 1; }
+  .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch))) .setting-row-content > .el-switch { grid-column: 2; grid-row: 1; justify-self: end; }
+  .settings-subhead--switch { margin: 14px 4px 2px; padding-bottom: 6px; }
+  .pool-global-strategy .el-radio-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .pool-global-strategy .el-radio-button { flex: none; }
+  .pool-global-strategy .el-radio-button__inner { width: 100%; padding: 8px 6px; }
 }
 
 /* ===== 移动端设置页视觉优化（2026-12-27 用户反馈「设置页面很丑」）=====
@@ -4381,6 +4495,7 @@ onMounted(async () => {
 .platform-mobile .mps .settings-form .setting-row.is-label-less { padding: 12px; }
 .platform-mobile .mps .settings-form .setting-row-label {
   width: 100%;
+  justify-content: flex-start;
   padding-right: 0;
   line-height: 1.35;
   text-align: left;
@@ -4391,9 +4506,6 @@ onMounted(async () => {
 .platform-mobile .mps .settings-form .setting-row-body,
 .platform-mobile .mps .settings-form .setting-row-content { width: 100%; }
 .platform-mobile .mps .settings-form .setting-row-content { min-height: 0; gap: 10px; }
-.platform-mobile .mps .settings-form .setting-row-tip { font-size: 12px; line-height: 1.55; color: var(--color-text-secondary); }
-.platform-mobile .mps .settings-form .setting-row-tip-block,
-.platform-mobile .mps .settings-form .setting-row-tip-block.is-tip-after { margin-top: 6px; }
 /* 分组标题与保存操作行：同属设置表单但不做成空壳卡片，避免「标题卡 / 按钮卡」割裂列表 */
 .platform-mobile .mps .settings-form .settings-subhead {
   margin: 12px 4px 2px;
@@ -4432,20 +4544,16 @@ onMounted(async () => {
   justify-self: end;
   margin: 0;
 }
-.platform-mobile .mps .settings-form .setting-row:has(.setting-row-content > .el-switch):not(:has(.setting-row-content > :not(.el-switch))) .setting-row-tip {
-  grid-column: 1 / -1;
-  grid-row: 2;
-  margin: 0;
-}
-
-.platform-mobile .mps .settings-form .el-switch { height: 26px; }
+/* 触控目标 ≥44px（UI/UX Pro Max Touch Target Size）：开关视觉 28px，伪元素扩大热区 */
+.platform-mobile .mps .settings-form .el-switch { height: 28px; position: relative; }
+.platform-mobile .mps .settings-form .el-switch::before { content: ''; position: absolute; inset: -8px -10px; }
 .platform-mobile .mps .settings-form .el-input__wrapper,
 .platform-mobile .mps .settings-form .el-select__wrapper {
-  min-height: 40px;
+  min-height: 44px;
   border-radius: 10px;
 }
 .platform-mobile .mps .settings-form .el-button {
-  min-height: 36px;
+  min-height: 44px;
   border-radius: 10px;
 }
 .platform-mobile .mps .settings-form .setting-row-content > .el-select,
@@ -4464,6 +4572,14 @@ onMounted(async () => {
 }
 .platform-mobile .mps .settings-form .el-radio-button { flex: 1 1 auto; }
 .platform-mobile .mps .settings-form .el-radio-button__inner { width: 100%; padding: 8px 10px; }
+/* 候选池策略四选一：移动端 2×2 等宽网格，不挤成四条竖线 */
+.platform-mobile .mps .pool-global-strategy .el-radio-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+}
+.platform-mobile .mps .pool-global-strategy .el-radio-button { flex: none; }
+.platform-mobile .mps .settings-form .settings-subhead--switch { padding-bottom: 6px; }
 .platform-mobile .mps .connect-url-box { max-width: 100%; flex-wrap: wrap; }
 .platform-mobile .mps .connect-url-box code {
   min-width: 0;
@@ -4482,7 +4598,7 @@ onMounted(async () => {
 .platform-mobile .mps .sms-history-meta { min-width: 0; flex: 1 1 180px; }
 .platform-mobile .mps .lan-ip-preview-label { min-width: 0; flex: 0 0 auto; }
 
-/* 主题色：三列等宽网格，点按目标 ≥40px */
+/* 主题色：三列等宽网格，点按目标 ≥44px */
 .platform-mobile .mps .theme-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -4491,7 +4607,7 @@ onMounted(async () => {
 }
 .platform-mobile .mps .theme-chip {
   justify-content: center;
-  min-height: 40px;
+  min-height: 44px;
   padding: 6px 8px;
   border-radius: 12px;
   font-size: 13px;

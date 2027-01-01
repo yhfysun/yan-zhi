@@ -12,7 +12,7 @@
   详见 tasks/3d-previz/design-director-dual-mode-2026-12-02.md
 -->
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, type Component } from 'vue';
+import { computed, defineAsyncComponent, nextTick, reactive, ref, type Component } from 'vue';
 import { useRouter } from 'vue-router';
 import { Clapperboard, Image as ImageIcon, Mic, Music, Sparkles, Users, Video } from 'lucide-vue-next';
 import { api } from '../api/client';
@@ -24,6 +24,11 @@ import DirectorRunCanvas from '../components/drama/DirectorRunCanvas.vue';
 import ChatMessageList from '../components/chat/ChatMessageList.vue';
 import ChatInputArea from '../components/chat/ChatInputArea.vue';
 import type { DirectorWorkbenchContext } from '../components/drama/directorMode';
+
+// 视觉创作工作台按需加载：仅在多媒体工作室「视觉创作」页签使用，不进短剧首屏包。
+const VisualCreationWorkbench = defineAsyncComponent(
+  () => import('../components/visual/VisualCreationWorkbench.vue'),
+);
 
 type StudioPayload = {
   projectId: string;
@@ -91,8 +96,8 @@ const creationTypes: CreationTypeDef[] = [
   },
   {
     key: 'image',
-    label: '图片 / 海报',
-    summary: '海报 · 配图 · 视觉方案',
+    label: '视觉创作',
+    summary: '商品详情页 · 主图 · 海报 · 项目式创作',
     icon: ImageIcon,
     placeholder: '例如：做一张 3:4 新品海报，主体居中',
     defaultGoal: '生成一张符合主题的图片 / 海报并交付文件路径',
@@ -128,6 +133,8 @@ const creationTypes: CreationTypeDef[] = [
 ];
 
 const activeCreationType = ref<CreationTypeKey>('drama');
+/** 视觉创作默认进入项目式工作台，同时保留自由生成兜底；key 仍为 image，兼容历史会话。 */
+const imageSubMode = ref<'project' | 'free'>('project');
 const currentCreationType = computed<CreationTypeDef>(() =>
   creationTypes.find((item) => item.key === activeCreationType.value) || creationTypes[0],
 );
@@ -409,51 +416,73 @@ function openDirectorLibrary(): void {
           <section
             v-if="activeCreationType !== 'drama'"
             class="ms-quick"
-            :aria-label="`${currentCreationType.label}快速创作`"
+            :class="{ 'is-visual-workbench': activeCreationType === 'image' && imageSubMode === 'project' }"
+            :aria-label="`${currentCreationType.label}创作`"
           >
-            <header class="ms-quick-head">
-              <span class="ms-kicker">MULTIMEDIA STUDIO</span>
-              <h1>{{ currentCreationType.label }}</h1>
-              <p>{{ currentCreationType.summary }}</p>
-              <div class="ms-team-chips" aria-label="协作团队">
-                <span v-for="role in mediaTeamRoles" :key="role">{{ role }}</span>
-              </div>
-            </header>
-            <div class="ms-quick-compose">
-              <label class="ms-quick-label" for="ms-quick-goal">描述这次要做的内容</label>
-              <textarea
-                id="ms-quick-goal"
-                v-model="quickDrafts[activeCreationType]"
-                class="ms-quick-input"
-                rows="4"
-                :placeholder="currentCreationType.placeholder"
-              />
-              <div class="ms-quick-suggestions">
-                <button
-                  v-for="suggestion in currentCreationType.suggestions"
-                  :key="suggestion"
-                  type="button"
-                  @click="quickDrafts[activeCreationType] = suggestion"
-                >
-                  {{ suggestion }}
-                </button>
-              </div>
-              <div class="ms-quick-actions">
-                <button type="button" class="ms-primary-btn" :disabled="quickStarting" @click="startQuickCreation">
-                  <Sparkles :size="14" />
-                  {{ quickStarting ? '正在启动…' : '交给制作人开始' }}
-                </button>
-                <button
-                  v-if="activeCreationType === 'video'"
-                  type="button"
-                  class="ms-secondary-btn"
-                  @click="router.push('/clip')"
-                >
-                  <Clapperboard :size="14" />
-                  进入剪辑模式
-                </button>
-              </div>
+            <div v-if="activeCreationType === 'image'" class="ms-subtabs" role="tablist" aria-label="视觉创作模式">
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="imageSubMode === 'project'"
+                :class="{ 'is-active': imageSubMode === 'project' }"
+                @click="imageSubMode = 'project'"
+              >视觉项目</button>
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="imageSubMode === 'free'"
+                :class="{ 'is-active': imageSubMode === 'free' }"
+                @click="imageSubMode = 'free'"
+              >自由生成</button>
             </div>
+            <VisualCreationWorkbench
+              v-if="activeCreationType === 'image' && imageSubMode === 'project'"
+            />
+            <template v-else>
+              <header class="ms-quick-head">
+                <span class="ms-kicker">MULTIMEDIA STUDIO</span>
+                <h1>{{ currentCreationType.label }}</h1>
+                <p>{{ currentCreationType.summary }}</p>
+                <div class="ms-team-chips" aria-label="协作团队">
+                  <span v-for="role in mediaTeamRoles" :key="role">{{ role }}</span>
+                </div>
+              </header>
+              <div class="ms-quick-compose">
+                <label class="ms-quick-label" for="ms-quick-goal">描述这次要做的内容</label>
+                <textarea
+                  id="ms-quick-goal"
+                  v-model="quickDrafts[activeCreationType]"
+                  class="ms-quick-input"
+                  rows="4"
+                  :placeholder="currentCreationType.placeholder"
+                />
+                <div class="ms-quick-suggestions">
+                  <button
+                    v-for="suggestion in currentCreationType.suggestions"
+                    :key="suggestion"
+                    type="button"
+                    @click="quickDrafts[activeCreationType] = suggestion"
+                  >
+                    {{ suggestion }}
+                  </button>
+                </div>
+                <div class="ms-quick-actions">
+                  <button type="button" class="ms-primary-btn" :disabled="quickStarting" @click="startQuickCreation">
+                    <Sparkles :size="14" />
+                    {{ quickStarting ? '正在启动…' : '交给制作人开始' }}
+                  </button>
+                  <button
+                    v-if="activeCreationType === 'video'"
+                    type="button"
+                    class="ms-secondary-btn"
+                    @click="router.push('/clip')"
+                  >
+                    <Clapperboard :size="14" />
+                    进入剪辑模式
+                  </button>
+                </div>
+              </div>
+            </template>
           </section>
         </div>
         <DirectorRunCanvas
@@ -650,6 +679,18 @@ function openDirectorLibrary(): void {
   padding: 28px clamp(18px, 4vw, 48px);
   background: var(--surface-canvas);
 }
+.ms-quick.is-visual-workbench { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.ms-quick.is-visual-workbench > *:last-child { flex: 1 1 auto; min-height: 0; }
+.ms-subtabs {
+  display: flex; gap: 6px; flex: 0 0 auto; padding: 8px 16px;
+  border-bottom: 1px solid var(--color-border); background: var(--color-surface);
+}
+.ms-subtabs button {
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  background: var(--color-surface-hover); color: var(--color-text);
+  padding: 4px 12px; font-size: var(--font-size-sm); cursor: pointer;
+}
+.ms-subtabs button.is-active { border-color: var(--color-primary); color: var(--color-primary); }
 .ms-quick-head { max-width: 860px; margin: 0 auto; }
 .ms-quick-head h1 { margin: 6px 0 4px; color: var(--color-text); font-size: 22px; font-weight: 650; }
 .ms-quick-head p { margin: 0; color: var(--color-text-secondary); font-size: var(--font-size-sm); }

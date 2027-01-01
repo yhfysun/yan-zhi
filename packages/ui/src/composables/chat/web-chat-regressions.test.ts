@@ -118,4 +118,15 @@ describe('Web 聊天上传与模型选择回归', () => {
     expect(CHAT_INPUT).not.toContain('isNetworkEdition');
     expect(CHAT_INPUT).not.toContain("if (network && store.permissionMode !== 'readonly')");
   });
+
+  it('服务端已落库失败错误时前端不重复追加，且认两种错误前缀', () => {
+    expect(USE_CHAT).toMatch(
+      /lastContent\.startsWith\('（调用失败：'\) \|\| lastContent\.startsWith\('⚠️ 任务失败：'\) \|\| hasServerGuide/,
+    );
+  });
+
+  it('★ 服务端已给 [[PLATFORM_CONFIG:...]] 分步接入引导时绝不再追加「⚠️ 调用失败。」', () => {
+    expect(USE_CHAT).toContain("const hasServerGuide = lastContent.includes('[[PLATFORM_CONFIG:')");
+    expect(USE_CHAT).toContain('if (!hasServerGuide && (needsPlatformCard || !serverReported))');
+  });
 });

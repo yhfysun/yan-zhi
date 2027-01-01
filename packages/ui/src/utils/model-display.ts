@@ -49,3 +49,17 @@ export function resolveModelHoverInfo(
   if (apiUrl) lines.push(`接口：${apiUrl}`);
   return { name, modelId: apiModelId, platformName, apiUrl, protocol, tooltip: lines.join('\n') };
 }
+
+/** 统一的模型展示标签（展示名 + hover 明细）；无 modelId 返回 null，程序消息不贴模型标签 */
+export function resolveModelTag(
+  models: Array<{ id?: string; modelId?: string; alias?: string | null; platformId?: string }>,
+  platforms: Array<{ id?: string; name?: string; apiUrl?: string; protocol?: string }>,
+  modelRef: string | null | undefined,
+): { modelId: string; name: string; hover: string } | null {
+  const ref = String(modelRef || '').trim();
+  if (!ref) return null;
+  const name = resolveModelDisplayName(models, ref);
+  if (!name) return null;
+  const hover = resolveModelHoverInfo(models, platforms, ref)?.tooltip || `模型：${name}`;
+  return { modelId: ref, name, hover };
+}

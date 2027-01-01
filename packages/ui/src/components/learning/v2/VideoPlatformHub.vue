@@ -75,6 +75,15 @@ function openPlatform(profile: VideoPlatformProfile) {
   emit('openVideo', platformToVideoRef(profile));
 }
 
+/** 卡片整块可点；键盘 Enter / Space 等价，按钮内键盘事件不误触发卡片 */
+function onCardKey(ev: KeyboardEvent, action: () => void) {
+  if (ev.target !== ev.currentTarget) return;
+  if (ev.key === 'Enter' || ev.key === ' ') {
+    ev.preventDefault();
+    action();
+  }
+}
+
 function removePlatform(profile: VideoPlatformProfile) {
   custom.value = custom.value.filter((p) => p.id !== profile.id);
   saveUserPlatforms(custom.value);
@@ -114,12 +123,19 @@ function lessonCourseLabel(key: string): string {
       <section v-if="myVideos.length" class="vhub-sec" aria-label="我的视频课">
         <h4>我的视频课 · 续播</h4>
         <div class="vhub-grid">
-          <article v-for="item in myVideos" :key="item.key" class="vhub-card vhub-mine">
+          <article
+            v-for="item in myVideos"
+            :key="item.key"
+            class="vhub-card vhub-mine"
+            tabindex="0"
+            @click="emit('openVideo', item.video)"
+            @keydown="onCardKey($event, () => emit('openVideo', item.video))"
+          >
             <b>{{ item.video.title || videoPlatformLabel(item.video.platform) }}</b>
             <small>{{ videoPlatformLabel(item.video.platform) }} · {{ lessonCourseLabel(item.key) }} · 看过 {{ formatVideoClock(item.watchedSec) }}</small>
             <div class="vhub-card-act">
-              <button type="button" class="primary" @click="emit('openVideo', item.video)">继续</button>
-              <button type="button" class="ghost" :aria-label="`移除 ${item.video.title || '视频'}`" @click="removeMyVideo(item.key)">移除</button>
+              <span class="vhub-go primary">继续</span>
+              <button type="button" class="ghost" :aria-label="`移除 ${item.video.title || '视频'}`" @click.stop="removeMyVideo(item.key)">移除</button>
             </div>
           </article>
         </div>
@@ -143,7 +159,16 @@ function lessonCourseLabel(key: string): string {
         </form>
 
         <div class="vhub-grid">
-          <article v-for="profile in platforms" :key="profile.id" class="vhub-card" data-platform-card>
+          <article
+            v-for="profile in platforms"
+            :key="profile.id"
+            class="vhub-card"
+            data-platform-card
+            tabindex="0"
+            :aria-label="`打开 ${profile.name}`"
+            @click="openPlatform(profile)"
+            @keydown="onCardKey($event, () => openPlatform(profile))"
+          >
             <header>
               <b>{{ profile.name }}</b>
               <span class="vhub-badges">
@@ -154,10 +179,10 @@ function lessonCourseLabel(key: string): string {
             <small v-if="profile.hint">{{ profile.hint }}</small>
             <small v-else>{{ profile.url }}</small>
             <div class="vhub-card-act">
-              <button type="button" class="primary" :data-open="profile.id" @click="openPlatform(profile)">
+              <span class="vhub-go primary" :data-open="profile.id">
                 <ExternalLink :size="12" />打开
-              </button>
-              <button v-if="!profile.builtin" type="button" class="ghost" :aria-label="`删除平台 ${profile.name}`" @click="removePlatform(profile)">
+              </span>
+              <button v-if="!profile.builtin" type="button" class="ghost" :aria-label="`删除平台 ${profile.name}`" @click.stop="removePlatform(profile)">
                 <LogOut :size="12" />删除
               </button>
             </div>
@@ -249,6 +274,20 @@ function lessonCourseLabel(key: string): string {
   border: 1px solid var(--lv2-line, #d8ded9);
   border-radius: 9px;
   background: color-mix(in srgb, var(--lv2-accent, #3f8a67) 3%, var(--lv2-surface, #fff));
+  cursor: pointer;
+  transition: border-color .15s, box-shadow .15s, transform .15s, background .15s;
+}
+
+.vhub-card:hover {
+  border-color: var(--lv2-accent, #3f8a67);
+  background: color-mix(in srgb, var(--lv2-accent, #3f8a67) 7%, var(--lv2-surface, #fff));
+  box-shadow: 0 3px 12px rgba(15, 30, 22, .08);
+  transform: translateY(-1px);
+}
+
+.vhub-card:focus-visible {
+  outline: 2px solid var(--lv2-accent, #3f8a67);
+  outline-offset: 1px;
 }
 
 .vhub-card header {
@@ -296,6 +335,7 @@ function lessonCourseLabel(key: string): string {
 
 .vhub-card-act { display: flex; gap: 6px; margin-top: auto; padding-top: 2px; }
 
+.vhub-card-act .vhub-go,
 .vhub-card-act button {
   display: inline-flex;
   gap: 4px;
@@ -307,7 +347,7 @@ function lessonCourseLabel(key: string): string {
   cursor: pointer;
 }
 
-.vhub-card-act .primary {
+.vhub-card-act .vhub-go.primary {
   border-color: var(--lv2-accent, #3f8a67);
   background: var(--lv2-accent, #3f8a67);
   color: #fff;

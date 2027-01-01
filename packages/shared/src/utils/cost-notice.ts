@@ -103,18 +103,20 @@ export function maybeNoticeCost(
   const limit = Math.max(0, num(cfg?.limitCny));
   const next: CostNoticeState = { ...cur };
 
-  // 关闭 / 未配档位 ⇒ 不提醒（但调用方**仍要继续记账**）
-  if (!cfg || !cfg.enabled || limit <= 0) {
-    return { kind: null, next, units: cur.noticedUnits };
-  }
-
-  // ① 硬停：D4 的唯一例外，默认 0 ⇒ 出厂配置下这条分支永不执行
-  const hardStop = Math.max(0, num(cfg.hardStopCny));
+  // ① 硬停：D4 唯一会自动停费用的开关，独立于 enabled / limitCny ——
+  //    enabled 只管提醒，用户填了硬停上限，即使关掉提醒、限档为 0 也必须照停。
+  //    默认 0 ⇒ 出厂配置下这条分支永不执行。
+  const hardStop = Math.max(0, num(cfg?.hardStopCny));
   if (hardStop > 0 && used >= hardStop) {
     // 硬停是终态：每次都返回（调用方收到就该停），但仍同步去重状态，避免随后又弹 exceeded
-    next.noticedUnits = Math.max(cur.noticedUnits, Math.floor(used / limit));
+    if (limit > 0) next.noticedUnits = Math.max(cur.noticedUnits, Math.floor(used / limit));
     next.warned = true;
     return { kind: 'hard_stop', next, units: next.noticedUnits };
+  }
+
+  // 关闭 / 未配档位 ⇒ 不提醒（但调用方**仍要继续记账**，硬停已在上面独立判定）
+  if (!cfg || !cfg.enabled || limit <= 0) {
+    return { kind: null, next, units: cur.noticedUnits };
   }
 
   // ② 跨档位：¥5 → ¥10 → ¥15 … 每跨一个档位提醒一次（整倍数去重，防刷屏）
@@ -146,13 +148,17 @@ export function maybeNoticeCost(
 export function formatCostNotice(
   usedCny: number,
   limitCny: number,
-  opts?: { kind?: 'warn' | 'exceeded' | 'hard_stop'; unpricedCalls?: number; byModel?: Array<{ label: string; cny: number }>; didWriteProgress?: boolean },
+  opts?: { kind?: 'warn' | 'exceeded' | 'hard_stop'; hardStopCny?: number; unpricedCalls?: number; byModel?: Array<{ label: string; cny: number }>; didWriteProgress?: boolean },
 ): string {
   const fmt = (n: number) => (Math.abs(n) < 1 ? n.toFixed(4) : n.toFixed(2));
   const lines: string[] = [];
-  // ★ warn 与 exceeded 必须分开说话（2026-12-31 用户实报：¥4.03 触发 80% 预警，
+  // ★ warn / exceeded / hard_stop 必须分开说话（2026-12-31 用户实报：¥4.03 触发 80% 预警，
   //   文案却说「已超过你设置的 ¥5.00」——没过阈值就喊超了，文案说谎）。
-  if (opts?.kind === 'warn') {
+  if (opts?.kind === 'hard_stop') {
+    lines.push(
+      `本会话累计花费约 ¥${fmt(usedCny)}，已达到你设置的硬停上限 ¥${fmt(opts.hardStopCny ?? usedCny)}，任务已停止。`,
+    );
+  } else if (opts?.kind === 'warn') {
     const pct = limitCny > 0 ? Math.round((usedCny / limitCny) * 100) : 100;
     lines.push(
       `本会话累计花费约 ¥${fmt(usedCny)}，已接近你设置的 ¥${fmt(limitCny)}（达 ${pct}%）—— 任务继续运行，不会自动停止。`,

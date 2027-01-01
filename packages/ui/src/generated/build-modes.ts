@@ -65,6 +65,7 @@ export const PLUGIN_VIEW_LOADERS: Record<string, () => Promise<unknown>> = {
   "views/ElectronicsWorkbench.vue": () => import('../views/ElectronicsWorkbench.vue'),
   "views/EmbeddedWorkbench.vue": () => import('../views/EmbeddedWorkbench.vue'),
   "views/GameStudioWorkbench.vue": () => import('../views/GameStudioWorkbench.vue'),
+  "views/GuardianWorkbench.vue": () => import('../views/GuardianWorkbench.vue'),
   "views/LearningV2.vue": () => import('../views/LearningV2.vue'),
   "views/Live.vue": () => import('../views/Live.vue'),
   "views/ModelingStudioWorkbench.vue": () => import('../views/ModelingStudioWorkbench.vue'),

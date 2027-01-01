@@ -13,28 +13,37 @@ import { ref, onMounted, onBeforeUnmount } from 'vue';
 const props = defineProps<{
   /** localStorage 键（记住拖动后的宽度） */
   storageKey: string;
-  /** 左侧栏宽度（px）—— v-model */
+  /** 拖动条一侧的栏宽（px）—— v-model */
   modelValue: number;
   min?: number;
   max?: number;
+  /** true=控制拖动条右侧栏宽（鼠标右移使该栏变窄）；false=控制左侧栏宽 */
+  invert?: boolean;
 }>();
 const emit = defineEmits<{ (e: 'update:modelValue', v: number): void }>();
 
 const dragging = ref(false);
 let startX = 0;
 let startWidth = 0;
+let latestWidth = 0;
+
+function clampWidth(width: number): number {
+  return Math.min(props.max ?? 600, Math.max(props.min ?? 160, width));
+}
 
 function onMove(e: MouseEvent): void {
   if (!dragging.value) return;
-  const delta = e.clientX - startX;
-  const next = Math.min(props.max ?? 600, Math.max(props.min ?? 160, startWidth + delta));
+  const delta = (e.clientX - startX) * (props.invert ? -1 : 1);
+  const next = clampWidth(startWidth + delta);
+  latestWidth = next;
   emit('update:modelValue', next);
 }
 
 function onUp(): void {
   if (!dragging.value) return;
   dragging.value = false;
-  try { localStorage.setItem(props.storageKey, String(props.modelValue)); } catch { /* 隐私模式等 */ }
+  // 保存最后一次计算值：props.modelValue 要等父组件下一轮渲染才回填，直接读会丢最后一帧
+  try { localStorage.setItem(props.storageKey, String(latestWidth)); } catch { /* 隐私模式等 */ }
   document.removeEventListener('mousemove', onMove);
   document.removeEventListener('mouseup', onUp);
   document.body.style.cursor = '';
@@ -45,6 +54,7 @@ function onDown(e: MouseEvent): void {
   dragging.value = true;
   startX = e.clientX;
   startWidth = props.modelValue;
+  latestWidth = props.modelValue;
   document.addEventListener('mousemove', onMove);
   document.addEventListener('mouseup', onUp);
   document.body.style.cursor = 'col-resize';
@@ -55,7 +65,7 @@ onMounted(() => {
   try {
     const saved = Number(localStorage.getItem(props.storageKey));
     if (Number.isFinite(saved) && saved > 0) {
-      emit('update:modelValue', Math.min(props.max ?? 600, Math.max(props.min ?? 160, saved)));
+      emit('update:modelValue', clampWidth(saved));
     }
   } catch { /* ignore */ }
 });
@@ -75,6 +85,6 @@ onBeforeUnmount(() => {
   align-self: stretch;
 }
 .kb-splitter:hover, .kb-splitter.dragging {
-  background: var(--el-color-primary-light-5);
+  background: var(--kb-splitter-hover, var(--el-color-primary-light-5));
 }
 </style>

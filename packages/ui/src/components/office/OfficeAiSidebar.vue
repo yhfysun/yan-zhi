@@ -202,9 +202,10 @@ async function openConversation(id: string): Promise<void> {
   justify-content: space-between;
   padding: 0 5px 5px;
   color: var(--el-text-color-placeholder);
-  font-size: 9.5px;
+  font-size: var(--font-size-sm);
   font-weight: 650;
 }
+.oai-recent > header small { font-size: var(--font-size-xs); }
 .oai-recent-list {
   height: calc(100% - 17px);
   overflow-y: auto;
@@ -228,7 +229,7 @@ async function openConversation(id: string): Promise<void> {
 .oai-recent-task.is-current { background: color-mix(in srgb, var(--el-color-primary) 6%, transparent); }
 .oai-recent-title {
   overflow: hidden;
-  font-size: 10px;
+  font-size: var(--font-size-base);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -268,7 +269,7 @@ async function openConversation(id: string): Promise<void> {
   background: var(--el-fill-color-light);
   color: var(--el-text-color-secondary);
   font: inherit;
-  font-size: 10px;
+  font-size: var(--font-size-sm);
   cursor: pointer;
 }
 .oai-recent-more:hover {
@@ -277,7 +278,7 @@ async function openConversation(id: string): Promise<void> {
 }
 .oai-recent-more span {
   color: var(--el-text-color-placeholder);
-  font-size: 9px;
+  font-size: var(--font-size-xs);
 }
 .oai-recent-resize {
   position: relative;

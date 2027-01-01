@@ -41,7 +41,20 @@ describe('模型接入向导 · 接线守门（2027-01-01 方案）', () => {
     expect(src).toContain('<SubscriptionProvidersDialog');
     expect(src).toContain('<WebSessionPlatformDialog');
     expect(src).toContain('<LocalModelMarket');
-    expect(src).toContain('<PlatformConfigCard');
+    expect(src).not.toContain('<PlatformConfigCard');
+    expect(src).not.toContain('手动填写完整表单');
+  });
+
+  it('配置保存后自动移除内嵌向导引导消息，不误删用户提问', () => {
+    const src = read('composables/chat/useChat.ts')
+      .replace(/\/\*[\s\S]*?\*\//g, ' ')
+      .replace(/^[ \t]*\/\/.*$/gm, ' ');
+    const i = src.indexOf('async function onConfigSaved');
+    expect(i).toBeGreaterThan(-1);
+    const fn = src.slice(i, i + 1200);
+    expect(fn).toMatch(/m\.role === 'assistant'/);
+    expect(fn).toMatch(/\[\[PLATFORM_CONFIG:/);
+    expect(fn).toMatch(/await delMsg\(guide\)/);
   });
 
   it('本机 WorkBuddy 加密登录态改走腾讯官方设备码授权，不再禁用或留死路', () => {
