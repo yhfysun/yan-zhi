@@ -7,6 +7,7 @@
     :pad="false"
   >
     <template #actions v-if="!isMobileShell">
+      <el-button :icon="Coin" @click="openFreeTokenCenter">免费 Token 中心</el-button>
       <el-button :icon="Download" @click="showLocalMarket = true">本地模型商城</el-button>
       <el-button type="primary" :icon="Plus" @click="openAdd" class="add-btn-desktop">新增平台</el-button>
     </template>
@@ -15,6 +16,7 @@
     <template #toolbar>
       <SearchToolbar v-model:query="platformKeyword" placeholder="搜索平台名称 / API URL" :count="filteredPlatforms.length">
         <template #actions>
+          <el-button v-if="isMobileShell" size="small" text type="warning" @click="openFreeTokenCenter">免费 Token</el-button>
           <el-tooltip v-if="isMobileShell" content="本地模型商城">
             <el-button
               circle
@@ -318,7 +320,8 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
-import { Plus, Connection, Download, Delete, RefreshLeft, Close, MoreFilled, Setting } from '@element-plus/icons-vue';
+import { useRouter } from 'vue-router';
+import { Plus, Connection, Download, Delete, RefreshLeft, Close, MoreFilled, Setting, Coin } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { ModelType, PlatformApiKey } from '@yan-zhi/shared';
 import { usePlatformStore } from '../stores';
@@ -343,7 +346,11 @@ import SubscriptionProvidersDialog from '../components/SubscriptionProvidersDial
 import type { ModelProviderPreset } from '@yan-zhi/shared';
 
 const store = usePlatformStore();
+const router = useRouter();
 const isMobileShell = useMobileShell();
+function openFreeTokenCenter() {
+  void router.push('/free-token-center');
+}
 const showAdd = ref(false);
 const showLocalMarket = ref(false);
 

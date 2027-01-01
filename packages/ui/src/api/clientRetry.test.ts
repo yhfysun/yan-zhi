@@ -168,3 +168,32 @@ describe('apiFetch · 权限/404 错误必须说清是本地拦截还是上游�
     expect((r as any).error).toBe('insufficient permission');
   });
 });
+
+describe('apiFetch · { data: null } 必须解包成 null，不能二次包壳', () => {
+  afterEach(() => {
+    (globalThis as any).fetch = originalFetch;
+  });
+
+  function jsonOk(body: any) {
+    (globalThis as any).fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => body }));
+  }
+
+  it('★ 后端 { data: null }（如当天无日报）返回 { data: null }，而非 { data: { data: null } }', async () => {
+    jsonOk({ data: null });
+    const r = await apiFetch('/news/digest?day=2027-01-01');
+    expect(r).toEqual({ data: null });
+    expect((r as any).data).toBeNull();
+  });
+
+  it('无 data 键的响应仍回落整个 json（保留向后兼容语义）', async () => {
+    jsonOk({ token: 't', user: { id: 'u1' } });
+    const r = await apiFetch('/auth/login');
+    expect(r).toEqual({ data: { token: 't', user: { id: 'u1' } } });
+  });
+
+  it('data 之外的顶层分页元数据继续透传', async () => {
+    jsonOk({ data: [1, 2], hasMore: true, oldestCursor: 'c1' });
+    const r = await apiFetch('/conversations');
+    expect(r).toEqual({ data: [1, 2], hasMore: true, oldestCursor: 'c1' });
+  });
+});

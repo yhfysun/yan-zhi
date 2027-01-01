@@ -40,6 +40,16 @@ describe('OIDC 登录入口', () => {
   });
 });
 
+describe('体验账号下拉：仅网络版展示（2027-01-01）', () => {
+  it('保留体验账号下拉，但只在线上/网络版加载与展示', () => {
+    expect(LOGIN).toContain('class="demo-login-picker"');
+    expect(LOGIN).toContain('showDemoAccounts && demoAccounts.length');
+    expect(LOGIN).toContain("const showDemoAccounts = !hasLocalBackend && !(isCapacitor && !hasRemoteBackendConfigured());");
+    expect(LOGIN).toContain('if (showDemoAccounts) {');
+    expect(LOGIN).toContain("api.get<{ accounts: DemoAccountOption[] }>('/promo/demo-accounts')");
+  });
+});
+
 describe('服务端接线守卫', () => {
   it('/api/auth/oidc 必须先于 /api/auth 注册', () => {
     const oidcMount = SERVER_INDEX.indexOf("app.use('/api/auth/oidc'");
@@ -84,5 +94,30 @@ describe('popup 通道（轻量壳 file:// / 移动端）', () => {
   it('旧 302 查询处理保留（Web 同域兼容）', () => {
     expect(LOGIN).toContain("params.get('oidc_token')");
     expect(LOGIN).toContain('setToken(oidcToken)');
+  });
+});
+
+describe('首次登录改密闸全局引导（2027-01-01）', () => {
+  const CLIENT = readFileSync(resolve(__dirname, '../api/client.ts'), 'utf8');
+  const ROUTER = readFileSync(resolve(__dirname, '../router/index.ts'), 'utf8');
+  const AUTH_STORE = readFileSync(resolve(__dirname, '../stores/auth.ts'), 'utf8');
+
+  it('403 PASSWORD_CHANGE_REQUIRED 透传 code 并触发全局回调，主界面不再停在「尚未配置模型平台」', () => {
+    expect(CLIENT).toContain('onPasswordChangeRequired');
+    expect(CLIENT).toContain("code !== 'PASSWORD_CHANGE_REQUIRED'");
+    expect(CLIENT).toContain('code: (json as any).code');
+    expect(ROUTER).toContain("if (authStore.mustChangePassword) return { path: '/login' };");
+    expect(ROUTER).toContain("void router.replace({ path: '/login' });");
+    expect(LOGIN).toContain('if (authStore.mustChangePassword) {');
+    expect(LOGIN).toContain('authStore.pendingPassword');
+    expect(AUTH_STORE).toContain('pendingPassword.value = password;');
+  });
+
+  it('空密码账号跳到设置密码页不自动登录：不签发 token、不显示「登录验证 ✓」、提交才设密', () => {
+    expect(AUTH_STORE).toContain("'/auth/set-initial-password'");
+    expect(AUTH_STORE).toContain('if ((result.data as any).passwordUnset && !(result.data as any).token)');
+    expect(AUTH_STORE).toContain('if (loginPasswordUnset.value) {\n        pendingSetupUsername.value = result.data.user.username;\n        setToken(null);');
+    expect(LOGIN).toContain("step === 'changePwd' && !authStore.loginPasswordUnset");
+    expect(LOGIN).toContain('authStore.setInitialPassword(');
   });
 });

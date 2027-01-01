@@ -1139,7 +1139,7 @@ const historyRows = computed(() => {
 
 function unwrap<T>(response: any): T | null {
   if (!response || typeof response !== 'object' || 'error' in response) return null;
-  return (response.data ?? response) as T;
+  return response.data as T;
 }
 
 function apiError(response: any): string {

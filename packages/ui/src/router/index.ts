@@ -9,7 +9,7 @@ import {
   MODE_VIEW_LOADERS,
   SHELL_VIEW_LOADERS,
 } from '../generated/build-modes';
-import { isCapacitor, isElectron, isShellMode, hasRemoteBackendConfigured } from '../api/client';
+import { isCapacitor, isElectron, isShellMode, hasRemoteBackendConfigured, onPasswordChangeRequired } from '../api/client';
 import { waitForBackend } from '../api/backend-ready';
 import { isNetworkEditionProduct } from '../composables/useNetworkEdition';
 import { useAuthStore } from '../stores/auth';
@@ -424,6 +424,13 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '模型平台', mobileSettingsChild: true },
   },
   {
+    // 免费 Token 中心（2027-01-01）：主线内建，避免随可选插件被版本档裁掉
+    path: '/free-token-center',
+    name: 'free-token-center',
+    component: () => import('../views/FreeTokenCenter.vue'),
+    meta: { title: '免费 Token 中心', mobileSettingsChild: true },
+  },
+  {
     path: '/models/:platformId',
     name: 'platform-detail',
     component: () => import('../views/PlatformDetail.vue'),
@@ -768,6 +775,9 @@ router.beforeEach(async (to) => {
     if (to.path !== '/setup' && to.path !== '/login' && to.path !== '/license' && !to.meta.guest) {
       if (authStore.setupRequired) return { path: '/setup' };
       if (!authStore.isLoggedIn) return { path: '/login' };
+      // 首次登录未设密码：带 token0 进主界面会让每个业务接口 403，被各页面包装成
+      // 「尚未配置模型平台 / 预检暂不可用」等迷惑文案（2027-01-01 实测）→ 直接弹回改密页。
+      if (authStore.mustChangePassword) return { path: '/login' };
     }
   }
   // 不需要激活码的产品形态（个人版 / 移动端 / 企业登录版）：授权页与授权管理页不再可达。
@@ -976,5 +986,17 @@ function recoverIfCurrentRouteUnmatched(): void {
   if (!mode || !isModeRouteRegistered(mode)) return;
   void router.replace({ path: cur.path, query: cur.query, hash: cur.hash });
 }
+
+// 任何业务接口被改密闸 403 拦下时立即弹回改密页（不依赖用户再手动导航）。
+onPasswordChangeRequired(() => {
+  const authStore = useAuthStore();
+  // 重新读一次 /auth/me 的 passwordUnset：空密码占位账号清掉 token0，不保留"自动登录"半程态。
+  void authStore.loadUser().then(() => {
+    authStore.mustChangePassword = true;
+  });
+  if (router.currentRoute.value.path !== '/login') {
+    void router.replace({ path: '/login' });
+  }
+});
 
 export default router;

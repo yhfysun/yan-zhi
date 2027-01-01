@@ -755,7 +755,7 @@ async function saveBase() {
   if (failed) return;
   ElMessage.success(editingBase.value ? '已更新' : '已创建');
   showBaseDialog.value = false;
-  const saved = result?.data || result || {};
+  const saved = result?.data || {};
   const newId = (editingBase.value || saved.id || '').toString();
   const wasEdit = !!editingBase.value;
   editingBase.value = null;

@@ -131,4 +131,25 @@ describe('⑤ 切换模型与消息模型标签都跟随跨平台全量清单', 
     expect(server).toMatch(/type:\s*'task:model_switched'[\s\S]{0,220}messageId:/);
     expect(store).toMatch(/case 'task:model_switched':[\s\S]{0,700}modelId:\s*String\(event\.toModelId\)/);
   });
+
+  it('故障转移是内部优化：不弹窗、不逐个试完所有模型（2027-01-01）', () => {
+    const store = strip(read('stores/chat.ts'));
+    const server = strip(readFileSync(resolve(UI_SRC, '../../../apps/server/src/llm-task-manager.ts'), 'utf8'));
+    expect(store).not.toContain('已自动切换备用模型继续执行');
+    expect(server).toMatch(/MAX_FAILOVER_CANDIDATES\s*=\s*2/);
+    expect(server).toMatch(/\.slice\(0,\s*MAX_FAILOVER_CANDIDATES\)/);
+    expect(server).toMatch(/failFastIfModelUnreachable/);
+  });
+
+  it('消息卡片与轨迹记录显示真实模型名，hover 展示平台明细', () => {
+    const list = strip(read('components/chat/ChatMessageList.vue'));
+    const traj = strip(read('views/TrajectoryView.vue'));
+    const helper = read('utils/model-display.ts');
+    expect(helper).toContain('resolveModelHoverInfo');
+    expect(helper).toContain('平台：');
+    expect(list).toMatch(/:content="messageModelHover\(/);
+    expect(list).not.toContain('agent-card-model-fix');
+    expect(traj).toContain('stepModelChip');
+    expect(traj).toContain('tv-model-chip');
+  });
 });

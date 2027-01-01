@@ -1021,7 +1021,7 @@ export const useChatStore = defineStore('chat', () => {
     if (!goal) throw new Error('当前没有目标');
     const result: any = await api.get<any>(`/llm/goals/${encodeURIComponent(goal.id)}/audit`);
     if (result?.error) throw new Error(String(result.error));
-    const audit = result?.data ?? result;
+    const audit = result?.data;
     const blob = new Blob([JSON.stringify(audit, null, 2)], {
       type: 'application/json;charset=utf-8',
     });
@@ -3758,10 +3758,8 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
                 arr[idx] = { ...arr[idx], modelId: String(event.toModelId) };
               }
             }
-            try {
-              const { ElMessage } = await import('element-plus');
-              ElMessage.warning('当前模型未正常响应，已自动切换备用模型继续执行');
-            } catch { /* 提示失败不影响任务 */ }
+            // 内部故障转移不弹窗打扰用户（2027-01-01）：真实模型名已更新到消息卡片/hover，
+            // 切换过程只记日志，不再产生连续 toast。
             break;
           }
           // ★★★ 执行面判据（P2-1，2026-10-10）：服务端单一给出，前端只服从。

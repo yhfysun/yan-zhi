@@ -1,0 +1,854 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>模型接入向导 · 交互原型</title>
+<style>
+:root {
+  --bg: #f4f6fb;
+  --bg-glow: radial-gradient(900px 460px at 12% -8%, rgba(59,91,219,.10), transparent 65%),
+             radial-gradient(760px 420px at 92% 0%, rgba(18,184,134,.08), transparent 62%);
+  --surface: #ffffff;
+  --surface-2: #f8fafc;
+  --surface-3: #eef2f8;
+  --border: rgba(15,23,42,.09);
+  --border-strong: rgba(15,23,42,.16);
+  --text: #162033;
+  --text-2: #57657d;
+  --text-3: #8b98ad;
+  --accent: #3b5bdb;
+  --accent-soft: rgba(59,91,219,.09);
+  --accent-hover: #2f4bc0;
+  --success: #0ca678;
+  --success-soft: rgba(12,166,120,.10);
+  --warn: #d97706;
+  --warn-soft: rgba(217,119,6,.10);
+  --danger: #dc2626;
+  --danger-soft: rgba(220,38,38,.09);
+  --shadow: 0 18px 48px -26px rgba(15,23,42,.26), 0 2px 8px -4px rgba(15,23,42,.06);
+  --radius: 16px;
+}
+html[data-theme="dark"] {
+  --bg: #0f1420;
+  --bg-glow: radial-gradient(900px 460px at 12% -8%, rgba(90,120,255,.16), transparent 65%),
+             radial-gradient(760px 420px at 92% 0%, rgba(20,190,140,.10), transparent 62%);
+  --surface: #171e2c;
+  --surface-2: #1d2637;
+  --surface-3: #242f44;
+  --border: rgba(255,255,255,.09);
+  --border-strong: rgba(255,255,255,.17);
+  --text: #eaf0fa;
+  --text-2: #a7b4ca;
+  --text-3: #76849c;
+  --accent: #7c95ff;
+  --accent-soft: rgba(124,149,255,.14);
+  --accent-hover: #90a6ff;
+  --success: #34d399;
+  --success-soft: rgba(52,211,153,.13);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251,191,36,.13);
+  --danger: #f87171;
+  --danger-soft: rgba(248,113,113,.13);
+  --shadow: 0 20px 56px -24px rgba(0,0,0,.62), 0 2px 8px -4px rgba(0,0,0,.3);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); background-image: var(--bg-glow); background-attachment: fixed;
+  color: var(--text); font: 14px/1.6 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+button { font: inherit; cursor: pointer; }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 26px 24px 64px; }
+
+/* ── 原型控制条 ── */
+.proto-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  margin-bottom: 20px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px;
+  background: var(--surface); box-shadow: 0 2px 10px -6px rgba(15,23,42,.12);
+}
+.proto-title { display: flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: -.01em; }
+.proto-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+.proto-sub { font-size: 12px; color: var(--text-3); font-weight: 400; }
+.proto-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.proto-tab {
+  border: 0; background: transparent; color: var(--text-2); padding: 6px 12px; border-radius: 8px; font-size: 12.5px;
+  transition: background .16s, color .16s;
+}
+.proto-tab:hover { background: var(--surface-3); color: var(--text); }
+.proto-tab.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.proto-tools { display: flex; gap: 8px; align-items: center; }
+.mini-btn {
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2);
+  padding: 5px 11px; border-radius: 8px; font-size: 12px; transition: all .16s;
+}
+.mini-btn:hover { border-color: var(--border-strong); color: var(--text); }
+.mini-btn.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
+/* ── 模拟应用外壳 ── */
+.app-shell {
+  border: 1px solid var(--border); border-radius: 20px; background: var(--surface);
+  box-shadow: var(--shadow); overflow: hidden;
+}
+.app-topbar {
+  height: 54px; padding: 0 22px; border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: 15px; }
+.brand-mark {
+  width: 26px; height: 26px; border-radius: 8px; background: linear-gradient(135deg, var(--accent), #22b8cf);
+  color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 700;
+}
+.model-pill {
+  display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); font-size: 12.5px;
+}
+.model-pill.ready { border-color: rgba(12,166,120,.35); background: var(--success-soft); color: var(--success); }
+.pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+.model-pill.ready .pulse { background: var(--success); }
+.app-body { padding: 24px 26px 28px; background: var(--surface-2); min-height: 620px; }
+
+/* 用户刚才发的消息（草稿上下文） */
+.user-msg { display: flex; justify-content: flex-end; margin-bottom: 18px; }
+.user-bubble {
+  max-width: 560px; padding: 11px 16px; border-radius: 14px 14px 4px 14px;
+  background: var(--accent); color: #fff; font-size: 13.5px;
+}
+.draft-chip {
+  margin: -8px 0 16px; display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  font-size: 12px; color: var(--text-3);
+}
+.draft-chip b { color: var(--text-2); font-weight: 550; }
+
+/* ── 诊断条 ── */
+.diagnosis {
+  display: flex; align-items: flex-start; gap: 12px; padding: 13px 16px; margin-bottom: 14px;
+  border: 1px solid rgba(220,38,38,.20); background: var(--danger-soft); border-radius: 12px;
+}
+.diagnosis.ok { border-color: rgba(12,166,120,.26); background: var(--success-soft); }
+.diag-icon {
+  flex: 0 0 22px; height: 22px; border-radius: 7px; background: var(--danger); color: #fff;
+  display: grid; place-items: center; font-size: 13px; font-weight: 700; margin-top: 1px;
+}
+.diagnosis.ok .diag-icon { background: var(--success); }
+.diag-main { flex: 1; min-width: 0; }
+.diag-title { font-weight: 620; font-size: 13.5px; }
+.diag-desc { font-size: 12.5px; color: var(--text-2); margin-top: 2px; }
+.diag-code {
+  display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 5px; font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace; background: rgba(0,0,0,.06); color: var(--text-2);
+}
+html[data-theme="dark"] .diag-code { background: rgba(255,255,255,.08); }
+
+/* ── 向导主卡 ── */
+.wizard {
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface);
+  box-shadow: 0 8px 28px -20px rgba(15,23,42,.28); overflow: hidden;
+}
+.wizard-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 18px 22px 14px; border-bottom: 1px solid var(--border);
+}
+.wizard-head h2 { margin: 0; font-size: 17px; letter-spacing: -.015em; font-weight: 660; }
+.wizard-head p { margin: 3px 0 0; font-size: 12.5px; color: var(--text-3); }
+.steps { display: flex; align-items: center; gap: 8px; }
+.step { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-3); }
+.step b {
+  width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
+  border: 1px solid var(--border-strong); font-size: 11px; font-weight: 600;
+}
+.step.active { color: var(--text); font-weight: 600; }
+.step.active b { background: var(--accent); border-color: var(--accent); color: #fff; }
+.step.done { color: var(--success); }
+.step.done b { background: var(--success-soft); border-color: var(--success); color: var(--success); }
+.step-line { width: 20px; height: 1px; background: var(--border-strong); }
+
+.wizard-grid { display: grid; grid-template-columns: 272px minmax(0,1fr); min-height: 430px; }
+/* 左侧方式列表：筛选固定顶部，列表独立滚动 */
+.methods-pane { border-right: 1px solid var(--border); display: flex; flex-direction: column; background: var(--surface); }
+.methods-head {
+  padding: 14px 16px 10px; border-bottom: 1px solid var(--border); flex: 0 0 auto;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.methods-head span { font-size: 12px; font-weight: 620; color: var(--text-2); letter-spacing: .02em; }
+.methods-head small { font-size: 11px; color: var(--text-3); }
+.methods-list { padding: 10px; display: flex; flex-direction: column; gap: 5px; overflow-y: auto; max-height: 410px; }
+.method {
+  display: flex; align-items: center; gap: 11px; width: 100%; text-align: left;
+  padding: 10px 11px; border: 1px solid transparent; border-radius: 11px;
+  background: transparent; color: var(--text); transition: all .15s;
+}
+.method:hover { background: var(--surface-2); }
+.method.active { background: var(--accent-soft); border-color: rgba(59,91,219,.24); }
+.m-icon {
+  flex: 0 0 32px; height: 32px; border-radius: 9px; display: grid; place-items: center;
+  background: var(--surface-3); color: var(--text-2); font-size: 13px; font-weight: 700;
+}
+.method.active .m-icon { background: var(--accent); color: #fff; }
+.m-body { flex: 1; min-width: 0; }
+.m-name { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.m-note { font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.badge { font-size: 10.5px; padding: 1px 6px; border-radius: 5px; font-weight: 600; white-space: nowrap; }
+.badge.rec { background: var(--accent-soft); color: var(--accent); }
+.badge.ready { background: var(--success-soft); color: var(--success); }
+.badge.free { background: var(--warn-soft); color: var(--warn); }
+.badge.need { background: var(--surface-3); color: var(--text-2); }
+.methods-foot { padding: 10px 14px; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--text-3); }
+
+/* 右侧分步面板 */
+.pane { padding: 22px 26px; display: flex; flex-direction: column; min-width: 0; background: var(--surface-2); }
+.pane-title { font-size: 16px; font-weight: 650; letter-spacing: -.01em; }
+.pane-sub { font-size: 12.5px; color: var(--text-2); margin-top: 4px; }
+.pane-content { flex: 1; margin-top: 20px; }
+.pane-actions {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding-top: 18px; margin-top: 18px; border-top: 1px solid var(--border);
+}
+.btn {
+  border: 1px solid var(--border-strong); background: var(--surface); color: var(--text);
+  padding: 8px 15px; border-radius: 9px; font-size: 13px; font-weight: 550; transition: all .15s;
+}
+.btn:hover { border-color: var(--accent); color: var(--accent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: #fff; }
+.btn.ghost { border-color: transparent; background: transparent; color: var(--text-2); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn.sm { padding: 5px 11px; font-size: 12px; }
+.link { border: 0; background: none; color: var(--accent); font-size: 12.5px; padding: 0; text-decoration: none; }
+.link:hover { text-decoration: underline; }
+
+/* 通道卡片 */
+.option-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+.option {
+  border: 1px solid var(--border); border-radius: 11px; background: var(--surface);
+  padding: 12px 13px; text-align: left; color: var(--text); transition: all .15s; position: relative;
+}
+.option:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+.option.selected { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.option-top { display: flex; align-items: center; gap: 9px; }
+.opt-mark {
+  width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center;
+  font-size: 11px; font-weight: 700; color: #fff; flex: 0 0 auto;
+}
+.opt-name { font-weight: 620; font-size: 13px; }
+.opt-desc { font-size: 11.5px; color: var(--text-3); margin-top: 6px; line-height: 1.45; }
+.opt-foot { margin-top: 9px; display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--text-3); }
+.check { color: var(--success); font-weight: 600; }
+
+/* 表单 */
+.field { margin-bottom: 14px; }
+.field label { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 6px; color: var(--text-2); }
+.input, .select {
+  width: 100%; padding: 9px 12px; border: 1px solid var(--border-strong); border-radius: 9px;
+  background: var(--surface); color: var(--text); font: inherit; font-size: 13px; outline: none; transition: border-color .15s;
+}
+.input:focus, .select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.input-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
+.hint-line { font-size: 12px; color: var(--text-3); margin-top: 6px; }
+
+/* 状态卡 / 进度 */
+.state-card {
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
+  padding: 16px 18px; display: flex; align-items: flex-start; gap: 12px;
+}
+.state-card.good { border-color: rgba(12,166,120,.30); background: var(--success-soft); }
+.state-card.warn { border-color: rgba(217,119,6,.28); background: var(--warn-soft); }
+.state-card.err { border-color: rgba(220,38,38,.28); background: var(--danger-soft); }
+.state-icon {
+  width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center;
+  background: var(--surface); color: var(--accent); font-weight: 700; flex: 0 0 auto; border: 1px solid var(--border);
+}
+.state-card.good .state-icon { color: var(--success); }
+.state-card.warn .state-icon { color: var(--warn); }
+.state-card.err .state-icon { color: var(--danger); }
+.state-title { font-weight: 620; font-size: 13.5px; }
+.state-desc { font-size: 12.5px; color: var(--text-2); margin-top: 3px; }
+.progress { height: 5px; border-radius: 99px; background: var(--surface-3); overflow: hidden; margin-top: 14px; }
+.progress > i { display: block; height: 100%; width: 0%; border-radius: 99px; background: var(--accent); transition: width .35s ease; }
+.progress.done > i { background: var(--success); }
+
+/* 省钱账 */
+.savings {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  padding: 14px 18px; border-radius: 12px; margin-bottom: 14px;
+  background: linear-gradient(105deg, rgba(217,119,6,.12), rgba(59,91,219,.08));
+  border: 1px solid rgba(217,119,6,.20);
+}
+.savings-num { font-size: 26px; font-weight: 720; color: var(--warn); letter-spacing: -.02em; }
+.savings-meta { font-size: 12px; color: var(--text-2); text-align: right; }
+
+/* 浏览器登录模拟 */
+.fake-browser { border: 1px solid var(--border-strong); border-radius: 12px; overflow: hidden; background: var(--surface); }
+.fake-browser-bar { padding: 8px 12px; background: var(--surface-3); display: flex; gap: 6px; align-items: center; }
+.fb-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong); }
+.fb-url { flex: 1; margin-left: 8px; padding: 3px 10px; border-radius: 6px; background: var(--surface); font-size: 11.5px; color: var(--text-3); }
+.fake-browser-body { min-height: 180px; display: grid; place-items: center; padding: 20px; text-align: center; }
+.qr-box {
+  width: 108px; height: 108px; border-radius: 10px; border: 1px dashed var(--border-strong);
+  display: grid; place-items: center; margin: 0 auto 10px; background: var(--surface-2); color: var(--text-3); font-size: 12px;
+}
+.fake-browser-body.logged .qr-box { border-style: solid; border-color: var(--success); color: var(--success); background: var(--success-soft); }
+
+/* 完成条 */
+.finish-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  padding: 13px 20px; border-top: 1px solid rgba(12,166,120,.24); background: var(--success-soft);
+}
+.finish-left { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.finish-check { width: 22px; height: 22px; border-radius: 50%; background: var(--success); color: #fff; display: grid; place-items: center; font-size: 13px; }
+.finish-actions { display: flex; gap: 8px; align-items: center; }
+
+/* 当前裸表单对比 */
+.old-form {
+  border: 1px solid var(--border); border-radius: 14px; background: var(--surface);
+  max-width: 560px; margin: 0 auto; box-shadow: 0 8px 28px -22px rgba(15,23,42,.3); overflow: hidden;
+}
+.old-head { padding: 15px 20px; border-bottom: 1px solid var(--border); font-weight: 640; font-size: 15px; }
+.old-body { padding: 20px 22px; }
+.old-row { display: grid; grid-template-columns: 92px 1fr; align-items: center; gap: 12px; margin-bottom: 14px; font-size: 13px; color: var(--text-2); }
+.old-tip { padding: 9px 12px; border-radius: 8px; background: var(--surface-3); font-size: 12px; color: var(--text-3); }
+.old-foot { padding: 12px 20px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; }
+.compare-note {
+  max-width: 560px; margin: 14px auto 0; padding: 11px 14px; border-radius: 10px;
+  background: var(--danger-soft); border: 1px solid rgba(220,38,38,.2); font-size: 12.5px; color: var(--text-2);
+}
+
+/* 免费 Token 中心独立页 */
+.center { padding: 24px 26px; background: var(--surface-2); }
+.center-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
+.center-head h2 { margin: 0; font-size: 19px; font-weight: 680; }
+.center-head p { margin: 4px 0 0; font-size: 12.5px; color: var(--text-3); }
+.section-title { font-size: 13px; font-weight: 640; margin: 20px 0 10px; color: var(--text-2); }
+.channel-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.channel {
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 14px 15px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.channel-top { display: flex; align-items: center; gap: 10px; }
+.channel-meta { font-size: 11.5px; color: var(--text-3); flex: 1; }
+.channel-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: transparent; color: var(--text-3); padding: 4px 9px; font-size: 11.5px; }
+.seg button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+.hidden { display: none !important; }
+.spin { display: inline-block; animation: sp 1s linear infinite; }
+@keyframes sp { to { transform: rotate(360deg); } }
+
+@media (max-width: 900px) {
+  .wizard-grid { grid-template-columns: 1fr; }
+  .methods-pane { border-right: 0; border-bottom: 1px solid var(--border); }
+  .methods-list { max-height: 190px; }
+  .pane { padding: 18px; }
+  .app-body, .center { padding: 16px; }
+  .steps { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="proto-bar">
+    <div class="proto-title"><span class="proto-dot"></span>模型接入向导 · 交互原型 <span class="proto-sub">程序化引导，不经过大模型</span></div>
+    <div class="proto-tabs" id="sceneTabs">
+      <button class="proto-tab active" data-scene="wizard">接入向导</button>
+      <button class="proto-tab" data-scene="old">当前裸表单（对比）</button>
+      <button class="proto-tab" data-scene="center">免费 Token 中心</button>
+    </div>
+    <div class="proto-tools">
+      <button class="mini-btn" id="themeBtn">深色预览</button>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <div class="app-topbar">
+      <div class="brand"><span class="brand-mark">言</span>言智 <span style="font-weight:400;color:var(--text-3);font-size:12px">/ 办公</span></div>
+      <div class="model-pill" id="topModel"><span class="pulse"></span><span id="topModelText">未连接模型</span></div>
+    </div>
+
+    <!-- 场景 1：向导 -->
+    <div id="sceneWizard" class="app-body">
+      <div class="user-msg"><div class="user-bubble">帮我把这份季度数据整理成汇报提纲</div></div>
+      <div class="draft-chip">已暂存刚才的消息 · 接入完成后可一键续发</div>
+
+      <div class="diagnosis" id="diagBar">
+        <div class="diag-icon">!</div>
+        <div class="diag-main">
+          <div class="diag-title" id="diagTitle">平台额度已用尽或 Key 无权限 <span class="diag-code">HTTP 403</span></div>
+          <div class="diag-desc" id="diagDesc">本机检测到 WorkBuddy 登录态与 Ollama，可直接一键接入，无需重新填写 API Key。</div>
+        </div>
+      </div>
+
+      <div class="wizard">
+        <div class="wizard-head">
+          <div>
+            <h2>选择一种方式接入大模型</h2>
+            <p>按本机实际状态推荐，全程页面引导，最后扫码或登录一次即可</p>
+          </div>
+          <div class="steps" id="stepsBar">
+            <div class="step active" data-step="1"><b>1</b>选方式</div><div class="step-line"></div>
+            <div class="step" data-step="2"><b>2</b>接入 / 登录</div><div class="step-line"></div>
+            <div class="step" data-step="3"><b>3</b>设为默认</div>
+          </div>
+        </div>
+
+        <div class="wizard-grid">
+          <div class="methods-pane">
+            <div class="methods-head"><span>接入方式</span><small>5 种 · 实时预检</small></div>
+            <div class="methods-list" id="methodList">
+              <button class="method active" data-method="quick">
+                <span class="m-icon">一</span>
+                <span class="m-body"><span class="m-name">一键登录 <span class="badge rec">推荐</span></span><span class="m-note">WorkBuddy / CodeBuddy / Trae</span></span>
+                <span class="badge ready">已检出</span>
+              </button>
+              <button class="method" data-method="free">
+                <span class="m-icon">免</span>
+                <span class="m-body"><span class="m-name">免费 Token <span class="badge free">省钱</span></span><span class="m-note">6 家官方免费 API · 省钱账</span></span>
+                <span class="badge free">可领</span>
+              </button>
+              <button class="method" data-method="api">
+                <span class="m-icon">K</span>
+                <span class="m-body"><span class="m-name">API Token 直连</span><span class="m-note">厂商预设 / OpenAI 兼容端点</span></span>
+                <span class="badge need">3 步</span>
+              </button>
+              <button class="method" data-method="web">
+                <span class="m-icon">网</span>
+                <span class="m-body"><span class="m-name">网页版登录</span><span class="m-note">豆包 / 千问 / ChatGPT / Claude</span></span>
+                <span class="badge need">扫码</span>
+              </button>
+              <button class="method" data-method="local">
+                <span class="m-icon">本</span>
+                <span class="m-body"><span class="m-name">本地模型</span><span class="m-note">Ollama · 离线零 Token</span></span>
+                <span class="badge ready">已就绪</span>
+              </button>
+            </div>
+            <div class="methods-foot">接入过程不调用任何大模型 · 凭据仅存本机服务端</div>
+          </div>
+
+          <div class="pane" id="pane"></div>
+        </div>
+
+        <div class="finish-bar hidden" id="finishBar">
+          <div class="finish-left"><span class="finish-check">✓</span><span id="finishText">已接入并设为默认模型，可以随时开始对话</span></div>
+          <div class="finish-actions">
+            <button class="btn sm" id="finishCenterBtn">去免费 Token 中心</button>
+            <button class="btn primary sm" id="finishSendBtn">继续发送刚才的消息</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 场景 2：当前裸表单对比 -->
+    <div id="sceneOld" class="app-body hidden">
+      <div class="old-form">
+        <div class="old-head">配置模型平台</div>
+        <div class="old-body">
+          <div class="old-row"><span>平台名称</span><input class="input" placeholder="如：OpenAI / DeepSeek" /></div>
+          <div class="old-row"><span>协议</span><select class="select"><option>OpenAI</option><option>Anthropic</option></select></div>
+          <div class="old-row"><span>API URL</span><input class="input" placeholder="https://api.openai.com" /></div>
+          <div class="old-row"><span>API Key</span><input class="input" type="password" placeholder="sk-..." /></div>
+          <div class="old-tip">保存后会直接拉取远端模型列表，无需提前填写模型 ID。</div>
+        </div>
+        <div class="old-foot"><button class="btn sm">取消</button><button class="btn primary sm">保存并拉取模型</button></div>
+      </div>
+      <div class="compare-note">
+        <b>当前问题：</b>只给「填 Key」一条路；不告诉用户本机已有 WorkBuddy 登录态、免费额度和 Ollama 可以直接用；401/403 只把错误塞进消息流；免费 Token 管理入口随可选插件被版本档排除。
+      </div>
+    </div>
+
+    <!-- 场景 3：免费 Token 中心 -->
+    <div id="sceneCenter" class="center hidden">
+      <div class="center-head">
+        <div><h2>免费 Token 中心</h2><p>官方免费额度 · 订阅赠送 · 网页版免费入口 · 免费源错峰调度</p></div>
+        <button class="btn sm" id="centerBackBtn">返回接入向导</button>
+      </div>
+      <div class="savings">
+        <div><div style="font-size:12px;color:var(--text-2)">本月已省（按刊例价折算）</div><div class="savings-num">¥ 18.42</div></div>
+        <div class="savings-meta">免费调用 126 次 · 覆盖 3 个渠道<br>数据来源：/api/cost-budget/free-tier-savings</div>
+      </div>
+
+      <div class="section-title">官方免费 API（长期 / 赠送额度，一键写入模型池）</div>
+      <div class="channel-list" id="freeChannels"></div>
+
+      <div class="section-title">订阅赠送与签到（本人账号 · 显式点击）</div>
+      <div class="channel-list">
+        <div class="channel">
+          <div class="channel-top"><span class="opt-mark" style="background:#0ea5e9">W</span><div><div class="opt-name">WorkBuddy / CodeBuddy</div><div class="channel-meta">本机客户端登录态 · 只读导入</div></div><span class="badge ready">已登录</span></div>
+          <div class="channel-foot"><span style="font-size:11.5px;color:var(--text-3)">自动刷新临期凭据</span><button class="btn primary sm" data-act="import-tencent">导入订阅模型</button></div>
+        </div>
+        <div class="channel">
+          <div class="channel-top"><span class="opt-mark" style="background:#7c3aed">T</span><div><div class="opt-name">Trae CN 每日签到</div><div class="channel-meta">今日未签到 · 约 200 积分</div></div><span class="badge free">可领</span></div>
+          <div class="channel-foot"><span style="font-size:11.5px;color:var(--text-3)">官方授权页人工登录一次</span><button class="btn sm" data-act="trae-checkin">立即签到</button></div>
+        </div>
+        <div class="channel">
+          <div class="channel-top"><span class="opt-mark" style="background:#0f766e">网</span><div><div class="opt-name">豆包 / 千问网页版</div><div class="channel-meta">网页会话连接器 · 扫码登录</div></div><span class="badge need">未绑定</span></div>
+          <div class="channel-foot"><span style="font-size:11.5px;color:var(--text-3)">不进普通模型池，按额度扣减</span><button class="btn sm" data-act="go-web">去绑定</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <p style="margin:18px 4px 0;font-size:12px;color:var(--text-3)">
+    原型说明：所有按钮可点击体验分步流程；数据状态为交互演示，落地时全部来自真实预检接口 <code>/api/model-onboarding/preflight</code> 与既有订阅 / 平台 / 省钱账接口。
+  </p>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const state = {
+  scene: 'wizard', method: 'quick', step: 1, finished: false,
+  quickSelected: 'workbuddy', quickStage: 'idle',
+  apiSelected: '', apiStep: 1, apiKey: '',
+  webSelected: '', webLogged: false,
+  localStage: 'idle', ollamaInstalled: true,
+  freeDone: new Set(),
+};
+
+const FREE_CHANNELS = [
+  { name: '火山方舟 · 豆包', color: '#2563eb', tag: 'OA', quota: '新人 50 万 token 起', verified: '2026-12-31 核验', note: '控制台开「安心体验」防超额' },
+  { name: '阿里云百炼 · 通义', color: '#f97316', tag: '百', quota: '主力模型各约 100 万 token', verified: '2026-12-31 核验', note: '90 天有效，按官网为准' },
+  { name: '智谱 BigModel', color: '#4f46e5', tag: '智', quota: 'GLM-Flash 系列长期免费', verified: '2026-12-31 核验', note: 'Flash 系列零成本调用' },
+  { name: '讯飞星辰 MaaS', color: '#0ea5e9', tag: '讯', quota: 'X2.6 等按控制台额度', verified: '2026-12-31 核验', note: '免费额度按控制台口径' },
+  { name: '腾讯混元 Lite', color: '#0891b2', tag: '混', quota: 'Lite 长期免费', verified: '2026-12-31 核验', note: '适合轻量问答与分类' },
+  { name: '魔搭 ModelScope', color: '#e11d48', tag: '模', quota: '每日 00:00 刷新约 2000 次', verified: '2026-12-31 核验', note: '参与免费源错峰调度' },
+];
+
+const API_PRESETS = [
+  { name: 'OpenAI', tag: 'OA', color: '#111827', free: false, url: 'https://api.openai.com' },
+  { name: 'Anthropic Claude', tag: 'Cl', color: '#d97757', free: false, url: 'https://api.anthropic.com' },
+  { name: '火山方舟（免费）', tag: '豆', color: '#2563eb', free: true, url: 'https://ark.cn-beijing.volces.com' },
+  { name: '阿里云百炼（免费）', tag: '百', color: '#f97316', free: true, url: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
+  { name: '智谱 BigModel（免费）', tag: '智', color: '#4f46e5', free: true, url: 'https://open.bigmodel.cn/api/paas/v4' },
+  { name: 'DeepSeek', tag: 'DS', color: '#4d6bfe', free: false, url: 'https://api.deepseek.com' },
+  { name: '自定义兼容端点', tag: '+', color: '#64748b', free: false, url: '' },
+];
+
+const WEB_SITES = [
+  { name: '豆包网页版', color: '#2563eb', tag: '豆', note: '扫码登录一次，Cookie 持久化' },
+  { name: '千问网页版', color: '#f97316', tag: '千', note: '支付宝 / 淘宝扫码登录' },
+  { name: 'WorkBuddy 网页版', color: '#0ea5e9', tag: 'W', note: '微信 / 腾讯账号登录' },
+  { name: 'ChatGPT 网页版', color: '#111827', tag: 'G', note: '账号登录，人工过验证' },
+  { name: 'Claude 网页版', color: '#d97757', tag: 'C', note: '账号登录，人工过验证' },
+  { name: 'DeepSeek 网页版', color: '#4d6bfe', tag: 'D', note: '手机号登录一次' },
+];
+
+function setStep(n) {
+  state.step = n;
+  document.querySelectorAll('#stepsBar .step').forEach(el => {
+    const s = Number(el.dataset.step);
+    el.classList.toggle('active', s === n);
+    el.classList.toggle('done', s < n);
+  });
+}
+function setFinished(text) {
+  state.finished = true;
+  setStep(3);
+  $('#finishText').textContent = text;
+  $('#finishBar').classList.remove('hidden');
+  $('#topModel').classList.add('ready');
+  $('#topModelText').textContent = text.split('，')[0];
+  $('#diagBar').classList.add('ok');
+  $('.diag-icon').textContent = '✓';
+  $('#diagTitle').innerHTML = '已恢复可用模型 <span class="diag-code">已设为默认</span>';
+  $('#diagDesc').textContent = '刚才的消息仍保留，点「继续发送刚才的消息」即可无缝接着做。';
+}
+function resetFinished() {
+  state.finished = false;
+  $('#finishBar').classList.add('hidden');
+  $('#topModel').classList.remove('ready');
+  $('#topModelText').textContent = '未连接模型';
+  $('#diagBar').classList.remove('ok');
+  $('.diag-icon').textContent = '!';
+  $('#diagTitle').innerHTML = '平台额度已用尽或 Key 无权限 <span class="diag-code">HTTP 403</span>';
+  $('#diagDesc').textContent = '本机检测到 WorkBuddy 登录态与 Ollama，可直接一键接入，无需重新填写 API Key。';
+}
+
+function render() {
+  const m = state.method;
+  if (m === 'quick') renderQuick();
+  else if (m === 'free') renderFree();
+  else if (m === 'api') renderApi();
+  else if (m === 'web') renderWeb();
+  else if (m === 'local') renderLocal();
+}
+
+/* ── 1. 一键登录 ── */
+function renderQuick() {
+  setStep(state.quickStage === 'done' ? 3 : (state.quickStage === 'need-login' ? 2 : 1));
+  const opts = [
+    { id: 'workbuddy', name: 'WorkBuddy', color: '#0ea5e9', tag: 'W', desc: '检测到本机登录态，只读导入，约 30 秒', status: '<span class="badge ready">已检出</span>' },
+    { id: 'codebuddy', name: 'CodeBuddy', color: '#2563eb', tag: 'C', desc: '检测到本机登录态，自动同步模型与额度', status: '<span class="badge ready">已检出</span>' },
+    { id: 'trae', name: 'Trae CN', color: '#7c3aed', tag: 'T', desc: '打开官方授权页人工扫码，附每日签到', status: '<span class="badge free">可授权</span>' },
+    { id: 'codex', name: 'Codex', color: '#111827', tag: 'X', desc: '设备码 / 浏览器授权登录', status: '<span class="badge need">需登录</span>' },
+  ];
+  let inner = '', actions = '';
+  if (state.quickStage === 'idle') {
+    inner = `
+      <div class="pane-title">选一个已登录的客户端，直接导入</div>
+      <div class="pane-sub">只读本机客户端自己的登录文件，不碰密码、不绕过验证码；完成后自动同步模型与额度。</div>
+      <div class="pane-content">
+        <div class="option-grid">${opts.map(o => `
+          <button class="option ${state.quickSelected === o.id ? 'selected' : ''}" data-quick="${o.id}">
+            <div class="option-top"><span class="opt-mark" style="background:${o.color}">${o.tag}</span><div class="opt-name">${o.name}</div></div>
+            <div class="opt-desc">${o.desc}</div>
+            <div class="opt-foot"><span>${o.status}</span><span>${state.quickSelected === o.id ? '<span class="check">已选</span>' : '选择'}</span></div>
+          </button>`).join('')}</div>
+        <div class="state-card good" style="margin-top:14px">
+          <div class="state-icon">✓</div>
+          <div><div class="state-title">预检通过：本机已检测到 WorkBuddy / CodeBuddy 登录态</div>
+          <div class="state-desc">无需填写 API Key。点「导入并同步模型」后自动校验连通性并设为默认。</div></div>
+        </div>`;
+    actions = `<span class="hint-line" style="margin:0">第 1 步 / 共 3 步</span><button class="btn primary" data-act="quick-import">导入并同步模型</button>`;
+  } else if (state.quickStage === 'running') {
+    inner = `
+      <div class="pane-title">正在导入并同步模型…</div>
+      <div class="pane-sub">读取本机登录态 → 校验令牌 → 拉取模型目录 → 检测可用额度</div>
+      <div class="pane-content"><div class="state-card">
+        <div class="state-icon spin">◌</div><div><div class="state-title">正在同步 ${opts.find(o => o.id === state.quickSelected)?.name || ''} 的模型目录</div>
+        <div class="state-desc">凭据留在服务端加密保存，前端只展示脱敏状态。</div></div></div>
+        <div class="progress"><i style="width:68%"></i></div></div>`;
+    actions = `<span></span><button class="btn" disabled>同步中…</button>`;
+  } else if (state.quickStage === 'need-login') {
+    inner = `
+      <div class="pane-title">在官方页面完成一次登录</div>
+      <div class="pane-sub">扫码或验证码由你本人完成，言智不自动化绕过验证。</div>
+      <div class="pane-content">
+        <div class="fake-browser">
+          <div class="fake-browser-bar"><i class="fb-dot"></i><i class="fb-dot"></i><i class="fb-dot"></i><span class="fb-url">https://www.trae.cn/authorization</span></div>
+          <div class="fake-browser-body"><div><div class="qr-box">官方授权二维码<br>请扫码登录</div><div style="font-size:12px;color:var(--text-3)">等待人工授权回调 127.0.0.1:1458</div></div></div>
+        </div>
+        <div class="state-card warn" style="margin-top:12px"><div class="state-icon">i</div><div><div class="state-title">也可以先走别的通道</div>
+        <div class="state-desc"><button class="link" data-method-jump="free">改用免费 Token</button> · <button class="link" data-method-jump="local">改用本地模型</button></div></div></div>`;
+    actions = `<button class="btn ghost" data-act="quick-reset">返回重选</button><button class="btn primary" data-act="quick-logged">我已完成登录，检测并导入</button>`;
+  } else {
+    const name = opts.find(o => o.id === state.quickSelected)?.name || 'WorkBuddy';
+    inner = `
+      <div class="pane-title">${name} 已接入</div>
+      <div class="pane-sub">已同步模型目录与订阅额度，可直接使用。</div>
+      <div class="pane-content"><div class="state-card good">
+        <div class="state-icon">✓</div><div><div class="state-title">同步完成：已发现 6 个可用模型</div>
+        <div class="state-desc">默认模型已选中；订阅服务为非官方兼容通道，上游调整时可一键禁用，不影响普通 API Key 平台。</div>
+        <div class="progress done"><i style="width:100%"></i></div></div></div></div>`;
+    actions = `<span class="check">✓ 已设为默认模型</span><button class="btn" data-act="quick-reset">换一种方式</button>`;
+  }
+  $('#pane').innerHTML = inner + `<div class="pane-actions">${actions}</div>`;
+}
+
+/* ── 2. 免费 Token（向导内精简版） ── */
+function renderFree() {
+  setStep(state.freeDone.size ? 3 : 1);
+  const cards = FREE_CHANNELS.map((c, i) => `
+    <div class="option ${state.freeDone.has(i) ? 'selected' : ''}">
+      <div class="option-top"><span class="opt-mark" style="background:${c.color}">${c.tag}</span><div class="opt-name">${c.name}</div></div>
+      <div class="opt-desc">${c.quota}<br>${c.note}</div>
+      <div class="opt-foot"><span>${c.verified}</span>${state.freeDone.has(i)
+        ? '<span class="check">✓ 已接入</span>'
+        : `<button class="btn sm" data-free-add="${i}">一键接入</button>`}</div>
+    </div>`).join('');
+  $('#pane').innerHTML = `
+    <div class="pane-title">先薅官方免费 Token，零成本开始</div>
+    <div class="pane-sub">官方免费 API · 以官网额度为准 · 一键写入模型池并计入省钱账</div>
+    <div class="pane-content">
+      <div class="savings"><div><div style="font-size:12px;color:var(--text-2)">本月已省</div><div class="savings-num">¥ 18.42</div></div>
+        <div class="savings-meta">免费调用 126 次<br>免费源按重置时间错峰调度</div></div>
+      <div class="option-grid">${cards}</div>
+    </div>
+    <div class="pane-actions"><button class="btn" data-act="open-center">打开「免费 Token 中心」</button>
+      ${state.freeDone.size ? '<button class="btn primary" data-act="free-finish">设为默认并继续</button>' : '<span class="hint-line" style="margin:0">选一家一键接入，或去中心看签到 / 网页版额度</span>'}</div>`;
+}
+
+/* ── 3. API Token 直连 ── */
+function renderApi() {
+  setStep(state.apiStep);
+  let body = '', actions = '';
+  if (state.apiStep === 1) {
+    body = `<div class="pane-title">选厂商，或填自定义兼容端点</div>
+      <div class="pane-sub">已标「免费」的厂商有官方赠送额度；选好后再填 Key，不提前暴露表单。</div>
+      <div class="pane-content"><div class="option-grid">${API_PRESETS.map(p => `
+        <button class="option ${state.apiSelected === p.name ? 'selected' : ''}" data-api="${p.name}">
+          <div class="option-top"><span class="opt-mark" style="background:${p.color}">${p.tag}</span><div class="opt-name">${p.name}</div>
+            ${p.free ? '<span class="badge free" style="margin-left:auto">免费</span>' : ''}</div>
+          ${p.url ? `<div class="opt-desc" style="font-family:ui-monospace,Consolas,monospace;font-size:11px">${p.url}</div>` : '<div class="opt-desc">中转站 / 私有部署 / 任意兼容端点</div>'}
+        </button>`).join('')}</div></div>`;
+    actions = `<span class="hint-line" style="margin:0">协议与地址自动预填，不需要手抄</span><button class="btn primary" data-act="api-next" ${state.apiSelected ? '' : 'disabled'}>下一步：填 Token</button>`;
+  } else if (state.apiStep === 2) {
+    const p = API_PRESETS.find(x => x.name === state.apiSelected);
+    body = `<div class="pane-title">填入 ${p?.name || ''} 的 API Key</div>
+      <div class="pane-sub">只填这一项；协议和 Base URL 已按厂商文档预填。</div>
+      <div class="pane-content">
+        <div class="field"><label>API Key</label><div class="input-row">
+          <input class="input" id="apiKeyInput" type="password" placeholder="sk-..." value="${state.apiKey}" />
+          <button class="btn sm" data-act="api-goto-key">去官网获取 ↗</button></div>
+          <div class="hint-line">密钥只写入本机服务端加密存储；不会进入对话上下文或日志。</div></div>
+        <div class="field"><label>协议 / 地址（已预填）</label><input class="input" value="${p?.url || '按自定义端点填写'}" ${p?.url ? 'readonly' : ''} /></div>
+      </div>`;
+    actions = `<button class="btn ghost" data-act="api-back">返回选厂商</button><button class="btn primary" data-act="api-test">测试连接并拉取模型</button>`;
+  } else if (state.apiStep === 3) {
+    body = `<div class="pane-title">网络 / 密钥校验未通过</div>
+      <div class="pane-sub">给出可执行的下一步，而不是一句「调用失败」。</div>
+      <div class="pane-content"><div class="state-card err">
+        <div class="state-icon">!</div><div><div class="state-title">HTTP 401 · invalid_api_key <span class="diag-code">可行动</span></div>
+        <div class="state-desc">Key 无效或已过期。可重新填写，或直接改用无需 Key 的本机订阅 / 免费渠道。</div></div></div>
+        <div class="option-grid" style="margin-top:14px">
+          <button class="option" data-act="api-back"><div class="opt-name">重新填写 Key</div><div class="opt-desc">回到上一步修正</div></button>
+          <button class="option" data-method-jump="free"><div class="opt-name">改用免费 Token</div><div class="opt-desc">6 家官方免费 API</div></button>
+          <button class="option" data-method-jump="quick"><div class="opt-name">用本机登录态</div><div class="opt-desc">WorkBuddy / CodeBuddy 一键导入</div></button>
+          <button class="option" data-method-jump="local"><div class="opt-name">用本地模型</div><div class="opt-desc">Ollama 离线可用</div></button>
+        </div></div>`;
+    actions = `<span class="hint-line" style="margin:0">错误详情可折叠查看，便于排障</span><button class="btn" data-act="api-retry">重新测试</button>`;
+  } else {
+    body = `<div class="pane-title">连接成功，已拉取 12 个模型</div>
+      <div class="pane-sub">选择默认模型后立即生效。</div>
+      <div class="pane-content"><div class="state-card good">
+        <div class="state-icon">✓</div><div><div class="state-title">${state.apiSelected} · 连通性正常</div>
+        <div class="state-desc">已自动选用第一个可用的对话模型并设为默认；其余模型进入模型选择器与候选池。</div>
+        <div class="progress done"><i style="width:100%"></i></div></div></div></div>`;
+    actions = `<span class="check">✓ 已设为默认</span><button class="btn" data-act="api-reset">换一家厂商</button>`;
+  }
+  $('#pane').innerHTML = body + `<div class="pane-actions">${actions}</div>`;
+}
+
+/* ── 4. 网页版登录 ── */
+function renderWeb() {
+  setStep(state.webLogged ? 3 : 1);
+  const sites = WEB_SITES.map(s => `
+    <button class="option ${state.webSelected === s.name ? 'selected' : ''}" data-web="${s.name}">
+      <div class="option-top"><span class="opt-mark" style="background:${s.color}">${s.tag}</span><div class="opt-name">${s.name}</div></div>
+      <div class="opt-desc">${s.note}</div>
+    </button>`).join('');
+  const logged = state.webLogged;
+  $('#pane').innerHTML = `
+    <div class="pane-title">${logged ? '网页会话已绑定' : '选一个网页版，扫码登录一次'}</div>
+    <div class="pane-sub">登录后 Cookie 持久化在本机；仅网页连接器智能体使用，按日/时额度扣减。</div>
+    <div class="pane-content">
+      ${logged ? `<div class="state-card good"><div class="state-icon">✓</div><div><div class="state-title">${state.webSelected} 已登录并绑定网页连接器</div>
+        <div class="state-desc">可在对话中切换「网页会话」模式使用；不进普通模型池，避免与 API Key 通道混用。</div></div></div>`
+        : `<div class="option-grid">${sites}</div>`}
+      ${state.webSelected ? `<div class="fake-browser" style="margin-top:14px">
+        <div class="fake-browser-bar"><i class="fb-dot"></i><i class="fb-dot"></i><i class="fb-dot"></i><span class="fb-url">${state.webSelected} · 内置浏览器登录页</span></div>
+        <div class="fake-browser-body ${logged ? 'logged' : ''}"><div>
+          <div class="qr-box">${logged ? '✓ 登录态已检测' : '扫码 / 验证码<br>由本人完成'}</div>
+          <div style="font-size:12px;color:var(--text-3)">${logged ? '会话已保存，自动同步可用额度' : '言智不自动化绕过验证与风控'}</div>
+        </div></div></div>` : ''}
+    </div>
+    <div class="pane-actions">
+      <button class="btn ghost" data-act="web-reset">${logged ? '换一个站点' : '改用其他方式'}</button>
+      ${state.webSelected && !logged ? '<button class="btn primary" data-act="web-check">检测登录态并绑定</button>' : ''}
+      ${logged ? '<button class="btn primary" data-act="web-finish">完成并继续对话</button>' : ''}
+    </div>`;
+}
+
+/* ── 5. 本地模型 ── */
+function renderLocal() {
+  setStep(state.localStage === 'done' ? 3 : 1);
+  let body = '', actions = '';
+  if (state.localStage === 'idle') {
+    body = `<div class="pane-title">本地模型：离线可用，零 Token</div>
+      <div class="pane-sub">通过本机 Ollama 运行，不依赖网络与账号。</div>
+      <div class="pane-content">
+        <div class="state-card ${state.ollamaInstalled ? 'good' : 'warn'}">
+          <div class="state-icon">${state.ollamaInstalled ? '✓' : '!'}</div>
+          <div><div class="state-title">${state.ollamaInstalled ? '已检测到 Ollama · http://127.0.0.1:11434' : '未检测到本机 Ollama'}</div>
+          <div class="state-desc">${state.ollamaInstalled ? '可直接一键接入并拉取推荐轻量模型。' : '到 ollama.com/download 安装（Windows 安装后自动后台运行），再点重新检测。'}</div></div></div>
+        <div class="option-grid" style="margin-top:14px">
+          <div class="option"><div class="option-top"><span class="opt-mark" style="background:#0ca678">q</span><div class="opt-name">qwen2.5:1.5b</div></div><div class="opt-desc">约 1.1 GB · 轻量对话 · 适合离线验证</div></div>
+          <div class="option"><div class="option-top"><span class="opt-mark" style="background:#3b5bdb">b</span><div class="opt-name">bge-small-zh</div></div><div class="opt-desc">知识库向量模型 · 本地检索</div></div>
+        </div></div>`;
+    actions = `<button class="btn ghost" data-act="local-toggle-ollama">切换检测状态</button>
+      <button class="btn primary" data-act="local-connect" ${state.ollamaInstalled ? '' : 'disabled'}>一键接入 Ollama</button>`;
+  } else if (state.localStage === 'pulling') {
+    body = `<div class="pane-title">正在拉取轻量模型…</div>
+      <div class="pane-sub">qwen2.5:1.5b · 完成后自动接入模型平台并设为默认</div>
+      <div class="pane-content"><div class="state-card"><div class="state-icon spin">◌</div>
+        <div><div class="state-title">下载模型权重（本地磁盘）</div><div class="state-desc">模型存放在 Ollama，不受应用卸载影响。</div></div></div>
+        <div class="progress"><i style="width:45%"></i></div></div>`;
+    actions = `<span></span><button class="btn" disabled>拉取中…</button>`;
+  } else {
+    body = `<div class="pane-title">本地模型已就绪</div>
+      <div class="pane-sub">全程离线，不消耗任何云端 Token。</div>
+      <div class="pane-content"><div class="state-card good"><div class="state-icon">✓</div>
+        <div><div class="state-title">Ollama 已接入 · qwen2.5:1.5b 已设为默认</div>
+        <div class="state-desc">可继续在设置中开启本地模型网关，向外部客户端发放受限密钥。</div>
+        <div class="progress done"><i style="width:100%"></i></div></div></div></div>`;
+    actions = `<span class="check">✓ 离线可用</span><button class="btn" data-act="local-reset">返回</button>`;
+  }
+  $('#pane').innerHTML = body + `<div class="pane-actions">${actions}</div>`;
+}
+
+/* ── 场景切换 ── */
+function setScene(scene) {
+  state.scene = scene;
+  document.querySelectorAll('#sceneTabs .proto-tab').forEach(t => t.classList.toggle('active', t.dataset.scene === scene));
+  $('#sceneWizard').classList.toggle('hidden', scene !== 'wizard');
+  $('#sceneOld').classList.toggle('hidden', scene !== 'old');
+  $('#sceneCenter').classList.toggle('hidden', scene !== 'center');
+  if (scene === 'center') renderFreeChannels();
+}
+function setMethod(method) {
+  state.method = method;
+  document.querySelectorAll('#methodList .method').forEach(el => el.classList.toggle('active', el.dataset.method === method));
+  render();
+}
+function renderFreeChannels() {
+  $('#freeChannels').innerHTML = FREE_CHANNELS.map((c, i) => `
+    <div class="channel">
+      <div class="channel-top"><span class="opt-mark" style="background:${c.color}">${c.tag}</span>
+        <div><div class="opt-name">${c.name}</div><div class="channel-meta">${c.quota}</div></div>
+        ${state.freeDone.has(i) ? '<span class="badge ready">已接入</span>' : '<span class="badge free">免费</span>'}</div>
+      <div style="font-size:11.5px;color:var(--text-3)">${c.note} · ${c.verified}</div>
+      <div class="channel-foot">
+        <div class="seg"><button class="${state.freeDone.has(i) ? '' : 'on'}">队尾兜底</button><button>设为首选</button></div>
+        ${state.freeDone.has(i) ? '<span class="check">✓ 已入池</span>' : `<button class="btn primary sm" data-free-add="${i}">一键接入</button>`}
+      </div>
+    </div>`).join('');
+}
+
+/* ── 事件委托 ── */
+document.addEventListener('click', (e) => {
+  const tab = e.target.closest('.proto-tab'); if (tab) return setScene(tab.dataset.scene);
+  const method = e.target.closest('.method'); if (method) return setMethod(method.dataset.method);
+  const jump = e.target.closest('[data-method-jump]'); if (jump) { setScene('wizard'); return setMethod(jump.dataset.methodJump); }
+  const q = e.target.closest('[data-quick]'); if (q) { state.quickSelected = q.dataset.quick; state.quickStage = 'idle'; resetFinished(); return render(); }
+  const api = e.target.closest('[data-api]'); if (api) { state.apiSelected = api.dataset.api; return render(); }
+  const web = e.target.closest('[data-web]'); if (web) { state.webSelected = web.dataset.web; state.webLogged = false; return render(); }
+  const free = e.target.closest('[data-free-add]'); if (free) { state.freeDone.add(Number(free.dataset.freeAdd)); renderFreeChannels(); if (state.scene === 'wizard') render(); return; }
+  const act = e.target.closest('[data-act]'); if (!act) return;
+  switch (act.dataset.act) {
+    case 'quick-import':
+      if (state.quickSelected === 'trae' || state.quickSelected === 'codex') {
+        state.quickStage = 'need-login';
+      } else { state.quickStage = 'running'; setTimeout(() => { state.quickStage = 'done'; render(); setFinished('WorkBuddy 已接入，默认模型已就绪，可以随时开始对话'); }, 850); }
+      return render();
+    case 'quick-logged': state.quickStage = 'running'; setTimeout(() => { state.quickStage = 'done'; render(); setFinished('Trae CN 已授权接入，默认模型已就绪'); }, 850); return render();
+    case 'quick-reset': state.quickStage = 'idle'; resetFinished(); return render();
+    case 'api-next': state.apiKey = $('#apiKeyInput')?.value ?? state.apiKey; state.apiStep = 2; return render();
+    case 'api-goto-key': return alert('原型演示：落地时打开该厂商官网的 API Key 获取页。');
+    case 'api-back': state.apiStep = 1; return render();
+    case 'api-test': state.apiKey = $('#apiKeyInput')?.value || ''; state.apiStep = state.apiKey.trim() === 'ok' ? 4 : 3; if (state.apiStep === 4) setFinished('API 平台已接入，默认模型已就绪'); return render();
+    case 'api-retry': state.apiStep = 2; return render();
+    case 'api-reset': state.apiSelected = ''; state.apiStep = 1; state.apiKey = ''; resetFinished(); return render();
+    case 'web-check': state.webLogged = true; setFinished('网页连接器已绑定，可以随时开始对话'); return render();
+    case 'web-reset': state.webSelected = ''; state.webLogged = false; resetFinished(); return render();
+    case 'web-finish': return setScene('wizard');
+    case 'local-toggle-ollama': state.ollamaInstalled = !state.ollamaInstalled; return render();
+    case 'local-connect': state.localStage = 'pulling'; setTimeout(() => { state.localStage = 'done'; render(); setFinished('本地模型已接入，离线可用，不消耗 Token'); }, 900); return render();
+    case 'local-reset': state.localStage = 'idle'; resetFinished(); return render();
+    case 'free-finish': return setFinished('免费 Token 渠道已接入，默认模型已就绪');
+    case 'open-center': return setScene('center');
+    case 'import-tencent': return alert('原型演示：调用 POST /api/subscriptions/generic/tencent/import-local');
+    case 'trae-checkin': return alert('原型演示：调用 POST /api/subscriptions/trae/checkin/claim（显式点击）');
+    case 'go-web': setScene('wizard'); return setMethod('web');
+  }
+});
+$('#centerBackBtn').addEventListener('click', () => { setScene('wizard'); setMethod('free'); });
+$('#finishCenterBtn').addEventListener('click', () => setScene('center'));
+$('#finishSendBtn').addEventListener('click', () => alert('原型演示：自动续发用户刚才暂存的消息「帮我把这份季度数据整理成汇报提纲」'));
+$('#themeBtn').addEventListener('click', () => {
+  const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+  document.documentElement.setAttribute('data-theme', dark ? 'light' : 'dark');
+  $('#themeBtn').textContent = dark ? '深色预览' : '浅色预览';
+});
+render();
+</script>
+</body>
+</html>

@@ -370,6 +370,12 @@ interface TrajRow {
   completion_tokens: number | null;
   cached_tokens: number | null;
   created_at: number;
+  executed_model_id?: string | null;
+  executed_model_alias?: string | null;
+  executed_model_name?: string | null;
+  executed_platform_name?: string | null;
+  executed_platform_api_url?: string | null;
+  executed_platform_protocol?: string | null;
 }
 
 // GET /api/llm/trajectory?conversationId=&limit=&offset=  单会话轨迹（正序）
@@ -425,13 +431,14 @@ router.get('/trajectory', (req: Request, res: Response) => {
   // 会话元信息
   const conv = db.prepare(`
     SELECT c.id, c.title, c.user_id, u.username,
-      COALESCE(mo.alias, mo.model_id) AS model_alias, mo.model_id AS model_name, p.name AS platform_name
+      COALESCE(mo.alias, mo.model_id) AS model_alias, mo.model_id AS model_name, p.name AS platform_name,
+      p.api_url AS platform_api_url, p.protocol AS platform_protocol
     FROM conversation c
     LEFT JOIN user u ON u.id = c.user_id
     LEFT JOIN model mo ON mo.id = c.model_id
     LEFT JOIN platform p ON p.id = c.platform_id
     WHERE c.id = ?
-  `).get(conversationId) as { id: string; title: string; user_id?: string; username?: string; model_alias?: string; model_name?: string; platform_name?: string } | undefined;
+  `).get(conversationId) as { id: string; title: string; user_id?: string; username?: string; model_alias?: string; model_name?: string; platform_name?: string; platform_api_url?: string; platform_protocol?: string } | undefined;
   if (!conv) { res.status(404).json({ error: '会话不存在' }); return; }
   if (!canViewAllLogs(req.user!.userId) && conv.user_id !== req.user!.userId) {
     res.status(403).json({ error: '无权查看该会话轨迹', code: 'FORBIDDEN' });
@@ -443,11 +450,17 @@ router.get('/trajectory', (req: Request, res: Response) => {
   ).get(conversationId) as { c: number };
 
   const rows = db.prepare(`
-    SELECT id, role, content, tool_calls_json, tool_call_id, reasoning_content, tokens,
-      parent_tool_call_id, sub_agent_id, sub_agent_name, sub_agent_depth,
-      duration_ms, prompt_tokens, completion_tokens, cached_tokens, created_at
-    FROM message WHERE conversation_id = ?
-    ORDER BY created_at ASC, rowid ASC LIMIT ? OFFSET ?
+    SELECT m.id, m.role, m.content, m.tool_calls_json, m.tool_call_id, m.reasoning_content, m.tokens,
+      m.parent_tool_call_id, m.sub_agent_id, m.sub_agent_name, m.sub_agent_depth,
+      m.duration_ms, m.prompt_tokens, m.completion_tokens, m.cached_tokens, m.created_at,
+      m.model_id AS executed_model_id,
+      COALESCE(mo.alias, mo.model_id) AS executed_model_alias, mo.model_id AS executed_model_name,
+      p.name AS executed_platform_name, p.api_url AS executed_platform_api_url, p.protocol AS executed_platform_protocol
+    FROM message m
+    LEFT JOIN model mo ON mo.id = m.model_id
+    LEFT JOIN platform p ON p.id = mo.platform_id
+    WHERE m.conversation_id = ?
+    ORDER BY m.created_at ASC, m.rowid ASC LIMIT ? OFFSET ?
   `).all(conversationId, limit, offset) as unknown as TrajRow[];
 
   // 工具结果索引：tool_call_id -> 结果文本（tool 消息不单独成步，回连到调用上）
@@ -466,9 +479,20 @@ router.get('/trajectory', (req: Request, res: Response) => {
     const subAgent = r.sub_agent_id
       ? { id: r.sub_agent_id, name: r.sub_agent_name || '子智能体', depth: r.sub_agent_depth ?? 1, parentToolCallId: r.parent_tool_call_id || null }
       : null;
+    const executedModel = r.executed_model_id || r.executed_model_alias || r.executed_model_name
+      ? {
+          id: r.executed_model_id || '',
+          name: r.executed_model_alias || r.executed_model_name || r.executed_model_id || '',
+          modelId: r.executed_model_name || '',
+          platformName: r.executed_platform_name || '',
+          apiUrl: r.executed_platform_api_url || '',
+          protocol: r.executed_platform_protocol || '',
+        }
+      : null;
     const base = {
       id: r.id,
       createdAt: r.created_at,
+      model: executedModel,
       tokens: r.tokens || 0,
       durationMs: r.duration_ms ?? null,
       promptTokens: r.prompt_tokens ?? null,

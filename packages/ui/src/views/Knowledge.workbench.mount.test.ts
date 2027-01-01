@@ -104,7 +104,13 @@ describe('知识工作台挂载（1024 / 1440 视口模拟）', () => {
     // 默认工作区：原始资料（收件箱 + 原文只读口径可见）
     expect(text).toContain('收件箱');
     expect(text).toContain('原文');
-    expect(text).toContain('收录来源');
+    // 「收录来源」是收录弹窗标题，点击「收录」后才渲染（Element Plus dialog 懒渲染并 teleport 到 body）
+    const captureBtn = [...root.querySelectorAll('button')].find((b) => b.textContent?.trim() === '收录');
+    expect(captureBtn).toBeTruthy();
+    captureBtn!.click();
+    await nextTick();
+    await flushAll();
+    expect(document.body.textContent).toContain('收录来源');
     app.unmount();
     root.remove();
   });

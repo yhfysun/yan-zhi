@@ -148,7 +148,10 @@
       <template v-if="viewMode === 'chat'">
         <div v-for="s in chatSteps" :key="s.id" class="chat-row" :data-step="s.id">
           <div class="chat-bubble" :class="s.type">
-            <div class="chat-role">{{ s.type === 'user' ? '用户' : '助手' }}</div>
+            <div class="chat-role">
+              {{ s.type === 'user' ? '用户' : '助手' }}
+              <span v-if="s.type !== 'user' && stepModelChip(s)" class="tv-model-chip" :title="stepModelChip(s)!.tooltip">{{ stepModelChip(s)!.name }}</span>
+            </div>
             <div class="chat-text">{{ s.text || '（空）' }}</div>
           </div>
         </div>
@@ -176,6 +179,7 @@
             <span v-if="waitBefore[row.s.id]" class="step-wait" :title="'距上一步结束等待 ' + fmtDur(waitBefore[row.s.id]) + '（多为等待用户输入）'">⏳ {{ fmtDur(waitBefore[row.s.id]) }}</span>
             <span class="step-badge" :class="row.s.type">{{ typeLabel(row.s) }}</span>
             <span v-if="row.s.subAgent" class="step-sub" :title="'只看 ' + row.s.subAgent.name" @click.stop="focusSubAgent(row.s.subAgent.id)">{{ row.s.subAgent.name }}</span>
+            <span v-if="row.s.type !== 'user' && stepModelChip(row.s)" class="tv-model-chip" :title="stepModelChip(row.s)!.tooltip">{{ stepModelChip(row.s)!.name }}</span>
             <span class="sh-sum">{{ stepSummary(row.s) }}</span>
             <!-- ★ 2026-12-31 用户实报「都是第 1 轮没啥好显示的」：轮号只在轮首（用户行）标注，
                  工具/助手行改标全局步骤号 —— 行内不再重复轮号，第 N 步与右侧详情「第 X 轮 · 第 Y 步」同口径 -->
@@ -191,6 +195,7 @@
         </div>
         <div v-if="live && streamingText" class="step streaming type-assistant">
           <span class="step-badge assistant">助手</span>
+          <span v-if="stepModelChip()" class="tv-model-chip" :title="stepModelChip()!.tooltip">{{ stepModelChip()!.name }}</span>
           <span class="sh-sum">正在输出… {{ head(streamingText, 70) }}</span>
         </div>
       </template>
@@ -462,6 +467,23 @@ function fmtArgs(a: any): string {
 }
 function typeLabel(s: any): string {
   return s.type === 'user' ? '用户' : s.type === 'tool' ? '工具' : '助手';
+}
+/** 每条工具/助手记录旁的真实模型名 + hover 平台明细（优先该步实际执行的模型，回退会话模型） */
+function stepModelChip(s?: any): { name: string; tooltip: string } | null {
+  const m = s?.model;
+  const fallback = conv.value;
+  const name = String(m?.name || m?.modelId || fallback?.model_alias || fallback?.model_name || '').trim();
+  if (!name) return null;
+  const modelId = String(m?.modelId || fallback?.model_name || '').trim();
+  const platformName = String(m?.platformName || fallback?.platform_name || '').trim();
+  const apiUrl = String(m?.apiUrl || fallback?.platform_api_url || '').trim();
+  const protocol = String(m?.protocol || fallback?.platform_protocol || '').trim();
+  const lines = [`模型：${name}`];
+  if (modelId && modelId !== name) lines.push(`模型 ID：${modelId}`);
+  if (platformName) lines.push(`平台：${platformName}`);
+  if (protocol) lines.push(`协议：${protocol}`);
+  if (apiUrl) lines.push(`接口：${apiUrl}`);
+  return { name, tooltip: lines.join('\n') };
 }
 function stepSummary(s: any): string {
   if (s.type === 'tool' && s.toolCalls?.length) {
@@ -1255,6 +1277,17 @@ onMounted(load);
 .snap-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-right: 20px; }
 .snap-title { font-size: 16px; font-weight: 700; color: var(--color-text); }
 .snap-head-actions { display: flex; align-items: center; gap: 2px; }
+
+/* 每条记录旁的真实模型名（hover 看平台/接口/协议明细） */
+.tv-model-chip {
+  display: inline-flex; align-items: center; max-width: 180px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; flex: 0 0 auto;
+  font-size: 10.5px; line-height: 1.5; padding: 0 7px; border-radius: 999px;
+  color: var(--color-primary, #6366f1); background: var(--color-primary-soft, rgba(99,102,241,.1));
+  border: 1px solid color-mix(in srgb, var(--color-primary, #6366f1) 20%, transparent);
+  cursor: help;
+}
+.chat-role { display: flex; align-items: center; gap: 6px; }
 
 /* 深色模式 */
 [data-theme="dark"] .timeline, [data-theme="dark"] .chat-bubble.assistant, [data-theme="dark"] .th-search, [data-theme="dark"] .sb-pre, [data-theme="dark"] .sb-snap { background: var(--el-fill-color-blank, #181a24); }

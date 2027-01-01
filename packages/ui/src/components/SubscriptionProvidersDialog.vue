@@ -68,13 +68,21 @@
               {{ p.configured ? '编辑' : '接入' }}
             </el-button>
             <el-button
-              v-if="isTencent(p.presetKey)"
+              v-if="isTencent(p.presetKey) && tencentLocal?.found"
               size="small"
               :loading="importing === p.presetKey"
-              :disabled="!tencentLocal?.found"
               @click="importTencentLocal(p.presetKey)"
             >
               导入本机登录态
+            </el-button>
+            <el-button
+              v-if="isTencent(p.presetKey) && tencentLocal?.encrypted"
+              size="small"
+              type="primary"
+              :loading="tencentAuthStarting === p.presetKey"
+              @click="startTencentDeviceAuth(p.presetKey)"
+            >
+              官方授权登录
             </el-button>
             <el-button v-if="p.configured" size="small" type="danger" text @click="removeProvider(p)">
               删除
@@ -95,6 +103,9 @@
 
       <div v-if="tencentLocal?.found" class="provider-meta">
         本机检测到腾讯系登录态：{{ tencentLocal.account }}（有效期至 {{ formatTime(tencentLocal.expiresAt) }}）
+      </div>
+      <div v-else-if="tencentLocal?.encrypted" class="provider-meta">
+        {{ tencentLocal.reason }}
       </div>
     </div>
 
@@ -133,6 +144,8 @@ interface GenericProviderState {
 
 interface TencentLocalStatus {
   found: boolean;
+  encrypted?: boolean;
+  reason?: string;
   account?: string;
   expiresAt?: number;
 }
@@ -140,6 +153,9 @@ interface TencentLocalStatus {
 const providers = ref<GenericProviderState[]>([]);
 const tencentLocal = ref<TencentLocalStatus | null>(null);
 const importing = ref('');
+const tencentAuthStarting = ref('');
+const tencentAuthAttempt = ref('');
+let tencentAuthTimer: ReturnType<typeof setTimeout> | null = null;
 
 // ── C 类通用渠道：接入表单 ──
 const formFor = ref('');
@@ -296,6 +312,50 @@ async function startTraeAuth(): Promise<void> {
   }
 }
 
+async function startTencentDeviceAuth(presetKey: string): Promise<void> {
+  const platform = presetKey === 'codebuddy-subscription' ? 'codebuddy' : 'workbuddy';
+  tencentAuthStarting.value = presetKey;
+  try {
+    const result = await api.post<{ attemptId: string; authUrl: string }>(
+      '/subscriptions/generic/tencent/auth/start',
+      { platform },
+    );
+    if ('error' in result) { ElMessage.error(result.error); return; }
+    const popup = window.open(result.data.authUrl, '_blank', 'noopener,noreferrer');
+    if (!popup) ElMessage.warning('浏览器阻止了授权窗口，请允许弹窗后重试');
+    tencentAuthAttempt.value = result.data.attemptId;
+    void pollTencentDeviceAuth();
+  } finally {
+    tencentAuthStarting.value = '';
+  }
+}
+
+async function pollTencentDeviceAuth(): Promise<void> {
+  const attempt = tencentAuthAttempt.value;
+  if (!attempt) return;
+  const result = await api.get<{ status: string; error?: string }>(
+    `/subscriptions/generic/tencent/auth/${attempt}`,
+  );
+  if ('error' in result) {
+    tencentAuthAttempt.value = '';
+    ElMessage.error(result.error);
+    return;
+  }
+  if (result.data.status === 'pending') {
+    if (tencentAuthAttempt.value === attempt) tencentAuthTimer = setTimeout(pollTencentDeviceAuth, 1500);
+    return;
+  }
+  tencentAuthAttempt.value = '';
+  if (result.data.status === 'success') {
+    ElMessage.success('腾讯官方授权成功，模型目录已同步');
+    await loadProviders();
+    await loadTencentLocal();
+    await store.loadPlatforms();
+  } else {
+    ElMessage.error(result.data.error || '腾讯官方授权失败');
+  }
+}
+
 async function refreshTraeModels(): Promise<void> {
   traeRefreshing.value = true;
   try {
@@ -340,6 +400,9 @@ function close(): void {
   }
   stopTraePolling();
   traeAttemptId.value = '';
+  if (tencentAuthTimer) clearTimeout(tencentAuthTimer);
+  tencentAuthTimer = null;
+  tencentAuthAttempt.value = '';
   formFor.value = '';
   formApiKey.value = '';
 }

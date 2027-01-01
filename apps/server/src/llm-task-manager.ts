@@ -302,7 +302,7 @@ import {
   getPressureRuntime, shouldCheckpointEveryStep, shouldPauseTasksForPressure,
 } from './services/system-pressure.js';
 import {
-  isNetworkFailure, probeNetworkReachable, abortableDelay,
+  isNetworkFailure, probeNetworkReachable, isLocalNetworkReachable, abortableDelay,
 } from './services/network-recovery.js';
 import {
   claimTaskLease, renewTaskLease, releaseTaskLease, isLeaseEnabled,
@@ -444,6 +444,16 @@ export function isStreamUnterminated(p: {
   // ② 主判据：无终态 → 未收尾（含"只有半截 reasoning、无正文"这一最典型形态）
   return true;
 }
+
+/**
+ * 单次任务故障转移最多尝试的候选数（含当前模型）：当前 + 1 个备用。
+ *
+ * ★ 2027-01-01 用户实报「每个模型等 30s，要切多少次」：未配置显式候选池时 L4 autoPool
+ *   会把全部生效模型（开发库 12 个）塞进故障转移链，免费模型不稳定时逐个超时串行试，
+ *   一次对话能卡几分钟并连续触发切换事件。限制为 1 次备用切换，失败即快速给出可行动错误，
+ *   由用户重新配置模型，而不是后台无止境轮换。
+ */
+const MAX_FAILOVER_CANDIDATES = 2;
 
 /**
  * 模型调用失败是否该走「候选池故障转移」（换一个候选模型重试本轮）。
@@ -3073,9 +3083,10 @@ export function getTasksPausedByResourcePressure(userId?: string): number {
  * 网络重试用尽后的任务级恢复：把任务标成“网络异常暂停”，探测原模型接口；
  * 连通后自动恢复并让调用方重试当前步骤。手动恢复/中止可随时接管。
  */
-async function pauseAndWaitForNetworkRecovery(task: LlmTask, apiUrl: string | null | undefined): Promise<void> {
+async function pauseAndWaitForNetworkRecovery(task: LlmTask, _apiUrl?: string | null): Promise<void> {
   pauseTask(task.id, 'network_unavailable');
-  const probeUrl = String(apiUrl || process.env.YZ_NETWORK_RECOVERY_PROBE_URL || 'https://www.baidu.com');
+  // 只探测本机公网：模型自身不通时不应让任务无限停在「等待网络恢复」。
+  const probeUrl = process.env.YZ_NETWORK_RECOVERY_PROBE_URL || process.env.YZ_PUBLIC_NETWORK_PROBE_URL || 'https://www.baidu.com';
   let delayMs = 1_500;
   while (true) {
     if (task.abortController.signal.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -3095,6 +3106,20 @@ async function pauseAndWaitForNetworkRecovery(task: LlmTask, apiUrl: string | nu
     }
     await abortableDelay(delayMs, task.abortController.signal);
     delayMs = Math.min(5_000, delayMs + 1_000);
+  }
+}
+
+/**
+ * 模型网络失败收口：本机公网正常 ⇒ 是模型服务侧不通，快速失败并引导重新配置模型；
+ * 只有本机确实断网才交给「网络异常暂停」等待恢复。
+ */
+async function failFastIfModelUnreachable(task: LlmTask): Promise<void> {
+  if (await isLocalNetworkReachable({ signal: task.abortController.signal })) {
+    const err: any = new Error(
+      '模型服务不可达（本机网络正常，问题在模型平台侧）。请点击底部模型下拉框 →「配置模型」，任选 Trae CN 官方授权 / 免费 Token / API Key 接入可用模型，或切换其它可用模型后重试。',
+    );
+    err.code = 'MODEL_UNREACHABLE';
+    throw err;
   }
 }
 
@@ -4958,7 +4983,7 @@ async function runReActLoop(task: LlmTask, params: {
           { userId, agentId: params.agentId ?? null },
           model.id,
           'llm',
-        );
+        ).slice(0, MAX_FAILOVER_CANDIDATES);
     let failoverCursor = 0;
     /** 换到链上下一个候选模型并重建 client；无可换返回 null */
     const switchToNextModel = (): string | null => {
@@ -5748,7 +5773,8 @@ async function runReActLoop(task: LlmTask, params: {
                 continue;
               }
               if (isNetworkFailure(e)) {
-                logger.warn(`[llm-task] 候选池与请求重试均因网络失败耗尽，进入网络暂停 conv=${task.conversationId}`);
+                await failFastIfModelUnreachable(task);
+                logger.warn(`[llm-task] 候选池与请求重试均因网络失败耗尽，本机断网进入网络暂停 conv=${task.conversationId}`);
                 await pauseAndWaitForNetworkRecovery(task, String(platform.apiUrl || ''));
                 const fromModelId = model.id;
                 failoverCursor = 0;
@@ -9782,7 +9808,7 @@ async function runSubAgentImpl(
   // 父任务（对话）模型 model.id 作为链首；只有它**真的失败**才沿候选池换下一个。
   // 当用户给子智能体配了池时，池作为父模型用不了时的后备，不抢父模型位。
   // client 在下方 5471 行以 `let` 声明，便于换模型时重建。
-  const subFailoverChain = resolveFailoverChain(db, { userId: task.userId, agentId: resolvedId }, model?.id ?? '', 'llm');
+  const subFailoverChain = resolveFailoverChain(db, { userId: task.userId, agentId: resolvedId }, model?.id ?? '', 'llm').slice(0, MAX_FAILOVER_CANDIDATES);
   let subFailoverCursor = 0;
   const switchSubModel = (): string | null => {
     while (subFailoverCursor + 1 < subFailoverChain.length) {
@@ -10265,7 +10291,8 @@ async function runSubAgentImpl(
             continue; // 用新模型重跑本轮（streamOk 仍 false，循环继续）
           }
           if (isNetworkFailure(e)) {
-            logger.warn(`[sub-agent] 网络重试耗尽，进入网络暂停 sub=${resolvedId} conv=${task.conversationId}`);
+            await failFastIfModelUnreachable(task);
+            logger.warn(`[sub-agent] 网络重试耗尽，本机断网进入网络暂停 sub=${resolvedId} conv=${task.conversationId}`);
             await pauseAndWaitForNetworkRecovery(task, String(platform.apiUrl || ''));
             const fromModelId = model.id;
             subFailoverCursor = 0;

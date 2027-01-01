@@ -679,7 +679,7 @@ function unwrap<T>(response: any): T {
     const err = response.error;
     throw new Error(typeof err === 'string' ? err : (err.message || '请求失败'));
   }
-  return (response?.data ?? response) as T;
+  return response?.data as T;
 }
 
 function setMessage(message: string, isError = false): void {

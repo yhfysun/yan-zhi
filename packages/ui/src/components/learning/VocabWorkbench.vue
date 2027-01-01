@@ -717,7 +717,7 @@ const roundWrongQuestions = computed(() => {
 
 function unwrap<T>(result: any): T {
   if (result?.error) throw new Error(String(result.error));
-  return (result?.data ?? result) as T;
+  return result?.data as T;
 }
 
 function stateLabel(state: string): string {

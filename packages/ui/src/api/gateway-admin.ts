@@ -102,63 +102,64 @@ export interface ContractorSavingsView {
 }
 
 export const gatewayAdminApi = {
+  // ★ api.get<T> 返回 { data: T } | ApiError，T 是后端 { data: T } 里的 payload 本身（见 api/client.ts）
   async contractorSavings(): Promise<ContractorSavingsView | null> {
-    const res = await api.get<{ data: ContractorSavingsView }>('/admin/gateway/contractor-savings');
-    return 'data' in res ? res.data.data : null;
+    const res = await api.get<ContractorSavingsView | null>('/admin/gateway/contractor-savings');
+    return 'error' in res ? null : (res.data ?? null);
   },
   async accounts(): Promise<GatewayAccount[]> {
-    const res = await api.get<{ data: GatewayAccount[] }>('/admin/gateway/accounts');
-    return 'data' in res ? res.data.data : [];
+    const res = await api.get<GatewayAccount[]>('/admin/gateway/accounts');
+    return !('error' in res) && Array.isArray(res.data) ? res.data : [];
   },
   createAccount(body: { name: string; balanceCny?: number; enforceBalance?: boolean; notes?: string }) {
-    return api.post<{ data: GatewayAccount }>('/admin/gateway/accounts', body);
+    return api.post<GatewayAccount>('/admin/gateway/accounts', body);
   },
   updateAccount(id: string, body: Partial<Pick<GatewayAccount, 'name' | 'status' | 'notes' | 'enforceBalance'>>) {
-    return api.patch<{ data: GatewayAccount }>(`/admin/gateway/accounts/${id}`, body);
+    return api.patch<GatewayAccount>(`/admin/gateway/accounts/${id}`, body);
   },
   deleteAccount(id: string) {
     return api.delete(`/admin/gateway/accounts/${id}`);
   },
   adjustAccount(id: string, amountCny: number, note: string) {
-    return api.post<{ data: { account: GatewayAccount; entry: GatewayAccountEntry } }>(
+    return api.post<{ account: GatewayAccount; entry: GatewayAccountEntry }>(
       `/admin/gateway/accounts/${id}/adjustments`,
       { amountCny, note },
     );
   },
   async entries(id: string): Promise<GatewayAccountEntry[]> {
-    const res = await api.get<{ data: GatewayAccountEntry[] }>(`/admin/gateway/accounts/${id}/entries`);
-    return 'data' in res ? res.data.data : [];
+    const res = await api.get<GatewayAccountEntry[]>(`/admin/gateway/accounts/${id}/entries`);
+    return !('error' in res) && Array.isArray(res.data) ? res.data : [];
   },
   async keys(accountId?: string): Promise<GatewayAdminKey[]> {
     const query = accountId ? `?accountId=${encodeURIComponent(accountId)}` : '';
-    const res = await api.get<{ data: GatewayAdminKey[] }>(`/admin/gateway/keys${query}`);
-    return 'data' in res ? res.data.data : [];
+    const res = await api.get<GatewayAdminKey[]>(`/admin/gateway/keys${query}`);
+    return !('error' in res) && Array.isArray(res.data) ? res.data : [];
   },
   createKey(body: Record<string, unknown>) {
-    return api.post<{ data: GatewayAdminKey & { key: string } }>('/admin/gateway/keys', body);
+    return api.post<GatewayAdminKey & { key: string }>('/admin/gateway/keys', body);
   },
   updateKey(id: string, body: Record<string, unknown>) {
-    return api.patch<{ data: GatewayAdminKey }>(`/admin/gateway/keys/${id}`, body);
+    return api.patch<GatewayAdminKey>(`/admin/gateway/keys/${id}`, body);
   },
   deleteKey(id: string) {
     return api.delete(`/admin/gateway/keys/${id}`);
   },
   async models(): Promise<GatewayPriceModel[]> {
-    const res = await api.get<{ data: GatewayPriceModel[] }>('/admin/gateway/models');
-    return 'data' in res ? res.data.data : [];
+    const res = await api.get<GatewayPriceModel[]>('/admin/gateway/models');
+    return !('error' in res) && Array.isArray(res.data) ? res.data : [];
   },
   async prices(): Promise<GatewayModelPrice[]> {
-    const res = await api.get<{ data: GatewayModelPrice[] }>('/admin/gateway/prices');
-    return 'data' in res ? res.data.data : [];
+    const res = await api.get<GatewayModelPrice[]>('/admin/gateway/prices');
+    return !('error' in res) && Array.isArray(res.data) ? res.data : [];
   },
   savePrice(body: Record<string, unknown>) {
-    return api.put<{ data: GatewayModelPrice }>('/admin/gateway/prices', body);
+    return api.put<GatewayModelPrice>('/admin/gateway/prices', body);
   },
   deletePrice(id: string) {
     return api.delete(`/admin/gateway/prices/${id}`);
   },
   previewPriceSync(body: { platformId?: string; providerKey?: string; markupPercent?: number }) {
-    return api.post<{ data: GatewayPriceSyncPreview }>('/admin/gateway/prices/sync/preview', body);
+    return api.post<GatewayPriceSyncPreview>('/admin/gateway/prices/sync/preview', body);
   },
   applyPriceSync(body: {
     platformId?: string;
@@ -167,7 +168,7 @@ export const gatewayAdminApi = {
     overwriteSale?: boolean;
     selectedKeys?: string[];
   }) {
-    return api.post<{ data: { applied: number; preview: GatewayPriceSyncPreview } }>(
+    return api.post<{ applied: number; preview: GatewayPriceSyncPreview }>(
       '/admin/gateway/prices/sync/apply',
       body,
     );

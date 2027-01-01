@@ -105,7 +105,9 @@
                 <AgentAvatar :id="messageAgent(vr.round.finalAssistant).id" :name="messageAgent(vr.round.finalAssistant).name" :avatar="messageAgent(vr.round.finalAssistant).avatar" :icon-size="15" />
               </span>
               <span class="agent-card-name">{{ messageAgent(vr.round.finalAssistant).name }}</span>
-              <span v-if="messageModelName(vr.round.finalAssistant)" class="agent-card-model">{{ messageModelName(vr.round.finalAssistant) }}</span>
+              <el-tooltip v-if="messageModelName(vr.round.finalAssistant)" :content="messageModelHover(vr.round.finalAssistant)" placement="top" :show-after="150">
+                <span class="agent-card-model">{{ messageModelName(vr.round.finalAssistant) }}</span>
+              </el-tooltip>
               <span v-if="vr.round.finalAssistant?.createdAt" class="agent-card-time">{{ formatTime(vr.round.finalAssistant.createdAt) }}</span>
             </div>
             <div v-show="collapsedMessages[vr.round.finalAssistant?.id || '']" class="msg-collapsed-placeholder">
@@ -444,13 +446,15 @@
                     </div>
                     <template v-if="vr.round.finalAssistant?.content">
                       <div class="msg-content" v-html="renderRoundContent(vr.round.finalAssistant.content)" @click="handleContentClick" @dblclick="handleContentDblClick" @contextmenu="handleContentContextMenu"></div>
-                      <PlatformConfigCard
+                      <ModelOnboardingWizard
                         v-if="parseConfigCard(vr.round.finalAssistant.content)"
                         :mode="parseConfigCard(vr.round.finalAssistant.content)!.mode"
                         :platform="getEditPlatform(vr.round.finalAssistant.content)"
                         :reason="getEditReason(vr.round.finalAssistant.content)"
                         class="msg-config-card"
                         @saved="onConfigSaved"
+                        @resend="onConfigResend"
+                        @open-free-center="openFreeTokenCenter"
                       />
                       <!-- 数据图表/明细（data_query_view 契约）：内嵌在当前助手消息里；看板是多个图表组件的集合，不在这里 -->
                       <div
@@ -917,7 +921,7 @@ import SkeletonList from '../common/SkeletonList.vue';
 import { useCodeStore } from '../../stores/code';
 import { activeMode, allModeDefs } from '../../stores/mode';
 import { transitionsFor } from '../../stores/modeTransitions';
-import PlatformConfigCard from '../PlatformConfigCard.vue';
+import ModelOnboardingWizard from '../model-onboarding/ModelOnboardingWizard.vue';
 import SubAgentRoundView from './SubAgentRoundView.vue';
 import DeliverableFileCard from './DeliverableFileCard.vue';
 import ConversationImageStrip from './ConversationImageStrip.vue';
@@ -968,7 +972,7 @@ import {
 import { splitUserContent, type UserAttachment, type UserQuotedLink } from '../../utils/user-attachments';
 import { researchActionOf, researchToolName } from '../../utils/research-sources';
 import { exportMarkdownDocx, absoluteMediaSrc, mediaOfTool, type MediaTarget } from '../../composables/useMediaPreview';
-import { resolveModelDisplayName } from '../../utils/model-display';
+import { resolveModelDisplayName, resolveModelHoverInfo } from '../../utils/model-display';
 import { sanitizeUserFacingError } from '../../utils/user-facing-errors';
 import { firstLocalPath } from '../../utils/file-open';
 import { resolveMessageAgent } from '../../utils/message-agent';
@@ -979,7 +983,7 @@ const {
   renderMarkdown, renderAssistantMarkdown, handleContentClick, handleContentDblClick, handleContentContextMenu,
   copyMsg, editMsg, quoteMsg, distillUserMsg, delMsg, forkFrom,
   openSnapshotDialog, isLastRoundStreaming, getStreamingStep, parseConfigCard, getEditPlatform,
-  getEditReason, onConfigSaved, expandedReasoning, toggleReasoning, expandedAgentProcess,
+  getEditReason, onConfigSaved, send, expandedReasoning, toggleReasoning, expandedAgentProcess,
   toggleAgentProcess, expandedStepTools, toggleStepTools, getStepToolGroupClass, isStepToolsRunning,
   isStepToolsError, toggleTool, getStepToolStatusClass, getStepToolResult, isStepToolError, resolveToolDisplay,
   resolveToolArgs, toolTargetHint, expandedTools, toggleToolGroup, getToolGroupStatusClass, isToolGroupRunning,
@@ -1188,6 +1192,13 @@ const currentConvModel = computed(() => {
 function messageModelName(msg?: { modelId?: string } | null): string {
   const perMsg = resolveModelDisplayName(modelDisplayModels.value, msg?.modelId);
   return perMsg || currentConvModel.value;
+}
+
+/** hover 显示真实模型名、模型 ID、所属平台与接口地址（无平台数据时只显示模型名） */
+function messageModelHover(msg?: { modelId?: string } | null): string {
+  const ref = msg?.modelId || (store.conversations as Array<{ id: string; modelId?: string }>)
+    .find((c) => c.id === store.currentConvId)?.modelId;
+  return resolveModelHoverInfo(modelDisplayModels.value, platformStore.platforms as any, ref)?.tooltip || '';
 }
 
 /** 消息头智能体身份：消息/会话 agent_id 先按模式归位，再按 消息 → 会话 → 模式主智能体 解析 */
@@ -1523,6 +1534,30 @@ function applyDevExample(text: string) {
 }
 const document = window.document;
 const router = useRouter();
+
+function openFreeTokenCenter() {
+  void router.push('/free-token-center');
+}
+
+/** 接入完成后按用户显式点击续发刚才暂存的提问（先清掉引导消息，避免消息流重复） */
+async function onConfigResend() {
+  const msgs = store.currentMessages;
+  const lastUser = [...msgs].reverse().find((m) => m.role === 'user');
+  const guide = [...msgs].reverse().find((m) => m.role === 'assistant' && typeof m.content === 'string' && m.content.includes('[[PLATFORM_CONFIG:'));
+  const content = typeof lastUser?.content === 'string' ? lastUser.content.trim() : '';
+  if (!content) { ElMessage.info('没有可续发的提问，请直接输入内容'); return; }
+  try {
+    if (guide) await delMsg(guide);
+    if (lastUser) await delMsg(lastUser);
+  } catch {
+    // 删除旧消息失败不阻断：填回输入框让用户手动点发送，绝不自动重复发送
+    input.value = content;
+    ElMessage.info('已把刚才的问题填回输入框，请点发送');
+    return;
+  }
+  input.value = content;
+  await send();
+}
 
 // ask_user / confirm_user 表单出现时自动滚动到底部
 watch(

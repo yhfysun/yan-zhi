@@ -332,6 +332,14 @@ export function resolveReasoningField(m: {
  */
 export const MAX_KEY_SWAPS = 3;
 
+/** 单次模型请求「建连 → 响应头」超时（15s，可用 YANZHI_LLM_CONNECT_TIMEOUT_MS 覆盖，0 = 关闭） */
+export const DEFAULT_LLM_CONNECT_TIMEOUT_MS = 15_000;
+export function resolveLlmConnectTimeoutMs(): number {
+  const raw = typeof process !== 'undefined' ? process.env?.YANZHI_LLM_CONNECT_TIMEOUT_MS : undefined;
+  const n = Number(raw);
+  return raw !== undefined && raw !== '' && Number.isFinite(n) && n >= 0 ? n : DEFAULT_LLM_CONNECT_TIMEOUT_MS;
+}
+
 /**
  * 已探明的「平台 + 模型 → 输出 token 上限」进程内缓存。
  * ★ LlmClient 每轮调用都新建实例 ⇒ 缓存只能挂模块级，否则每次都要先吃一个 400。
@@ -667,6 +675,50 @@ export class LlmClient {
     return fetch(input, init);
   }
 
+  /**
+   * 单次模型请求「建连 → 响应头」超时：15s（2027-01-01）。
+   * ★ 为什么必须有显式上限：Node/undici 默认 connectTimeout 10s，配合 core 3 次网络重试
+   *   + 候选池 2 个模型 = 6 次尝试 + 退避，实测模型侧不通时用户要等 1 分 13 秒才看到失败。
+   *   收口为 15s × 2 次（当前 + 1 备用）≈ 30s 快速失败，直接引导重新配置模型。
+   *   环境变量 `YANZHI_LLM_CONNECT_TIMEOUT_MS` 可覆盖，设 0 = 关闭。
+   */
+  private async upstreamFetch(
+    kind: UpstreamKind,
+    body: any,
+    options?: { signal?: AbortSignal; anthropic?: boolean; apiKey?: string },
+  ): Promise<Response> {
+    const timeoutMs = resolveLlmConnectTimeoutMs();
+    if (timeoutMs <= 0) return this.upstreamFetchOnce(kind, body, options);
+    const controller = new AbortController();
+    let timedOut = false;
+    const outer = options?.signal;
+    const onAbort = () => controller.abort(outer?.reason);
+    if (outer) {
+      if (outer.aborted) controller.abort(outer.reason);
+      else outer.addEventListener('abort', onAbort, { once: true });
+    }
+    const timeoutLabel = timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)}s` : `${timeoutMs}ms`;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort(new Error(`ETIMEDOUT connect timeout ${timeoutMs}ms`));
+    }, timeoutMs);
+    timer.unref?.();
+    try {
+      // 收到响应头即解除计时：后续 SSE 流读取由 stream.ts 的 idle/firstByte 超时负责，不受影响。
+      return await this.upstreamFetchOnce(kind, body, { ...options, signal: controller.signal });
+    } catch (e: any) {
+      if (timedOut && !outer?.aborted) {
+        throw new Error(
+          `连接超时（ETIMEDOUT, ${timeoutLabel}）：上游 ${this.describeUrl(kind)} 无响应，请重新配置模型或切换可用模型`,
+        );
+      }
+      throw e;
+    } finally {
+      clearTimeout(timer);
+      outer?.removeEventListener('abort', onAbort);
+    }
+  }
+
   /** 统一 POST：有代理走后端 /api/llm/<path>（body 包 platformId + payload），无则直连上游。
    *
    * ★★ 参数是**接口种类**（`'chat' | 'messages' | 'responses' | ...`），**不是路径字符串**。
@@ -675,7 +727,7 @@ export class LlmClient {
    *   而症状是"平台连不上"而不是"路径错了"，极难排查。
    *   ⇒ 全仓**只有** `api-path.ts` 知道 URL 长什么样，这里只说"我要调哪类接口"。
    */
-  private async upstreamFetch(
+  private async upstreamFetchOnce(
     kind: UpstreamKind,
     body: any,
     options?: { signal?: AbortSignal; anthropic?: boolean; apiKey?: string },
@@ -782,10 +834,10 @@ export class LlmClient {
         const sig = opts?.signal;
         if (sig?.aborted || e?.name === 'AbortError') throw e;
         const msg = e?.message || '';
-        if (attempt < retries && /fetch failed|network|ETIMEDOUT|ECONNRESET|socket hang up|terminated/i.test(msg)) {
-          await new Promise((r) => setTimeout(r, (attempt + 1) * 1500));
-          continue;
-        }
+        // ★ 网络/建连失败不在此重试（2027-01-01）：候选池已提供 2 次机会（当前 + 1 备用），
+        //   单次 15s 超时 × 2 = 30s 快速失败。此前 retries=2 使每个候选重试 3 次，
+        //   实测 2 候选 × 3 次 × ~10s + 退避 ≈ 73s 才报错，体验极差。
+        //   429/5xx 的 HTTP 状态重试仍走下方 `attempt < retries`，不受影响。
         throw e;
       }
       // ★ 鉴权失败 → 换下一把 Key。不等待：换 Key 与退避是两件事，池里有活 Key 应立即见效。

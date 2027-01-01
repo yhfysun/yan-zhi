@@ -17,6 +17,7 @@ import {
 } from '../services/usage-ledger.js';
 import { db } from '../db.js';
 import { getLocalUsageWindows } from '../services/usage-windows.js';
+import { computeFreeTierSavings } from '../services/free-tier-savings.js';
 import type { CostBudgetConfig, TaskBudgetConfig } from '@yan-zhi/shared';
 
 const router = Router();
@@ -126,6 +127,13 @@ router.put('/conversation/:id/notice-mute', (req: Request, res: Response) => {
   const muted = Boolean((req.body as any)?.muted);
   setConversationNoticeMuted(convId, muted);
   return res.json({ data: { conversationId: convId, noticeMuted: muted } });
+});
+
+// GET /api/cost-budget/free-tier-savings —— 官方免费额度省钱账（2026-12-31 方案 P0）。
+// 2027-01-01 主线内建「免费 Token 中心」恢复只读路由：插件 free-ai-quota 被 edition 排除，
+// 打包版不能只依赖插件侧 stats。复用仍在的 computeFreeTierSavings，零 schema 迁移。
+router.get('/free-tier-savings', (_req: Request, res: Response) => {
+  res.json({ data: computeFreeTierSavings(_req.user!.userId) });
 });
 
 export default router;

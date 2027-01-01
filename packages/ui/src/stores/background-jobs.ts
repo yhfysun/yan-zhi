@@ -72,7 +72,7 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
     try {
       const result: any = await api.post<any>(`/background-jobs/${encodeURIComponent(jobId)}/control`, { operation });
       if (result?.error) return { ok: false, error: String(result.error) };
-      const data = result?.data || result || {};
+      const data = result?.data || {};
       const job = data.job || result?.job;
       if (job) {
         const convId = String(job.conversationId || '');
@@ -92,7 +92,7 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
     try {
       const result: any = await api.post<any>(`/background-jobs/${encodeURIComponent(jobId)}/wake`, {});
       if (result?.error) return { ok: false, error: String(result.error) };
-      const data = result?.data || result || {};
+      const data = result?.data || {};
       const job = data.job;
       if (job) {
         const convId = String(job.conversationId || '');

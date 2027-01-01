@@ -39,6 +39,11 @@ describe('资讯订阅与日报 UI 契约', () => {
     expect(DIALOG).toMatch(/return \(r as \{ data: T \}\)\.data/);
   });
 
+  it('★ 日报为空或结构不完整时不得让模板抛错打断整个弹窗渲染', () => {
+    expect(DIALOG).toMatch(/v-if="digest\?\.stats"/);
+    expect(DIALOG).toMatch(/!digest \|\| !digest\.sections\?\.length/);
+  });
+
   it('添加源时明确 https 与内网限制（与后端 parseSourceInput 同口径）', () => {
     expect(DIALOG).toContain('必须 https，不能是内网地址');
     expect(DIALOG).toContain('/news/sources');

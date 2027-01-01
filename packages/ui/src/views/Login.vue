@@ -30,7 +30,7 @@
         </template>
         <template v-else-if="step === 'changePwd'">
           <h2>设置新密码</h2>
-          <p>账号 <b>{{ authStore.user?.username }}</b> 首次登录，请设置新密码，下次登录即用</p>
+          <p>账号 <b>{{ authStore.user?.username || authStore.pendingSetupUsername }}</b> 尚未设置密码，设置后即可进入</p>
         </template>
       </div>
 
@@ -40,7 +40,7 @@
       </div>
 
       <div class="auth-body">
-      <div v-if="isLogin && step !== 'changePwd' && demoAccounts.length" class="demo-login-picker">
+      <div v-if="isLogin && step !== 'changePwd' && showDemoAccounts && demoAccounts.length" class="demo-login-picker">
         <span class="demo-login-label">体验账号</span>
         <el-select
           v-model="selectedDemoKey"
@@ -57,8 +57,8 @@
           />
         </el-select>
       </div>
-      <!-- 二段式步骤指示（第二步改密时显示）：登录验证 ✓ → 设置密码 -->
-      <div v-if="step === 'changePwd'" class="step-indicator" aria-label="进度">
+      <!-- 二段式步骤指示：仅「已登录但强制改密」显示；空密码账号直达改密不自动登录，不显示登录验证 ✓ -->
+      <div v-if="step === 'changePwd' && !authStore.loginPasswordUnset" class="step-indicator" aria-label="进度">
         <span class="step-item done"><i class="step-dot"><el-icon><Check /></el-icon></i><span>登录验证</span></span>
         <span class="step-bar" />
         <span class="step-item active"><i class="step-dot">2</i><span>设置密码</span></span>
@@ -234,14 +234,14 @@
       <el-form v-if="step === 'changePwd'" @submit.prevent="submitChangePwd" class="auth-form change-form">
         <div class="account-chip">
           <el-icon><User /></el-icon>
-          <span>{{ authStore.user?.username }}</span>
+          <span>{{ authStore.user?.username || authStore.pendingSetupUsername }}</span>
           <span class="chip-tag">首次登录</span>
         </div>
         <el-form-item>
           <el-input v-model="newPwd" type="password" placeholder="设置新密码（至少 6 位）" size="large" show-password :prefix-icon="Lock" />
         </el-form-item>
         <el-form-item>
-          <el-input v-model="newPwd2" type="password" placeholder="再次输入新密码" size="large" show-password :prefix-icon="Lock" @keyup.enter="submitChangePwd" />
+          <el-input ref="confirmPwdInput" v-model="newPwd2" type="password" placeholder="再次输入新密码" size="large" show-password :prefix-icon="Lock" @keyup.enter="submitChangePwd" />
         </el-form-item>
         <transition name="form-fade">
           <el-alert v-if="changePwdError" :title="changePwdError" type="error" show-icon :closable="false"></el-alert>
@@ -284,7 +284,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { User, Lock, Message, ArrowLeft, ArrowRight, Check, Iphone, Key } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
@@ -308,6 +308,8 @@ import {
   isElectron,
   isShellMode,
   isCapacitor,
+  hasLocalBackend,
+  hasRemoteBackendConfigured,
 } from '../api/client';
 import { api } from '../api/client';
 
@@ -330,6 +332,9 @@ type DemoAccountOption = {
   workspaceName: string;
 };
 const demoAccounts = ref<DemoAccountOption[]>([]);
+// ★ 体验账号只属于网络版（线上 Web / 连远程后端的壳与移动版）；
+//   本地内嵌后端（桌面完整包 / 移动本机模式）不需要体验账号下拉。
+const showDemoAccounts = !hasLocalBackend && !(isCapacitor && !hasRemoteBackendConfigured());
 const selectedDemoKey = ref('');
 const branding = ref<WorkspaceBranding | null>(null);
 const brandLogo = computed(() => resolveWorkspaceAssetUrl(branding.value?.logoUrl) || defaultLogo);
@@ -444,6 +449,15 @@ async function applyEnterpriseSelection(): Promise<void> {
 }
 
 onMounted(async () => {
+  // 从主界面被改密闸弹回 /login（或刷新页面仍带 token0）时直接进入设置密码步骤，
+  // 空密码首次登录时继续沿用登录框里填过的密码预填，用户只需填确认密码。
+  if (authStore.mustChangePassword) {
+    newPwd.value = authStore.loginPasswordUnset ? authStore.pendingPassword : '';
+    newPwd2.value = '';
+    changePwdError.value = '';
+    step.value = 'changePwd';
+    if (newPwd.value) nextTick(() => confirmPwdInput.value?.focus());
+  }
   await loadWorkspaceOptions();
   const slug = slugFromLocation();
   if (slug) {
@@ -478,18 +492,20 @@ onMounted(async () => {
     return;
   }
   authReady.value = true;
-  try {
-    const demo = await api.get<{ accounts: DemoAccountOption[] }>('/promo/demo-accounts');
-    if ('data' in demo) {
-      demoAccounts.value = demo.data?.accounts || [];
-      const requested = String(router.currentRoute.value.query.demo || '').trim();
-      if (requested) {
-        const account = demoAccounts.value.find((item) => item.key === requested || item.username === requested);
-        if (account) applyDemoAccount(account.key);
+  if (showDemoAccounts) {
+    try {
+      const demo = await api.get<{ accounts: DemoAccountOption[] }>('/promo/demo-accounts');
+      if ('data' in demo) {
+        demoAccounts.value = demo.data?.accounts || [];
+        const requested = String(router.currentRoute.value.query.demo || '').trim();
+        if (requested) {
+          const account = demoAccounts.value.find((item) => item.key === requested || item.username === requested);
+          if (account) applyDemoAccount(account.key);
+        }
       }
+    } catch {
+      /* 体验账号接口不可用时不阻塞正常登录 */
     }
-  } catch {
-    /* 体验账号接口不可用时不阻塞正常登录 */
   }
   try {
     const r = await api.get<{ enabled: boolean }>('/auth/oidc/config');
@@ -660,6 +676,7 @@ onUnmounted(() => {
 const step = ref<'account' | 'changePwd'>('account');
 const newPwd = ref('');
 const newPwd2 = ref('');
+const confirmPwdInput = ref<{ focus: () => void } | null>(null);
 const changingPwd = ref(false);
 const changePwdError = ref('');
 function backToLogin() {
@@ -675,11 +692,23 @@ async function submitChangePwd() {
   if (newPwd.value.length < 6) { changePwdError.value = '新密码至少 6 位'; return; }
   if (newPwd.value !== newPwd2.value) { changePwdError.value = '两次输入的密码不一致'; return; }
   changingPwd.value = true;
-  const r = await api.post('/auth/change-password', { newPassword: newPwd.value });
+  // 空密码账号跳过来不自动登录：用账号 + 新密码一次性设置，成功后才签发正式 token。
+  const ok = authStore.loginPasswordUnset
+    ? await authStore.setInitialPassword(authStore.user?.username || authStore.pendingSetupUsername, newPwd.value)
+    : await (async () => {
+        const r = await api.post('/auth/change-password', { newPassword: newPwd.value });
+        if ('error' in r) { changePwdError.value = r.error; return false; }
+        return true;
+      })();
   changingPwd.value = false;
-  if ('error' in r) { changePwdError.value = r.error; return; }
+  if (!ok) {
+    if (authStore.loginPasswordUnset) changePwdError.value = authStore.error || '设置密码失败';
+    return;
+  }
   ElMessage.success('密码已设置，欢迎回来');
   authStore.mustChangePassword = false;
+  authStore.loginPasswordUnset = false;
+  authStore.pendingPassword = '';
   // 同 submit：身份切换后整页重载，确保各 store 以已设密码的真实账号重新初始化。
   window.location.hash = '#/chat';
   window.location.reload();
@@ -746,8 +775,15 @@ async function submit() {
         inviteCode: inviteCode.value.trim() || undefined,
       });
   if (ok && authStore.mustChangePassword) {
-    // 首次登录（默认管理员密码为空）：先设置新密码再进入
+    // 首次登录（默认管理员密码为空）：直接进设置密码页；
+    // 登录时填的密码预填到「新密码」，用户只需再填一次确认密码。
+    const prefill = authStore.loginPasswordUnset ? password.value : '';
+    newPwd.value = prefill;
+    newPwd2.value = '';
+    changePwdError.value = '';
+    password.value = '';
     step.value = 'changePwd';
+    if (prefill) nextTick(() => confirmPwdInput.value?.focus());
     return;
   }
   if (ok) {

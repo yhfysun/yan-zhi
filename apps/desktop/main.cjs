@@ -2561,18 +2561,21 @@ function writeHostConfig(patch) {
 }
 
 /**
- * 共享模式 env：host-config 配了 multi 才注入 YZ_AUTH_MODE=multi。
+ * 本地内嵌后端 env：host-config 配了 multi 才注入 YZ_AUTH_MODE=multi。
  * 后端据此启用 JWT 登录 / RBAC / 用户隔离（见 apps/server/src/rbac.ts getAuthMode）。
  * 不配 = guest 单机模式，行为与历史版本完全一致。
+ * ★ 体验账号只属于线上网络版：本地内嵌后端（含局域网共享主机）一律 YZ_DEMO_ACCOUNTS=0，
+ *   不种体验账号/体验空间，登录页下拉也只在线上客户端显示。
  * ★ 函数而非常量：startServer 每次（重）启动都要现读，设置页切完档重启即生效。
  */
 function sharedModeEnv() {
   const mode = effectiveAuthMode();
+  const env = { YZ_DEMO_ACCOUNTS: '0' };
   if (mode === 'multi') {
     console.log('[共享服务] multi 模式：后端将以 YZ_AUTH_MODE=multi 启动（同事需账号登录）');
-    return { YZ_AUTH_MODE: mode };
+    return { ...env, YZ_AUTH_MODE: mode };
   }
-  return {};
+  return env;
 }
 
 function effectiveAuthMode() {

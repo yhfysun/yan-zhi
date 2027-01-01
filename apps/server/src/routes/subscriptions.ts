@@ -9,7 +9,14 @@ import {
   findGenericPlatform,
   isGenericSubscriptionPresetKey,
 } from '../services/subscription-generic-adapter.js';
-import { ensureTencentFromLocal, readLocalTencentAuth } from '../services/subscription-tencent-local.js';
+import {
+  ensureTencentFromAuth,
+  ensureTencentFromLocal,
+  inspectLocalTencentAuth,
+  pollTencentDeviceLogin,
+  readLocalTencentAuth,
+  startTencentDeviceLogin,
+} from '../services/subscription-tencent-local.js';
 import { syncTraeModels } from '../services/subscription-trae.js';
 import { listSubscriptionAdapterPresetKeys } from '../services/subscription-adapters.js';
 import {
@@ -175,6 +182,11 @@ router.delete('/generic/platform/:presetKey', (req: Request, res: Response) => {
 
 router.get('/generic/tencent/local-status', async (req: Request, res: Response) => {
   try {
+    const inspect = await inspectLocalTencentAuth();
+    if (inspect.encrypted || !inspect.found) {
+      res.json({ data: { found: false, ...(inspect.encrypted ? { encrypted: true } : {}), ...(inspect.reason ? { reason: inspect.reason } : {}) } });
+      return;
+    }
     const auth = await readLocalTencentAuth();
     if (!auth) {
       res.json({ data: { found: false } });
@@ -210,6 +222,66 @@ router.post('/generic/tencent/import-local', async (req: Request, res: Response)
   } catch (error: any) {
     res.status(400).json({ error: error?.message || '导入腾讯本机登录态失败' });
   }
+});
+
+/* ── 腾讯系官方设备码授权（WorkBuddy / CodeBuddy 新版登录态加密后的正规接入路径）──
+ * 由用户在浏览器打开官方登录页人工扫码/登录，轮询官方 token 端点拿自己账号的凭据；
+ * 不解密 WorkBuddy 本机加密文件、不逆向客户端密钥、不绕过风控。 */
+
+const tencentDeviceAttempts = new Map<string, {
+  userId: string;
+  state: string;
+  platform: 'workbuddy' | 'codebuddy';
+  presetKey: 'workbuddy-subscription' | 'codebuddy-subscription';
+  timer: NodeJS.Timeout;
+}>();
+
+router.post('/generic/tencent/auth/start', async (req: Request, res: Response) => {
+  const platform = req.body?.platform === 'codebuddy' ? 'codebuddy' : 'workbuddy';
+  const presetKey = platform === 'codebuddy' ? 'codebuddy-subscription' : 'workbuddy-subscription';
+  try {
+    const started = await startTencentDeviceLogin(platform);
+    const timer = setTimeout(() => tencentDeviceAttempts.delete(started.state), 10 * 60_000);
+    timer.unref?.();
+    tencentDeviceAttempts.set(started.state, { userId: userId(req), state: started.state, platform, presetKey, timer });
+    res.status(201).json({ data: { attemptId: started.state, authUrl: started.authUrl, platform } });
+  } catch (error: any) {
+    res.status(502).json({ error: error?.message || '发起腾讯官方授权失败' });
+  }
+});
+
+router.get('/generic/tencent/auth/:attemptId', async (req: Request, res: Response) => {
+  const entry = tencentDeviceAttempts.get(req.params.attemptId);
+  if (!entry) {
+    res.status(404).json({ error: '腾讯授权会话已过期，请重新发起授权' });
+    return;
+  }
+  if (entry.userId !== userId(req)) {
+    res.status(403).json({ error: '无权访问该授权会话' });
+    return;
+  }
+  try {
+    const polled = await pollTencentDeviceLogin(entry.state);
+    if (polled.pending) {
+      res.json({ data: { status: 'pending' } });
+      return;
+    }
+    const result = await ensureTencentFromAuth(entry.userId, entry.presetKey, polled.auth);
+    clearTimeout(entry.timer);
+    tencentDeviceAttempts.delete(entry.state);
+    res.json({ data: { status: 'success', ...result } });
+  } catch (error: any) {
+    res.status(502).json({ error: error?.message || '腾讯官方授权失败' });
+  }
+});
+
+router.delete('/generic/tencent/auth/:attemptId', (req: Request, res: Response) => {
+  const entry = tencentDeviceAttempts.get(req.params.attemptId);
+  if (entry && entry.userId === userId(req)) {
+    clearTimeout(entry.timer);
+    tencentDeviceAttempts.delete(req.params.attemptId);
+  }
+  res.json({ data: { ok: true } });
 });
 
 /* ── Trae CN（官方授权 + AES-GCM 信封协议 + 每日签到）──

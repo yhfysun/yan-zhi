@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   abortableDelay,
+  isLocalNetworkReachable,
   isNetworkFailure,
   probeNetworkReachable,
   resolveNetworkProbeUrl,
@@ -34,6 +35,25 @@ describe('网络恢复探测', () => {
     await expect(probeNetworkReachable('https://api.example.com/v1', { fetchImpl: okFetch })).resolves.toBe(true);
     const badFetch = vi.fn(async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch;
     await expect(probeNetworkReachable('https://api.example.com/v1', { fetchImpl: badFetch })).resolves.toBe(false);
+  });
+
+  it('本机公网探测只打公共地址，与模型 apiUrl 解耦（2027-01-01）', async () => {
+    const prev = process.env.YZ_PUBLIC_NETWORK_PROBE_URL;
+    process.env.YZ_PUBLIC_NETWORK_PROBE_URL = 'https://public.example.com';
+    try {
+      const okFetch = vi.fn(async (url: any) => {
+        expect(String(url)).toBe('https://public.example.com/');
+        return new Response('', { status: 200 });
+      }) as unknown as typeof fetch;
+      await expect(isLocalNetworkReachable({ fetchImpl: okFetch })).resolves.toBe(true);
+
+      const badFetch = vi.fn(async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch;
+      await expect(isLocalNetworkReachable({ fetchImpl: badFetch })).resolves.toBe(false);
+      expect(badFetch.mock.calls[0][0]).toBe('https://public.example.com/');
+    } finally {
+      if (prev === undefined) delete process.env.YZ_PUBLIC_NETWORK_PROBE_URL;
+      else process.env.YZ_PUBLIC_NETWORK_PROBE_URL = prev;
+    }
   });
 
   it('等待可被 abort 立即打断', async () => {

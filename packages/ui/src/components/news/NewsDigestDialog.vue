@@ -17,13 +17,13 @@
           <el-date-picker v-model="day" type="date" value-format="YYYY-MM-DD" size="small" :clearable="false" @change="loadDigest" />
           <el-button size="small" :loading="busy" @click="generate(false)">读取已存</el-button>
           <el-button size="small" type="primary" :loading="busy" :disabled="!prefs.enabled" @click="generate(true)">重新生成</el-button>
-          <span v-if="digest" class="nd-stats">扫描 {{ digest.stats.scanned }} · 聚合 {{ digest.stats.clusters }} · 入选 {{ digest.stats.picked }}</span>
+          <span v-if="digest?.stats" class="nd-stats">扫描 {{ digest.stats.scanned }} · 聚合 {{ digest.stats.clusters }} · 入选 {{ digest.stats.picked }}</span>
         </div>
         <div v-if="digestError" class="nd-error">{{ digestError }}</div>
         <div v-else-if="!prefs.enabled" class="nd-empty">
           日报未开启。到「打分设置」里打开开关，并填上你在意什么。
         </div>
-        <div v-else-if="!digest || !digest.sections.length" class="nd-empty">
+        <div v-else-if="!digest || !digest.sections?.length" class="nd-empty">
           这一天没有条目达到分数线 —— 说明你的关键词太窄，或订阅源还没抓到东西。
         </div>
         <section v-for="section in digest?.sections || []" :key="section.label" class="nd-section">

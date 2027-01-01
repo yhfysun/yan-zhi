@@ -295,7 +295,26 @@ export function setToken(t: string | null) {
 export interface ApiError {
   error: string;
   status?: number;
+  code?: string;
   details?: unknown;
+}
+
+/**
+ * 首次登录强制改密闸（403 PASSWORD_CHANGE_REQUIRED）全局回调。
+ * 后台任何业务接口被闸挡住时立即通知 UI 弹回改密页，而不是让各页面把
+ * 「首次登录请先修改密码」包装成「尚未配置模型平台 / 预检暂不可用」。
+ */
+type PasswordChangeRequiredListener = () => void;
+const passwordChangeRequiredListeners = new Set<PasswordChangeRequiredListener>();
+export function onPasswordChangeRequired(listener: PasswordChangeRequiredListener): () => void {
+  passwordChangeRequiredListeners.add(listener);
+  return () => { passwordChangeRequiredListeners.delete(listener); };
+}
+function notifyPasswordChangeRequired(code: unknown): void {
+  if (code !== 'PASSWORD_CHANGE_REQUIRED') return;
+  for (const listener of passwordChangeRequiredListeners) {
+    try { listener(); } catch { /* 监听器异常不影响接口原错误返回 */ }
+  }
 }
 
 /**
@@ -446,19 +465,22 @@ async function fetchOnce<T>(
   }
   const json = await res.json().catch(() => ({ error: friendlyHttpError(res.status) }));
   if (!res.ok) {
+    notifyPasswordChangeRequired((json as any).code);
     // 本地模式已屏蔽鉴权，401 不再清 token 跳登录
     return {
       result: {
         error: friendlyHttpError(res.status, json),
         status: res.status,
+        code: (json as any).code,
         details: (json as any).data ?? (json as any).error?.details,
       },
       status: res.status,
     };
   }
   if (json.error) {
+    notifyPasswordChangeRequired((json as any).code);
     return {
-      result: { error: json.error, status: res.status, details: (json as any).data ?? (json as any).error?.details },
+      result: { error: json.error, status: res.status, code: (json as any).code, details: (json as any).data ?? (json as any).error?.details },
       status: res.status,
     };
   }
@@ -466,9 +488,15 @@ async function fetchOnce<T>(
   if (json.token) return { result: { data: json as T }, status: res.status };
   // ★ 2026-10-11：透传 data 之外的顶层字段（如消息分页的 hasMore / oldestCursor）。
   //   此前只返回 { data }，分页元数据被静默丢弃 → 前端 hasMore 恒 false，懒加载永不触发。
-  //   ★ 向后兼容：调用方不读这些字段则行为不变；json.data 缺失时回落整个 json（原语义）。
-  const { data: payload, ...meta } = json;
-  return { result: { data: payload ?? json, ...meta } as { data: T }, status: res.status };
+  //   ★ 向后兼容：调用方不读这些字段则行为不变；仅当响应**没有 data 键**时回落整个 json。
+  //   ★★ 2027-01-01：绝不能用 `payload ?? json` 回落 —— 后端 `{ data: null }`（如当天无日报）
+  //      会被错包成 `{ data: { data: null } }`，调用方拿到非空伪对象 `digest`，
+  //      模板读 `digest.stats.scanned` 抛 TypeError 打断 Vue 渲染队列 ⇒ 弹窗 tab/关闭全失灵。
+  if (!json || typeof json !== 'object' || !Object.prototype.hasOwnProperty.call(json, 'data')) {
+    return { result: { data: json as T }, status: res.status };
+  }
+  const { data: payload, ...meta } = json as Record<string, any>;
+  return { result: { data: payload, ...meta } as { data: T }, status: res.status };
 }
 
 export const api = {

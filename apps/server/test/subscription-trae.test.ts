@@ -143,7 +143,8 @@ describe('Trae 任务请求协议', () => {
     const plain = unsealTaskBody(sealed);
     expect(JSON.parse(plain).model_name).toBe('deepseek-v4-flash');
     expect(JSON.parse(plain).user_id).toBe('700001');
-    expect(sealed.at).toBe(String(Math.floor(Date.now() / 1000)));
+    // 允许跨秒边界 1s 抖动，避免整秒切换时 flaky
+    expect(Math.abs(Number(sealed.at) - Math.floor(Date.now() / 1000))).toBeLessThanOrEqual(1);
   });
 });
 

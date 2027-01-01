@@ -579,7 +579,7 @@ router.use((req: Request, res: Response, next: () => void) => {
   }
   try {
     const row = db.prepare('SELECT must_change_password FROM user WHERE id = ?').get(u.userId) as any;
-    if (row?.must_change_password && !req.path.startsWith('/change-password') && req.path !== '/me') {
+    if (row?.must_change_password && !req.path.startsWith('/change-password') && req.path !== '/me' && req.path !== '/set-initial-password') {
       res.status(403).json({ error: '首次登录请先修改密码', code: 'PASSWORD_CHANGE_REQUIRED' });
       return;
     }
@@ -610,18 +610,15 @@ router.post('/login', (req: Request, res: Response) => {
     res.status(401).json({ error: '用户名或密码错误' });
     return;
   }
-  // ★ 空密码账号（默认管理员 yanZhiPower 首次登录）：密码必须留空；登录后强制设置新密码
+  // ★ 空密码账号（默认管理员 yanZhiPower 首次登录）：**不签发 token、不自动登录**。
+  //   密码留空或填了想设的新密码都直接引导到「设置新密码」页（前端预填登录框密码，
+  //   用户只需填确认密码），提交时走 /set-initial-password 才真正落库并签发正式 token。
+  //   这样跳过来不产生"已登录"的半程态，也不会让各业务接口被改密闸 403 污染。
   if (!row.password_hash) {
-    if (password) {
-      res.status(401).json({ error: '该账号尚未设置密码：请把密码留空直接登录，再按提示设置新密码' });
-      return;
-    }
-    const token0 = jwt.sign({ userId: row.id, username: row.username }, JWT_SECRET, { expiresIn: JWT_EXPIRES });
     res.json({
-      token: token0,
       user: publicUser(row),
       mustChangePassword: true,
-      ...workspaceLoginPayload(row.id, requestedTenantId),
+      passwordUnset: true,
     });
     return;
   }
@@ -669,6 +666,52 @@ router.post('/change-password', authMiddleware, (req: Request, res: Response) =>
   res.json({ ok: true });
 });
 
+// POST /api/auth/set-initial-password —— 空密码账号直达「设置新密码」后的一次性设置。
+// 无需 token（跳过来不自动登录），但**仅允许 password_hash 为空的账号**：
+// 已设密码的账号一律拒绝，绝不提供绕过旧密码校验的改密通道。
+router.post('/set-initial-password', (req: Request, res: Response) => {
+  if (getAuthMode() === 'guest') {
+    res.status(400).json({ error: '当前为本地单机模式，无需登录。如需多用户协作，请以 YZ_AUTH_MODE=multi 启动服务', code: 'GUEST_MODE' });
+    return;
+  }
+  const username = String(req.body?.username || '').trim();
+  const newPassword = req.body?.newPassword;
+  if (!username) {
+    res.status(400).json({ error: '用户名为必填项' });
+    return;
+  }
+  if (typeof newPassword !== 'string' || newPassword.length < 6) {
+    res.status(400).json({ error: '新密码至少 6 位' });
+    return;
+  }
+  const row = db.prepare(
+    `SELECT id, username, display_name, email, phone, email_verified, phone_verified,
+            password_hash, must_change_password
+     FROM user WHERE username = ?`,
+  ).get(username) as any;
+  if (!row) {
+    res.status(401).json({ error: '用户名或密码错误' });
+    return;
+  }
+  if (row.password_hash) {
+    res.status(403).json({ error: '该账号已设置密码，请正常登录', code: 'PASSWORD_ALREADY_SET' });
+    return;
+  }
+  if (isBuiltinDemoUserId(row.id) || isBuiltinDemoUsername(row.username)) {
+    res.status(403).json({ error: '体验账号使用固定密码，不能修改', code: 'DEMO_ACCOUNT_FIXED' });
+    return;
+  }
+  db.prepare('UPDATE user SET password_hash = ?, must_change_password = 0 WHERE id = ?')
+    .run(bcrypt.hashSync(newPassword, 10), row.id);
+  const token = jwt.sign({ userId: row.id, username: row.username }, JWT_SECRET, { expiresIn: JWT_EXPIRES });
+  const requestedTenantId = String(req.headers['x-yz-workspace'] || '').trim();
+  res.json({
+    token,
+    user: publicUser(row),
+    ...workspaceLoginPayload(row.id, requestedTenantId),
+  });
+});
+
 // POST /api/auth/guest —— 获取访客身份 token（未登录时访问共享知识库等）。预置 guest 用户不可登录，仅用于标注数据归属。
 router.post('/guest', (_req: Request, res: Response) => {
   const row = db.prepare("SELECT id, username FROM user WHERE username = 'guest'").get() as any;
@@ -683,7 +726,8 @@ router.post('/guest', (_req: Request, res: Response) => {
 // GET /api/auth/me
 router.get('/me', authMiddleware, (req: Request, res: Response) => {
   const row = db.prepare(
-    `SELECT id, username, display_name, email, phone, email_verified, phone_verified, created_at
+    `SELECT id, username, display_name, email, phone, email_verified, phone_verified, created_at,
+            password_hash, must_change_password
      FROM user WHERE id = ?`,
   ).get(req.user!.userId) as any;
   if (!row) {
@@ -741,6 +785,7 @@ router.get('/me', authMiddleware, (req: Request, res: Response) => {
     workspace,
     workspaces,
     mustChangePassword: !!(row as any).must_change_password,
+    passwordUnset: !(row as any).password_hash,
     viewAsUsername: real && real.userId !== row.id ? row.username : undefined,
     authMode: getAuthMode(),
   });

@@ -2239,7 +2239,8 @@
 }
 
 /* E12c: 模型平台配置弹窗 */
-.platform-config-dialog .el-dialog__body { padding: 16px 20px; }
+.platform-config-dialog .el-dialog__header { padding: 6px 16px 0; min-height: 0; }
+.platform-config-dialog .el-dialog__body { padding: 8px 20px 16px; }
 .platform-config-form .el-input-number { width: 100%; }
 .platform-config-form .el-select { width: 100%; }
 .platform-config-form .el-form-item:last-child { margin-bottom: 0; }
@@ -2955,7 +2956,6 @@
   margin-left: auto; font-size: 11px; color: var(--color-text-tertiary);
   font-variant-numeric: tabular-nums; flex: 0 0 auto;
 }
-
 /* ── 移动端：保持外壳、内边距为 0；折叠摘要单独保留内边距 ── */
 @media (max-width: 767px) {
   .agent-response-card { padding: 14px 16px; border-radius: 12px; }

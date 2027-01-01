@@ -101,6 +101,33 @@ describe('GET /api/llm/trajectory', () => {
     expect(s.toolMs).toBe(0);
   });
 
+  it('关联真实 model/platform 行时不因 created_at 歧义报 500，并带出实际执行模型明细', async () => {
+    db.prepare(
+      'INSERT OR IGNORE INTO platform (id, user_id, name, protocol, api_url, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run('plat_traj_test', 'guest', '轨迹测试平台', 'openai', 'https://up.example', 100);
+    db.prepare(
+      'INSERT OR IGNORE INTO model (id, platform_id, user_id, model_id, alias, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run('model_traj_test', 'plat_traj_test', 'guest', 'agnes-3.0-flash', 'agnes 3.0 Flash', 100);
+    db.prepare('UPDATE message SET model_id = ? WHERE id = ?').run('model_traj_test', 'm5');
+    try {
+      const res = await fetch(`${baseUrl}/api/llm/trajectory?conversationId=${CONV}`);
+      expect(res.status).toBe(200);
+      const body = await res.json() as any;
+      const last = body.data.steps.find((s: any) => s.id === 'm5');
+      expect(last?.model).toMatchObject({
+        id: 'model_traj_test',
+        name: 'agnes 3.0 Flash',
+        modelId: 'agnes-3.0-flash',
+        platformName: '轨迹测试平台',
+        protocol: 'openai',
+      });
+    } finally {
+      db.prepare('UPDATE message SET model_id = NULL WHERE id = ?').run('m5');
+      db.prepare('DELETE FROM model WHERE id = ?').run('model_traj_test');
+      db.prepare('DELETE FROM platform WHERE id = ?').run('plat_traj_test');
+    }
+  });
+
   it('缺 conversationId 报 400', async () => {
     const res = await fetch(`${baseUrl}/api/llm/trajectory`);
     expect(res.status).toBe(400);

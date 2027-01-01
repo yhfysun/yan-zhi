@@ -17,12 +17,19 @@ import * as path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { db } from '../src/db.js';
 import {
+  LOCAL_AUTH_ENCRYPTED,
+  LocalAuthEncryptedError,
   buildTencentHeaders,
+  ensureTencentFromAuth,
   ensureTencentFromLocal,
   findNewestAuthFile,
+  inspectLocalTencentAuth,
+  isEncryptedField,
   parseAuthFile,
+  pollTencentDeviceLogin,
   readLocalTencentAuth,
   refreshTencentToken,
+  startTencentDeviceLogin,
 } from '../src/services/subscription-tencent-local.js';
 import { streamSubscriptionChat } from '../src/services/subscription-chat.js';
 
@@ -30,6 +37,7 @@ const USER_ID = 'u_tencent_local_test';
 let authDir = '';
 let baseUrl = '';
 let server: http.Server | null = null;
+let devicePollReady = false;
 const seenHeaders: Array<Record<string, string>> = [];
 
 function writeAuthFile(name: string, body: object, mtimeOffsetMs = 0): string {
@@ -68,6 +76,24 @@ beforeAll(async () => {
     if (req.url?.startsWith('/v2/plugin/auth/token/refresh')) {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ auth: { accessToken: 'tok_refreshed', refreshToken: 'rt_local_1', expiresAt: Date.now() + 7200_000, domain: 'www.codebuddy.cn' } }));
+      return;
+    }
+    if (req.url?.startsWith('/v2/plugin/auth/state')) {
+      const platform = new URL(req.url, 'http://x').searchParams.get('platform');
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ code: 0, data: { state: 'state-wb-1', authUrl: `https://copilot.tencent.com/login?platform=${platform}&state=state-wb-1` } }));
+      return;
+    }
+    if (req.url?.startsWith('/v2/plugin/auth/token?state=')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(devicePollReady
+        ? { code: 0, data: { accessToken: 'tok_oauth_1', refreshToken: 'rt_oauth_1', expiresAt: Date.now() + 3600_000, domain: 'www.codebuddy.cn' } }
+        : { code: 11217, msg: 'login ing...' }));
+      return;
+    }
+    if (req.url?.startsWith('/v2/plugin/account')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ code: 0, data: { uid: 'u-oauth-1', enterpriseId: 'ent-9', nickname: '授权用户' } }));
       return;
     }
     // 聊天：OpenAI 兼容 SSE
@@ -190,5 +216,92 @@ describe('本机登录态全链路接入（mock 上游）', () => {
     expect(refreshed.accessToken).toBe('tok_refreshed');
     const onDisk = JSON.parse(fs.readFileSync(infoFile, 'utf8'));
     expect(onDisk.auth.accessToken).toBe('tok_refreshed'); // 原子写回，桌面端可读
+  });
+});
+
+describe('新版 WorkBuddy 加密登录态（2027-01-01 实测）', () => {
+  const ENCRYPTED_AUTH = {
+    auth: {
+      accessToken: { $wbEncrypted: 1, envelope: 'eyJzdWl0ZSI6MX0=' },
+      refreshToken: { $wbEncrypted: 1, envelope: 'eyJzdWl0ZSI6MX0=' },
+      expiresAt: Date.now() + 3600_000,
+    },
+    account: { uid: 'u-enc', nickname: { $wbEncrypted: 1, envelope: 'eyJzdWl0ZSI6MX0=' } },
+  };
+
+  it('$wbEncrypted 信封被识别为可行动的 LocalAuthEncryptedError，不误报「未找到登录文件」', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-tencent-enc-'));
+    try {
+      const file = path.join(dir, 'workbuddy-desktop.info');
+      fs.writeFileSync(file, JSON.stringify(ENCRYPTED_AUTH), 'utf8');
+      expect(isEncryptedField(ENCRYPTED_AUTH.auth.accessToken)).toBe(true);
+      await expect(parseAuthFile(file)).rejects.toBeInstanceOf(LocalAuthEncryptedError);
+      await expect(parseAuthFile(file)).rejects.toMatchObject({ code: LOCAL_AUTH_ENCRYPTED });
+      await expect(parseAuthFile(file)).rejects.toThrow(/已加密|官方授权/);
+
+      const inspect = await inspectLocalTencentAuth([dir]);
+      expect(inspect).toMatchObject({ found: false, encrypted: true });
+      expect(inspect.reason).toMatch(/已加密/);
+      expect(inspect.reason).not.toContain(file);
+      expect(await readLocalTencentAuth([dir])).toBeUndefined();
+      await expect(ensureTencentFromLocal(USER_ID, 'workbuddy-subscription', { candidates: [dir] }))
+        .rejects.toThrow(/已加密/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('腾讯系官方设备码授权（加密登录态的正规接入路径）', () => {
+  const nativeFetch = globalThis.fetch.bind(globalThis);
+  const redirectFetch = (async (input: any, init?: any) => {
+    const u = new URL(String(input));
+    return nativeFetch(`${baseUrl}${u.pathname}${u.search}`, init);
+  }) as typeof fetch;
+
+  it('发起授权拿到官方登录链接，未登录时轮询 pending，登录后拿到账号凭据并落库同步模型', async () => {
+    devicePollReady = false;
+    const started = await startTencentDeviceLogin('workbuddy', redirectFetch);
+    expect(started.platform).toBe('workbuddy');
+    expect(started.state).toBe('state-wb-1');
+    expect(started.authUrl).toContain('platform=workbuddy');
+    expect(await pollTencentDeviceLogin(started.state, redirectFetch)).toEqual({ pending: true });
+
+    devicePollReady = true;
+    const polled = await pollTencentDeviceLogin(started.state, redirectFetch);
+    expect(polled.pending).toBe(false);
+    if (polled.pending) return;
+    expect(polled.auth).toMatchObject({
+      accessToken: 'tok_oauth_1',
+      refreshToken: 'rt_oauth_1',
+      uid: 'u-oauth-1',
+      enterpriseId: 'ent-9',
+      nickname: '授权用户',
+      domain: 'www.codebuddy.cn',
+      file: '',
+    });
+
+    const result = await ensureTencentFromAuth(USER_ID, 'workbuddy-subscription', polled.auth, { fetchImpl: redirectFetch });
+    expect(result.account).toBe('授权用户');
+    expect(result.models).toContain('hy-4.5');
+    const account = db.prepare('SELECT credential_enc FROM subscription_account WHERE platform_id = ?').get(result.platformId) as any;
+    expect(account.credential_enc).toBeTruthy(); // 凭据加密落库，非明文
+    const before = seenHeaders.length;
+    const originalFetch = global.fetch;
+    global.fetch = redirectFetch as typeof fetch;
+    const chunks = [];
+    try {
+      for await (const chunk of streamSubscriptionChat({
+        userId: USER_ID,
+        platformId: result.platformId,
+        model: 'hy-4.5',
+        messages: [{ role: 'user', content: 'hi' }],
+      })) chunks.push(chunk);
+    } finally {
+      global.fetch = originalFetch;
+    }
+    expect(chunks.filter((c) => c.delta?.content).map((c) => c.delta!.content).join('')).toBe('腾讯');
+    const authHeaders = seenHeaders.slice(before);
+    expect(authHeaders.some((h) => h['authorization'] === 'Bearer tok_oauth_1' && h['x-user-id'] === 'u-oauth-1')).toBe(true);
   });
 });

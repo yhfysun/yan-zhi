@@ -26,14 +26,25 @@
   <el-dialog
 
     v-model="platformConfigDialogVisible"
-    :title="platformConfigEditId ? '编辑模型平台' : '配置模型平台'"
-    width="560px"
+    :title="platformConfigEditId ? '编辑模型平台' : ''"
+    :width="useWizard ? '880px' : '560px'"
     :close-on-click-modal="false"
     :close-on-press-escape="false"
     class="platform-config-dialog"
     @close="onPlatformConfigClose"
   >
-    <el-form label-width="96px" class="platform-config-form" autocomplete="off">
+    <ModelOnboardingWizard
+      v-if="useWizard"
+      mode="create"
+      @saved="onWizardSaved"
+      @open-free-center="onOpenFreeCenter"
+    />
+    <div class="cfg-mode-switch">
+      <button type="button" class="cfg-link" @click="useWizard = !useWizard">
+        {{ useWizard ? '手动填写完整表单 →' : '← 返回接入向导' }}
+      </button>
+    </div>
+    <el-form v-show="!useWizard" label-width="96px" class="platform-config-form" autocomplete="off">
       <el-form-item label="平台名称">
         <el-input v-model="platformConfigForm.name" name="yz-platform-name" autocomplete="off" placeholder="如：OpenAI / DeepSeek" />
       </el-form-item>
@@ -56,18 +67,18 @@
     </el-form>
 
     <!-- 测试连接 / 拉取模型：与「模型平台」页同一套口径（2026-10-18 用户实报「拉取模型的怎么没了」） -->
-    <StatusActionBar :status="cfgStatus" :status-type="cfgStatusType">
+    <StatusActionBar v-if="!useWizard" :status="cfgStatus" :status-type="cfgStatusType">
       <el-button :loading="cfgTesting" :icon="Connection" @click="cfgTest">测试连接</el-button>
       <el-button v-if="platformConfigEditId" :loading="cfgSyncing" :icon="Download" @click="cfgSync">拉取远程模型</el-button>
     </StatusActionBar>
 
-    <div v-if="!platformConfigEditId" class="cfg-auto-pull-tip">
+    <div v-if="!useWizard && !platformConfigEditId" class="cfg-auto-pull-tip">
       保存后会直接拉取远端模型列表，无需提前填写模型 ID。
     </div>
 
     <template #footer>
       <el-button @click="onPlatformConfigCancel">取消</el-button>
-      <el-button type="primary" :loading="platformConfigSaving" @click="onPlatformConfigSubmit">{{ platformConfigEditId ? '保存' : '保存并拉取模型' }}</el-button>
+      <el-button v-if="!useWizard" type="primary" :loading="platformConfigSaving" @click="onPlatformConfigSubmit">{{ platformConfigEditId ? '保存' : '保存并拉取模型' }}</el-button>
     </template>
   </el-dialog>
 
@@ -75,11 +86,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { Connection, Download, CopyDocument } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { useChat } from '../../composables/chat/useChat';
-import { usePlatformStore } from '../../stores';
+import { useChatStore, usePlatformStore } from '../../stores';
+import ModelOnboardingWizard from '../model-onboarding/ModelOnboardingWizard.vue';
 import StatusActionBar from '../common/StatusActionBar.vue';
 import AgentEditDialog from '../AgentEditDialog.vue';
 import WorkspaceDirDialog from '../WorkspaceDirDialog.vue';
@@ -93,6 +106,26 @@ const {
 } = useChat();
 
 const platformStore = usePlatformStore();
+const chatStore = useChatStore();
+const router = useRouter();
+// 主动点「配置模型」也先给分步向导；编辑存量平台保留直接表单
+const useWizard = ref(!platformConfigEditId.value);
+watch(platformConfigDialogVisible, (open) => {
+  if (open) useWizard.value = !platformConfigEditId.value;
+});
+function onWizardSaved(payload: { platformId: string; modelId?: string }) {
+  if (chatStore.pendingPlatformConfig) {
+    chatStore.submitPlatformConfig({
+      cancelled: false, platformId: payload.platformId, modelId: payload.modelId,
+      message: '已通过接入向导完成模型配置',
+    });
+  }
+  onPlatformConfigCancel();
+}
+function onOpenFreeCenter() {
+  onPlatformConfigCancel();
+  void router.push('/free-token-center');
+}
 
 /** 复制当前快照正文（2026-10-20）：clipboard API 不可用（非 https/权限）时回退 execCommand */
 async function copySnapshot(s: { content: string }) {
@@ -164,6 +197,9 @@ async function cfgSync() {
 </script>
 
 <style scoped>
+.cfg-mode-switch { display: flex; justify-content: flex-end; margin: 8px 0 4px; }
+.cfg-link { border: 0; background: none; padding: 0; font-size: 12px; color: var(--el-color-primary, #3b5bdb); cursor: pointer; }
+.cfg-link:hover { text-decoration: underline; }
 .cfg-auto-pull-tip {
   margin-top: 4px;
   color: var(--el-text-color-secondary, #909399);

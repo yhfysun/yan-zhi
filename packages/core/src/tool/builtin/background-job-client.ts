@@ -97,8 +97,9 @@ async function request<T>(
       signal: controller.signal,
     });
     const json = await response.json().catch(() => null) as any;
-    if (!response.ok) return null;
-    return (json?.data ?? json) as T;
+    if (!response.ok || !json || typeof json !== 'object') return null;
+    // 仅当响应**没有 data 键**时回落整包；`json?.data ?? json` 会把 { data: null } 错包成伪对象
+    return ('data' in json ? json.data : json) as T;
   } catch {
     return null;
   } finally {

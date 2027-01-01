@@ -56,7 +56,7 @@ export const useGoalScheduleStore = defineStore('goalSchedule', () => {
     try {
       const result: any = await api.get<any>('/llm/goal-schedules');
       if (result?.error) throw new Error(errorMessage(result, '加载目标计划失败'));
-      const list = (result?.data ?? result) as GoalSchedule[];
+      const list = (result?.data) as GoalSchedule[];
       schedules.value = Array.isArray(list) ? list : [];
       return schedules.value;
     } finally {
@@ -67,7 +67,7 @@ export const useGoalScheduleStore = defineStore('goalSchedule', () => {
   async function createSchedule(input: GoalScheduleInput): Promise<GoalSchedule> {
     const result: any = await api.post<any>('/llm/goal-schedules', input);
     if (result?.error) throw new Error(errorMessage(result, '创建目标计划失败'));
-    const schedule = (result?.data ?? result) as GoalSchedule;
+    const schedule = (result?.data) as GoalSchedule;
     if (!schedule?.id) throw new Error('创建目标计划失败');
     upsert(schedule);
     return schedule;
@@ -76,7 +76,7 @@ export const useGoalScheduleStore = defineStore('goalSchedule', () => {
   async function updateSchedule(id: string, patch: GoalSchedulePatch): Promise<GoalSchedule> {
     const result: any = await api.patch<any>(`/llm/goal-schedules/${encodeURIComponent(id)}`, patch);
     if (result?.error) throw new Error(errorMessage(result, '更新目标计划失败'));
-    const schedule = (result?.data ?? result) as GoalSchedule;
+    const schedule = (result?.data) as GoalSchedule;
     if (!schedule?.id) throw new Error('更新目标计划失败');
     upsert(schedule);
     return schedule;
@@ -92,20 +92,20 @@ export const useGoalScheduleStore = defineStore('goalSchedule', () => {
     const result: any = await api.post<any>(`/llm/goal-schedules/${encodeURIComponent(id)}/run`);
     if (result?.error) throw new Error(errorMessage(result, '运行目标计划失败'));
     await loadSchedules();
-    return (result?.data ?? result) as GoalScheduleMaterializeResult;
+    return (result?.data) as GoalScheduleMaterializeResult;
   }
 
   async function loadRuns(id: string, limit = 100): Promise<GoalScheduleRun[]> {
     const result: any = await api.get<any>(`/llm/goal-schedules/${encodeURIComponent(id)}/runs?limit=${limit}`);
     if (result?.error) throw new Error(errorMessage(result, '加载目标计划记录失败'));
-    const list = (result?.data ?? result) as GoalScheduleRun[];
+    const list = (result?.data) as GoalScheduleRun[];
     return Array.isArray(list) ? list : [];
   }
 
   async function loadGovernance(): Promise<GoalGovernanceSnapshot | null> {
     const result: any = await api.get<any>('/llm/goal-governance');
     if (result?.error) throw new Error(errorMessage(result, '加载目标并发配置失败'));
-    governance.value = (result?.data ?? result) as GoalGovernanceSnapshot;
+    governance.value = (result?.data) as GoalGovernanceSnapshot;
     return governance.value;
   }
 
@@ -115,7 +115,7 @@ export const useGoalScheduleStore = defineStore('goalSchedule', () => {
   }): Promise<GoalGovernanceSnapshot> {
     const result: any = await api.patch<any>('/llm/goal-governance', patch);
     if (result?.error) throw new Error(errorMessage(result, '保存目标并发配置失败'));
-    governance.value = (result?.data ?? result) as GoalGovernanceSnapshot;
+    governance.value = (result?.data) as GoalGovernanceSnapshot;
     return governance.value;
   }
 

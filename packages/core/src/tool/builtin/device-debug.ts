@@ -30,7 +30,8 @@ async function callDeviceApi(path: string, method: 'GET' | 'POST' = 'GET', body?
   if (!res.ok || json.error) {
     throw new Error(json.error || `请求失败 (${res.status})`);
   }
-  return json.data ?? json;
+  // 仅当响应**没有 data 键**时回落整包；`json.data ?? json` 会把 { data: null } 错包成伪对象
+  return json && typeof json === 'object' && 'data' in json ? json.data : json;
 }
 
 /** 把服务端返回的 devices 结构渲染成模型可读的清单文本（targetKey 是后续两个工具的入参） */

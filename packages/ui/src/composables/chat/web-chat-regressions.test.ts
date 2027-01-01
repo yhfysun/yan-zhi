@@ -15,10 +15,13 @@ const CHAT_INPUT = readFileSync(resolve(__dirname, '../../components/chat/ChatIn
 
 describe('Web 聊天上传与模型选择回归', () => {
   it('发送附件时 Web 走服务器上传，不调用浏览器文件系统写盘', () => {
-    const start = USE_CHAT.indexOf('// 保存上传文件到磁盘并把路径告知智能体');
-    const end = USE_CHAT.indexOf('// input.value 已在取内容那一刻清空', start);
+    // 2027-01-01：落盘链路已抽成 persistUploadedFiles（发送与追加消息入队共用唯一出口）
+    const start = USE_CHAT.indexOf('async function persistUploadedFiles(');
+    const end = USE_CHAT.indexOf('// dataUrl → 剥出 base64', start);
     const block = USE_CHAT.slice(start, end);
 
+    expect(start).toBeGreaterThan(-1);
+    expect(USE_CHAT).toContain('await persistUploadedFiles(convId, files)');
     expect(block).toContain('storesChatAttachmentsOnServer(adapter.platform)');
     expect(block).toContain('uploadChatAttachmentToServer(upsConvId, f)');
     expect(block).toContain('if (serverUpload)');

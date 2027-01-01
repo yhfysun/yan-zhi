@@ -85,6 +85,23 @@ export async function probeNetworkReachable(
   }
 }
 
+/**
+ * 本机公网是否可达（与"某个模型服务是否可达"严格区分）。
+ *
+ * ★ 2027-01-01 用户实报「我们的网没问题，是模型那边的网不通了」：
+ *   旧逻辑拿模型 apiUrl 做恢复探测，模型侧挂了就永久停在「网络异常暂停·等待网络恢复」。
+ *   现在只用公共探测地址判断**本机网络**，若本机通而模型不通 ⇒ 直接判为模型服务问题，
+ *   快速失败并引导用户重新配置模型，不把任务挂死在等待里。
+ */
+export const DEFAULT_PUBLIC_NETWORK_PROBE_URL = 'https://www.baidu.com';
+
+export async function isLocalNetworkReachable(
+  opts: { timeoutMs?: number; fetchImpl?: typeof fetch; signal?: AbortSignal } = {},
+): Promise<boolean> {
+  const probe = process.env.YZ_PUBLIC_NETWORK_PROBE_URL || DEFAULT_PUBLIC_NETWORK_PROBE_URL;
+  return probeNetworkReachable(probe, { timeoutMs: opts.timeoutMs ?? 3000, fetchImpl: opts.fetchImpl, signal: opts.signal });
+}
+
 export function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
   return new Promise((resolve, reject) => {

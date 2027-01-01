@@ -206,6 +206,7 @@ import llmLogsRoutes from './routes/llm-logs.js';
 // 模型候选池三层配置（model-candidate-pools）：global/platform/agent 读写集中一处
 import modelPoolRoutes from './routes/model-pools.js';
 import costBudgetRoutes from './routes/cost-budget.js';
+import modelOnboardingRoutes from './routes/model-onboarding.js';
 import hooksRoutes from './routes/hooks.js';
 import reviewerSettingsRoutes from './routes/reviewer-settings.js';
 import kbWorkbenchRoutes from './routes/kb-workbench.js';
@@ -581,7 +582,7 @@ app.use('/api', (req, res, next) => {
   const u = verifyBearer(req as any);
   if (!u || u.userId === 'guest') { next(); return; }
   if (req.path.startsWith('/auth/change-password') || req.path === '/auth/me' || req.path === '/auth/login'
-      || req.path === '/auth/guest' || req.path === '/auth/status') { next(); return; }
+      || req.path === '/auth/guest' || req.path === '/auth/status' || req.path === '/auth/set-initial-password') { next(); return; }
   try {
     const row = db
       .prepare('SELECT must_change_password FROM user WHERE id = ?').get(u.userId) as any;
@@ -630,6 +631,8 @@ app.use('/api/subscriptions', subscriptionRoutes);
 app.use('/api/model-pools', modelPoolRoutes);
 // 费用预算配置 + 会话账单（2026-10-17 任务费用核算与阈值）
 app.use('/api/cost-budget', costBudgetRoutes);
+// 模型接入向导只读预检（2027-01-01 方案 §3）
+app.use('/api/model-onboarding', modelOnboardingRoutes);
 // 入站 webhook + 事件总线（2026-12-15 §4.4）：外部事件唤醒 Agent，复用 goal_trigger 幂等
 app.use('/api/hooks', hooksRoutes);
 // 独立审查设置（2026-12-05）：审查门禁开关（默认关=不强制）+ 审查员模型表单配置

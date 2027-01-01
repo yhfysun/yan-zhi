@@ -728,7 +728,7 @@ async function saveKey(): Promise<void> {
       : await gatewayAdminApi.createKey(body);
     if ('error' in res) { ElMessage.error(res.error || '保存失败'); return; }
     if (!keyEditing.value && 'data' in res) {
-      secretKey.value = (res.data.data as GatewayAdminKey & { key: string }).key;
+      secretKey.value = (res.data as GatewayAdminKey & { key: string }).key;
       secretDialog.value = true;
     }
     keyDialog.value = false;
@@ -774,9 +774,9 @@ async function previewPriceSync(): Promise<void> {
       markupPercent: priceSyncForm.markupPercent,
     });
     if ('error' in res) { ElMessage.error(res.error || '拉取价格源失败'); return; }
-    syncPreview.value = res.data.data;
-    syncSelectedKeys.value = res.data.data.entries.map((row) => row.key);
-    if (!res.data.data.entries.length) ElMessage.info('没有匹配到可同步的模型');
+    syncPreview.value = res.data;
+    syncSelectedKeys.value = res.data.entries.map((row) => row.key);
+    if (!res.data.entries.length) ElMessage.info('没有匹配到可同步的模型');
   } finally {
     syncLoading.value = false;
   }
@@ -792,7 +792,7 @@ async function applyPriceSync(): Promise<void> {
       selectedKeys: syncSelectedKeys.value,
     });
     if ('error' in res) { ElMessage.error(res.error || '同步价格失败'); return; }
-    ElMessage.success(`已同步 ${res.data.data.applied} 个模型的价格`);
+    ElMessage.success(`已同步 ${res.data.applied} 个模型的价格`);
     priceSyncDialog.value = false;
     await reload();
   } finally {

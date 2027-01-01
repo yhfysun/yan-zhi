@@ -3702,7 +3702,8 @@ async function callPwdApi(p: string, method = 'GET', body?: any): Promise<any> {
   const res = await fetch('/api/browser' + p, { method, headers: getAuthHeader(), body: body !== undefined ? JSON.stringify(body) : undefined });
   const json = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
   if (!res.ok || json.error) throw new Error(json.error || `请求失败 (${res.status})`);
-  return json.data ?? json;
+  // 仅当响应**没有 data 键**时回落整包；`json.data ?? json` 会把 { data: null } 错包成伪对象
+  return json && typeof json === 'object' && 'data' in json ? json.data : json;
 }
 
 async function loadSavedPasswords() {

@@ -62,6 +62,12 @@ export const useAuthStore = defineStore('auth', () => {
   const workspaces = ref<WorkspaceInfo[]>([]);
   /** 首次登录未改密码（默认管理员）：true 时登录页弹出强制改密表单（2026-11-01） */
   const mustChangePassword = ref(false);
+  /** 本次登录的账号是否尚未设密码：true 时把登录框里的密码预填到新密码，只需确认一次 */
+  const loginPasswordUnset = ref(false);
+  /** 空密码首次登录时用户填的密码（仅内存，不落盘）：被改密闸弹回登录页后仍可预填 */
+  const pendingPassword = ref('');
+  /** 待设置初始密码的账号（跳过来不自动登录，用它在提交时调 /auth/set-initial-password） */
+  const pendingSetupUsername = ref('');
   const statusLoaded = ref(false);
   /** 后端状态探测失败原因（网络/DNS/后端未启动）；与「guest 免登录」区分开。 */
   const statusError = ref('');
@@ -236,6 +242,8 @@ export const useAuthStore = defineStore('auth', () => {
       productMode?: 'enterprise' | 'personal';
       permissions?: string[];
       authMode?: 'guest' | 'multi';
+      mustChangePassword?: boolean;
+      passwordUnset?: boolean;
       workspace?: WorkspaceInfo | null;
       workspaces?: WorkspaceInfo[];
     }>('/auth/me');
@@ -256,7 +264,13 @@ export const useAuthStore = defineStore('auth', () => {
       }
       permissions.value = result.data.permissions || [];
       if (result.data.authMode) authMode.value = result.data.authMode;
-      mustChangePassword.value = !!(result.data as any).mustChangePassword;
+      mustChangePassword.value = !!result.data.mustChangePassword;
+      loginPasswordUnset.value = !!result.data.passwordUnset;
+      // 空密码占位账号不该持有受改密闸约束的 token0：清掉，避免"自动登录"半程态。
+      if (loginPasswordUnset.value) {
+        pendingSetupUsername.value = result.data.user.username;
+        setToken(null);
+      }
       applyPermissionToModes();
     } else {
       // 鉴权失败：multi 模式（后端要求登录）时清 token 引导去登录页；
@@ -285,12 +299,46 @@ export const useAuthStore = defineStore('auth', () => {
       error.value = result.error;
       return false;
     }
+    // 空密码账号直达「设置新密码」：**不签发 token、不自动登录**（2027-01-01）。
+    if ((result.data as any).passwordUnset && !(result.data as any).token) {
+      mustChangePassword.value = true;
+      loginPasswordUnset.value = true;
+      pendingPassword.value = password;
+      pendingSetupUsername.value = (result.data.user as any)?.username || username;
+      return true;
+    }
     setToken(result.data.token);
     user.value = result.data.user;
     if (result.data.workspace?.id) setWorkspaceId(result.data.workspace.id);
     workspace.value = result.data.workspace || null;
     workspaces.value = result.data.workspaces || [];
     mustChangePassword.value = !!(result.data as any).mustChangePassword;
+    loginPasswordUnset.value = false;
+    pendingPassword.value = '';
+    pendingSetupUsername.value = '';
+    return true;
+  }
+
+  /** 空密码账号设置初始密码：成功后才签发正式 token 并进入主界面（跳过来不自动登录）。 */
+  async function setInitialPassword(username: string, newPassword: string): Promise<boolean> {
+    error.value = '';
+    const result = await api.post<{ token: string; user: UserInfo; workspace?: WorkspaceInfo | null; workspaces?: WorkspaceInfo[] }>(
+      '/auth/set-initial-password',
+      { username, newPassword },
+    );
+    if ('error' in result) {
+      error.value = result.error;
+      return false;
+    }
+    setToken(result.data.token);
+    user.value = result.data.user;
+    if (result.data.workspace?.id) setWorkspaceId(result.data.workspace.id);
+    workspace.value = result.data.workspace || null;
+    workspaces.value = result.data.workspaces || [];
+    mustChangePassword.value = false;
+    loginPasswordUnset.value = false;
+    pendingPassword.value = '';
+    pendingSetupUsername.value = '';
     return true;
   }
 
@@ -340,6 +388,9 @@ export const useAuthStore = defineStore('auth', () => {
     workspaces.value = [];
     setWorkspaceId(null);
     mustChangePassword.value = false;
+    loginPasswordUnset.value = false;
+    pendingPassword.value = '';
+    pendingSetupUsername.value = '';
     setPermittedModes(null);
   }
 
@@ -357,6 +408,6 @@ export const useAuthStore = defineStore('auth', () => {
     user, loading, error, isLoggedIn, isGuest, useServerApi,
     authMode, productMode, isPersonalEdition, authRequired, setupRequired, activationRequired, statusError, registrationEnabled, emailVerificationEnabled,
     permissions, isAdmin, isSuperAdmin, isTenantAdmin, workspaceRole, workspace, workspaces, statusLoaded,
-    fetchStatus, setupAdmin, loadUser, login, register, logout, switchWorkspace, updateWorkspaceInfo, hasPermission, mustChangePassword,
+    fetchStatus, setupAdmin, loadUser, login, setInitialPassword, register, logout, switchWorkspace, updateWorkspaceInfo, hasPermission, mustChangePassword, loginPasswordUnset, pendingPassword, pendingSetupUsername,
   };
 });

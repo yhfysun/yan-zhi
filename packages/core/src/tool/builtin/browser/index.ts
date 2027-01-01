@@ -210,7 +210,8 @@ async function callBrowserApi(path: string, method: 'GET' | 'POST' = 'POST', bod
   if (!res.ok || json.error) {
     throw new Error(json.error || `请求失败 (${res.status})`);
   }
-  return json.data ?? json;
+  // 仅当响应**没有 data 键**时回落整包；`json.data ?? json` 会把 { data: null } 错包成伪对象
+  return json && typeof json === 'object' && 'data' in json ? json.data : json;
 }
 
 /**

@@ -19,6 +19,8 @@ test('多用户发行配置随包固化，并由主进程注入后端', () => {
   assert.match(MAIN, /function effectiveAuthMode/);
   assert.match(MAIN, /const mode = effectiveAuthMode\(\)/);
   assert.match(MAIN, /YZ_AUTH_MODE: mode/);
+  // 体验账号只属于线上网络版：本地内嵌后端不种体验账号/体验空间
+  assert.match(MAIN, /YZ_DEMO_ACCOUNTS: '0'/);
   assert.match(MAIN, /authModeLocked: editionDefaultAuthMode === 'multi'/);
 });
 
