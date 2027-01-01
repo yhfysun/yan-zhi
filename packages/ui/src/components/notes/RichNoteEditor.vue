@@ -38,7 +38,7 @@ let pendingFocus = false; // 异步加载期间收到的 focus 请求，Vditor �
 let pendingCmd: { cmd: string; arg?: string } | null = null; // 就绪前收到的格式命令
 
 // 隐藏宿主工具栏时仍保留 Vditor 内部命令按钮（CSS 隐藏），供块编辑器共享格式栏 exec 驱动
-const COMMAND_TOOLBAR = ['headings', 'bold', 'italic', 'strike', '|', 'list', 'ordered-list', 'check', '|', 'quote', 'line', 'code', 'inline-code', '|', 'link', 'image', 'table', '|', 'undo', 'redo'];
+const COMMAND_TOOLBAR = ['headings', 'bold', 'italic', 'strike', '|', 'list', 'ordered-list', 'check', 'outdent', 'indent', '|', 'quote', 'line', 'code', 'inline-code', '|', 'link', 'image', 'table', '|', 'undo', 'redo'];
 
 function focusEditor(v: any) {
   try { v?.focus(); } catch { /* ignore */ }
@@ -68,6 +68,15 @@ function runToolbarCommand(v: any, cmd: string, arg?: string): boolean {
     btn.click();
     return true;
   } catch { return false; }
+}
+
+function runExec(v: any, cmd: string, arg?: string): boolean {
+  // Vditor 4 内置工具栏没有下划线/清除格式，走 contenteditable 原生命令
+  if (cmd === 'underline' || cmd === 'remove-format') {
+    focusEditor(v);
+    try { return !!document.execCommand(cmd === 'underline' ? 'underline' : 'removeFormat'); } catch { return false; }
+  }
+  return runToolbarCommand(v, cmd, arg);
 }
 
 async function init() {
@@ -124,7 +133,7 @@ async function init() {
         if (pendingCmd) {
           const { cmd, arg } = pendingCmd;
           pendingCmd = null;
-          runToolbarCommand(v, cmd, arg);
+          runExec(v, cmd, arg);
         } else if (props.autoFocus || pendingFocus) {
           pendingFocus = false;
           focusEditor(v);
@@ -185,7 +194,7 @@ defineExpose({
   exec: (cmd: string, arg?: string): boolean => {
     const v = vditor.value;
     if (!v) { pendingCmd = { cmd, arg }; return false; }
-    return runToolbarCommand(v, cmd, arg);
+    return runExec(v, cmd, arg);
   },
   ready: () => !!vditor.value,
 });

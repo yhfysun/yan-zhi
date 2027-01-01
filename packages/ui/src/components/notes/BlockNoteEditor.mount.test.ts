@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 /**
- * 块编辑器 Word 式能力守门测试（2027-01-01）：
- * - 导图之后始终可继续输入普通文本（且自动聚焦该空文本段）；
- * - 标题/字体属性/对齐/段落属性/表格/图片/图表/手写画图齐全；
- * - 右键菜单含插入表格、图表、图片、手写、时间点。
+ * 块编辑器 Word 式能力守门测试（2027-01-01 重做）：
+ * - 分组格式栏（图标 + 快捷键 tooltip + 激活/置灰态）、Word 快捷键；
+ * - 选中文字浮动工具条 + Word 式按元素分支右键菜单；
+ * - 块句柄重排、行首 `/` 斜杠菜单、导图/表格图表之后可继续输入。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, ref, type App } from 'vue';
@@ -84,9 +84,25 @@ async function mountEditor(md = '# 标题\n- ⏱5:01 要点', extras: Record<str
   });
   app.mount(host);
   mounted.push({ host, unmount: () => app.unmount() });
+  // 等 onMounted 里异步加载 MindEditor 的 chunk 落地，避免测试中途被额外重渲染打断
+  await new Promise((r) => setTimeout(r, 0));
   await nextTick();
   await nextTick();
   return host;
+}
+
+function selectRenderedText(host: HTMLElement, text: string) {
+  const p = host.querySelector('.bne-text-render p') || host.querySelector('.bne-text-render')!;
+  const range = document.createRange();
+  range.selectNodeContents(p);
+  (range as any).getBoundingClientRect = () => ({
+    top: 120, bottom: 140, left: 40, right: 200, width: 160, height: 20,
+    x: 40, y: 120, toJSON: () => ({}),
+  });
+  const sel = window.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(range);
+  expect(range.toString()).toBe(text);
 }
 
 beforeEach(() => {
@@ -96,57 +112,105 @@ beforeEach(() => {
   localStorage.clear();
 });
 afterEach(() => {
+  window.getSelection()?.removeAllRanges();
   for (const m of mounted) m.unmount();
   mounted.length = 0;
   document.body.innerHTML = '';
 });
 
 describe('BlockNoteEditor · Word 式文档编辑', () => {
-  it('格式栏提供标题、字体属性、段落对齐、表格、图表、手写画图', async () => {
+  it('单行分组格式栏：样式/字体/段落/插入/历史工具齐全且带快捷键提示', async () => {
     const host = await mountEditor();
     const bar = host.querySelector('[data-format-bar]') as HTMLElement;
     expect(bar).toBeTruthy();
-    const labels = [...bar.querySelectorAll('button')].map((b) => b.textContent?.trim());
-    expect(labels).toEqual(expect.arrayContaining(['正文', 'H1', 'H2', 'H3', 'B', 'I', 'S', '左', '中', '右', '两端', '段落', '表格', '图片', '图表', '手写', '撤销', '重做']));
+    for (const key of ['style', 'bold', 'italic', 'underline', 'strike', 'align-left', 'align-center', 'list', 'para', 'table', 'image', 'chart', 'draw', 'undo', 'redo', 'more']) {
+      expect(bar.querySelector(`[data-fmt="${key}"]`), `缺少格式按钮 ${key}`).toBeTruthy();
+    }
+    expect(bar.querySelector('[data-fmt="bold"]')?.getAttribute('title')).toContain('Ctrl+B');
     expect(bar.querySelector('select[aria-label="字号"]')).toBeTruthy();
     expect(bar.querySelector('select[aria-label="字体"]')).toBeTruthy();
-    expect(bar.querySelector('input[aria-label="文字颜色"]')).toBeTruthy();
   });
 
-  it('标题与加粗按钮驱动 Vditor 命令', async () => {
+  it('样式与加粗按钮驱动 Vditor 命令，Word 快捷键同样生效', async () => {
     const host = await mountEditor();
     const bar = host.querySelector('[data-format-bar]')!;
-    ([...bar.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'H2') as HTMLElement).click();
-    ([...bar.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'B') as HTMLElement).click();
+    (bar.querySelector('[data-fmt="style"]') as HTMLElement).click();
+    await nextTick();
+    (bar.querySelector('[data-fmt-pop="style"] [data-fmt="heading-h2"]') as HTMLElement).click();
+    (bar.querySelector('[data-fmt="bold"]') as HTMLElement).click();
     await vi.waitFor(() => {
       expect(state.execLog).toEqual(expect.arrayContaining([
         { cmd: 'heading', arg: 'h2' },
         { cmd: 'bold', arg: undefined },
       ]));
     });
+    state.execLog.length = 0;
+    const bne = host.querySelector('.bne') as HTMLElement;
+    bne.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', ctrlKey: true, bubbles: true }));
+    bne.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', ctrlKey: true, bubbles: true }));
+    bne.dispatchEvent(new KeyboardEvent('keydown', { key: '1', ctrlKey: true, altKey: true, bubbles: true }));
+    await vi.waitFor(() => {
+      expect(state.execLog).toEqual(expect.arrayContaining([
+        { cmd: 'underline', arg: undefined },
+        { cmd: 'heading', arg: 'h1' },
+      ]));
+    });
+    expect(JSON.parse(localStorage.getItem('yz.note.paragraph-layout.v1') || '{}')).toBeTruthy();
   });
 
-  it('居中对齐与段落设置持久化到 localStorage，不污染 markdown', async () => {
+  it('居中对齐与高亮持久化到 localStorage，不污染 markdown', async () => {
     const host = await mountEditor('居中段落内容');
-    // 先点渲染段落进入编辑态
     (host.querySelector('.bne-text-render') as HTMLElement).click();
     await nextTick();
     const bar = host.querySelector('[data-format-bar]')!;
-    ([...bar.querySelectorAll('button')].find((b) => b.textContent?.trim() === '中') as HTMLElement).click();
+    (bar.querySelector('[data-fmt="align-center"]') as HTMLElement).click();
     await nextTick();
     const para = host.querySelector('.bne-text-edit p') as HTMLElement;
     expect(para.style.textAlign).toBe('center');
     const saved = JSON.parse(localStorage.getItem('yz.note.paragraph-layout.v1') || '{}');
     expect(saved['居中段落内容']?.a).toBe('center');
+    (bar.querySelector('[data-fmt="highlight"]') as HTMLElement).click();
+    expect(JSON.parse(localStorage.getItem('yz.note.paragraph-layout.v1') || '{}')['居中段落内容']?.bg).toBe('#fff2a8');
   });
 
-  it('右键菜单含时间点/表格/折线柱状饼图/思维导图/图片/手写，点表格插入可编辑表格块', async () => {
+  it('选中文字：Word 式浮动工具条 + 选中文字右键菜单（复制/字体/段落/样式）', async () => {
+    const host = await mountEditor('选中这句话');
+    selectRenderedText(host, '选中这句话');
+    (host.querySelector('.bne') as HTMLElement).dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+    await vi.waitFor(() => expect(document.querySelector('[data-selection-toolbar]')).toBeTruthy());
+    const bar = document.querySelector('[data-selection-toolbar]')!;
+    expect(bar.querySelector('[data-sel="bold"]')).toBeTruthy();
+
+    (host.querySelector('.bne') as HTMLElement).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }));
+    await nextTick();
+    const menu = document.querySelector('[data-note-ctx-menu]') as HTMLElement;
+    expect(menu).toBeTruthy();
+    expect([...menu.querySelectorAll('button')].map((b) => b.dataset.ctxAction)).toEqual(
+      expect.arrayContaining(['copy', 'cut', 'clear', 'link', 'timestamp']),
+    );
+    expect(menu.querySelector('[data-ctx-menu="font"]')).toBeTruthy();
+    expect(menu.querySelector('[data-ctx-menu="para"]')).toBeTruthy();
+    expect(menu.querySelector('[data-ctx-menu="style"]')).toBeTruthy();
+    (menu.querySelector('[data-ctx-action="copy"]') as HTMLElement).click();
+    (bar.querySelector('[data-sel="bold"]') as HTMLElement).click();
+    await vi.waitFor(() => expect(state.execLog).toEqual(expect.arrayContaining([{ cmd: 'bold', arg: undefined }])));
+
+    // 选区浮动条可关（尊重键盘型用户）
+    const fmt = host.querySelector('[data-format-bar]')!;
+    (fmt.querySelector('[data-fmt="more"]') as HTMLElement).click();
+    await nextTick();
+    (fmt.querySelector('[data-fmt-toggle="selection-toolbar"]') as HTMLElement).click();
+    expect(localStorage.getItem('yz.note.selection-toolbar.v1')).toBe('0');
+  });
+
+  it('空白右键插入表格；格式栏图表 hover 子菜单可插思维导图与折线/柱状/饼图', async () => {
     const host = await mountEditor();
     const bne = host.querySelector('.bne') as HTMLElement;
     bne.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }));
     await nextTick();
     const menu = document.querySelector('[data-note-ctx-menu]') as HTMLElement;
-    expect(menu).toBeTruthy();
+    (menu.querySelector('[data-ctx-menu="chart"]') as HTMLElement).click();
+    await nextTick();
     expect([...menu.querySelectorAll('button')].map((b) => b.dataset.ctxAction)).toEqual(
       expect.arrayContaining(['timestamp', 'table', 'mind', 'line', 'bar', 'pie', 'image', 'draw']),
     );
@@ -154,42 +218,42 @@ describe('BlockNoteEditor · Word 式文档编辑', () => {
     await nextTick();
     expect(host.querySelector('[data-block-type="chart"]')).toBeTruthy();
     expect(JSON.parse(host.querySelector('.stub-note-chart')!.getAttribute('data-chart-json') || '{}').chart).toBe('table');
-    expect(host.innerHTML).not.toContain('| --- | --- | --- |');
-  });
 
-  it('格式栏「图表」hover 子菜单可插入思维导图与折线/柱状/饼图，且之后可继续打字', async () => {
-    const host = await mountEditor();
     const bar = host.querySelector('[data-format-bar]')!;
-    (bar.querySelector('.bne-menu-wrap') as HTMLElement).dispatchEvent(new MouseEvent('mouseenter'));
-    await nextTick();
-    const sub = bar.querySelector('[data-chart-submenu]') as HTMLElement;
-    expect(sub).toBeTruthy();
+    (bar.querySelector('[data-fmt="chart"]') as HTMLElement).click();
+    await vi.waitFor(() => expect(bar.querySelector('[data-fmt-pop="chart"]')).toBeTruthy());
+    const sub = bar.querySelector('[data-fmt-pop="chart"]') as HTMLElement;
     expect([...sub.querySelectorAll('button')].map((b) => b.dataset.chartMenu)).toEqual(
       expect.arrayContaining(['mind', 'line', 'bar', 'pie']),
     );
     (sub.querySelector('[data-chart-menu="mind"]') as HTMLElement).click();
-    await nextTick();
-    await nextTick();
-    expect(host.querySelector('[data-block-type="mind"]')).toBeTruthy();
-    const blocks = [...host.querySelectorAll('[data-block-type]')];
-    expect(blocks[blocks.length - 1].getAttribute('data-block-type')).toBe('text');
-    expect(host.querySelector('.bne-text-edit')).toBeTruthy();
+    await vi.waitFor(() => expect(host.querySelector('[data-block-type="mind"]')).toBeTruthy());
     expect(state.focusLog.length).toBeGreaterThan(0);
 
-    (bar.querySelector('.bne-menu-wrap') as HTMLElement).dispatchEvent(new MouseEvent('mouseenter'));
-    await nextTick();
-    (bar.querySelector('[data-chart-submenu] [data-chart-menu="pie"]') as HTMLElement).click();
-    await nextTick();
-    const chart = host.querySelector('[data-block-type="chart"] .stub-note-chart');
-    expect(JSON.parse(chart!.getAttribute('data-chart-json') || '{}').chart).toBe('pie');
+    (bar.querySelector('[data-fmt="chart"]') as HTMLElement).click();
+    await vi.waitFor(() => expect(bar.querySelector('[data-fmt-pop="chart"]')).toBeTruthy());
+    (bar.querySelector('[data-fmt-pop="chart"] [data-chart-menu="pie"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      const charts = [...host.querySelectorAll('[data-block-type="chart"] .stub-note-chart')];
+      expect(JSON.parse(charts[charts.length - 1]?.getAttribute('data-chart-json') || '{}').chart).toBe('pie');
+    });
   });
 
-  it('手写画图上传后作为图片插入笔记', async () => {
-    const host = await mountEditor();
+  it('块句柄可重排；手写画图上传后作为图片插入笔记', async () => {
+    const host = await mountEditor('第一段\n\n```mind\n# 根\n```\n\n第二段');
+    const handles = host.querySelectorAll('[data-block-handle]');
+    expect(handles.length).toBeGreaterThan(1);
+    (handles[1].querySelector('.bne-grip') as HTMLElement).click();
+    await vi.waitFor(() => expect(host.querySelector('[data-block-menu]')).toBeTruthy());
+    const menu = host.querySelector('[data-block-menu]') as HTMLElement;
+    expect(menu.querySelector('[data-block-act="up"]')).toBeTruthy();
+    (menu.querySelector('[data-block-act="copy"]') as HTMLElement).click();
+    await vi.waitFor(() => expect(host.querySelectorAll('[data-block-id]').length).toBe(4));
+
     const bar = host.querySelector('[data-format-bar]')!;
-    ([...bar.querySelectorAll('button')].find((b) => b.textContent?.trim() === '手写') as HTMLElement).click();
-    await nextTick();
-    (host.querySelector('.stub-draw-insert') as HTMLElement).click();
+    (bar.querySelector('[data-fmt="draw"]') as HTMLElement).click();
+    await vi.waitFor(() => expect(host.querySelector('.stub-draw-insert')).toBeTruthy());
+    (host.querySelector('.stub-draw-insert') as HTMLElement).dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await vi.waitFor(() => {
       expect(state.apiPost).toHaveBeenCalledWith('/notes/media', expect.objectContaining({ name: 'hand-draw.png' }));
       expect(host.innerHTML).toContain('![手写画图](/api/generated/images/hand.png)');

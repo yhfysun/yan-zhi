@@ -28,7 +28,7 @@ describe('note-paragraph-layout Word 式字体/段落排版', () => {
 
   it('生成对齐、行距、缩进、段间距、字体字号颜色样式', () => {
     expect(paragraphLayoutStyle({
-      a: 'center', lh: 1.7, indent: 2, gap: 8, fs: 18, ff: '宋体', color: '#d05656',
+      a: 'center', lh: 1.7, indent: 2, gap: 8, fs: 18, ff: '宋体', color: '#d05656', bg: '#fff2a8',
     })).toEqual({
       textAlign: 'center',
       lineHeight: '1.7',
@@ -38,7 +38,19 @@ describe('note-paragraph-layout Word 式字体/段落排版', () => {
       fontSize: '18px',
       fontFamily: '宋体',
       color: '#d05656',
+      backgroundColor: '#fff2a8',
     });
+  });
+
+  it('命中前缀索引时沿用旧 key，改字不分裂样式；高亮背景持久化', () => {
+    const el = document.createElement('p');
+    el.textContent = '重点段落内容';
+    saveParagraphLayout(loadParagraphLayouts(), el, { bg: '#fff2a8' });
+    const edited = document.createElement('p');
+    edited.textContent = '重点段落内容（改了几个字）';
+    saveParagraphLayout(loadParagraphLayouts(), edited, { a: 'center' });
+    expect(loadParagraphLayouts()['重点段落内容']).toEqual({ bg: '#fff2a8', a: 'center' });
+    expect(edited.style.backgroundColor).toBe('rgb(255, 242, 168)');
   });
 
   it('持久化读写并把排版应用到段落元素，不污染 markdown', () => {

@@ -9,14 +9,26 @@
  * 对外保持与 RichNoteEditor 同样的 v-model / focus / insert / ready 契约，
  * 可直接替换视频课笔记面板的编辑态（#26/#29），也便于 Notes.vue 复用（#17）。
  */
-import { nextTick, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import RichNoteEditor from './RichNoteEditor.vue';
 import NoteDrawPad from './NoteDrawPad.vue';
 import NoteChartBlock from './NoteChartBlock.vue';
+import NoteFormatBar from './NoteFormatBar.vue';
+import NoteSelectionToolbar from './NoteSelectionToolbar.vue';
+import NoteContextMenu from './NoteContextMenu.vue';
 import { api } from '../../api/client';
 import { fileToBase64 } from '../../utils/editor-behavior';
 import { createMarkdownIt, renderMarkdownDoc } from '../../utils/markdown';
-import { makeNoteTableFence, NOTE_CHART_LABELS, type NoteChartKind } from '../../utils/note-table-block';
+import { makeNoteTableFence, type NoteChartKind } from '../../utils/note-table-block';
+import {
+  detectNoteContext,
+  placeNoteFloating,
+  readActiveFormats,
+  readNoteSelection,
+  type NoteActiveFormats,
+  type NoteContextKind,
+} from '../../utils/note-editor-selection';
+import { GripVertical } from 'lucide-vue-next';
 import {
   ALIGN_LABELS,
   WRAP_LABELS,
@@ -60,11 +72,50 @@ const editingId = ref<string>(blocks.value.find((b) => b.type === 'text' && !b.m
 const textEditors = ref<Record<string, InstanceType<typeof RichNoteEditor> | null>>({});
 const renderedEl = ref<HTMLElement | null>(null);
 const MindEditorLazy = shallowRef<any>(null);
-const paraPop = ref(false);
-const chartMenu = ref(false);
 const drawOpen = ref(false);
 const imageInput = ref<HTMLInputElement | null>(null);
-const ctxMenu = ref<{ x: number; y: number } | null>(null);
+const ctxMenu = ref<{ x: number; y: number; kind: NoteContextKind; blockId?: string } | null>(null);
+const selBar = ref<{ x: number; y: number; placement: 'above' | 'below'; wordCount: number } | null>(null);
+const activeFmt = ref<NoteActiveFormats>({ bold: false, italic: false, strike: false, underline: false });
+const isMobile = ref(false);
+const slashOpen = ref(false);
+const slashQuery = ref('');
+const slashIdx = ref(0);
+const slashAnchor = ref<{ x: number; y: number }>({ x: 0, y: 0 });
+const blockMenuId = ref('');
+const dragBlockId = ref('');
+const dragStartY = ref(0);
+const SELECTION_TOOLBAR_KEY = 'yz.note.selection-toolbar.v1';
+const selectionToolbarOn = ref(true);
+try { selectionToolbarOn.value = localStorage.getItem(SELECTION_TOOLBAR_KEY) !== '0'; } catch { /* 默认开启 */ }
+
+function toggleSelectionToolbar() {
+  selectionToolbarOn.value = !selectionToolbarOn.value;
+  try { localStorage.setItem(SELECTION_TOOLBAR_KEY, selectionToolbarOn.value ? '1' : '0'); } catch { /* 内存态 */ }
+  if (!selectionToolbarOn.value) selBar.value = null;
+}
+
+const SLASH_ITEMS = [
+  { key: 'text', label: '正文', hint: '普通段落', run: () => execFormat('heading', '') },
+  { key: 'h1', label: '标题 1', hint: '一级标题', run: () => execFormat('heading', 'h1') },
+  { key: 'h2', label: '标题 2', hint: '二级标题', run: () => execFormat('heading', 'h2') },
+  { key: 'h3', label: '标题 3', hint: '三级标题', run: () => execFormat('heading', 'h3') },
+  { key: 'list', label: '无序列表', hint: '列表', run: () => execFormat('list') },
+  { key: 'ordered', label: '有序列表', hint: '编号', run: () => execFormat('ordered-list') },
+  { key: 'quote', label: '引用', hint: '引文', run: () => execFormat('quote') },
+  { key: 'table', label: '表格', hint: '可编辑表格', run: () => ctxInsertTable() },
+  { key: 'line', label: '折线图', hint: '信息图', run: () => ctxInsertChart('line') },
+  { key: 'bar', label: '柱状图', hint: '信息图', run: () => ctxInsertChart('bar') },
+  { key: 'pie', label: '饼图', hint: '信息图', run: () => ctxInsertChart('pie') },
+  { key: 'mind', label: '思维导图', hint: '导图', run: () => ctxInsertMind() },
+  { key: 'image', label: '图片', hint: '上传', run: () => ctxInsertImage() },
+  { key: 'draw', label: '手写 / 画图', hint: '画板', run: () => ctxDraw() },
+  { key: 'timestamp', label: '时间点', hint: '视频回跳', run: () => ctxInsertTimestamp() },
+];
+const slashFiltered = computed(() => {
+  const q = slashQuery.value.trim().toLowerCase();
+  return q ? SLASH_ITEMS.filter((i) => i.label.toLowerCase().includes(q) || i.key.includes(q)) : SLASH_ITEMS;
+});
 
 const noteMd = createMarkdownIt();
 function renderMd(src: string): string {
@@ -327,7 +378,6 @@ function updateParagraphLayout(patch: Partial<ParagraphLayout>) {
 
 /** 执行 Vditor 命令（标题/加粗/列表/撤销等）；未打开编辑态时先就地切入。 */
 async function execFormat(cmd: string, arg?: string) {
-  paraPop.value = false;
   if (!activeEditor()) {
     const block = blocks.value.find((b) => b.id === activeId.value && b.type === 'text')
       || [...blocks.value].reverse().find((b) => b.type === 'text');
@@ -339,18 +389,122 @@ async function execFormat(cmd: string, arg?: string) {
   }
   await nextTick();
   textEditors.value[editingId.value || activeId.value]?.exec?.(cmd, arg);
+  syncActiveFormats();
 }
 
-/** 右键菜单：插入可编辑表格 / 信息图（折线/柱状/饼图）/ 思维导图 / 图片 / 手写画图 / 时间点。 */
+function syncActiveFormats() {
+  activeFmt.value = readActiveFormats();
+}
+
+/** Word 式右键菜单：按「选中文字 / 图片 / 表格图表块 / 导图块 / 空白」分支。 */
 function onContext(ev: MouseEvent) {
   if (ev.defaultPrevented) return; // 宿主已自绘右键菜单时不重复弹
   ev.preventDefault();
-  const x = Math.min(ev.clientX, window.innerWidth - 180);
-  const y = Math.min(ev.clientY, window.innerHeight - 260);
-  ctxMenu.value = { x: Math.max(8, x), y: Math.max(8, y) };
+  const ctx = detectNoteContext(renderedEl.value);
+  const x = Math.min(ev.clientX, window.innerWidth - 190);
+  const y = Math.min(ev.clientY, window.innerHeight - 280);
+  ctxMenu.value = { x: Math.max(8, x), y: Math.max(8, y), kind: ctx.kind, blockId: ctx.blockId };
+  selBar.value = null;
 }
 
-function ctxClose() { ctxMenu.value = null; chartMenu.value = false; }
+function ctxClose() { ctxMenu.value = null; slashOpen.value = false; }
+
+/** 拖选结束弹出 Word Mini Toolbar；不抢焦点、不遮挡选区、可全局关闭。 */
+function onMouseUp(ev: MouseEvent) {
+  if (ev.button !== 0 || isMobile.value || !selectionToolbarOn.value) return;
+  setTimeout(() => {
+    const sel = readNoteSelection(renderedEl.value);
+    if (!sel.inside || !sel.rect) { selBar.value = null; return; }
+    const pos = placeNoteFloating(sel.rect, 320, 34, { width: window.innerWidth, height: window.innerHeight });
+    selBar.value = { x: pos.x, y: pos.y, placement: pos.placement, wordCount: sel.text.trim().length };
+    syncActiveFormats();
+  }, 0);
+}
+
+function onBneClick(ev: MouseEvent) {
+  if (!(ev.target as HTMLElement)?.closest?.('[data-selection-toolbar], [data-note-ctx-menu]')) {
+    selBar.value = null;
+  }
+}
+
+/** Word 常用快捷键（Vditor 原生 Ctrl+L/O/U 与 Word 冲突，这里在捕获层接管） */
+function onKeydown(ev: KeyboardEvent) {
+  if (ev.key === 'Escape') { closeAllMenus(); return; }
+  const mod = ev.ctrlKey || ev.metaKey;
+  if (mod && !ev.altKey && !ev.shiftKey) {
+    const k = ev.key.toLowerCase();
+    if (k === 'b' || k === 'i' || k === 'u') {
+      ev.preventDefault(); ev.stopPropagation();
+      void execFormat(k === 'b' ? 'bold' : k === 'i' ? 'italic' : 'underline');
+      return;
+    }
+    if (k === 'e' || k === 'l' || k === 'r' || k === 'j') {
+      ev.preventDefault(); ev.stopPropagation();
+      updateParagraphLayout({ a: k === 'e' ? 'center' : k === 'l' ? 'left' : k === 'r' ? 'right' : 'justify' });
+      return;
+    }
+  }
+  if (mod && ev.altKey && ['1', '2', '3'].includes(ev.key)) {
+    ev.preventDefault(); ev.stopPropagation();
+    void execFormat('heading', `h${ev.key}`);
+    return;
+  }
+  if (mod && ev.shiftKey && ev.key.toLowerCase() === 'n') {
+    ev.preventDefault(); ev.stopPropagation();
+    void execFormat('heading', '');
+    return;
+  }
+  if (ev.shiftKey && ev.key === 'F10') {
+    ev.preventDefault();
+    const ctx = detectNoteContext(renderedEl.value);
+    ctxMenu.value = { x: 24, y: 48, kind: ctx.kind };
+    return;
+  }
+  if (slashOpen.value) {
+    if (ev.key === 'ArrowDown') { ev.preventDefault(); slashIdx.value = (slashIdx.value + 1) % Math.max(1, slashFiltered.value.length); }
+    else if (ev.key === 'ArrowUp') { ev.preventDefault(); slashIdx.value = (slashIdx.value - 1 + slashFiltered.value.length) % Math.max(1, slashFiltered.value.length); }
+    else if (ev.key === 'Enter' && slashFiltered.value[slashIdx.value]) {
+      ev.preventDefault();
+      void runSlash(slashFiltered.value[slashIdx.value]);
+    } else if (ev.key === 'Escape') { ev.preventDefault(); closeAllMenus(); }
+  }
+}
+
+function closeAllMenus() {
+  ctxMenu.value = null;
+  selBar.value = null;
+  slashOpen.value = false;
+  blockMenuId.value = '';
+}
+
+function toggleBlockMenu(id: string) {
+  blockMenuId.value = blockMenuId.value === id ? '' : id;
+  ctxMenu.value = null;
+  selBar.value = null;
+}
+
+function onDragMove(ev: MouseEvent) {
+  if (!dragBlockId.value || Math.abs(ev.clientY - dragStartY.value) < 24) return;
+  const targetEl = (document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null)?.closest('[data-block-id]') as HTMLElement | null;
+  const from = blocks.value.findIndex((b) => b.id === dragBlockId.value);
+  const to = targetEl ? blocks.value.findIndex((b) => b.id === targetEl.dataset.blockId) : -1;
+  if (from < 0 || to < 0 || from === to) return;
+  const next = [...blocks.value];
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item);
+  commit(next);
+  dragBlockId.value = '';
+  blockMenuId.value = '';
+}
+function onDragEnd() { dragBlockId.value = ''; }
+
+function onBarInsert(action: 'table' | 'image' | 'mind' | 'draw' | 'timestamp') {
+  if (action === 'table') ctxInsertTable();
+  else if (action === 'image') ctxInsertImage();
+  else if (action === 'mind') ctxInsertMind();
+  else if (action === 'draw') ctxDraw();
+  else ctxInsertTimestamp();
+}
 
 function ctxInsertTable() {
   ctxClose();
@@ -381,6 +535,87 @@ function ctxInsertTimestamp() {
 function ctxDraw() {
   ctxClose();
   drawOpen.value = true;
+}
+
+function onClipboard(act: 'copy' | 'cut') {
+  try { document.execCommand(act); } catch { /* 浏览器限制时保留原生快捷键 */ }
+}
+
+function onImageAct(act: 'left' | 'center' | 'right' | 'front' | 'behind' | 'del') {
+  if (act === 'del') {
+    const box = renderedEl.value?.querySelector('.bne-img-sel.selected') as HTMLElement | null;
+    box?.querySelector('[data-act="del"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return;
+  }
+  const box = renderedEl.value?.querySelector('.bne-img-sel.selected') as HTMLElement | null;
+  if (!box) return;
+  const bar = renderedEl.value?.querySelector('.bne-img-bar') as HTMLElement | null;
+  if (act === 'front' || act === 'behind') {
+    const sel = bar?.querySelector('[data-k="wr"]') as HTMLSelectElement | null;
+    if (sel) { sel.value = act; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+  } else {
+    bar?.querySelector(`[data-align="${act}"]`)?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  }
+}
+
+function onTableAct(act: 'addRow' | 'addCol' | 'delRow' | 'delCol') {
+  const targetId = ctxMenu.value?.blockId || detectNoteContext(renderedEl.value).blockId;
+  const el = targetId ? renderedEl.value?.querySelector(`[data-block-id="${targetId}"] [data-table-act="${act}"]`) : null;
+  el?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+}
+
+function deleteBlockById(id: string | undefined) {
+  const block = blocks.value.find((b) => b.id === id);
+  if (block) deleteMind(block);
+}
+
+/** 块级句柄：上下移动 / 复制 / 删除 */
+function moveBlock(id: string, delta: -1 | 1) {
+  const idx = blocks.value.findIndex((b) => b.id === id);
+  const to = idx + delta;
+  if (idx < 0 || to < 0 || to >= blocks.value.length) return;
+  const next = [...blocks.value];
+  const [item] = next.splice(idx, 1);
+  next.splice(to, 0, item);
+  commit(next);
+}
+function duplicateBlock(id: string) {
+  const idx = blocks.value.findIndex((b) => b.id === id);
+  if (idx < 0) return;
+  const next = [...blocks.value];
+  next.splice(idx + 1, 0, { ...next[idx], id: `${next[idx].type}-${Date.now()}` });
+  commit(next);
+}
+
+/** 行首输入 `/` 唤起可搜索插入面板 */
+function onTextChange(block: NoteBlock, md: string) {
+  const slashMatch = slashOpen.value ? md.match(/\/([^\s/]*)$/) : null;
+  if (slashOpen.value && slashMatch) {
+    slashQuery.value = slashMatch[1] || '';
+    slashIdx.value = 0;
+  } else if (md.endsWith('/') || /\/[\w\u4e00-\u9fa5]{0,8}$/.test(md.slice(-10))) {
+    const match = md.match(/\/([^\s/]*)$/);
+    if (match) {
+      slashOpen.value = true;
+      slashQuery.value = match[1] || '';
+      slashIdx.value = 0;
+      const rect = window.getSelection()?.getRangeAt(0)?.getBoundingClientRect();
+      slashAnchor.value = { x: rect?.left || 24, y: (rect?.bottom || 60) + 4 };
+    }
+  } else {
+    slashOpen.value = false;
+  }
+  commit(updateNoteBlock(blocks.value, block.id, md));
+}
+
+async function runSlash(item: (typeof SLASH_ITEMS)[number]) {
+  slashOpen.value = false;
+  const target = blocks.value.find((b) => b.id === editingId.value);
+  if (target && /\/[^\s/]*$/.test(target.md)) {
+    commit(updateNoteBlock(blocks.value, target.id, target.md.replace(/\/([^\s/]*)$/, '')));
+  }
+  await nextTick();
+  item.run();
 }
 
 async function onPickImage(ev: Event) {
@@ -415,12 +650,23 @@ watch(() => props.modelValue, (md) => {
   if (editingId.value && !blocks.value.some((b) => b.id === editingId.value)) editingId.value = '';
 });
 
+const onSyncMobile = () => {
+  isMobile.value = typeof window !== 'undefined'
+    && (window.innerWidth <= 900 || !!window.matchMedia?.('(pointer: coarse)').matches);
+};
+
 onMounted(async () => {
   await nextTick();
   upgradeRendered();
+  onSyncMobile();
+  window.addEventListener('resize', onSyncMobile);
   // 导图编辑器按需加载（含 simple-mind-map 大 chunk），不阻塞首屏文本输入
   const mod = await import('../mindmap/MindEditor.vue');
   MindEditorLazy.value = (mod as any).default;
+});
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') window.removeEventListener('resize', onSyncMobile);
 });
 
 /** 点击渲染结果就地进入编辑（单次点击即改，不切整页模式）。 */
@@ -442,17 +688,12 @@ function onEditFocusOut(ev: FocusEvent) {
 
 function stopEdit() {
   editingId.value = '';
-  paraPop.value = false;
   void nextTick(upgradeRendered);
 }
 
 function commit(next: NoteBlock[]) {
   blocks.value = next;
   emit('update:modelValue', joinNoteBlocks(next));
-}
-
-function onTextChange(block: NoteBlock, md: string) {
-  commit(updateNoteBlock(blocks.value, block.id, md));
 }
 
 function onMindChange(block: NoteBlock, md: string) {
@@ -518,64 +759,31 @@ defineExpose({ focus, insert, ready, exec: execFormat });
 </script>
 
 <template>
-  <div ref="renderedEl" class="bne" data-block-editor @click="onRenderClick" @contextmenu="onContext">
-    <!-- Word 式共享格式栏：标题 / 字体属性 / 段落属性 / 表格图片图表 / 手写画图 -->
-    <div v-if="showFormatBar" class="bne-format" data-format-bar>
-      <button type="button" title="正文" @mousedown.prevent @click.stop="execFormat('heading', '')">正文</button>
-      <button v-for="h in [1, 2, 3]" :key="h" type="button" :title="`标题 ${h}`" @mousedown.prevent @click.stop="execFormat('heading', `h${h}`)">H{{ h }}</button>
-      <span class="bne-fsep" />
-      <select class="bne-fsel" aria-label="字号" title="字号" @change="updateParagraphLayout({ fs: clampParagraphLayout(($event.target as HTMLSelectElement).value, 12, 32) })">
-        <option value="">字号</option>
-        <option v-for="s in [12, 14, 16, 18, 20, 24]" :key="s" :value="s">{{ s }}</option>
-      </select>
-      <select class="bne-fsel" aria-label="字体" title="字体" @change="updateParagraphLayout({ ff: ($event.target as HTMLSelectElement).value || undefined })">
-        <option value="">字体</option>
-        <option value="宋体, SimSun, serif">宋体</option>
-        <option value="黑体, SimHei, sans-serif">黑体</option>
-        <option value="微软雅黑, Microsoft YaHei, sans-serif">微软雅黑</option>
-        <option value="monospace, Consolas, monospace">等宽</option>
-      </select>
-      <input class="bne-fcolor" type="color" title="文字颜色" aria-label="文字颜色" @input="updateParagraphLayout({ color: ($event.target as HTMLInputElement).value })" />
-      <span class="bne-fsep" />
-      <button type="button" title="加粗" @mousedown.prevent @click.stop="execFormat('bold')"><b>B</b></button>
-      <button type="button" title="斜体" @mousedown.prevent @click.stop="execFormat('italic')"><i>I</i></button>
-      <button type="button" title="删除线" @mousedown.prevent @click.stop="execFormat('strike')"><s>S</s></button>
-      <span class="bne-fsep" />
-      <button v-for="a in (['left', 'center', 'right', 'justify'] as ParaAlign[])" :key="a" type="button" :title="a === 'left' ? '左对齐' : a === 'center' ? '居中' : a === 'right' ? '右对齐' : '两端对齐'" @mousedown.prevent @click.stop="updateParagraphLayout({ a })">
-        {{ a === 'left' ? '左' : a === 'center' ? '中' : a === 'right' ? '右' : '两端' }}
-      </button>
-      <span class="bne-fsep" />
-      <button type="button" title="段落设置：行距/缩进/段间距" @mousedown.prevent @click.stop="paraPop = !paraPop">段落</button>
-      <button type="button" title="无序列表" @mousedown.prevent @click.stop="execFormat('list')">列表</button>
-      <button type="button" title="有序列表" @mousedown.prevent @click.stop="execFormat('ordered-list')">编号</button>
-      <button type="button" title="引用" @mousedown.prevent @click.stop="execFormat('quote')">引用</button>
-      <span class="bne-fsep" />
-      <button type="button" title="插入表格" @mousedown.prevent @click.stop="ctxInsertTable">表格</button>
-      <button type="button" title="插入图片" @mousedown.prevent @click.stop="ctxInsertImage">图片</button>
-      <span class="bne-menu-wrap" @mouseenter="chartMenu = true" @mouseleave="chartMenu = false">
-        <button type="button" title="插入图表" @mousedown.prevent @click.stop="chartMenu = !chartMenu">图表</button>
-        <div v-if="chartMenu" class="bne-submenu" data-chart-submenu>
-          <button type="button" data-chart-menu="mind" @mousedown.prevent @click.stop="ctxInsertMind">思维导图</button>
-          <button v-for="k in (['line', 'bar', 'pie'] as NoteChartKind[])" :key="k" type="button" :data-chart-menu="k" @mousedown.prevent @click.stop="ctxInsertChart(k)">{{ NOTE_CHART_LABELS[k] }}图</button>
-        </div>
-      </span>
-      <button type="button" title="手写 / 画图插入笔记" @mousedown.prevent @click.stop="drawOpen = true">手写</button>
-      <span class="bne-fsep" />
-      <button type="button" title="撤销" @mousedown.prevent @click.stop="execFormat('undo')">撤销</button>
-      <button type="button" title="重做" @mousedown.prevent @click.stop="execFormat('redo')">重做</button>
-      <div v-if="paraPop" class="bne-para-pop" @click.stop>
-        <label>行距
-          <span v-for="lh in [1.4, 1.7, 2]" :key="lh"><button type="button" @mousedown.prevent @click="updateParagraphLayout({ lh })">{{ lh }}</button></span>
-        </label>
-        <label>首行缩进
-          <button type="button" @mousedown.prevent @click="updateParagraphLayout({ indent: 0 })">无</button>
-          <button type="button" @mousedown.prevent @click="updateParagraphLayout({ indent: 2 })">2 字</button>
-        </label>
-        <label>段间距
-          <button v-for="g in [0, 8, 16]" :key="g" type="button" @mousedown.prevent @click="updateParagraphLayout({ gap: g })">{{ g }}</button>
-        </label>
-      </div>
-    </div>
+  <div
+    ref="renderedEl"
+    class="bne"
+    :class="{ 'bne-mobile': isMobile }"
+    data-block-editor
+    @click="onRenderClick"
+    @click.capture="onBneClick"
+    @contextmenu="onContext"
+    @mousemove="onDragMove"
+    @mouseup="onMouseUp($event); onDragEnd()"
+    @keydown.capture="onKeydown"
+  >
+    <!-- Word 式分组格式栏：样式 / 字体 / 段落 / 插入 / 历史 -->
+    <NoteFormatBar
+      v-if="showFormatBar"
+      :active="activeFmt"
+      :compact="isMobile"
+      :show-timestamp="!!timestamp"
+      :selection-toolbar="selectionToolbarOn"
+      @cmd="execFormat"
+      @para="updateParagraphLayout"
+      @insert="onBarInsert"
+      @chart="ctxInsertChart"
+      @toggle-selection-toolbar="toggleSelectionToolbar"
+    />
 
     <div
       v-for="(block, idx) in blocks"
@@ -585,6 +793,16 @@ defineExpose({ focus, insert, ready, exec: execFormat });
       :data-block-type="block.type"
       :data-block-id="block.id"
     >
+      <!-- 块级句柄：hover 左缘出（移动端常显），拖拽重排 / 复制 / 删除 -->
+      <div class="bne-handle" data-block-handle>
+        <button type="button" class="bne-grip" title="拖动或点击管理此块" :aria-label="`管理块 ${idx + 1}`" @mousedown.prevent="dragBlockId = block.id; dragStartY = $event.clientY" @click.stop="toggleBlockMenu(block.id)"><GripVertical :size="12" /></button>
+        <div v-if="blockMenuId === block.id" class="bne-block-menu" data-block-menu @click.stop>
+          <button type="button" data-block-act="up" :disabled="idx === 0" @click="moveBlock(block.id, -1); blockMenuId = ''">上移</button>
+          <button type="button" data-block-act="down" :disabled="idx === blocks.length - 1" @click="moveBlock(block.id, 1); blockMenuId = ''">下移</button>
+          <button type="button" data-block-act="copy" @click="duplicateBlock(block.id); blockMenuId = ''">复制</button>
+          <button type="button" data-block-act="del" @click="deleteMind(block); blockMenuId = ''">删除</button>
+        </div>
+      </div>
       <template v-if="block.type === 'text'">
         <div v-if="editingId === block.id" class="bne-text-edit">
           <RichNoteEditor
@@ -632,17 +850,51 @@ defineExpose({ focus, insert, ready, exec: execFormat });
     <NoteDrawPad :visible="drawOpen" @close="drawOpen = false" @insert="onDrawInsert" />
     <input ref="imageInput" type="file" accept="image/*" class="bne-file" @change="onPickImage" />
 
-    <Teleport to="body">
-      <div v-if="ctxMenu" class="bne-ctx-backdrop" @click="ctxClose" @contextmenu.prevent="ctxClose" />
-      <div v-if="ctxMenu" class="bne-ctx" :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }" data-note-ctx-menu @click.stop>
-        <button v-if="timestamp" type="button" data-ctx-action="timestamp" @click="ctxInsertTimestamp">插入时间点 {{ timestamp() }}</button>
-        <button type="button" data-ctx-action="table" @click="ctxInsertTable">插入表格</button>
-        <button type="button" data-ctx-action="mind" @click="ctxInsertMind">插入思维导图</button>
-        <button v-for="k in (['line', 'bar', 'pie'] as NoteChartKind[])" :key="k" type="button" :data-ctx-action="k" @click="ctxInsertChart(k)">插入{{ NOTE_CHART_LABELS[k] }}图</button>
-        <button type="button" data-ctx-action="image" @click="ctxInsertImage">插入图片</button>
-        <button type="button" data-ctx-action="draw" @click="ctxDraw">手写 / 画图</button>
-      </div>
-    </Teleport>
+    <!-- Word 式选区浮动工具条 -->
+    <NoteSelectionToolbar
+      :visible="!!selBar && !ctxMenu"
+      :x="selBar?.x || 0"
+      :y="selBar?.y || 0"
+      :placement="selBar?.placement"
+      :word-count="selBar?.wordCount || 0"
+      @cmd="execFormat"
+      @para="updateParagraphLayout"
+    />
+
+    <!-- 行首 `/` 可搜索插入面板 -->
+    <div v-if="slashOpen" class="bne-slash" :style="{ left: slashAnchor.x + 'px', top: slashAnchor.y + 'px' }" data-slash-menu @mousedown.prevent>
+      <div class="bne-slash-q">/{{ slashQuery }}</div>
+      <button
+        v-for="(item, i) in slashFiltered"
+        :key="item.key"
+        type="button"
+        :class="{ on: i === slashIdx }"
+        :data-slash-item="item.key"
+        @mouseenter="slashIdx = i"
+        @mousedown.prevent
+        @click.stop="runSlash(item)"
+      >
+        <b>{{ item.label }}</b><small>{{ item.hint }}</small>
+      </button>
+    </div>
+
+    <!-- Word 式按元素分支右键菜单 -->
+    <NoteContextMenu
+      :visible="!!ctxMenu"
+      :x="ctxMenu?.x || 0"
+      :y="ctxMenu?.y || 0"
+      :kind="ctxMenu?.kind || 'blank'"
+      :timestamp="timestamp?.()"
+      @cmd="execFormat"
+      @para="updateParagraphLayout"
+      @insert="onBarInsert"
+      @chart="ctxInsertChart"
+      @image-act="onImageAct"
+      @table-act="onTableAct"
+      @delete-block="deleteBlockById(ctxMenu?.blockId)"
+      @clipboard="onClipboard"
+      @close="ctxClose"
+    />
   </div>
 </template>
 
@@ -724,57 +976,86 @@ defineExpose({ focus, insert, ready, exec: execFormat });
 .bne :deep(.bne-img-bar button.on) { background: var(--lv2-accent, #3f8a67); color: #fff; border-color: var(--lv2-accent, #3f8a67); }
 .bne :deep(.bne-img-bar select) { padding: 2px 4px; border: 1px solid var(--np-line, #d8ded9); border-radius: 3px; background: var(--np-paper, #fff); }
 .bne :deep(.bne-img-sep) { width: 1px; height: 14px; background: var(--np-line, #d8ded9); }
-/* Word 式共享格式栏 */
-.bne-format {
-  position: sticky; top: 0; z-index: 8;
-  display: flex; flex-wrap: wrap; gap: 3px; align-items: center;
-  margin: -2px -2px 8px; padding: 4px 6px;
-  border: 1px solid var(--np-line, #eceee9); border-radius: 6px;
+.bne-block { position: relative; }
+.bne-handle {
+  position: absolute;
+  top: 6px;
+  left: -18px;
+  z-index: 5;
+  opacity: 0;
+  transition: opacity .12s;
+}
+.bne-block:hover .bne-handle, .bne-mobile .bne-handle, .bne-handle:focus-within { opacity: 1; }
+.bne-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--np-muted, #94a3b8);
+  cursor: grab;
+}
+.bne-grip:hover { background: color-mix(in srgb, var(--lv2-accent, #3f8a67) 12%, transparent); color: var(--lv2-accent, #3f8a67); }
+.bne-block-menu {
+  position: absolute;
+  top: 0;
+  left: 20px;
+  z-index: 20;
+  display: grid;
+  min-width: 92px;
+  padding: 4px;
+  border: 1px solid var(--np-line, #d8ded9);
+  border-radius: 7px;
   background: var(--np-paper, #fff);
+  box-shadow: 0 6px 20px rgba(15, 30, 22, .14);
 }
-.bne-format button, .bne-fsel {
-  padding: 2px 6px; border: 1px solid transparent; border-radius: 4px;
-  background: transparent; color: var(--np-ink, #334155); font-size: 11px; line-height: 1.5; cursor: pointer;
+.bne-block-menu button {
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
 }
-.bne-format button:hover, .bne-fsel:hover { border-color: var(--np-line, #d8ded9); background: color-mix(in srgb, var(--lv2-accent, #3f8a67) 8%, transparent); }
-.bne-fsel { padding-right: 2px; }
-.bne-fcolor { width: 22px; height: 20px; padding: 0; border: 1px solid var(--np-line, #d8ded9); border-radius: 4px; background: transparent; cursor: pointer; }
-.bne-fsep { width: 1px; height: 14px; background: var(--np-line, #d8ded9); }
-.bne-menu-wrap { position: relative; display: inline-flex; }
-.bne-submenu {
-  position: absolute; top: 100%; left: 0; z-index: 20;
-  display: grid; min-width: 96px; padding: 4px;
-  border: 1px solid var(--np-line, #d8ded9); border-radius: 7px;
-  background: var(--np-paper, #fff); box-shadow: 0 6px 20px rgba(0, 0, 0, .12);
+.bne-block-menu button:hover:not(:disabled) { background: color-mix(in srgb, var(--lv2-accent, #3f8a67) 12%, transparent); }
+.bne-block-menu button:disabled { opacity: .4; cursor: not-allowed; }
+.bne-slash {
+  position: fixed;
+  z-index: 3400;
+  display: grid;
+  max-height: 260px;
+  min-width: 168px;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--np-line, #d8ded9);
+  border-radius: 8px;
+  background: var(--np-paper, #fff);
+  box-shadow: 0 8px 24px rgba(15, 30, 22, .16);
 }
-.bne-submenu button { display: block; width: 100%; text-align: left; }
-.bne-submenu button:hover { border-color: var(--lv2-accent, #3f8a67); color: var(--lv2-accent, #3f8a67); }
-.bne-para-pop {
-  position: absolute; top: calc(100% + 4px); left: 0; z-index: 12;
-  display: grid; gap: 6px; padding: 8px 10px; min-width: 210px;
-  border: 1px solid var(--np-line, #d8ded9); border-radius: 8px;
-  background: var(--np-paper, #fff); box-shadow: 0 6px 20px rgba(0, 0, 0, .12);
+.bne-slash-q { padding: 3px 8px 5px; color: var(--np-muted, #94a3b8); font-size: 10px; }
+.bne-slash button {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
 }
-.bne-para-pop label { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--np-muted, #64748b); }
-.bne-para-pop button {
-  padding: 2px 6px; border: 1px solid var(--np-line, #d8ded9); border-radius: 4px;
-  background: transparent; color: inherit; font-size: 10.5px; cursor: pointer;
-}
-.bne-para-pop button:hover { border-color: var(--lv2-accent, #3f8a67); color: var(--lv2-accent, #3f8a67); }
+.bne-slash button.on, .bne-slash button:hover { background: color-mix(in srgb, var(--lv2-accent, #3f8a67) 12%, transparent); }
+.bne-slash small { color: var(--np-muted, #94a3b8); font-size: 9.5px; }
+.bne-mobile { padding-left: 34px; }
+.bne-mobile :deep(.nfb) { position: sticky; top: auto; bottom: 0; z-index: 12; }
+.bne-mobile .bne-handle { left: -32px; }
+.bne-mobile .bne-grip { min-width: 32px; min-height: 32px; }
 .bne-file { display: none; }
-</style>
-
-<style>
-/* Teleport 到 body 的右键菜单使用全局样式，避免 scoped 失效 */
-.bne-ctx {
-  position: fixed; z-index: 3600; display: grid; min-width: 176px; padding: 4px;
-  border: 1px solid var(--np-line, #d8ded9); border-radius: 8px;
-  background: var(--np-paper, #fff); box-shadow: 0 8px 24px rgba(15, 30, 22, 16%);
-}
-.bne-ctx button {
-  padding: 7px 10px; border: none; border-radius: 6px; background: transparent;
-  color: inherit; font-size: 11px; text-align: left; cursor: pointer;
-}
-.bne-ctx button:hover { background: color-mix(in srgb, var(--lv2-accent, #3f8a67) 12%, transparent); }
-.bne-ctx-backdrop { position: fixed; inset: 0; z-index: 3599; }
 </style>

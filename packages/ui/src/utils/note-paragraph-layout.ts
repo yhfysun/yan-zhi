@@ -23,6 +23,8 @@ export type ParagraphLayout = {
   ff?: string;
   /** 文字颜色 */
   color?: string;
+  /** 高亮背景色 */
+  bg?: string;
 };
 
 export const PARAGRAPH_LAYOUT_KEY = 'yz.note.paragraph-layout.v1';
@@ -86,6 +88,7 @@ export function paragraphLayoutStyle(layout?: ParagraphLayout): Record<string, s
   if (layout.fs) out.fontSize = `${layout.fs}px`;
   if (layout.ff) out.fontFamily = layout.ff;
   if (layout.color) out.color = layout.color;
+  if (layout.bg) out.backgroundColor = layout.bg;
   return out;
 }
 
@@ -95,10 +98,12 @@ export function saveParagraphLayout(
   el: HTMLElement,
   patch: Partial<ParagraphLayout>,
 ): ParagraphLayout {
-  const text = el.textContent || '';
-  const key = el.dataset.yzParaKey || paragraphKey(text);
-  const next = { ...(layouts[key] || {}), ...patch };
-  layouts[key] = next;
+  const found = findParagraphLayout(layouts, el);
+  const key = el.dataset.yzParaKey || paragraphKey(el.textContent || '');
+  // 渲染态命中前缀索引时沿用旧 key，避免改字后样式分裂成新条目
+  const storeKey = el.dataset.yzParaKey || (found && Object.keys(layouts).find((k) => layouts[k] === found)) || key;
+  const next = { ...(layouts[storeKey] || {}), ...patch };
+  layouts[storeKey] = next;
   saveParagraphLayouts(layouts);
   applyParagraphLayout(el, next);
   return next;
@@ -118,6 +123,7 @@ export function applyParagraphLayout(el: HTMLElement, layout?: ParagraphLayout):
     'font-size': style.fontSize || '',
     'font-family': style.fontFamily || '',
     color: style.color || '',
+    'background-color': style.backgroundColor || '',
   };
   for (const [prop, value] of Object.entries(css)) {
     if (value) el.style.setProperty(prop, value);
