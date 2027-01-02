@@ -461,6 +461,12 @@ function openCurrentWork(): void {
   void router.push(modeRoute(activeMode.value)).catch(() => {});
 }
 
+/** 移动端首页「指挥台」：运行中数量 + 任务列表 + 自动派活 */
+function openMobileCockpit(): void {
+  if (activeMode.value === 'shop' || activeMode.value === 'learning') setMode('office');
+  void router.push('/mobile-home').catch(() => {});
+}
+
 function openNotes(): void {
   if (route.path.startsWith('/efficiency') || route.path.startsWith('/notes')) {
     requestMobileTabRoot('efficiency');
@@ -493,9 +499,9 @@ const mobilePrimaryItems = computed<MobilePrimaryItem[]>(() => {
     label: '工作',
     icon: HomeFilled,
     kind: 'action',
-    path: '/chat',
-    active: route.path === '/chat' || route.path.startsWith('/chat/'),
-    run: openCurrentWork,
+    path: '/mobile-home',
+    active: route.path.startsWith('/mobile-home') || route.path === '/chat' || route.path.startsWith('/chat/'),
+    run: openMobileCockpit,
   };
   const meItem: MobilePrimaryItem = {
     key: 'me',
@@ -595,7 +601,7 @@ const mobilePrimaryItems = computed<MobilePrimaryItem[]>(() => {
       meItem,
     ];
   }
-  const workActive = route.path === workRoute
+  const workActive = (route.path.startsWith('/mobile-home') || route.path === workRoute)
     && activeMode.value !== 'shop'
     && activeMode.value !== 'learning';
   return [
@@ -604,9 +610,9 @@ const mobilePrimaryItems = computed<MobilePrimaryItem[]>(() => {
       label: '工作',
       icon: HomeFilled,
       kind: 'action',
-      path: workRoute,
+      path: '/mobile-home',
       active: workActive,
-      run: openCurrentWork,
+      run: openMobileCockpit,
     },
     {
       key: 'notes',

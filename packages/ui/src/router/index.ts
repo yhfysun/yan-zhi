@@ -245,6 +245,13 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '平台角色', requiresSuperAdmin: true },
   },
   {
+    // 移动端首页「智能体指挥台」：运行中数量 + 任务列表 + 自动派活（TabBar「工作」落地页）
+    path: '/mobile-home',
+    name: 'mobile-home',
+    component: () => import('../views/MobileHome.vue'),
+    meta: { title: '指挥台', mobilePageShell: true, mobileOwnHeader: true },
+  },
+  {
     path: '/chat',
     name: 'chat',
     component: () => import('../views/Chat.vue'),
