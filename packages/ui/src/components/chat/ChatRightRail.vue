@@ -2,7 +2,8 @@
      替代顶栏「右侧栏视图」下拉：上下文 / 浏览器 / 调研来源 / Git / 控制台 / 展开收起右侧栏，
      全部收成右侧一列小图标按钮，悬停有 title 提示，点击直接开对应面板。 -->
 <template>
-  <nav class="chat-right-rail" data-yz-id="chat-right-rail" aria-label="右侧栏工具">
+  <!-- 侧栏（右侧面板/上下文栏）展开时收起悬浮图标轨，避免按钮悬在面板边上；关掉面板后自动回来 -->
+  <nav v-if="!store.rightPanelOpen && !contextSidebarOpen" class="chat-right-rail" data-yz-id="chat-right-rail" aria-label="右侧栏工具">
     <button
       type="button"
       class="rail-btn"

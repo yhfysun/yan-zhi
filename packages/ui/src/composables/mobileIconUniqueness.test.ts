@@ -112,6 +112,8 @@ describe('★ 图标唯一性：常驻可见的 TabBar 图标不得与对话页�
     expect(used).toContain('Platform');
     expect(used, 'ChatRightRail 不应再用 Grid（与右侧面板数据浏览撞脸）').not.toContain('Grid');
     expect(used, 'ChatRightRail 不应再用 Cpu（TabBar「模型」已占用）').not.toContain('Cpu');
+    // 侧栏展开时悬浮图标轨必须收起，避免按钮悬在面板边上
+    expect(CHAT_RIGHT_RAIL).toContain('v-if="!store.rightPanelOpen && !contextSidebarOpen"');
   });
 
   it('ChatInputArea 工具条不得再用 TabBar 已占用的图标', () => {
