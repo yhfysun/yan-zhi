@@ -120,13 +120,7 @@
       <!-- ★ 移动端隐藏（2026-11-15 用户实报顶栏图标重叠）：上下文栏/文件面板/右侧栏
            视图都是桌面工作区形态的能力（右侧栏本身手机上没有），入口全保留只会在
            窄顶栏挤成一团 —— 全部隐藏，移动端顶栏只留 模式切换 + 新建任务 + 头像。 -->
-      <el-tooltip v-if="!isMobile" content="上下文栏" placement="bottom">
-        <el-button size="small" circle :type="contextSidebarOpen ? 'primary' : ''" @click="toggleContextSidebar" aria-label="切换上下文栏">
-          <!-- 用 DataLine 而非 Grid：Grid 已被右侧面板空态的「数据浏览」占用，
-               两者同屏会撞脸（2026-09-21 实测 2 处重复）。 -->
-          <el-icon><DataLine /></el-icon>
-        </el-button>
-      </el-tooltip>
+      <!-- 上下文栏/右侧栏视图统一收进右侧悬浮图标轨（ChatRightRail），顶栏不再重复放按钮 -->
 
       <!-- ★ 会话轨迹（2026-12-10 对标 DSH；12-11 按两轮实反馈迭代）：
            ① 最初是顶栏一个无文字的圆形小图标 → 用户反馈“找不到入口”；
@@ -139,35 +133,6 @@
 
       <ChatFilePanel v-if="!isMobile && !activeRemoteWorkspace" />
 
-      <el-dropdown v-if="!isMobile" trigger="click">
-        <el-button size="small" circle title="右侧栏视图" aria-label="右侧栏视图">
-          <el-icon><Operation /></el-icon>
-        </el-button>
-        <template #dropdown>
-          <el-dropdown-menu>
-            <el-dropdown-item v-if="supportsBrowser" @click="store.openTab({ kind: 'browser', name: '浏览器', url: '' })">
-              <el-icon><Monitor /></el-icon><span>浏览器预览</span>
-            </el-dropdown-item>
-            <el-dropdown-item v-if="researchSources.length" @click="openResearchTab">
-              <el-icon><Search /></el-icon><span>本次调研来源（{{ researchSources.length }}）</span>
-            </el-dropdown-item>
-            <!-- ★ 移动端隐藏（2026-11-15 用户实报）：Git 文件/控制台依赖桌面工作区与右侧栏
-                 面板形态，手机上没有这些能力 —— 入口存在但点了没用（或点出空壳），直接不渲染。 -->
-            <el-dropdown-item v-if="!isMobile" @click="openGitTab" :disabled="!hasWorkspaceDir || !!activeRemoteWorkspace">
-              <el-icon><FolderOpened /></el-icon><span>Git 文件</span>
-            </el-dropdown-item>
-            <el-dropdown-item v-if="!isMobile" @click="openConsoleTab">
-              <!-- 原为 Cpu：与 TabBar「模型」项同图标，下拉展开时同屏撞脸（2026-09-21 实测）。
-                   控制台 = 服务端/平台控制台，用 Platform 更贴语义。 -->
-              <el-icon><Platform /></el-icon><span>控制台</span>
-            </el-dropdown-item>
-            <el-dropdown-item divided @click="store.rightPanelOpen = !store.rightPanelOpen">
-              <el-icon><Fold v-if="store.rightPanelOpen" /><Expand v-else /></el-icon>
-              <span>{{ store.rightPanelOpen ? '收起右侧栏' : '展开右侧栏' }}</span>
-            </el-dropdown-item>
-          </el-dropdown-menu>
-        </template>
-      </el-dropdown>
       <el-dropdown v-if="isMobile && authStore.isLoggedIn" trigger="click">
         <span class="mobile-user-avatar" :title="userIdentityTitle(authStore.user)">{{ userAvatarLabel(authStore.user) }}</span>
         <template #dropdown>
@@ -216,14 +181,13 @@
 import { computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { Expand, FolderOpened, Fold, DataLine, Monitor, Operation, DocumentAdd, SwitchButton, Avatar, Platform, MoreFilled, Search, Share, Message } from '@element-plus/icons-vue';
+import { Expand, FolderOpened, DocumentAdd, SwitchButton, Avatar, MoreFilled, Share, Message } from '@element-plus/icons-vue';
 import TrajectoryView from '../../views/TrajectoryView.vue';
 import { useTrajectoryBridge } from '../../composables/trajectoryBridge';
 import { useChat } from '../../composables/chat/useChat';
 import { openMobileNavDrawer } from '../../composables/useMobileNavDrawer';
 import { openFeedbackDialog } from '../../composables/useFeedbackDialog';
 import { useNetworkEdition } from '../../composables/useNetworkEdition';
-import { usePlatform } from '../../composables/usePlatform';
 import { useSettingsStore } from '../../stores/settings';
 import { useSpaceStore } from '../../stores/space';
 import { isLocalClient } from '../../api/client';
@@ -237,10 +201,8 @@ function goMobileCockpit(): void {
 
 const {
   drawerOpen, currentConv, store, isMobile, authStore,
-  contextSidebarOpen, toggleContextSidebar,
   startNewChat, costStore,
-  workspaceDisplayDir, hasWorkspaceDisplay, hasWorkspaceDir, activeRemoteWorkspace, openWorkspaceDirPicker,
-  researchSources, openResearchTab,
+  workspaceDisplayDir, hasWorkspaceDisplay, activeRemoteWorkspace, openWorkspaceDirPicker,
 } = useChat();
 
 const settingsStore = useSettingsStore();
@@ -283,9 +245,6 @@ const convHeadTip = computed(() => {
 onMounted(() => {
   if (!spaceStore.spaces.length) void spaceStore.loadSpaces().catch(() => { /* 拉不到就不显示标签 */ });
 });
-// E12: 移动端不支持内置浏览器——隐藏「浏览器预览」下拉入口
-const { supportsBrowser } = usePlatform();
-
 /** 本会话累计花费（等宽小字的数据源；0 时不渲染） */
 const convCost = computed(() => costStore.usageOf(currentConv.value?.id));
 
@@ -326,16 +285,6 @@ const localIdentityInitial = computed(() => '本');
 // 「代码模式」圆形按钮已删（决策 1）：进入开发模式统一走顶栏模式下拉。
 
 // 模式切换统一走主顶栏 ModeSwitcher，此处不再保留重复入口
-
-function openGitTab() {
-  const dir = settingsStore.settings.workspaceDir || '';
-  const repoName = dir.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || 'Git';
-  store.openTab({ kind: 'git', name: repoName, repoPath: dir });
-}
-
-function openConsoleTab() {
-  store.openTab({ kind: 'console', name: '控制台' });
-}
 </script>
 
 <style scoped>

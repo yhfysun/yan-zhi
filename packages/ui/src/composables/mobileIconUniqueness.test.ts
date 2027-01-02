@@ -26,6 +26,7 @@ const stripCssComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '');
 const APP = read('App.vue');
 const SIDE_NAV = read('components/SideNav.vue');
 const CHAT_TOPBAR = read('components/chat/ChatTopbar.vue');
+const CHAT_RIGHT_RAIL = read('components/chat/ChatRightRail.vue');
 const CHAT_INPUT = read('components/chat/ChatInputArea.vue');
 // 2026-10-17：远端 94245fa0 把输入框上方的智能体下拉抽成独立组件 AgentPicker.vue，
 // `agent-trigger` 等结构随组件一起搬走 —— 断言必须能跨组件边界看到它。
@@ -100,11 +101,17 @@ describe('★ 图标唯一性：常驻可见的 TabBar 图标不得与对话页�
     // 新建任务 → DocumentAdd（EditPen 已让给编辑语义）
     expect(used).toContain('DocumentAdd');
     expect(used, 'ChatTopbar 的"新建任务"不得再用 EditPen').not.toContain('EditPen');
+    expect(used, 'ChatTopbar 不应再用 Grid（与右侧面板数据浏览撞脸）').not.toContain('Grid');
+    expect(used, 'ChatTopbar 不应再用 Cpu（TabBar「模型」已占用）').not.toContain('Cpu');
+  });
+
+  it('右侧悬浮图标轨保留上下文栏 DataLine 与控制台 Platform，且不得再用 Grid/Cpu', () => {
+    const used = new Set([...inlineIconsOf(CHAT_RIGHT_RAIL), ...importedIconsOf(CHAT_RIGHT_RAIL)]);
     // 上下文栏 → DataLine（Grid 让给右侧面板的"数据浏览"）
     expect(used).toContain('DataLine');
-    expect(used, 'ChatTopbar 不应再用 Grid（与右侧面板数据浏览撞脸）').not.toContain('Grid');
-    // 控制台 → Platform（Cpu 是 TabBar 模型项）
-    expect(used, 'ChatTopbar 不应再用 Cpu（TabBar「模型」已占用）').not.toContain('Cpu');
+    expect(used).toContain('Platform');
+    expect(used, 'ChatRightRail 不应再用 Grid（与右侧面板数据浏览撞脸）').not.toContain('Grid');
+    expect(used, 'ChatRightRail 不应再用 Cpu（TabBar「模型」已占用）').not.toContain('Cpu');
   });
 
   it('ChatInputArea 工具条不得再用 TabBar 已占用的图标', () => {

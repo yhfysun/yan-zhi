@@ -28,6 +28,8 @@
           <el-button size="small" type="primary" @click="unarchiveCurrent()">取消归档，继续对话</el-button>
         </div>
         <ChatTopbar />
+        <!-- 右侧悬浮图标栏（Trae 风格）：替代顶栏「右侧栏视图」下拉 -->
+        <ChatRightRail v-if="!mobileShell && !isMobile" />
         <!-- 会话图片带不再放这里：它属于「会话内容」，已改为挂在产出它的那轮回复末尾
              （见 ChatMessageList 的 imagesByRound）。放在聊天列顶部会变成横跨全宽的面板。 -->
         <!-- 轨迹页签：正文区就地换成这条会话的完整执行流程（主流程 + 子智能体树 + 工具结果配对）。
@@ -120,6 +122,7 @@ import { activeMode, setForm, type LeadMode, type ModeForm } from '../stores/mod
 import { useMobileShell } from '../composables/useMobileShell';
 import ChatSidebar from '../components/chat/ChatSidebar.vue';
 import ChatTopbar from '../components/chat/ChatTopbar.vue';
+import ChatRightRail from '../components/chat/ChatRightRail.vue';
 import ChatMessageList from '../components/chat/ChatMessageList.vue';
 import { useFileStore } from '../stores/file';
 import TrajectoryView from './TrajectoryView.vue';
