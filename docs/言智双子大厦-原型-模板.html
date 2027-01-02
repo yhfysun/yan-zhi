@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>言智双子大厦 · AI 员工实时办公原型</title>
+<style>
+:root{--bg:#07101f;--surface:#0e1a2d;--surface2:#13243b;--line:rgba(140,175,220,.16);--text:#e6eefb;--muted:#91a4c0;--gold:#f0c47a;--green:#3dd090;--amber:#f0b45c;--blue:#7cc0ff}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:13px/1.5 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;overflow:hidden}
+body.light{--bg:#dbe7f4;--surface:#f2f6fb;--surface2:#fff;--line:rgba(60,95,140,.18);--text:#1d2c42;--muted:#60748f}
+.app{display:flex;flex-direction:column;height:100%;min-height:0}
+.topbar{height:50px;flex:none;display:flex;align-items:center;gap:12px;padding:0 14px;border-bottom:1px solid var(--line);background:var(--surface)}
+.brand{display:flex;align-items:center;gap:8px;font-weight:800;font-size:14px;white-space:nowrap}
+.brand i{width:20px;height:20px;border-radius:6px;background:linear-gradient(135deg,#f0c47a,#7cc0ff);display:inline-block}
+.crumb{color:var(--muted);font-size:11px;white-space:nowrap}
+.pill{margin-left:auto;display:flex;gap:8px;align-items:center;white-space:nowrap}
+.pill span{font-size:10.5px;color:var(--muted)}
+.pill b{color:var(--gold)}
+.mini-btn{border:1px solid var(--line);background:var(--surface2);color:var(--text);border-radius:7px;padding:5px 10px;font-size:11px;font-weight:650;cursor:pointer;white-space:nowrap;flex:none}
+.mini-btn:hover,.mini-btn.on{border-color:var(--gold);color:var(--gold)}
+.tabs{height:40px;flex:none;display:flex;align-items:center;gap:4px;padding:0 12px;border-bottom:1px solid var(--line);background:var(--surface);overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tabs button{flex:none;min-height:29px;padding:0 12px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted);font-size:11.5px;font-weight:650;cursor:pointer;white-space:nowrap}
+.tabs button.on{background:var(--surface2);border-color:var(--line);color:var(--gold)}
+.layout{flex:1;min-height:0;display:flex}
+.rail{width:206px;flex:none;border-right:1px solid var(--line);overflow-y:auto;padding:10px;background:var(--surface)}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-bottom:10px}
+.stats div{background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:7px 4px;text-align:center}
+.stats b{display:block;font-size:15px}.stats span{font-size:9.5px;color:var(--muted)}
+.ctitle{font-size:10px;font-weight:750;color:var(--muted);letter-spacing:.4px;padding:6px 4px 4px;display:flex;align-items:center;gap:6px}
+.ctitle span{margin-left:auto;color:var(--gold)}
+.fitem{display:flex;align-items:center;gap:7px;width:100%;border:1px solid transparent;background:transparent;color:var(--text);border-radius:8px;padding:7px 7px;cursor:pointer;text-align:left;font-size:11.5px;white-space:nowrap}
+.fitem:hover,.fitem.on{background:var(--surface2);border-color:var(--line)}
+.fitem .fno{font-size:10px;font-weight:800;color:var(--gold);width:30px;flex:none}
+.fitem .fmeta{flex:1;min-width:0}.fitem .fmeta b{display:block;overflow:hidden;text-overflow:ellipsis}
+.fitem .fmeta span{font-size:9.5px;color:var(--muted)}
+.fitem .wait{background:var(--amber);color:#1a2030;font-size:9px;font-weight:800;padding:1px 5px;border-radius:5px;flex:none}
+.stage{flex:1;min-width:0;position:relative;background:#07101f;overflow:hidden}
+.stage-head{position:absolute;left:12px;right:12px;top:10px;z-index:5;display:flex;align-items:center;gap:8px;flex-wrap:nowrap}
+.stage-head h2{margin:0;font-size:12.5px;white-space:nowrap}
+.stage-head span{font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stage-head .right{margin-left:auto;display:flex;gap:6px;flex:none}
+#canvasHost{position:absolute;inset:0}
+#labels{position:absolute;inset:0;pointer-events:none;z-index:4}
+.yz-tower-floor-label{position:absolute;display:flex;align-items:center;gap:4px;transform:translateY(-50%);border:1px solid rgba(240,196,122,.3);background:rgba(8,16,30,.82);color:#e6eefb;border-radius:6px;padding:3px 6px;font-size:10px;cursor:pointer;pointer-events:auto;white-space:nowrap}
+.yz-tower-floor-label i{font-style:normal;color:var(--gold);font-weight:800}
+#tip{position:absolute;z-index:8;display:none;max-width:280px;padding:9px 11px;border-radius:10px;background:rgba(10,17,30,.95);border:1px solid rgba(150,180,225,.26);color:#dce6f5;font-size:11px;line-height:1.55;pointer-events:none;box-shadow:0 10px 28px rgba(0,0,0,.45)}
+#tip b{color:var(--gold)}
+.command{width:292px;flex:none;border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--surface)}
+.cscroll{flex:1;overflow-y:auto;padding:8px 10px}
+.brief{border:1px solid var(--line);background:var(--surface2);border-radius:10px;padding:9px 10px;margin-bottom:8px}
+.brief b{font-size:12px;display:flex;align-items:center;gap:6px}
+.brief b span{background:var(--green);width:6px;height:6px;border-radius:50%}
+.brief p{margin:5px 0 0;font-size:10.5px;color:var(--muted);line-height:1.6}
+.approval{border:1px solid rgba(240,180,92,.35);background:rgba(240,180,92,.08);border-radius:10px;padding:9px 10px;margin-bottom:8px}
+.approval b{font-size:11.5px;color:var(--amber);display:block}
+.approval p{margin:4px 0 7px;font-size:10.5px;color:var(--muted)}
+.approval .btns{display:flex;gap:6px}
+.approval button{border:0;border-radius:6px;padding:5px 10px;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap}
+.approval .yes{background:var(--green);color:#072218}
+.approval .no{background:rgba(255,255,255,.12);color:var(--text)}
+.req{border:1px solid var(--line);background:var(--surface2);border-radius:8px;padding:7px 8px;margin-bottom:6px;cursor:pointer}
+.req:hover{border-color:var(--gold)}
+.req b{font-size:11px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.req span{font-size:9.5px;color:var(--muted)}
+.dispatch{border-top:1px solid var(--line);padding:8px 10px}
+.dispatch textarea{width:100%;resize:vertical;border:1px solid var(--line);background:var(--surface2);color:var(--text);border-radius:8px;padding:7px 8px;font:inherit;font-size:11px}
+.dispatch .btn{width:100%;margin-top:6px;border:0;border-radius:8px;background:#3f7ee0;color:#fff;padding:7px;font-size:11.5px;font-weight:700;cursor:pointer}
+.overlay{position:fixed;inset:0;background:rgba(4,8,16,.72);display:none;align-items:center;justify-content:center;z-index:30;padding:16px}
+.overlay.open{display:flex}
+.modal{width:min(420px,100%);max-height:88%;overflow-y:auto;background:var(--surface2);border:1px solid var(--line);border-radius:14px;padding:14px}
+.modal header{display:flex;align-items:center;gap:8px}
+.modal header b{font-size:13px}.modal header button{margin-left:auto;border:0;background:transparent;color:var(--muted);cursor:pointer;font-size:15px}
+.modal p{font-size:11px;color:var(--muted);margin:6px 0 10px}
+.emp{border:1px solid var(--line);border-radius:9px;padding:8px 10px;margin-bottom:7px;background:var(--surface)}
+.emp b{font-size:11.5px}.emp span{display:block;font-size:10px;color:var(--muted);margin-top:2px}
+.modal textarea{width:100%;resize:vertical;border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:8px;padding:7px 8px;font:inherit;font-size:11px}
+.modal-actions{display:flex;gap:8px;margin-top:9px}
+.modal-actions button{flex:1;border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:8px;padding:7px;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap}
+.modal-actions .primary{border:0;background:#3f7ee0;color:#fff}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:40;background:rgba(14,26,45,.96);border:1px solid var(--line);color:var(--text);border-radius:9px;padding:8px 14px;font-size:11.5px;display:none;white-space:nowrap}
+@media(max-width:1150px){.rail,.command{display:none}.stage-head span{display:none}}
+@media(max-width:700px){.topbar .crumb{display:none}.stage-head h2{display:none}.stage-head .right{gap:4px}.mini-btn{padding:4px 7px;font-size:10px}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand"><i></i>言智双子大厦</div>
+    <span class="crumb">办公模式 / 大楼</span>
+    <div class="pill"><span>工作中 <b id="runNum">0</b> · 待我确认 <b id="waitNum">0</b></span><button class="mini-btn" onclick="toggleDay()">白天/夜景</button></div>
+  </header>
+  <nav class="tabs" id="tabs"></nav>
+  <div class="layout">
+    <aside class="rail" id="rail"></aside>
+    <section class="stage" id="stage">
+      <div class="stage-head"><h2>言智双子大厦 · 二次元员工实时办公</h2><span>双塔连廊 · 楼层与真实模式联动 · 点楼层/员工派活</span>
+        <div class="right"><button class="mini-btn on" id="btnCut" onclick="toggleCutaway()">剖面透视</button><button class="mini-btn" onclick="resetView()">复位视角</button></div>
+      </div>
+      <div id="canvasHost"></div><div id="labels"></div><div id="tip"></div>
+    </section>
+    <aside class="command"><div class="cscroll" id="command"></div>
+      <div class="dispatch"><textarea id="dispatchText" rows="2" placeholder="给大厦派个活，自动分派到对应楼层…"></textarea><button class="btn" onclick="submitDispatch()">派活</button></div>
+    </aside>
+  </div>
+</div>
+<div class="overlay" id="overlay" onclick="if(event.target===this)closeModal()"><div class="modal" id="modal"></div></div>
+<div class="toast" id="toast"></div>
+
+<script type="importmap">/*__IMPORTMAP__*/</script>
+<script>/*__SCENE__*/</script>
+<script type="module">
+/*__BOOT__*/
+window.startTower();
+</script>
+<script>
+const FLOORS = [
+  {no:'7F',name:'平台与连接',short:'平台连接',route:'/models',desc:'模型平台 · 工具 · Skill · MCP',wait:0,
+   agents:[{name:'模型调度员',status:'gray',task:'待命 · 模型供应商 / 本地模型'},{name:'连接管理员',status:'green',task:'同步 MCP 与工具清单'}]},
+  {no:'6F',name:'知识与学习',short:'知识学习',route:'/learning-v2',desc:'学习模式 · 单词线 · 阅读线 · 记忆',wait:0,
+   agents:[{name:'单词教练',status:'green',task:'生成今日单词学习包'},{name:'阅读助教',status:'green',task:'校对逐段译文缓存'}]},
+  {no:'5F',name:'内容与资料',short:'内容资料',route:'/library',desc:'效率 · 资料库 · 资讯舆情',wait:0,
+   agents:[{name:'文档撰稿人',status:'green',task:'撰写《本周交付汇总》'},{name:'笔记管家',status:'gray',task:'待命 · 笔记归档'}]},
+  {no:'4F',name:'业务模式',short:'业务模式',route:'/novel',desc:'店铺 · 小说 · 短剧 · 智造设计',wait:1,
+   agents:[{name:'小说主笔',status:'amber',task:'等待确认：发布第 12 章'},{name:'设计师',status:'green',task:'户型平面布置'}]},
+  {no:'3F',name:'工程与数据',short:'工程数据',route:'/code',desc:'开发 · 测试 · 运维 · 安全 · 数据与本体',wait:1,
+   agents:[{name:'代码工程师',status:'green',task:'补齐移动端 TabBar 行为测试'},{name:'数据工程师',status:'amber',task:'等待确认：删除 12 个临时 CSV'},{name:'审查员',status:'blue',task:'审查 2 项待发动作'}]},
+  {no:'2F',name:'协同与自动化',short:'协同自动',route:'/workflow',desc:'工作流 · 定时任务 · 灵光托管 · 邮件 · 远控',wait:1,
+   agents:[{name:'邮件专员',status:'amber',task:'等待确认：发送周报邮件'},{name:'日程秘书',status:'green',task:'整理明日日程冲突'}]},
+  {no:'1F',name:'办公总管',short:'办公总管',route:'/chat',desc:'办公模式 · 任务台 · 对话 · 审计',wait:0,
+   agents:[{name:'总管',status:'green',task:'整理今日简报 · 3/5 步'},{name:'验收员',status:'blue',task:'抽查 2 份交付附件'}]}
+];
+const TABS = ['任务台','文件编辑','对话','动态','大楼','点子','资料库'];
+const STATUS = {green:'执行中',amber:'待确认',blue:'审查中',gray:'待命'};
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let tower = null, cutaway = false, day = false;
+const state = { tab:'大楼', sel:'3F' };
+
+function toast(msg){const t=$('#toast');t.textContent=msg;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',2600)}
+function renderTabs(){$('#tabs').innerHTML=TABS.map(t=>`<button class="${t===state.tab?'on':''}" onclick="setTab('${t}')">${t}</button>`).join('')}
+function setTab(t){state.tab=t;renderTabs();if(t!=='大楼')toast('办公模式内 tab：'+t+'（原「任务台 / 文件编辑」保持现有实现）')}
+function renderRail(){
+  const run=FLOORS.reduce((n,f)=>n+f.agents.filter(a=>a.status==='green'||a.status==='blue').length,0);
+  const wait=FLOORS.reduce((n,f)=>n+f.wait,0);
+  $('#runNum').textContent=run;$('#waitNum').textContent=wait;
+  $('#rail').innerHTML=`<div class="stats"><div><b>${run}</b><span>工作中</span></div><div><b>${FLOORS.length}</b><span>楼层</span></div><div><b>${wait}</b><span>待我确认</span></div></div>
+  <div class="ctitle">楼层 · 模式 <span>点选派活</span></div>`+
+  FLOORS.map(f=>`<button class="fitem ${f.no===state.sel?'on':''}" onclick="openFloor('${f.no}')" onmouseenter="showFloorTip(event,'${f.no}')" onmouseleave="hideTip()">
+    <span class="fno">${f.no}</span><div class="fmeta"><b>${f.name}</b><span>${esc(f.desc)}</span></div>${f.wait?`<span class="wait">${f.wait} 件</span>`:''}</button>`).join('');
+}
+function renderCommand(){
+  const waits=FLOORS.flatMap(f=>f.agents.filter(a=>a.status==='amber').map(a=>({f,a})));
+  $('#command').innerHTML=`<div class="brief"><b><span></span>今日简报 · 总管 3/5 步</b><p>7 层在岗 · ${waits.length} 件需要你确认 · 双塔连廊巡逻中</p></div>`+
+  waits.map(({f,a})=>`<div class="approval"><b>${f.no} · 需要老板确认</b><p>${esc(a.task)}</p><div class="btns"><button class="yes" onclick="decide(this,'已批准')">接受</button><button class="no" onclick="decide(this,'已拒绝')">拒绝</button></div></div>`).join('')+
+  `<div class="ctitle">派活记录</div>`+FLOORS.flatMap(f=>f.agents.filter(a=>a.status==='green').slice(0,1).map(a=>`<div class="req" onclick="openFloor('${f.no}')"><b>${esc(a.task)}</b><span>${f.no} · ${a.name} · ${STATUS[a.status]}</span></div>`)).join('');
+}
+function decide(btn,msg){const card=btn.closest('.approval');if(card)card.remove();toast(msg);renderRail()}
+function showFloorTip(e,no){const f=FLOORS.find(x=>x.no===no),t=$('#tip');if(!f||!t)return;
+  t.innerHTML=`<b>${f.no} · ${f.name}</b><br>${esc(f.route)} · ${esc(f.desc)}<div style="margin-top:5px;color:#a9b9d4">${esc(f.agents.map(a=>a.name+'：'+a.task).join('<br>'))}</div><div style="margin-top:5px;font-size:9.5px;color:#8d9bb2">单击 → 派活并进入真实路由</div>`;
+  t.style.display='block';const b=$('#stage').getBoundingClientRect();t.style.left=Math.min(Math.max(8,e.clientX-b.left+10),b.width-290)+'px';t.style.top=Math.max(54,e.clientY-b.top-60)+'px';
+}
+function hideTip(){$('#tip').style.display='none'}
+function openFloor(no){
+  const f=FLOORS.find(x=>x.no===no);if(!f)return;state.sel=no;renderRail();tower?.focusFloor(no);
+  $('#modal').innerHTML=`<header><b>${f.no} · ${f.name}</b><button onclick="closeModal()">✕</button></header>
+    <p>对应模式：<code>${f.route}</code> · ${esc(f.desc)}</p>
+    ${f.agents.map(a=>`<div class="emp"><b>${esc(a.name)} · ${STATUS[a.status]}</b><span>${esc(a.task)}</span></div>`).join('')}
+    <textarea id="floorTask" rows="2" placeholder="给这一层派个活…"></textarea>
+    <div class="modal-actions"><button class="primary" onclick="sendAndGo('${f.no}')">发送任务并进入</button><button onclick="goRoute('${f.route}')">直接进入</button></div>`;
+  $('#overlay').classList.add('open');
+}
+function closeModal(){$('#overlay').classList.remove('open');tower?.resetView()}
+function goRoute(route){location.hash='route='+route;toast('跳转 '+route);closeModal()}
+function sendAndGo(no){const f=FLOORS.find(x=>x.no===no),v=$('#floorTask')?.value.trim();if(v){const a=f.agents[0];a.status='green';a.task=v.slice(0,28);renderRail();renderCommand();toast(`${f.no} · ${a.name} 已接单`)}goRoute(f.route)}
+function submitDispatch(){const el=$('#dispatchText'),v=el.value.trim();if(!v)return;el.value='';
+  const f=/模型|协议/.test(v)?FLOORS[0]:/学习|单词|阅读/.test(v)?FLOORS[1]:/小说|设计|店铺/.test(v)?FLOORS[3]:/代码|测试|数据|CSV/.test(v)?FLOORS[4]:/邮件|定时|工作流/.test(v)?FLOORS[5]:FLOORS[6];
+  f.agents[0].status='green';f.agents[0].task=v.slice(0,28);renderRail();renderCommand();toast(`${f.no} · ${f.agents[0].name} 已接单`);
+}
+function toggleDay(){day=!day;document.body.classList.toggle('light',day);tower?.setDay(day)}
+function toggleCutaway(){cutaway=!cutaway;$('#btnCut').classList.toggle('on',cutaway);tower?.setCutaway(cutaway)}
+function resetView(){tower?.resetView()}
+function showFloorTipByEl(f,e){showFloorTip(e,f.no)}
+window.startTower = function startTower(){
+  const { THREE, GLTFLoader, SkeletonUtils, VRMLoaderPlugin, VRMUtils, RoomEnvironment } = window.__YZ3D;
+  tower = window.YZTower.create(THREE, {
+    host: $('#canvasHost'), labelHost: $('#labels'),
+    vrmBase: '../apps/web/public/vrm/',
+    floors: FLOORS, GLTFLoader, SkeletonUtils, VRMLoaderPlugin, VRMUtils, RoomEnvironment,
+    onSelectFloor: openFloor,
+    onHoverFloor: showFloorTipByEl,
+  });
+  window.tower = tower;
+  renderTabs();renderRail();renderCommand();
+};
+</script>
+</body>
+</html>

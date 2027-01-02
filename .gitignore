@@ -405,3 +405,13 @@ build/ai-motion/smoke-data*
 
 # 调研截图（同 /_shots/ 约定：截图证据不进仓库，配套 md 文档进）
 /三产品融入截图-2026-12-19/
+
+# 本地 UI 重构调试临时产物与调研截图（一次性，不进库）
+/tmp-fix/
+/searched-images/
+/.baidu-cookie.txt
+*.miora
+/remove-background.png
+/yz-final-clean3-*.png
+/*拆分图层/
+/assets/yz-final-*.png

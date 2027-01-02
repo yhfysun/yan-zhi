@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>yan-zhi UI 改造原型图 · 2027-01-02</title>
+<style>
+  :root{
+    --bg:#f5f6f8; --surface:#ffffff; --border:#e4e7ec; --border-strong:#d0d5dd;
+    --text:#1d2433; --text-2:#5b6472; --text-3:#8b94a3;
+    --accent:#4f6ef7; --accent-weak:#eef1fe;
+    --red:#d63b3b; --green:#1f9d5b; --amber:#d99000;
+    --radius:10px;
+  }
+  *{margin:0;padding:0;box-sizing:border-box;}
+  body{background:var(--bg);color:var(--text);font-family:"Segoe UI","Microsoft YaHei",sans-serif;font-size:13px;line-height:1.5;}
+  .page{max-width:1180px;margin:0 auto;padding:32px 20px 80px;}
+  .doc-title{font-size:22px;font-weight:700;margin-bottom:6px;}
+  .doc-sub{color:var(--text-2);margin-bottom:36px;}
+  .screen{margin-bottom:56px;}
+  .screen-tag{display:inline-block;background:var(--accent-weak);color:var(--accent);font-weight:600;border-radius:6px;padding:3px 10px;margin-bottom:8px;font-size:12px;}
+  .screen-title{font-size:17px;font-weight:700;margin-bottom:4px;}
+  .screen-note{color:var(--text-2);font-size:12px;margin-bottom:14px;}
+  .frame{background:var(--surface);border:1px solid var(--border-strong);border-radius:14px;overflow:hidden;box-shadow:0 6px 24px rgba(29,36,51,.08);}
+  .winbar{height:34px;background:#eef0f4;border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 12px;gap:6px;}
+  .dot{width:10px;height:10px;border-radius:50%;}
+  .winbar .t{margin-left:10px;color:var(--text-3);font-size:12px;}
+  .app{display:flex;height:640px;}
+  .side{width:190px;background:#fafbfc;border-right:1px solid var(--border);padding:12px 8px;flex-shrink:0;}
+  .nav-item{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:8px;color:var(--text-2);margin-bottom:2px;}
+  .nav-item.active{background:var(--accent-weak);color:var(--accent);font-weight:600;}
+  .main{flex:1;overflow:hidden;display:flex;flex-direction:column;}
+  .topbar{height:48px;border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 16px;gap:12px;flex-shrink:0;}
+  .topbar h3{font-size:14px;}
+  .chip{border:1px solid var(--border-strong);border-radius:999px;padding:3px 12px;color:var(--text-2);font-size:12px;background:#fff;}
+  .chip.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;}
+  .body-scroll{flex:1;overflow:hidden;display:flex;}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:12px;}
+  .pill{display:inline-block;border-radius:4px;padding:1px 8px;font-size:11px;font-weight:600;}
+  .pill.blue{background:#e8f0fe;color:#2b5cd9;}
+  .pill.green{background:#e6f6ee;color:#1f9d5b;}
+  .pill.gray{background:#f0f2f5;color:#5b6472;}
+  .pill.red{background:#fdeaea;color:#c23a3a;}
+  .pill.amber{background:#fdf3e0;color:#b07800;}
+  .btn{display:inline-flex;align-items:center;border-radius:8px;padding:6px 14px;font-size:12px;border:1px solid var(--border-strong);background:#fff;color:var(--text);}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;}
+  .btn.sm{padding:3px 10px;font-size:11px;}
+  .muted{color:var(--text-3);font-size:11px;}
+  .sec-title{font-size:12px;font-weight:700;color:var(--text-2);letter-spacing:.04em;margin-bottom:8px;}
+  /* S1 skills */
+  .skill-grid{display:grid;grid-template-columns:1fr 300px;gap:0;flex:1;overflow:hidden;}
+  .skill-list{flex:1;overflow-y:auto;padding:14px;border-right:1px solid var(--border);}
+  .skill-row{display:flex;align-items:center;gap:10px;border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:8px;}
+  .s-ico{width:34px;height:34px;border-radius:8px;background:var(--accent-weak);display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;}
+  .skill-row .meta{flex:1;min-width:0;}
+  .skill-row .name{font-weight:600;}
+  .switch{width:32px;height:18px;border-radius:999px;background:#d5dae2;position:relative;flex-shrink:0;}
+  .switch::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;}
+  .switch.on{background:var(--accent);}
+  .switch.on::after{left:16px;}
+  .detail{width:300px;flex-shrink:0;overflow-y:auto;padding:14px;background:#fbfcfe;}
+  .lv{border:1px solid var(--border);border-radius:8px;margin-bottom:8px;background:#fff;}
+  .lv-head{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;font-weight:600;font-size:12px;}
+  .lv-body{padding:0 10px 10px;color:var(--text-2);font-size:12px;}
+  /* S2 graph */
+  .graph-area{flex:1;padding:14px;position:relative;}
+  .legend{position:absolute;top:14px;right:14px;background:#fff;border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:11px;color:var(--text-2);}
+  .legend i{display:inline-block;width:18px;height:0;border-top:2px solid #444;vertical-align:middle;margin-right:5px;}
+  .kp-card{position:absolute;border:1px solid var(--border-strong);border-radius:8px;background:#fff;padding:7px 10px;font-size:12px;box-shadow:0 2px 6px rgba(0,0,0,.06);}
+  .kp-card b{font-size:12px;}
+  .kp-card .tag{font-size:10px;border-radius:3px;padding:0 5px;margin-left:4px;}
+  .kp-card.weak{border-color:var(--red);box-shadow:0 0 0 2px rgba(214,59,59,.15);}
+  .edge{position:absolute;height:0;pointer-events:none;}
+  .stat-cards{display:flex;gap:8px;padding:12px 14px 0;}
+  .stat{flex:1;border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:#fff;}
+  .stat .n{font-size:20px;font-weight:700;}
+  .path{padding:12px 14px;}
+  .path-row{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:12px;}
+  /* S3 compositions */
+  .comp-wrap{display:grid;grid-template-columns:220px 1fr 300px;flex:1;overflow:hidden;}
+  .comp-side{border-right:1px solid var(--border);padding:12px;overflow-y:auto;background:#fbfcfe;}
+  .cat-item{padding:7px 10px;border-radius:8px;color:var(--text-2);font-size:12px;display:flex;justify-content:space-between;}
+  .cat-item.on{background:var(--accent-weak);color:var(--accent);font-weight:600;}
+  .comp-grid{flex:1;overflow-y:auto;padding:14px;display:grid;grid-template-columns:repeat(4,1fr);gap:10px;align-content:start;}
+  .comp-card{border:1px solid var(--border);border-radius:10px;overflow:hidden;background:#fff;}
+  .comp-card.sel{border-color:var(--accent);box-shadow:0 0 0 2px rgba(79,110,247,.18);}
+  .thumb{height:84px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:13px;}
+  .comp-card .cap{padding:6px 8px;font-size:11px;}
+  .comp-card .cap b{display:block;font-size:12px;}
+  .prompt-box{padding:14px;border-left:1px solid var(--border);overflow-y:auto;background:#fbfcfe;}
+  .ta{width:100%;border:1px solid var(--border-strong);border-radius:8px;padding:8px;font-size:12px;color:var(--text-2);background:#fff;min-height:110px;font-family:inherit;resize:none;}
+  /* S4 briefing */
+  .chat-wrap{flex:1;overflow-y:auto;padding:18px 40px;display:flex;flex-direction:column;gap:14px;}
+  .bubble{max-width:78%;border-radius:12px;padding:10px 14px;}
+  .bubble.user{align-self:flex-end;background:var(--accent);color:#fff;}
+  .brief{align-self:flex-start;width:560px;border:1px solid var(--border-strong);border-radius:12px;overflow:hidden;background:#fff;}
+  .brief-h{padding:10px 14px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;background:#fbfcfe;}
+  .brief-sec{padding:10px 14px;border-bottom:1px solid var(--border);}
+  .stock-row{display:flex;align-items:center;gap:10px;padding:6px 0;font-size:12px;}
+  .stock-row .code{width:70px;font-weight:600;}
+  .signal{font-weight:700;}
+  .signal.buy{color:var(--red);} .signal.watch{color:var(--amber);} .signal.sell{color:var(--green);}
+  .bar{flex:1;height:6px;border-radius:99px;background:#eef0f4;overflow:hidden;}
+  .bar i{display:block;height:100%;border-radius:99px;}
+  .disclaim{padding:8px 14px;color:var(--text-3);font-size:11px;background:#fbfcfe;}
+  /* S5 kb + canvas */
+  .kb-wrap{display:grid;grid-template-columns:1fr 1fr;flex:1;overflow:hidden;}
+  .kb-left{border-right:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden;}
+  .seg-head{display:grid;grid-template-columns:1fr 64px 70px 90px;padding:8px 14px;font-size:11px;color:var(--text-3);border-bottom:1px solid var(--border);background:#fbfcfe;}
+  .seg-list{flex:1;overflow-y:auto;}
+  .seg-row{display:grid;grid-template-columns:1fr 64px 70px 90px;align-items:center;padding:9px 14px;border-bottom:1px solid var(--border);font-size:12px;gap:8px;}
+  .seg-row .txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-2);}
+  .canvas{position:relative;background:linear-gradient(90deg,#f2f4f8 1px,transparent 1px),linear-gradient(#f2f4f8 1px,transparent 1px);background-size:22px 22px;}
+  .node{position:absolute;background:#fff;border:1.5px solid var(--border-strong);border-radius:10px;padding:8px 12px;font-size:12px;box-shadow:0 3px 10px rgba(29,36,51,.09);min-width:110px;}
+  .node .k{font-size:10px;color:var(--text-3);letter-spacing:.05em;}
+  .node.llm{border-color:var(--accent);}
+  .node.tool{border-color:#8b5cf6;}
+  .node.reply{border-color:var(--green);}
+  .wire{position:absolute;border-top:2px solid #b9c1cf;}
+  .wire::after{content:"";position:absolute;right:-1px;top:-4.5px;border:4px solid transparent;border-left-color:#b9c1cf;}
+  .dbg{position:absolute;right:12px;top:12px;width:200px;background:#fff;border:1px solid var(--border-strong);border-radius:10px;padding:10px;font-size:11px;box-shadow:0 4px 14px rgba(29,36,51,.1);}
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="doc-title">yan-zhi 功能与 UI 改造 · 原型图</div>
+  <div class="doc-sub">依据 10 篇公众号文章调研产出 · 2027-01-02 · 浅色主题 · 5 屏</div>
+
+  <!-- ============ S1 技能中心 ============ -->
+  <div class="screen">
+    <span class="screen-tag">S1 · P0</span>
+    <div class="screen-title">技能中心 —— 分类浏览 + 详情渐进披露 + 参数确认卡</div>
+    <div class="screen-note">借鉴：文章 1（AI Skill 四分类）、文章 2/3（CAD 技能链与验收清单）、文章 5（去 AI 味技能）。顶部筛选固定，列表区独立滚动。</div>
+    <div class="frame"><div class="winbar"><span class="dot" style="background:#f26d6d"></span><span class="dot" style="background:#f2c14e"></span><span class="dot" style="background:#5fc26d"></span><span class="t">yan-zhi · 技能中心</span></div>
+    <div class="app">
+      <div class="side">
+        <div class="nav-item">💬 聊天</div>
+        <div class="nav-item">📁 空间</div>
+        <div class="nav-item active">🧩 技能中心</div>
+        <div class="nav-item">🔀 工作流</div>
+        <div class="nav-item">📚 知识库</div>
+      </div>
+      <div class="main">
+        <div class="topbar">
+          <h3>技能中心</h3>
+          <span class="chip on">全部 128</span><span class="chip">基础 46</span><span class="chip">伙伴 31</span><span class="chip">企业 22</span><span class="chip">自定义 29</span>
+          <span class="chip" style="margin-left:auto">🔍 搜索技能…</span>
+        </div>
+        <div class="skill-grid">
+          <div class="skill-list">
+            <div class="sec-title">领域标签：写代码 · 做界面 · 理关系 · 改文字 · 制图 · 分析</div>
+            <div class="skill-row"><div class="s-ico">📐</div><div class="meta"><div class="name">CAD 参数化出图</div><div class="muted">制图 · 伙伴技能 · 需求→脚本→出图→验收 7 步</div></div><span class="pill blue">v1.4</span><div class="switch on"></div></div>
+            <div class="skill-row"><div class="s-ico">✒️</div><div class="meta"><div class="name">去 AI 味重写</div><div class="muted">改文字 · 基础技能 · 去模板句/固定后缀/排比堆砌</div></div><span class="pill green">已装</span><div class="switch on"></div></div>
+            <div class="skill-row" style="border-color:var(--accent);box-shadow:0 0 0 2px rgba(79,110,247,.15)"><div class="s-ico">🎨</div><div class="meta"><div class="name">界面设计自检</div><div class="muted">做界面 · 基础技能 · 对比度/层级/留白检查清单</div></div><span class="pill blue">v2.0</span><div class="switch on"></div></div>
+            <div class="skill-row"><div class="s-ico">🖼️</div><div class="meta"><div class="name">构图编号试排</div><div class="muted">制图 · 企业技能 · 按 350 图鉴编号注入提示词</div></div><span class="pill gray">未启用</span><div class="switch"></div></div>
+            <div class="skill-row"><div class="s-ico">📊</div><div class="meta"><div class="name">收盘简报生成</div><div class="muted">分析 · 企业技能 · 定时任务 → 决策仪表盘卡片</div></div><span class="pill gray">未启用</span><div class="switch"></div></div>
+          </div>
+          <div class="detail">
+            <div class="sec-title">技能详情 · CAD 参数化出图</div>
+            <div style="margin-bottom:10px"><span class="pill blue">制图</span> <span class="pill gray">伙伴技能</span> <span class="muted">安装 12.3k · 评分 4.8</span></div>
+            <div class="lv"><div class="lv-head">① 元数据 <span class="muted">始终加载</span></div><div class="lv-body">名称 / 描述 / 标签 / 版本 —— 仅此级进入上下文</div></div>
+            <div class="lv" style="border-color:var(--accent)"><div class="lv-head" style="color:var(--accent)">② 使用指令 <span class="pill blue">当前展开</span></div><div class="lv-body">按 7 步执行：需求澄清 → 尺寸参数表 → 生成绘图脚本 → 产出图纸 → <b style="color:var(--red)">尺寸/孔位人工复核确认卡</b> → 图层整理 → 导出验收清单</div></div>
+            <div class="lv"><div class="lv-head">③ 资源文件 <span class="muted">按需加载 ▸</span></div><div class="lv-body">template.dxf · param_map.csv · check_list.md</div></div>
+            <div class="card" style="border-left:3px solid var(--amber);margin-top:12px">
+              <div class="sec-title">⏸ 执行确认点（第 4/7 步）</div>
+              <div style="font-size:12px;color:var(--text-2);margin-bottom:8px">脚本已产出 3 张图纸，关键参数待人工复核：</div>
+              <div class="seg-row" style="grid-template-columns:1fr 1fr;padding:6px 0;border:0"><span>孔位间距 <b>25±0.1 mm</b></span><span><span class="pill amber">待确认</span></span></div>
+              <div class="seg-row" style="grid-template-columns:1fr 1fr;padding:6px 0;border:0"><span>公差标注 <b>GB/T 1804-m</b></span><span><span class="pill amber">待确认</span></span></div>
+              <button class="btn primary sm" style="margin-right:6px">✓ 复核通过，继续</button><button class="btn sm">退回修改</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div></div>
+  </div>
+
+  <!-- ============ S2 知识图谱 ============ -->
+  <div class="screen">
+    <span class="screen-tag">S2 · P0</span>
+    <div class="screen-title">学习总览 · 知识图谱与自适应诊断 —— 属于概览层，不进沉浸态</div>
+    <div class="screen-note">借鉴：文章 6（cn-math-taxonomy）。合规：图谱是"进入学习前的导航层"；点「诊断」后才进入单步诊断流；不动现有科目交互。</div>
+    <div class="frame"><div class="winbar"><span class="dot" style="background:#f26d6d"></span><span class="dot" style="background:#f2c14e"></span><span class="dot" style="background:#5fc26d"></span><span class="t">yan-zhi · 学习 · 数学 · 知识图谱（概览层）</span></div>
+    <div class="app">
+      <div class="main">
+        <div class="topbar">
+          <h3>知识图谱</h3>
+          <span class="chip on">高中</span><span class="chip">初中</span><span class="chip">小学</span>
+          <span class="chip" style="margin-left:auto">🔍 搜索知识点…</span>
+          <button class="btn primary sm">诊断这个知识点</button>
+        </div>
+        <div class="stat-cards">
+          <div class="stat"><div class="n">9</div><div class="muted">已答题数</div></div>
+          <div class="stat" style="border-color:var(--red)"><div class="n" style="color:var(--red)">2</div><div class="muted">薄弱</div></div>
+          <div class="stat"><div class="n" style="color:var(--amber)">1</div><div class="muted">不稳</div></div>
+          <div class="stat"><div class="n" style="color:var(--green)">4</div><div class="muted">已掌握</div></div>
+          <div class="stat"><div class="n">2</div><div class="muted">未测</div></div>
+        </div>
+        <div class="body-scroll" style="flex:1;overflow:hidden">
+          <div class="graph-area" style="position:relative">
+            <svg width="100%" height="100%" style="position:absolute;inset:0">
+              <line x1="120" y1="70" x2="330" y2="150" stroke="#c23a3a" stroke-width="2"/>
+              <line x1="560" y1="70" x2="410" y2="150" stroke="#b9c1cf" stroke-width="2" stroke-dasharray="5,4"/>
+              <line x1="330" y1="215" x2="330" y2="290" stroke="#4f6ef7" stroke-width="2"/>
+              <line x1="620" y1="215" x2="410" y2="290" stroke="#b9c1cf" stroke-width="2" stroke-dasharray="5,4"/>
+            </svg>
+            <div class="legend"><i style="border-color:#c23a3a"></i>硬先修（实线）<br><i style="border-top-style:dashed"></i>软先修（虚线）</div>
+            <div class="kp-card weak" style="left:60px;top:40px"><b style="color:var(--red)">完全平方公式</b><span class="tag" style="background:#fdeaea;color:#c23a3a">薄弱根因</span><div class="muted">七年级 · 掌握 0/2</div></div>
+            <div class="kp-card" style="left:520px;top:40px"><b>因式分解概念</b><span class="tag" style="background:#f0f2f5;color:#5b6472">软先修</span><div class="muted">七年级 · 已掌握</div></div>
+            <div class="kp-card" style="left:270px;top:150px"><b>配方法</b><span class="tag" style="background:#e8f0fe;color:#2b5cd9">诊断目标</span><div class="muted">九年级上 · 不稳</div></div>
+            <div class="kp-card" style="left:270px;top:290px"><b>一元二次方程求根</b><div class="muted">九年级上 · 未测 · 下游 6 个知识点</div></div>
+            <div class="kp-card" style="left:560px;top:290px"><b>二次函数图象</b><div class="muted">九年级上 · 已掌握</div></div>
+          </div>
+          <div class="path" style="width:320px;border-left:1px solid var(--border);background:#fbfcfe;overflow-y:auto">
+            <div class="sec-title">学习路径（薄弱 → 低年级）</div>
+            <div class="path-row"><span class="pill red">根因</span><b>完全平方公式</b><span class="muted">七年级</span></div>
+            <div class="path-row"><span class="pill gray">补</span>多项式乘多项式 <span class="muted">七年级</span></div>
+            <div class="path-row"><span class="pill gray">补</span>直接开平方法 <span class="muted">八年级</span></div>
+            <div class="path-row"><span class="pill amber">巩固</span>配方法（目标）<span class="muted">九年级</span></div>
+            <div class="card" style="margin-top:12px;font-size:12px;color:var(--text-2)">诊断规则：每点最多 2 题；第 1 题答对 → 掌握并剪枝全部先修；两题都错 → 判薄弱并沿先修回溯（硬优先）；一错一对 → 标「不稳」。</div>
+            <button class="btn primary sm" style="margin-top:10px;width:100%">从根因开始补 →</button>
+          </div>
+        </div>
+      </div>
+    </div></div>
+  </div>
+
+  <!-- ============ S3 构图参考库 ============ -->
+  <div class="screen">
+    <span class="screen-tag">S3 · P0</span>
+    <div class="screen-title">智造设计生图 · 构图参考库 —— 编号选择注入提示词</div>
+    <div class="screen-note">借鉴：文章 4（350 种构图图鉴）。合规：参考图仅作提示词素材，绝不以参考图冒充生成结果；不改动模型选择与额度链路。</div>
+    <div class="frame"><div class="winbar"><span class="dot" style="background:#f26d6d"></span><span class="dot" style="background:#f2c14e"></span><span class="dot" style="background:#5fc26d"></span><span class="t">yan-zhi · 智造设计 · 构图参考</span></div>
+    <div class="app">
+      <div class="main">
+        <div class="topbar">
+          <h3>构图参考库</h3>
+          <span class="chip on">构图逻辑 86</span><span class="chip">视觉原则 45</span><span class="chip">网页 UI 79</span><span class="chip">演示文稿 16</span><span class="chip">全部 8 类…</span>
+          <span class="chip" style="margin-left:auto">🔍 编号 / 名称…</span>
+        </div>
+        <div class="comp-wrap">
+          <div class="comp-side">
+            <div class="sec-title">二级主题</div>
+            <div class="cat-item on">经典法则与留白 <span class="muted">15</span></div>
+            <div class="cat-item">重心 / 线条 / 轴线 <span class="muted">15</span></div>
+            <div class="cat-item">字母形与曲线 <span class="muted">10</span></div>
+            <div class="cat-item">几何与放射 <span class="muted">16</span></div>
+            <div class="cat-item">空间层次与投影 <span class="muted">14</span></div>
+            <div class="cat-item">视点 / 景深 <span class="muted">16</span></div>
+          </div>
+          <div class="comp-grid">
+            <div class="comp-card sel"><div class="thumb" style="background:linear-gradient(135deg,#4f6ef7,#7aa0fb)">三分法</div><div class="cap"><b>001 三分法构图</b><span class="muted">已选 ①</span></div></div>
+            <div class="comp-card sel"><div class="thumb" style="background:linear-gradient(135deg,#8b5cf6,#b39dfb)">负空间</div><div class="cap"><b>013 负空间构图</b><span class="muted">已选 ②</span></div></div>
+            <div class="comp-card sel"><div class="thumb" style="background:linear-gradient(135deg,#1f9d5b,#63c98f)">框中框</div><div class="cap"><b>014 框中框构图</b><span class="muted">已选 ③</span></div></div>
+            <div class="comp-card"><div class="thumb" style="background:linear-gradient(135deg,#5b6472,#8b94a3)">黄金螺旋</div><div class="cap"><b>003 黄金螺旋</b><span class="muted">1086×1448</span></div></div>
+            <div class="comp-card"><div class="thumb" style="background:linear-gradient(135deg,#d99000,#f0b64f)">对角线</div><div class="cap"><b>023 对角线构图</b><span class="muted">1086×1448</span></div></div>
+            <div class="comp-card"><div class="thumb" style="background:linear-gradient(135deg,#2b5cd9,#7aa0fb)">引导线</div><div class="cap"><b>015 引导线构图</b><span class="muted">1086×1448</span></div></div>
+            <div class="comp-card"><div class="thumb" style="background:linear-gradient(135deg,#c23a3a,#ef8f8f)">居中构图</div><div class="cap"><b>016 居中构图</b><span class="muted">1086×1448</span></div></div>
+            <div class="comp-card"><div class="thumb" style="background:linear-gradient(135deg,#00867d,#4fc2b8)">对称构图</div><div class="cap"><b>018 对称构图</b><span class="muted">1086×1448</span></div></div>
+          </div>
+          <div class="prompt-box">
+            <div class="sec-title">已选构图 → 注入提示词</div>
+            <div style="margin-bottom:8px"><span class="pill blue">001 三分法</span> <span class="pill blue">013 负空间</span> <span class="pill blue">014 框中框</span></div>
+            <textarea class="ta">主视觉置于右侧三分线交点，画面保留大面积负空间（013），以产品包装盒形成框中框层次（014）。一次生成 3 版，按编号分别出图对比。</textarea>
+            <div style="margin-top:10px;display:flex;gap:6px">
+              <button class="btn primary sm">生成本轮 3 版对比图</button>
+              <button class="btn sm">清空选择</button>
+            </div>
+            <div class="muted" style="margin-top:10px">⚠ 参考图仅用于构图描述；模型选项按当前额度可用性展示，产出失败显示真实原因。</div>
+          </div>
+        </div>
+      </div>
+    </div></div>
+  </div>
+
+  <!-- ============ S4 决策简报卡 ============ -->
+  <div class="screen">
+    <span class="screen-tag">S4 · P1</span>
+    <div class="screen-title">聊天内嵌 · 收盘决策简报卡 —— 红涨绿跌，结论可溯源</div>
+    <div class="screen-note">借鉴：文章 9（daily_stock_analysis 三层简报 + 大盘复盘）。合规：仅信息整合，常驻免责声明；涨红跌绿（A 股口径）。</div>
+    <div class="frame"><div class="winbar"><span class="dot" style="background:#f26d6d"></span><span class="dot" style="background:#f2c14e"></span><span class="dot" style="background:#5fc26d"></span><span class="t">yan-zhi · 聊天 · 定时简报</span></div>
+    <div class="app">
+      <div class="main">
+        <div class="chat-wrap">
+          <div class="bubble user">跑一下今天的自选股简报</div>
+          <div class="brief">
+            <div class="brief-h"><b>📈 自选股收盘简报</b><span class="muted">2027-01-02 15:06 · 数据源：AkShare + 新闻聚合</span></div>
+            <div class="brief-sec">
+              <div class="stock-row"><span class="code">600519</span><span class="signal buy">买入观察</span><div class="bar"><i style="width:82%;background:var(--red)"></i></div><span class="muted">评分 82</span></div>
+              <div class="stock-row"><span class="code">hk00700</span><span class="signal watch">观望</span><div class="bar"><i style="width:58%;background:var(--amber)"></i></div><span class="muted">评分 58</span></div>
+              <div class="stock-row"><span class="code">AAPL</span><span class="signal sell">减仓观察</span><div class="bar"><i style="width:37%;background:var(--green)"></i></div><span class="muted">评分 37</span></div>
+            </div>
+            <div class="brief-sec">
+              <div class="sec-title">舆情 / 风险 / 催化</div>
+              <div class="path-row"><span class="pill red">风险</span>某标的出现监管问询传闻 <button class="btn sm">来源 ▸</button></div>
+              <div class="path-row"><span class="pill green">催化</span>行业景气度上调 <button class="btn sm">来源 ▸</button></div>
+            </div>
+            <div class="brief-sec">
+              <div class="sec-title">参考点位（示例数据）</div>
+              <div class="path-row"><span class="muted" style="width:96px">买入观察位</span><b>——</b></div>
+              <div class="path-row"><span class="muted" style="width:96px">止损防线</span><b>——</b></div>
+              <div class="path-row"><span class="muted" style="width:96px">目标止盈位</span><b>——</b></div>
+            </div>
+            <div class="brief-sec" style="background:#fbfcfe">
+              <div class="sec-title">大盘复盘</div>
+              <div class="path-row"><span class="signal buy">上证 +0.85%</span><span class="signal buy">深成 +1.02%</span><span class="signal buy">创业板 +1.35%</span></div>
+              <div class="path-row"><span class="muted">上涨 3920 · 下跌 1349 · 涨停 155</span></div>
+            </div>
+            <div class="disclaim">仅供参考的信息整合展示，不构成投资建议 · 每条结论可展开查看引用来源</div>
+          </div>
+        </div>
+      </div>
+    </div></div>
+  </div>
+
+  <!-- ============ S5 知识库分段 + 工作流画布 ============ -->
+  <div class="screen">
+    <span class="screen-tag">S5 · P1</span>
+    <div class="screen-title">知识库分段卡片 + 工作流画布</div>
+    <div class="screen-note">借鉴：文章 10（MaxKB）。分段字数可见可改、召回次数/最近召回时间、AI 生成工作流 + 右侧实时调试预览。</div>
+    <div class="frame"><div class="winbar"><span class="dot" style="background:#f26d6d"></span><span class="dot" style="background:#f2c14e"></span><span class="dot" style="background:#5fc26d"></span><span class="t">yan-zhi · 知识库 / 工作流</span></div>
+    <div class="app">
+      <div class="main">
+        <div class="topbar">
+          <h3>产品手册知识库</h3>
+          <span class="chip on">分段 128</span><span class="chip">召回测试</span>
+          <button class="btn primary sm" style="margin-left:auto">✨ AI 生成工作流</button>
+        </div>
+        <div class="kb-wrap">
+          <div class="kb-left">
+            <div class="seg-head"><span>分段内容</span><span>字数</span><span>召回次数</span><span>最近召回</span></div>
+            <div class="seg-list">
+              <div class="seg-row"><span class="txt">3.2 安装步骤：双击安装包后选择安装目录…</span><b>218</b><span>12</span><span class="muted">今天</span></div>
+              <div class="seg-row" style="background:var(--accent-weak)"><span class="txt">3.3 激活与授权：首次启动需输入授权码…（边界可微调）</span><b style="color:var(--accent)">164</b><span>9</span><span class="muted">昨天</span></div>
+              <div class="seg-row"><span class="txt">3.4 常见问题：启动白屏时请检查显卡驱动…</span><b>331</b><span>2</span><span class="muted">3 天前</span></div>
+              <div class="seg-row"><span class="txt">4.1 数据源配置：支持 MySQL / PostgreSQL…</span><b>142</b><span>0</span><span class="muted">—</span></div>
+            </div>
+            <div style="padding:8px 14px;border-top:1px solid var(--border)"><button class="btn sm">✂️ 调整所选分段边界</button> <button class="btn sm">召回测试 ▸</button></div>
+          </div>
+          <div class="canvas">
+            <div class="node" style="left:24px;top:40px"><div class="k">开始</div>用户提问</div>
+            <div class="wire" style="left:140px;top:70px;width:60px"></div>
+            <div class="node llm" style="left:200px;top:40px"><div class="k">LLM</div>意图判断 + 工具声明</div>
+            <div class="wire" style="left:330px;top:70px;width:56px"></div>
+            <div class="node tool" style="left:388px;top:40px"><div class="k">知识库工具</div>向量检索 → 读分段</div>
+            <div class="wire" style="left:270px;top:104px;width:0;height:46px;border-top:0;border-left:2px solid #b9c1cf"></div>
+            <div class="node" style="left:200px;top:150px"><div class="k">条件</div>置信度 ≥ 0.8 ?</div>
+            <div class="wire" style="left:330px;top:184px;width:56px"></div>
+            <div class="node reply" style="left:388px;top:150px"><div class="k">指定回复</div>文本 / HTML / 图表</div>
+            <div class="dbg"><div class="sec-title">实时调试预览</div>
+              <div class="muted">① 意图判断 ✓ 42ms</div>
+              <div class="muted">② 检索命中 3 段</div>
+              <div class="muted">③ 置信度 0.91 ✓</div>
+              <div class="muted" style="color:var(--green)">输出就绪 · Token 1,204</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div></div>
+  </div>
+
+  <!-- ============ S6 出海工作流 ============ -->
+  <div class="screen">
+    <span class="screen-tag">S6 · P2 · 追加文章 11</span>
+    <div class="screen-title">电商出海 7 步工作流 —— 任务链看板 + 商品套图四宫格 + A/B 复盘</div>
+    <div class="screen-note">借鉴：WorkBuddy+PixTV 出海 7 步流。落点：shop / video-commerce 现有模式内的工作流模板；每步产出可复核；示例数据为模拟。</div>
+    <div class="frame"><div class="winbar"><span class="dot" style="background:#f26d6d"></span><span class="dot" style="background:#f2c14e"></span><span class="dot" style="background:#5fc26d"></span><span class="t">yan-zhi · 视频带货 · 出海工作流</span></div>
+    <div class="app">
+      <div class="side" style="width:210px">
+        <div class="nav-g"><div class="nav-g-label">视频带货</div>
+          <div class="nav-i on">🌊 出海工作流</div>
+          <div class="nav-i">🎬 分镜库</div>
+          <div class="nav-i">🖼️ 素材库</div>
+        </div>
+        <div class="nav-g"><div class="nav-g-label">连接</div>
+          <div class="nav-i">🔌 选品数据源</div>
+          <div class="nav-i">📦 店铺与物流</div>
+        </div>
+      </div>
+      <div class="main">
+        <div class="topbar">
+          <h3>宠物三角巾 · 出海上线</h3>
+          <span class="pill green">第 4/7 步</span>
+          <span class="chip" style="margin-left:auto">模拟数据</span>
+        </div>
+        <div class="stat-cards" style="padding:12px 14px 0;gap:6px">
+          <div class="stat" style="padding:8px 10px"><div class="muted">① 选品算账</div><b style="font-size:12px">毛利 $5/条</b><span class="muted"> ✓</span></div>
+          <div class="stat" style="padding:8px 10px"><div class="muted">② AI 团队</div><b style="font-size:12px">连接器 ×3 已授权</b><span class="muted"> ✓</span></div>
+          <div class="stat" style="padding:8px 10px"><div class="muted">③ 卖点提炼</div><b style="font-size:12px">英文标题 12 条</b><span class="muted"> ✓</span></div>
+          <div class="stat" style="border-color:var(--accent);padding:8px 10px"><div class="muted" style="color:var(--accent)">④ 商品套图</div><b style="font-size:12px;color:var(--accent)">4 种 · 2/4 完成</b></div>
+          <div class="stat" style="padding:8px 10px"><div class="muted">⑤ 带货视频</div><b style="font-size:12px">待套图完成</b></div>
+          <div class="stat" style="padding:8px 10px"><div class="muted">⑥ 发货库存</div><b style="font-size:12px">按尺码建档</b></div>
+          <div class="stat" style="padding:8px 10px"><div class="muted">⑦ A/B 复盘</div><b style="font-size:12px">投放后</b></div>
+        </div>
+        <div class="body-scroll" style="flex:1;overflow:hidden">
+          <div style="flex:1;padding:14px;overflow-y:auto">
+            <div class="sec-title">④ 商品套图 · 四种展示方式并行生成</div>
+            <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px">
+              <div class="comp-card"><div class="thumb" style="background:linear-gradient(135deg,#e8eef3,#c9d6e0);color:#5b6472">白底主图</div><div class="cap"><b>主图 ✓</b><span class="muted">纯白底 · 已通过</span></div></div>
+              <div class="comp-card"><div class="thumb" style="background:linear-gradient(135deg,#7fc79a,#4f9d6c)">佩戴效果图</div><div class="cap"><b>场景图 ✓</b><span class="muted">柯基佩戴 · 已通过</span></div></div>
+              <div class="comp-card sel"><div class="thumb" style="background:linear-gradient(135deg,#e8a0b4,#c96b85)">刺绣细节图</div><div class="cap"><b>细节图 ⟳</b><span class="muted">重生成中 · 第 2 次</span></div></div>
+              <div class="comp-card"><div class="thumb" style="background:linear-gradient(135deg,#b7a6e0,#8a76c2)">背面打结图</div><div class="cap"><b>背面图 ⟳</b><span class="muted">排队 · 依赖细节图</span></div></div>
+            </div>
+            <div class="card" style="border-left:3px solid var(--accent)">
+              <div class="sec-title">⑤ 分镜带货视频 · TVC 广告模板（15 秒 · 4 镜）</div>
+              <div class="seg-row" style="grid-template-columns:52px 1fr 120px 70px"><span class="muted">0–3s</span><span>柯基歪头看镜头，抓住注意力</span><span class="muted">口播：Your corgi…</span><span class="pill green">已生成</span></div>
+              <div class="seg-row" style="grid-template-columns:52px 1fr 120px 70px"><span class="muted">3–6s</span><span>樱桃刺绣细节特写，微距推近</span><span class="muted">口播：Hand-stitched…</span><span class="pill amber">生成中</span></div>
+              <div class="seg-row" style="grid-template-columns:52px 1fr 120px 70px"><span class="muted">6–10s</span><span>跟拍柯基草地小跑，展示打结背面</span><span class="muted">口播：Easy to wear…</span><span class="pill gray">排队</span></div>
+              <div style="padding:8px 0 4px;display:flex;gap:6px"><button class="btn primary sm">逐镜重生成</button><button class="btn sm">换模板（共 8 种营销套路）</button><button class="btn sm">英文字幕烧录</button></div>
+            </div>
+          </div>
+          <div style="width:300px;border-left:1px solid var(--border);background:#fbfcfe;padding:14px;overflow-y:auto">
+            <div class="sec-title">⑦ A/B 复盘（模拟数据）</div>
+            <div class="path-row"><span class="pill blue">A 版</span>开头放萌宠 → 点击率 <b>4.2%</b></div>
+            <div class="path-row"><span class="pill gray">B 版</span>开头放产品细节 → 点击率 <b>2.1%</b></div>
+            <div class="card" style="margin-top:10px;font-size:12px;color:var(--text-2)">结论：萌宠开头带来 2 倍点击；订单转化持平，建议 A 版继续放量并保留 1 个细节镜头承接。<div class="muted" style="margin-top:6px">数据来源：投放平台接口 · 生成时间 01-02 12:40</div></div>
+            <div class="muted" style="margin-top:12px">⚠ 生图/视频额度按可用性展示，失败显真实原因；产出不以参考图冒充。</div>
+          </div>
+        </div>
+      </div>
+    </div></div>
+  </div>
+
+  <!-- ============ S7 Skill 创建器 ============ -->
+  <div class="screen">
+    <span class="screen-tag">S7 · P0 · 追加文章 12</span>
+    <div class="screen-title">Skill 创建器 —— 四来源统一：对话蒸馏 / 模板 / 导入改造 / 空白</div>
+    <div class="screen-note">融合现有蒸馏能力（DistillDialog + 蒸馏工作台）：聊天里选消息蒸馏、技能中心新建、导入改造收敛为一条流程；草稿互通，聊天内保留一键直通轻量路径。</div>
+    <div class="frame"><div class="winbar"><span class="dot" style="background:#f26d6d"></span><span class="dot" style="background:#f2c14e"></span><span class="dot" style="background:#5fc26d"></span><span class="t">yan-zhi · 技能中心 · 新建技能</span></div>
+    <div class="app">
+      <div class="main">
+        <div class="topbar">
+          <h3>新建技能</h3>
+          <span class="chip on">① 从对话蒸馏</span><span class="chip">② 从模板新建</span><span class="chip">③ 导入并改造</span><span class="chip">④ 空白开始</span>
+          <span class="chip" style="margin-left:auto;color:var(--accent);border-color:var(--accent)">草稿 2</span>
+        </div>
+        <div class="skill-grid">
+          <div class="skill-list">
+            <div class="sec-title">来源 ① · 从对话/任务蒸馏</div>
+            <div class="card" style="margin-bottom:10px">
+              <div class="muted" style="margin-bottom:6px">已选消息 · 任务「数据源本体梳理」 · 2027-01-02</div>
+              <div class="shot-card" style="margin-bottom:6px"><b>用户</b>以后每次都按这个步骤来：先看表备注，再生成 ontology，最后跑一遍 text2sql 验证</div>
+              <div class="shot-card" style="margin-bottom:6px"><b>智能体</b>好的，共 3 步：读表备注 → 生成本体（code/名称/描述/过滤器/选择器/属性）→ text2sql 抽检 5 题</div>
+              <div class="shot-card" style="border-left:3px solid var(--accent)"><b>用户</b>对了，描述默认取表备注，别自己编</div>
+            </div>
+            <div style="display:flex;gap:6px;margin-bottom:14px">
+              <button class="btn primary sm">⚡ 开始蒸馏</button>
+              <button class="btn sm">换一批消息</button>
+            </div>
+            <div class="card" style="border-left:3px solid var(--green)">
+              <div class="sec-title">蒸馏结果 · Skill Markdown</div>
+              <div class="path-row"><b>名称</b>ontology-生成器</div>
+              <div class="path-row"><b>触发</b>提到"生成本体 / ontology"时</div>
+              <div class="path-row"><b>指令要点</b>① 描述默认取表备注，不编造 ② 生成后必须 text2sql 抽检 5 题 ③ 单表优先，多表 JOIN 需确认</div>
+              <div style="display:flex;gap:6px;margin-top:8px">
+                <button class="btn sm">改造指令迭代 ▸</button>
+                <button class="btn sm">重新蒸馏</button>
+              </div>
+            </div>
+          </div>
+          <div class="detail">
+            <div class="sec-title">统一收尾（四来源共用同一条流）</div>
+            <div class="lv"><div class="lv-head">① 元数据 <span class="pill green">已预填</span></div><div class="lv-body">名称 / 描述 / 触发条件 —— 蒸馏自动带出，可改</div></div>
+            <div class="lv" style="border-color:var(--accent)"><div class="lv-head" style="color:var(--accent)">② 使用指令 <span class="pill blue">当前展开</span></div><div class="lv-body">蒸馏出的 Markdown 正文，编辑后即时预览</div></div>
+            <div class="lv"><div class="lv-head">③ 资源文件 <span class="muted">按需 ▸</span></div><div class="lv-body">可从「导入改造」挂资源，或从另一段对话蒸馏补充口径</div></div>
+            <div class="card" style="margin-top:12px;font-size:12px;color:var(--text-2)">
+              <b style="color:var(--text)">融合规则</b>
+              <div style="margin-top:6px">· 聊天内「蒸馏为 Skill」保留一键直通，落点进本流程（草稿互通）<br>· 蒸馏工作台的草稿列表 = 本页「草稿 2」<br>· 导入改造的脚本白名单拦截规则四来源一致</div>
+            </div>
+            <div style="display:flex;gap:6px;margin-top:12px">
+              <button class="btn primary sm">试运行一次</button>
+              <button class="btn sm">存草稿</button>
+              <button class="btn sm">保存并启用</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div></div>
+  </div>
+
+</div>
+</body>
+</html>

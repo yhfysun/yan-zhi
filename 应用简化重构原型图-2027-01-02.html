@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>言智 · 应用简化重构原型（2027-01-02）</title>
+<style>
+:root{
+  --bg:#ffffff; --bg2:#f7f8fa; --bg3:#f0f2f5;
+  --line:#e7eaee; --line2:#d9dde3;
+  --tx:#1c2330; --tx2:#5a6475; --tx3:#9aa3b2;
+  --ac:#3b82f6; --ac-soft:#eef4ff;
+  --ok:#16a34a; --warn:#d97706; --err:#dc2626;
+  --r-s:6px; --r-m:10px; --r-l:14px;
+  --shadow:0 8px 28px rgba(20,32,56,.14);
+}
+*{margin:0;padding:0;box-sizing:border-box;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+html,body{background:var(--bg2);color:var(--tx);font-size:13px}
+.hairline{border:1px solid var(--line)}
+
+/* ===== 原型框架 ===== */
+.proto-top{position:sticky;top:0;z-index:50;background:#fffcc;border-bottom:1px solid var(--line);backdrop-filter:blur(8px);padding:10px 24px;display:flex;align-items:center;gap:16px}
+.proto-logo{font-weight:700;font-size:14px;color:var(--tx)}
+.proto-logo b{color:var(--ac)}
+.proto-tabs{display:flex;gap:4px;flex:1}
+.ptab{padding:6px 14px;border-radius:999px;cursor:pointer;color:var(--tx2);font-size:12.5px;border:1px solid transparent;user-select:none;transition:all .15s}
+.ptab:hover{background:var(--bg3)}
+.ptab.on{background:var(--ac-soft);color:var(--ac);border-color:#cfe0fb;font-weight:600}
+.proto-note{font-size:11.5px;color:var(--tx3)}
+.screen{display:none;padding:22px 24px 60px;max-width:1320px;margin:0 auto}
+.screen.on{display:block}
+h2.sc{font-size:17px;margin:4px 0 2px}
+p.scd{color:var(--tx2);font-size:12.5px;margin-bottom:16px}
+.demo-wrap{background:var(--bg);border:1px solid var(--line);border-radius:var(--r-l);overflow:hidden;box-shadow:0 1px 3px rgba(20,32,56,.05)}
+
+/* ===== 通用桌面壳 ===== */
+.shell{display:flex;height:640px}
+.rail{width:58px;background:var(--bg2);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:10px 0;gap:2px}
+.rail .logo{width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,#3b82f6,#7c5cf0);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;margin-bottom:10px}
+.ritem{width:40px;height:40px;border-radius:var(--r-m);display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--tx2);position:relative;transition:all .15s;user-select:none}
+.ritem:hover{background:var(--bg3);color:var(--tx)}
+.ritem.on{background:var(--ac-soft);color:var(--ac)}
+.ritem svg{width:19px;height:19px}
+.ritem .tip{position:absolute;left:46px;top:50%;transform:translateY(-50%);background:var(--tx);color:#fff;font-size:11.5px;padding:4px 9px;border-radius:6px;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .12s;z-index:20}
+.ritem:hover .tip{opacity:1}
+.ritem.has-menu:hover::after{content:'';position:absolute;right:-1px;top:6px;width:3px;height:28px;border-radius:3px;background:var(--ac)}
+/* hover 场景包面板 */
+.pack-panel{position:fixed;z-index:40;background:#fff;border:1px solid var(--line);border-radius:var(--r-l);box-shadow:var(--shadow);padding:10px;width:340px;display:none}
+.pack-panel.on{display:block}
+.pack-hd{font-size:12px;color:var(--tx3);padding:2px 6px 8px;display:flex;justify-content:space-between}
+.pack-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.pk{border:1px solid var(--line);border-radius:var(--r-m);padding:10px 11px;cursor:pointer;transition:all .15s}
+.pk:hover{border-color:#cfe0fb;background:var(--ac-soft)}
+.pk .nm{font-weight:600;font-size:12.5px;display:flex;align-items:center;gap:7px}
+.pk .nm i{width:22px;height:22px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-size:12px;color:#fff}
+.pk .ds{color:var(--tx3);font-size:11px;margin-top:3px;line-height:1.45}
+.sidebar{width:236px;background:var(--bg2);border-right:1px solid var(--line);padding:12px 10px;display:flex;flex-direction:column;gap:2px}
+.sb-search{display:flex;align-items:center;gap:7px;background:var(--bg3);border-radius:var(--r-s);padding:7px 9px;color:var(--tx3);font-size:12px;cursor:pointer;margin-bottom:8px}
+.sb-search kbd{margin-left:auto;font-size:10.5px;background:#fff;border:1px solid var(--line2);border-radius:4px;padding:1px 5px;color:var(--tx3)}
+.sb-group{font-size:10.5px;color:var(--tx3);padding:8px 8px 3px;letter-spacing:.4px}
+.sb-item{display:flex;align-items:center;gap:9px;padding:6px 9px;border-radius:var(--r-s);color:var(--tx2);cursor:pointer;font-size:12.5px}
+.sb-item:hover{background:var(--bg3);color:var(--tx)}
+.sb-item.on{background:var(--ac-soft);color:var(--ac);font-weight:600}
+.sb-item .dot{margin-left:auto;width:6px;height:6px;border-radius:50%}
+.main{flex:1;display:flex;flex-direction:column;background:var(--bg)}
+.main-top{height:46px;border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 14px;gap:10px}
+.mode-chip{display:flex;align-items:center;gap:7px;background:var(--ac-soft);color:var(--ac);border-radius:999px;padding:4px 12px;font-size:12px;font-weight:600;cursor:pointer}
+.caret{font-size:9px;color:var(--tx3)}
+.main-body{flex:1;overflow:auto;padding:18px}
+
+/* 屏1 对比卡 */
+.cmp{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.cmp .card{border:1px solid var(--line);border-radius:var(--r-l);overflow:hidden}
+.cmp .hd{padding:10px 14px;font-size:12.5px;font-weight:700;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}
+.bad{background:#fef2f2;color:var(--err)} .good{background:#f0fdf4;color:var(--ok)}
+.cmp .bd{padding:12px 14px;display:flex;flex-wrap:wrap;gap:6px}
+.chip-old{background:var(--bg3);border:1px solid var(--line2);border-radius:6px;padding:4px 9px;font-size:11.5px;color:var(--tx2)}
+.chip-new{background:var(--ac-soft);border:1px solid #cfe0fb;border-radius:6px;padding:4px 9px;font-size:11.5px;color:var(--ac);font-weight:600}
+.cmp ul{padding:10px 16px;color:var(--tx2);font-size:12px;line-height:1.9}
+
+/* 屏2 工作台 */
+.chat-col{width:52%;border-right:1px solid var(--line);display:flex;flex-direction:column}
+.msgs{flex:1;padding:16px;display:flex;flex-direction:column;gap:14px;overflow:auto}
+.mrow{display:flex;gap:10px}
+.av{width:26px;height:26px;border-radius:8px;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:12px;color:#fff}
+.msg{max-width:78%;font-size:12.5px;line-height:1.65}
+.msg .who{font-size:10.5px;color:var(--tx3);margin-bottom:3px}
+.bubble{background:var(--bg2);border-radius:10px;padding:8px 11px}
+.bubble.me{background:var(--ac-soft)}
+.tl{border:1px solid var(--line);border-radius:10px;padding:8px 11px;font-size:11.5px;color:var(--tx2)}
+.tl b{color:var(--tx)}
+.tl .st{color:var(--ok);font-size:11px}
+.inbar{border-top:1px solid var(--line);padding:12px 14px}
+.inbox{border:1px solid var(--line2);border-radius:12px;padding:10px 12px}
+.inbox .ph{color:var(--tx3)}
+.inrow{display:flex;align-items:center;gap:6px;margin-top:9px}
+.mini-btn{border:1px solid var(--line2);background:#fff;border-radius:6px;padding:3px 9px;font-size:11px;color:var(--tx2);cursor:pointer}
+.mini-btn:hover{border-color:#cfe0fb;color:var(--ac)}
+.perm{margin-left:auto;display:flex;align-items:center;gap:5px;font-size:11px;color:var(--tx2);background:var(--bg3);border-radius:6px;padding:3px 8px}
+.pdot{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+.task-col{flex:1;padding:16px;display:flex;flex-direction:column;gap:10px;background:var(--bg)}
+.tk{border:1px solid var(--line);border-radius:var(--r-m);padding:10px 12px;display:flex;gap:10px;align-items:center}
+.tk .ic{width:30px;height:30px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:13px}
+.tk .tt{font-weight:600;font-size:12.5px}
+.tk .dd{color:var(--tx3);font-size:11px;margin-top:2px}
+.tk .pill{margin-left:auto;font-size:10.5px;border-radius:999px;padding:2px 9px}
+.p-run{background:#fff7ed;color:var(--warn)} .p-ok{background:#f0fdf4;color:var(--ok)} .p-need{background:#eff6ff;color:var(--ac)} .p-err{background:#fef2f2;color:var(--err)}
+
+/* 屏4 ⌘K */
+.cmd-mask{position:relative;height:640px;background:linear-gradient(180deg,#eef1f6,#e3e9f2);overflow:hidden}
+.cmd{position:absolute;left:50%;top:64px;transform:translateX(-50%);width:560px;background:#fff;border-radius:16px;box-shadow:var(--shadow);overflow:hidden}
+.cmd-in{display:flex;align-items:center;gap:10px;padding:13px 16px;border-bottom:1px solid var(--line)}
+.cmd-in input{flex:1;border:none;outline:none;font-size:14px;color:var(--tx);background:transparent}
+.cmd-list{max-height:330px;overflow:auto;padding:6px}
+.cg{font-size:10.5px;color:var(--tx3);padding:8px 10px 3px}
+.ci{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;cursor:pointer}
+.ci:hover,.ci.on{background:var(--ac-soft)}
+.ci .ic{width:26px;height:26px;border-radius:7px;background:var(--bg3);display:flex;align-items:center;justify-content:center;font-size:13px}
+.ci .nm{font-size:13px;font-weight:500}
+.ci .ds{font-size:11px;color:var(--tx3)}
+.ci kbd{margin-left:auto;font-size:10.5px;background:var(--bg2);border:1px solid var(--line);border-radius:4px;padding:1px 6px;color:var(--tx3)}
+.cmd-ft{border-top:1px solid var(--line);padding:7px 14px;font-size:10.5px;color:var(--tx3);display:flex;gap:14px}
+
+/* 屏5 设置中心 */
+.set-body{display:flex;height:640px}
+.set-nav{width:210px;background:var(--bg2);border-right:1px solid var(--line);padding:14px 10px}
+.set-nav .si{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:8px;font-size:12.5px;color:var(--tx2);cursor:pointer}
+.set-nav .si:hover{background:var(--bg3)}
+.set-nav .si.on{background:var(--ac-soft);color:var(--ac);font-weight:600}
+.set-main{flex:1;padding:20px 26px;overflow:auto}
+.set-main h3{font-size:15px;margin-bottom:4px}
+.set-main .sub{color:var(--tx3);font-size:12px;margin-bottom:16px}
+.set-card{border:1px solid var(--line);border-radius:var(--r-m);padding:13px 15px;display:flex;align-items:center;gap:12px;margin-bottom:10px}
+.set-card .ic{width:32px;height:32px;border-radius:8px;background:var(--bg3);display:flex;align-items:center;justify-content:center;font-size:15px}
+.set-card .tt{font-weight:600;font-size:12.5px}
+.set-card .dd{color:var(--tx3);font-size:11.5px;margin-top:2px}
+.set-card .go{margin-left:auto;color:var(--tx3);font-size:14px}
+.sw{margin-left:auto;width:34px;height:20px;border-radius:999px;background:var(--ac);position:relative;cursor:pointer}
+.sw::after{content:'';position:absolute;right:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.sw.off{background:#cfd6df}.sw.off::after{right:auto;left:2px}
+
+/* 屏6 移动端 */
+.mob-wrap{display:flex;gap:26px;justify-content:center;padding:8px 0}
+.mob{width:270px;height:600px;border:10px solid #1c2330;border-radius:34px;background:var(--bg);overflow:hidden;display:flex;flex-direction:column;position:relative}
+.mob .st{height:24px;background:var(--bg2);display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--tx3)}
+.mob .mhd{padding:10px 14px;font-weight:700;font-size:14px;border-bottom:1px solid var(--line)}
+.mob .mfil{display:flex;gap:6px;padding:9px 12px;border-bottom:1px solid var(--line);overflow:auto}
+.mchip{border:1px solid var(--line2);border-radius:999px;padding:4px 11px;font-size:11px;color:var(--tx2);white-space:nowrap}
+.mchip.on{background:var(--tx);color:#fff;border-color:var(--tx)}
+.mlist{flex:1;overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.mcard{border:1px solid var(--line);border-radius:12px;padding:11px 12px}
+.mcard .t{font-weight:600;font-size:12.5px;display:flex;justify-content:space-between}
+.mcard .s{font-size:10.5px;color:var(--tx3);margin-top:3px}
+.mob .mtab{height:54px;border-top:1px solid var(--line);display:flex;background:var(--bg2)}
+.mti{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:9.5px;color:var(--tx3)}
+.mti.on{color:var(--ac)}
+.mti i{font-style:normal;font-size:16px}
+.tag{display:inline-block;font-size:10px;border-radius:4px;padding:1px 6px;margin-right:4px}
+.t-g{background:#f0fdf4;color:var(--ok)} .t-a{background:#fff7ed;color:var(--warn)} .t-b{background:#eff6ff;color:var(--ac)}
+
+/* 屏7 大楼 */
+.tower-embed{height:560px;background:#0b1526;border-radius:var(--r-l);position:relative;overflow:hidden}
+.tw-stars{position:absolute;inset:0;background:radial-gradient(1px 1px at 20% 30%,#fff9,transparent),radial-gradient(1px 1px at 70% 20%,#fff8,transparent),radial-gradient(1.5px 1.5px at 40% 70%,#fff7,transparent),radial-gradient(1px 1px at 85% 55%,#fff9,transparent),linear-gradient(180deg,#030710 0%,#0d1c38 55%,#2c3f66 80%,#7a6a8e 100%)}
+.tw-build{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;align-items:flex-end;gap:26px}
+.tw-t{background:linear-gradient(180deg,#16283f,#0d1b30);border:1px solid #2c4a70;border-radius:6px 6px 0 0;position:relative;overflow:hidden}
+.tw-t .win{position:absolute;inset:6px;background-image:radial-gradient(rgba(255,214,140,.75) 1.4px,transparent 1.4px),radial-gradient(rgba(140,200,255,.5) 1.4px,transparent 1.4px);background-size:14px 11px,20px 15px;background-position:0 0,7px 6px}
+.tw-crown{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);width:0;height:0;border-left:16px solid transparent;border-right:16px solid transparent;border-bottom:34px solid #2a5480;filter:drop-shadow(0 0 6px rgba(96,180,255,.5))}
+.tw-pod{background:linear-gradient(180deg,#16283f,#0e1c31);border:1px solid #2c4a70;border-radius:8px;position:relative;overflow:hidden}
+.tw-pod .win{position:absolute;inset:5px;background-image:radial-gradient(rgba(255,214,140,.7) 1.3px,transparent 1.3px);background-size:13px 10px}
+.tw-bridge{position:absolute;background:#13253c;border:1px solid #2c4a70;border-radius:3px;box-shadow:0 0 10px rgba(90,170,255,.25)}
+.tw-label{position:absolute;font-size:10px;background:rgba(10,20,35,.8);border:1px solid #3a5c85;color:#cfe6ff;border-radius:5px;padding:2px 7px;backdrop-filter:blur(3px)}
+.tw-label i{font-style:normal;color:#7cc8ff;margin-right:4px;font-weight:700}
+.tw-cap{position:absolute;bottom:10px;left:12px;color:#9fb8d8;font-size:11px}
+</style>
+</head>
+<body>
+
+<div class="proto-top">
+  <div class="proto-logo">言智 <b>· 简化重构原型</b></div>
+  <div class="proto-tabs" id="ptabs">
+    <div class="ptab on" data-s="s1">① 导航对比</div>
+    <div class="ptab" data-s="s2">② 办公工作台</div>
+    <div class="ptab" data-s="s3">③ 场景包切换</div>
+    <div class="ptab" data-s="s4">④ ⌘K 命令面板</div>
+    <div class="ptab" data-s="s5">⑤ 设置中心</div>
+    <div class="ptab" data-s="s6">⑥ 移动端</div>
+    <div class="ptab" data-s="s7">⑦ 大楼嵌入</div>
+  </div>
+  <div class="proto-note">可交互 · 2027-01-02</div>
+</div>
+
+<!-- ① 导航对比 -->
+<div class="screen on" id="s1">
+  <h2 class="sc">模式降维：17 个平级模式 → 1 个工作台 + 4 个场景包</h2>
+  <p class="scd">左侧现状（17+ 模式平铺 + 配置页混入导航）→ 右侧重构后（Rail 图标轨 + 侧栏只留工作内容 + 场景包聚合）。把鼠标放到右侧 Rail 的「创作」「开发」图标上，可以直接体验场景包面板。</p>
+  <div class="cmp" style="margin-bottom:16px">
+    <div class="card">
+      <div class="hd bad">现状：双轨导航 · 17 平级模式 · 配置页混入</div>
+      <div class="bd">
+        <span class="chip-old">office</span><span class="chip-old">dev</span><span class="chip-old">wf</span><span class="chip-old">clip</span><span class="chip-old">rpa</span><span class="chip-old">ops</span><span class="chip-old">sec</span><span class="chip-old">shop</span><span class="chip-old">learning</span><span class="chip-old">visual-learning</span><span class="chip-old">director</span><span class="chip-old">design-studio</span><span class="chip-old">modeling</span><span class="chip-old">cnc</span><span class="chip-old">electronics</span><span class="chip-old">game</span><span class="chip-old">video-commerce</span><span class="chip-old">live</span><span class="chip-old">embedded</span>
+        <span class="chip-old">模型平台</span><span class="chip-old">智能体</span><span class="chip-old">工具与连接</span><span class="chip-old">Skill 商店</span><span class="chip-old">插件</span><span class="chip-old">记忆同步</span><span class="chip-old">页面资产</span><span class="chip-old">审计</span>
+      </div>
+      <ul>
+        <li>· 顶栏模式切换 + 侧栏功能页双轨，心智负担重</li>
+        <li>· 7 个创作类模式平铺一级，没有父概念</li>
+        <li>· 8 个配置/系统页混进主导航 = 「设置页好多」</li>
+        <li>· 对比中心/记忆同步等无一级入口，藏在「更多」</li>
+      </ul>
+    </div>
+    <div class="card demo-wrap">
+      <div class="hd good">重构后：Rail + 侧栏 + 场景包（hover 试试）</div>
+      <div class="shell" style="height:430px">
+        <div class="rail">
+          <div class="logo">言</div>
+          <div class="ritem on"><span>🏠</span><span class="tip">首页 · 办公工作台</span></div>
+          <div class="ritem"><span>💬</span><span class="tip">任务 · 聊天</span></div>
+          <div class="ritem"><span>📁</span><span class="tip">资料库</span></div>
+          <div class="ritem has-menu" id="r-dev"><span>⚙️</span><span class="tip">开发</span></div>
+          <div class="ritem has-menu" id="r-creation"><span>🎨</span><span class="tip">创作</span></div>
+          <div class="ritem has-menu" id="r-commerce"><span>🛒</span><span class="tip">电商</span></div>
+          <div class="ritem has-menu" id="r-learning"><span>📚</span><span class="tip">学习</span></div>
+          <div style="flex:1"></div>
+          <div class="ritem"><span>⚙</span><span class="tip">设置（唯一入口）</span></div>
+        </div>
+        <div class="sidebar">
+          <div class="sb-search">搜索或跳转… <kbd>⌘K</kbd></div>
+          <div class="sb-group">工作台</div>
+          <div class="sb-item on">🏠 首页</div>
+          <div class="sb-item">💬 任务 <span class="dot" style="background:var(--ok)"></span></div>
+          <div class="sb-item">📅 任务看板</div>
+          <div class="sb-item">🏢 大楼（3 个待确认）</div>
+          <div class="sb-group">最近</div>
+          <div class="sb-item">📄 写本周交付文档</div>
+          <div class="sb-item">📊 导出季度报表</div>
+          <div class="sb-item">🌐 抓取竞品价格</div>
+        </div>
+        <div class="main">
+          <div class="main-top">
+            <span class="mode-chip">🏠 办公工作台 <span class="caret">▾</span></span>
+            <span style="color:var(--tx3);font-size:12px">4 个场景包在 Rail，不占顶栏、不进侧栏</span>
+          </div>
+          <div class="main-body" style="color:var(--tx2);font-size:12.5px;line-height:1.9">
+            启动即工作台，不选模式直接干活：<br>
+            · 聊天 = 任务，@智能体 / 斜杠命令 / 排队插入打断三态输入<br>
+            · 专业能力全部收进 <b style="color:var(--ac)">4 个场景包</b>（开发 / 创作 / 电商 / 学习）<br>
+            · 常用模式自动提升到 Rail 一级（使用频率统计）<br>
+            · 配置类只从「设置」进，主导航只留工作内容
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="pack-panel" id="pp-creation">
+    <div class="pack-hd"><b>创作场景包</b><span>7 个专业视图</span></div>
+    <div class="pack-grid">
+      <div class="pk"><div class="nm"><i style="background:#8b5cf6">剪</i>剪辑模式</div><div class="ds">视频粗剪 · 字幕 · 成片</div></div>
+      <div class="pk"><div class="nm"><i style="background:#ec4899">导</i>导演模式</div><div class="ds">分镜编排 · 多镜头叙事</div></div>
+      <div class="pk"><div class="nm"><i style="background:#f59e0b">设</i>智造设计</div><div class="ds">提示词生图 · AI 效果图</div></div>
+      <div class="pk"><div class="nm"><i style="background:#10b981">模</i>三维建模</div><div class="ds">3D 建模 · 场景搭建</div></div>
+      <div class="pk"><div class="nm"><i style="background:#6366f1">数</i>数控加工</div><div class="ds">刀路 · CNC 程序</div></div>
+      <div class="pk"><div class="nm"><i style="background:#0ea5e9">电</i>电子工坊</div><div class="ds">原理图 · PCB</div></div>
+      <div class="pk"><div class="nm"><i style="background:#84cc16">游</i>游戏开发</div><div class="ds">玩法原型 · 关卡</div></div>
+    </div>
+  </div>
+  <div class="pack-panel" id="pp-dev">
+    <div class="pack-hd"><b>开发场景包</b><span>5 个专业视图</span></div>
+    <div class="pack-grid">
+      <div class="pk"><div class="nm"><i style="background:#3b82f6">开</i>嵌入开发</div><div class="ds">代码 · 调试 · 重构</div></div>
+      <div class="pk"><div class="nm"><i style="background:#0ea5e9">运</i>运维模式</div><div class="ds">部署 · 监控 · 告警</div></div>
+      <div class="pk"><div class="nm"><i style="background:#ef4444">安</i>安全模式</div><div class="ds">漏洞扫描 · 加固</div></div>
+      <div class="pk"><div class="nm"><i style="background:#f97316">流</i>工作流</div><div class="ds">自动化编排 · RPA</div></div>
+    </div>
+  </div>
+  <div class="pack-panel" id="pp-commerce">
+    <div class="pack-hd"><b>电商场景包</b><span>3 个专业视图</span></div>
+    <div class="pack-grid">
+      <div class="pk"><div class="nm"><i style="background:#f59e0b">店</i>店铺运营</div><div class="ds">商品 · 订单 · 客服</div></div>
+      <div class="pk"><div class="nm"><i style="background:#ec4899">带</i>视频带货</div><div class="ds">口播 · 商品卡 · 成片</div></div>
+      <div class="pk"><div class="nm"><i style="background:#ef4444">直</i>直播模式</div><div class="ds">脚本 · 贴片 · 复盘</div></div>
+    </div>
+  </div>
+  <div class="pack-panel" id="pp-learning">
+    <div class="pack-hd"><b>学习场景包</b><span>2 个专业视图</span></div>
+    <div class="pack-grid">
+      <div class="pk"><div class="nm"><i style="background:#10b981">学</i>学习模式</div><div class="ds">沉浸学习 · 课程路径</div></div>
+      <div class="pk"><div class="nm"><i style="background:#8b5cf6">视</i>视觉学习</div><div class="ds">图像记忆 · 卡片</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- ② 办公工作台 -->
+<div class="screen" id="s2">
+  <h2 class="sc">办公工作台（默认主页）：聊天 + 任务台 双栏</h2>
+  <p class="scd">启动即干活，不选模式。左 = 任务聊天（Agent 执行时间线 + 权限模式 + 三态输入），右 = 任务台（四态：进行中 / 待确认 / 已完成 / 失败）。</p>
+  <div class="demo-wrap shell" style="height:600px">
+    <div class="rail">
+      <div class="logo">言</div>
+      <div class="ritem on"><span>🏠</span></div>
+      <div class="ritem"><span>💬</span></div>
+      <div class="ritem"><span>📁</span></div>
+      <div class="ritem"><span>⚙️</span></div>
+      <div class="ritem"><span>🎨</span></div>
+      <div class="ritem"><span>🛒</span></div>
+      <div class="ritem"><span>📚</span></div>
+    </div>
+    <div class="sidebar">
+      <div class="sb-search">搜索或跳转… <kbd>⌘K</kbd></div>
+      <div class="sb-group">工作台</div>
+      <div class="sb-item on">🏠 首页</div>
+      <div class="sb-item">💬 任务</div>
+      <div class="sb-item">📅 任务看板</div>
+      <div class="sb-item">🏢 大楼</div>
+      <div class="sb-group">最近任务</div>
+      <div class="sb-item">📄 写本周交付文档 <span class="dot" style="background:var(--ok)"></span></div>
+      <div class="sb-item">📊 季度报表汇总 <span class="dot" style="background:var(--warn)"></span></div>
+      <div class="sb-item">竞品价格抓取 <span class="dot" style="background:var(--err)"></span></div>
+      <div class="sb-item">生成今日学习包 <span class="dot" style="background:var(--ok)"></span></div>
+    </div>
+    <div class="chat-col">
+      <div class="main-top"><span class="mode-chip">💬 本周交付文档</span><span style="color:var(--tx3);font-size:11.5px">上下文 38% ▓▓▓░░░░░░░</span><div style="margin-left:auto" class="perm"><span class="pdot"></span>自动执行</div></div>
+      <div class="msgs">
+        <div class="mrow"><div class="av" style="background:#3b82f6">我</div><div class="msg"><div class="who">你 · 14:02</div><div class="bubble me">把昨日爬取的竞品价格整理成表格，再写一段摘要放进周报</div></div></div>
+        <div class="mrow"><div class="av" style="background:#7c5cf0">智</div><div class="msg" style="max-width:88%"><div class="who">言智 · 数据分析智能体</div><div class="tl"><b>已完成 3 步 · 用时 4.2 秒</b> ▾<br>① 读取昨日爬取结果（127 条）<br>② 按平台分组去重 → 89 条<br>③ 生成价格表 + 摘要<br><span class="st">✔ 价格表已生成，摘要已写入周报草稿</span></div></div></div>
+        <div class="mrow"><div class="av" style="background:#7c5cf0">智</div><div class="msg"><div class="who">言智</div><div class="bubble">摘要初稿在这里，重点提了 3 个降价动作。要我直接同步到周报第 2 节吗？<span style="display:inline-block;font-size:10px;background:#eef4ff;color:#3b82f6;border-radius:4px;padding:1px 6px;margin-left:6px">AI 建议</span></div></div></div>
+      </div>
+      <div class="inbar">
+        <div class="inbox">
+          <div class="ph">继续说，或输入 / 调用技能、@ 引用文件…</div>
+          <div class="inrow">
+            <span class="mini-btn">＋</span><span class="mini-btn">@</span><span class="mini-btn">/</span>
+            <div class="perm"><span class="pdot"></span>自动执行 ▾</div>
+            <span class="mini-btn" style="background:var(--ac);color:#fff;border-color:var(--ac)">发送</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="task-col">
+      <div style="font-weight:700;font-size:13px">任务台 <span style="color:var(--tx3);font-weight:400;font-size:11.5px">今日 3 / 5 步</span></div>
+      <div class="tk"><div class="ic" style="background:#fff7ed">⏳</div><div><div class="tt">同步 MCP 与工具清单</div><div class="dd">7F 平台与连接 · 执行中</div></div><span class="pill p-run">进行中</span></div>
+      <div class="tk"><div class="ic" style="background:#eff6ff">🙋</div><div><div class="tt">需要老板确认：发布价格摘要</div><div class="dd">3F 工程与数据 · 等待输入</div></div><span class="pill p-need">待确认</span></div>
+      <div class="tk"><div class="ic" style="background:#eff6ff">🙋</div><div><div class="tt">需要老板确认：发送报价邮件</div><div class="dd">2F 协同与自动化 · 等待输入</div></div><span class="pill p-need">待确认</span></div>
+      <div class="tk"><div class="ic" style="background:#f0fdf4">✅</div><div><div class="tt">生成今日学习包</div><div class="dd">6F 知识与学习 · 完成</div></div><span class="pill p-ok">已完成</span></div>
+      <div class="tk"><div class="ic" style="background:#fef2f2">⚠️</div><div><div class="tt">补齐移动端 TabBar 行为测试</div><div class="dd">3F 工程与数据 · 失败：3 个用例未过</div></div><span class="pill p-err">失败</span></div>
+      <div style="margin-top:auto;color:var(--tx3);font-size:11px">任务四态统一：进行中 / 待确认 / 已完成 / 失败 —— 颜色仅辅助，文字承载语义</div>
+    </div>
+  </div>
+</div>
+
+<!-- ③ 场景包切换 -->
+<div class="screen" id="s3">
+  <h2 class="sc">场景包切换：Rail hover 展开，代替顶栏 17 项平铺</h2>
+  <p class="scd">hover Rail 图标 → 场景包面板（卡片 + 一句话 + 最近使用）；点击进入后顶栏面包屑显示「场景包 · 视图」。顶栏下拉只剩 3 项：当前模式、场景包、全部模式（⌘K）。</p>
+  <div class="demo-wrap" style="padding:0">
+    <div class="main-top" style="height:52px">
+      <span class="mode-chip">🎨 智造设计</span>
+      <span style="color:var(--tx3);font-size:12px">创作场景包 · 提示词生图</span>
+      <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
+        <span class="mini-btn">当前模式</span>
+        <span class="mini-btn">场景包 ▾</span>
+        <span class="mini-btn" onclick="alert('打开 ⌘K 命令面板（见第④屏）')">全部模式… ⌘K</span>
+      </div>
+    </div>
+    <div style="padding:16px;display:grid;grid-template-columns:repeat(4,1fr);gap:10px">
+      <div class="pk" style="border-color:#cfe0fb;background:var(--ac-soft)"><div class="nm"><i style="background:#f59e0b">设</i>智造设计</div><div class="ds">当前 · 提示词生图 / AI 效果图</div></div>
+      <div class="pk"><div class="nm"><i style="background:#8b5cf6">剪</i>剪辑模式</div><div class="ds">最近：商家视频 v3</div></div>
+      <div class="pk"><div class="nm"><i style="background:#ec4899">导</i>导演模式</div><div class="ds">最近：开场分镜</div></div>
+      <div class="pk"><div class="nm"><i style="background:#10b981">模</i>三维建模</div><div class="ds">建模 · 场景搭建</div></div>
+      <div class="pk"><div class="nm"><i style="background:#6366f1">数</i>数控加工</div><div class="ds">刀路 · CNC</div></div>
+      <div class="pk"><div class="nm"><i style="background:#0ea5e9">电</i>电子工坊</div><div class="ds">原理图 · PCB</div></div>
+      <div class="pk"><div class="nm"><i style="background:#84cc16">游</i>游戏开发</div><div class="ds">玩法原型</div></div>
+      <div class="pk" style="border-style:dashed"><div class="nm" style="color:var(--tx2)">＋ 全部模式…</div><div class="ds">打开 ⌘K 命令面板</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- ④ ⌘K -->
+<div class="screen" id="s4">
+  <h2 class="sc">⌘K 命令面板：一切动作的主入口</h2>
+  <p class="scd">输入框是活的——试试输入「剪辑」「模型」「导出」。空输入显示最近 + 高频动作；快捷键徽标长在命令上；Linear 式分组。</p>
+  <div class="demo-wrap cmd-mask">
+    <div class="cmd">
+      <div class="cmd-in"><span style="color:var(--tx3)">⌘</span><input id="cmdInput" placeholder="搜索模式、任务、设置… 或直接下命令" oninput="cmdFilter(this.value)"></div>
+      <div class="cmd-list" id="cmdList"></div>
+      <div class="cmd-ft"><span>↑↓ 选择</span><span>↵ 执行</span><span>esc 关闭</span><span style="margin-left:auto">17 模式 · 42 动作 · 12 设置项</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- ⑤ 设置中心 -->
+<div class="screen" id="s5">
+  <h2 class="sc">设置中心：8 个散落配置页 → 1 个入口 · 6 分类</h2>
+  <p class="scd">主导航只留一个「设置」。所有配置页变成设置中心里的分类视图；搜索直达；旧路由全部重定向。点左侧分类试试。</p>
+  <div class="demo-wrap set-body">
+    <div class="set-nav">
+      <div class="sb-search">搜索设置… <kbd>⌘K</kbd></div>
+      <div class="si on" data-set="m1"><span>🤖</span>模型接入</div>
+      <div class="si" data-set="m2"><span>🧩</span>智能体与技能</div>
+      <div class="si" data-set="m3"><span>🔌</span>工具与连接</div>
+      <div class="si" data-set="m4"><span>🎨</span>外观与交互</div>
+      <div class="si" data-set="m5"><span>🛡️</span>数据与安全</div>
+      <div class="si" data-set="m6"><span>👤</span>账户</div>
+      <div style="margin-top:auto;padding:8px 10px;color:var(--tx3);font-size:10.5px;border-top:1px solid var(--line)">高级：审计时间线 · 页面资产<br>（收纳在「数据与安全」底部）</div>
+    </div>
+    <div class="set-main">
+      <div class="set-pane" id="m1">
+        <h3>模型接入</h3><div class="sub">原「模型平台」/models —— 供应商与接入配置</div>
+        <div class="set-card"><div class="ic">🟢</div><div><div class="tt">OpenAI 兼容网关</div><div class="dd">已连接 · 3 个模型可用 · 默认</div></div><span class="go">›</span></div>
+        <div class="set-card"><div class="ic">🟣</div><div><div class="tt">Anthropic</div><div class="dd">未配置 · 点击接入</div></div><span class="go">›</span></div>
+        <div class="set-card"><div class="ic">💻</div><div><div class="tt">本地模型（GGUF）</div><div class="dd">qwen2.5-1.5b · 已加载</div></div><span class="go">›</span></div>
+      </div>
+      <div class="set-pane" id="m2" style="display:none">
+        <h3>智能体与技能</h3><div class="sub">原「智能体平台 / Skill 商店 / 插件」三个页面收纳于此</div>
+        <div class="set-card"><div class="ic">🤖</div><div><div class="tt">智能体（12）</div><div class="dd">数据查询 · 文档专家 · 竞品分析…</div></div><span class="go">›</span></div>
+        <div class="set-card"><div class="ic">⚡</div><div><div class="tt">Skill 商店</div><div class="dd">已安装 6 · 可更新 1</div></div><span class="go">›</span></div>
+        <div class="set-card"><div class="ic">🧩</div><div><div class="tt">插件</div><div class="dd">computer-use · git-explorer · 运行中</div></div><span class="go">›</span></div>
+      </div>
+      <div class="set-pane" id="m3" style="display:none">
+        <h3>工具与连接</h3><div class="sub">原「工具与连接 / 记忆同步」两个页面收纳于此</div>
+        <div class="set-card"><div class="ic">🔗</div><div><div class="tt">MCP 连接（5）</div><div class="dd">浏览器 · 文件系统 · 数据库…</div></div><span class="go">›</span></div>
+        <div class="set-card"><div class="ic">🧠</div><div><div class="tt">记忆同步</div><div class="dd">本地优先 · 云端备份开启</div></div><div class="sw"></div></div>
+      </div>
+      <div class="set-pane" id="m4" style="display:none">
+        <h3>外观与交互</h3><div class="sub">主题 · 密度 · 动效</div>
+        <div class="set-card"><div class="ic">🌗</div><div><div class="tt">主题</div><div class="dd">浅色（跟随系统）</div></div><span class="go">›</span></div>
+        <div class="set-card"><div class="ic">📏</div><div><div class="tt">信息密度</div><div class="dd">标准 · 可切换 紧凑/宽松</div></div><span class="go">›</span></div>
+        <div class="set-card"><div class="ic">✨</div><div><div class="tt">动效</div><div class="dd">150-200ms · 减弱动效已遵循系统</div></div><div class="sw"></div></div>
+      </div>
+      <div class="set-pane" id="m5" style="display:none">
+        <h3>数据与安全</h3><div class="sub">数据目录 · 备份 · 权限</div>
+        <div class="set-card"><div class="ic">🗄️</div><div><div class="tt">数据目录</div><div class="dd">%APPDATA%/yan-zhi/server-data</div></div><span class="go">›</span></div>
+        <div class="set-card"><div class="ic">🔐</div><div><div class="tt">权限模式</div><div class="dd">自动执行 · 每次询问可改</div></div><span class="go">›</span></div>
+        <div class="set-card" style="opacity:.72"><div class="ic">🧾</div><div><div class="tt">高级 · 审计时间线</div><div class="dd">只读 · 全部 LLM 调用与工具执行记录</div></div><span class="go">›</span></div>
+        <div class="set-card" style="opacity:.72"><div class="ic">🗂️</div><div><div class="tt">高级 · 页面资产</div><div class="dd">已发布页面与链接管理</div></div><span class="go">›</span></div>
+      </div>
+      <div class="set-pane" id="m6" style="display:none">
+        <h3>账户</h3><div class="sub">登录与授权</div>
+        <div class="set-card"><div class="ic">👤</div><div><div class="tt">yanZhiPower</div><div class="dd">本地模式 · 无需联网账号</div></div><span class="go">›</span></div>
+        <div class="set-card"><div class="ic">🔑</div><div><div class="tt">授权管理</div><div class="dd">1 台设备 · 有效</div></div><span class="go">›</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ⑥ 移动端 -->
+<div class="screen" id="s6">
+  <h2 class="sc">移动端：7 模式白名单 · 筛选固定顶部 · 列表独立滚动</h2>
+  <p class="scd">桌面 17 模式在移动端收成 7 个高频模式（办公/测试/智造设计/小说/学习/视觉学习/求职）。骨架统一：状态栏 → 模式头 → 筛选条（固定）→ 列表（独立滚动）→ 底部 Tab。</p>
+  <div class="mob-wrap">
+    <div class="mob">
+      <div class="st">9:41</div>
+      <div class="mhd">任务</div>
+      <div class="mfil"><span class="mchip on">全部</span><span class="mchip">进行中</span><span class="mchip">待确认</span><span class="mchip">已完成</span><span class="mchip">失败</span></div>
+      <div class="mlist">
+        <div class="mcard"><div class="t">竞品价格摘要 <span class="pill p-run" style="margin-left:auto">进行中</span></div><div class="s"><span class="tag t-b">办公</span>127 条数据 · 已完成分组</div></div>
+        <div class="mcard"><div class="t">价格摘要发布确认 <span class="pill p-need" style="margin-left:auto">待确认</span></div><div class="s"><span class="tag t-a">办公</span>需要老板确认</div></div>
+        <div class="mcard"><div class="t">今日学习包 <span class="pill p-ok" style="margin-left:auto">已完成</span></div><div class="s"><span class="tag t-g">学习</span>动词 20 个 · 场景卡</div></div>
+        <div class="mcard"><div class="t">TabBar 行为测试 <span class="pill p-err" style="margin-left:auto">失败</span></div><div class="s"><span class="tag t-b">测试</span>3 个用例未过</div></div>
+        <div class="mcard"><div class="t">商家视频 v3 粗剪 <span class="pill p-run" style="margin-left:auto">进行中</span></div><div class="s"><span class="tag t-a">智造设计</span>字幕已对齐</div></div>
+        <div class="mcard"><div class="t">动词卡片 PDF 导出 <span class="pill p-ok" style="margin-left:auto">已完成</span></div><div class="s"><span class="tag t-g">视觉学习</span>272 词 · 可绘图</div></div>
+      </div>
+      <div class="mtab">
+        <div class="mti on"><i>🏠</i>首页</div>
+        <div class="mti"><i>💬</i>任务</div>
+        <div class="mti"><i>🏢</i>大楼</div>
+        <div class="mti"><i>📚</i>学习</div>
+        <div class="mti"><i>👤</i>我的</div>
+      </div>
+    </div>
+    <div class="mob">
+      <div class="st">9:41</div>
+      <div class="mhd">大楼 · AI 员工</div>
+      <div class="mfil"><span class="mchip on">全部楼层</span><span class="mchip">执行中</span><span class="mchip">待确认</span></div>
+      <div class="mlist">
+        <div class="mcard"><div class="t">7F 平台与连接</div><div class="s"><span class="tag t-g">运行正常</span>模型 · 工具 · MCP</div></div>
+        <div class="mcard"><div class="t">4F 业务模式</div><div class="s"><span class="tag t-a">1 个待确认</span>运营 · 诊股 · 智能体</div></div>
+        <div class="mcard"><div class="t">3F 工程与数据</div><div class="s"><span class="tag t-b">1 个执行中</span>开发 · 测试 · 运维</div></div>
+        <div class="mcard"><div class="t">1F 办公总管</div><div class="s"><span class="tag t-g">运行正常</span>文秘 · 记账 · 对账</div></div>
+        <div style="text-align:center;color:var(--tx3);font-size:10.5px;padding:10px">3D 大楼视图在移动端简化为楼层列表<br>（桌面保留完整 3D 交互）</div>
+      </div>
+      <div class="mtab">
+        <div class="mti"><i>🏠</i>首页</div>
+        <div class="mti on"><i>🏢</i>大楼</div>
+        <div class="mti"><i>💬</i>任务</div>
+        <div class="mti"><i>📚</i>学习</div>
+        <div class="mti"><i>👤</i>我的</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ⑦ 大楼嵌入 -->
+<div class="screen" id="s7">
+  <h2 class="sc">大楼 = 工作台里的一个 Tab（非独立模式）</h2>
+  <p class="scd">办公模式内第 5 个 Tab「大楼」，不对称构图：主塔阶梯退台+发光尖冠 + 副塔阶梯+停机坪 + 底部亮窗裙楼 + 高低连廊；夜景亮窗 + 光污染天际线。右侧联动今日摘要与待确认。</p>
+  <div class="demo-wrap" style="padding:0">
+    <div class="main-top" style="height:44px;background:#0d1730;border-bottom-color:#1c2c48">
+      <span style="display:flex;gap:4px">
+        <span class="mini-btn" style="background:transparent;color:#8fa8c8;border-color:#2c4258">任务台</span>
+        <span class="mini-btn" style="background:transparent;color:#8fa8c8;border-color:#2c4258">文件编辑</span>
+        <span class="mini-btn" style="background:transparent;color:#8fa8c8;border-color:#2c4258">对话</span>
+        <span class="mini-btn" style="background:transparent;color:#8fa8c8;border-color:#2c4258">动态</span>
+        <span class="mini-btn" style="background:var(--ac);color:#fff;border-color:var(--ac)">大楼</span>
+        <span class="mini-btn" style="background:transparent;color:#8fa8c8;border-color:#2c4258">点子</span>
+        <span class="mini-btn" style="background:transparent;color:#8fa8c8;border-color:#2c4258">资料库</span>
+      </span>
+      <div style="margin-left:auto;display:flex;gap:8px"><span class="mini-btn" style="background:transparent;color:#f6c47a;border-color:#5c4a28">剖面透视</span><span class="mini-btn" style="background:transparent;color:#8fa8c8;border-color:#2c4258">复位视角</span></div>
+    </div>
+    <div class="tower-embed">
+      <div class="tw-stars"></div>
+      <div class="tw-build">
+        <!-- 主塔 -->
+        <div class="tw-t" style="width:104px;height:300px"><div class="win"></div>
+          <div class="tw-crown"></div>
+        </div>
+        <!-- 副塔 -->
+        <div class="tw-t" style="width:88px;height:210px"><div class="win"></div>
+          <div style="position:absolute;bottom:100%;left:50%;transform:translateX(-50%);width:44px;height:12px;background:#26415f;border:1px solid #3a5c85;border-radius:6px 6px 2px 2px;box-shadow:0 0 8px rgba(90,170,255,.4)"></div>
+        </div>
+      </div>
+      <!-- 裙楼 -->
+      <div class="tw-pod" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-16%);width:300px;height:64px"><div class="win"></div></div>
+      <!-- 连廊 -->
+      <div class="tw-bridge" style="left:calc(50% - 118px);top:calc(50% - 92px);width:104px;height:16px"></div>
+      <div class="tw-bridge" style="left:calc(50% - 44px);top:calc(50% - 24px);width:112px;height:14px"></div>
+      <!-- 楼层标签 -->
+      <div class="tw-label" style="left:calc(50% - 200px);top:calc(50% - 160px)"><i>7F</i>平台与连接</div>
+      <div class="tw-label" style="left:calc(50% - 200px);top:calc(50% - 110px)"><i>6F</i>知识与学习</div>
+      <div class="tw-label" style="left:calc(50% - 200px);top:calc(50% - 60px)"><i>5F</i>内容与资料</div>
+      <div class="tw-label" style="left:calc(50% - 200px);top:calc(50% - 10px)"><i>4F</i>业务模式</div>
+      <div class="tw-label" style="left:calc(50% - 200px);top:calc(50% + 40px)"><i>3F</i>工程与数据</div>
+      <div class="tw-label" style="left:calc(50% - 200px);top:calc(50% + 90px)"><i>2F</i>协同与自动化</div>
+      <div class="tw-label" style="left:calc(50% - 200px);top:calc(50% + 140px)"><i>1F</i>办公总管</div>
+      <div class="tw-cap">● 主塔尖冠航空灯闪烁中 · 23 个 AI 员工在岗 · 3 个待确认</div>
+    </div>
+  </div>
+</div>
+
+<script>
+// 屏切换
+document.getElementById('ptabs').addEventListener('click', (e) => {
+  const t = e.target.closest('.ptab'); if (!t) return;
+  document.querySelectorAll('.ptab').forEach(x => x.classList.toggle('on', x === t));
+  document.querySelectorAll('.screen').forEach(x => x.classList.toggle('on', x.id === t.dataset.s));
+});
+// Rail hover 场景包面板
+function bindPack(ritemSel, panelId) {
+  const r = document.querySelector(ritemSel), p = document.getElementById(panelId);
+  if (!r || !p) return;
+  let hideT = null;
+  const show = () => {
+    const rect = r.getBoundingClientRect();
+    p.style.left = (rect.right + 8) + 'px';
+    p.style.top = Math.max(8, rect.top - 40) + 'px';
+    p.classList.add('on');
+  };
+  r.addEventListener('mouseenter', () => { clearTimeout(hideT); show(); });
+  r.addEventListener('mouseleave', () => { hideT = setTimeout(() => p.classList.remove('on'), 180); });
+  p.addEventListener('mouseenter', () => clearTimeout(hideT));
+  p.addEventListener('mouseleave', () => { hideT = setTimeout(() => p.classList.remove('on'), 150); });
+}
+bindPack('#r-creation', 'pp-creation');
+bindPack('#r-dev', 'pp-dev');
+bindPack('#r-commerce', 'pp-commerce');
+bindPack('#r-learning', 'pp-learning');
+
+// ⌘K 数据
+const CMDS = [
+  { g: '最近', n: '本周交付文档', d: '任务 · 刚刚编辑', ic: '📄' },
+  { g: '最近', n: '竞品价格抓取', d: '任务 · 失败重试', ic: '🌐' },
+  { g: '模式', n: '剪辑模式', d: '创作场景包 · 视频', ic: '✂️', k: 'C' },
+  { g: '模式', n: '智造设计', d: '创作场景包 · 生图', ic: '🎨', k: 'D' },
+  { g: '模式', n: '嵌入开发', d: '开发场景包 · 代码', ic: '💻', k: 'E' },
+  { g: '模式', n: '学习模式', d: '学习场景包 · 沉浸', ic: '📚', k: 'L' },
+  { g: '动作', n: '新建任务', d: '聊天创建工作会话', ic: '＋', k: '⌘N' },
+  { g: '动作', n: '导出周报', d: '把当前任务导出为 Word', ic: '📤' },
+  { g: '动作', n: '抓取网页', d: '用内置浏览器采集数据', ic: '🌐' },
+  { g: '设置', n: '模型接入', d: '供应商与接入配置', ic: '🤖' },
+  { g: '设置', n: '外观与交互', d: '主题 · 密度 · 动效', ic: '🎨' },
+];
+function cmdRender(list) {
+  let html = '', g = '';
+  for (const c of list) {
+    if (c.g !== g) { g = c.g; html += `<div class="cg">${g}</div>`; }
+    html += `<div class="ci"><div class="ic">${c.ic}</div><div><div class="nm">${c.n}</div><div class="ds">${c.d}</div></div>${c.k ? `<kbd>${c.k}</kbd>` : ''}</div>`;
+  }
+  document.getElementById('cmdList').innerHTML = html || '<div class="cg">没有匹配结果</div>';
+}
+cmdRender(CMDS);
+function cmdFilter(q) {
+  q = q.trim().toLowerCase();
+  cmdRender(!q ? CMDS : CMDS.filter(c => (c.n + c.d).toLowerCase().includes(q)));
+}
+// 设置分类切换
+document.querySelectorAll('.set-nav .si').forEach(si => {
+  si.addEventListener('click', () => {
+    document.querySelectorAll('.set-nav .si').forEach(x => x.classList.toggle('on', x === si));
+    document.querySelectorAll('.set-pane').forEach(x => x.style.display = x.id === si.dataset.set ? '' : 'none');
+  });
+});
+</script>
+</body>
+</html>
