@@ -23,8 +23,8 @@
           :class="{ on: selected === f.no, 'is-active': isFloorActive(f), 'is-waiting': isFloorWaiting(f) }"
           :title="`${f.name} · ${f.route}`"
           @click="openFloor(f.no)"
-          @mouseenter="hoverFloor = f"
-          @mouseleave="hoverFloor = null"
+          @mouseenter="setHover(f)"
+          @mouseleave="clearHover"
         >
           <span class="wt-no">{{ f.no }}<i class="wt-dot" :class="floorStatusClass(f)"></i></span>
           <span class="wt-meta"><b>{{ f.name }}</b><small>{{ f.desc }}</small></span>
@@ -187,6 +187,15 @@ function isFloorWaiting(f: TowerFloor): boolean {
   return (f.wait || 0) > 0 || f.agents.some((a) => a.status === 'amber');
 }
 
+/** 左侧楼层列表 / 3D 标签 hover 时同步高亮楼体对应楼层 */
+function setHover(f: TowerFloor | null) {
+  hoverFloor.value = f;
+  controller?.setHoverFloor(f?.no || null);
+}
+function clearHover() {
+  hoverFloor.value = null;
+  controller?.setHoverFloor(null);
+}
 function openFloor(no: string) {
   selected.value = no;
   floorTask.value = '';
@@ -229,7 +238,7 @@ function mountScene() {
       host, labelHost, floors: props.floors,
       vrmBase: props.mobile ? '' : `${base}vrm/`,
       onSelectFloor: openFloor,
-      onHoverFloor: (f) => { hoverFloor.value = f; },
+      onHoverFloor: (f) => { setHover(f); },
     });
     fallback.value = false;
   } catch {
@@ -275,9 +284,13 @@ watch(() => props.floors, (next) => { controller?.setFloors(next); }, { deep: tr
 .wt-mini.on,.wt-mini:hover{border-color:var(--gold);color:var(--gold)}
 .wt-host{position:absolute;inset:0}
 .wt-labels{position:absolute;inset:0;pointer-events:none;z-index:4}
-.wt-labels :deep(.yz-tower-floor-label){position:absolute;display:flex;align-items:center;gap:4px;transform:translateY(-50%);
+.wt-labels :deep(.yz-tower-floor-label){position:absolute;display:flex;align-items:center;gap:4px;transform:translate(-100%,-50%);
   border:1px solid rgba(240,196,122,.32);background:rgba(8,16,30,.82);color:#e6eefb;border-radius:6px;
-  padding:3px 6px;font-size:10px;cursor:pointer;pointer-events:auto;white-space:nowrap}
+  padding:3px 6px;font-size:10px;cursor:pointer;pointer-events:auto;white-space:nowrap;transition:border-color .15s,background .15s,opacity .15s}
+.wt-labels :deep(.yz-tower-floor-label::after){content:'';position:absolute;left:100%;top:50%;width:10px;height:1px;
+  background:linear-gradient(90deg,rgba(240,196,122,.55),rgba(240,196,122,0));pointer-events:none}
+.wt-labels :deep(.yz-tower-floor-label.is-hover){opacity:1!important;border-color:var(--gold);background:rgba(10,22,38,.95);
+  box-shadow:0 0 0 2px rgba(240,196,122,.16)}
 .wt-labels :deep(.yz-tower-floor-label i){font-style:normal;color:var(--gold);font-weight:800}
 .wt-labels :deep(.yz-tower-floor-label em){font-style:normal;background:rgb(246,183,92);color:rgb(26,32,48);font-size:9px;font-weight:800;border-radius:6px;padding:0 4px;margin-left:1px}
 .wt-labels :deep(.yz-tower-floor-label[data-status="green"]){border-color:rgba(92,230,170,.55)}

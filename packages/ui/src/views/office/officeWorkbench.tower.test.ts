@@ -66,6 +66,17 @@ describe('办公模式 7 Tab · 大楼与星系为独立模式', () => {
     expect(scene).toContain('chibiParts: copy.userData.chibiParts');
   });
 
+  it('左侧楼层列表 hover 时高亮 3D 对应楼层，标签位于楼体左侧不遮挡', () => {
+    const tower = read('packages/ui/src/components/office/WorkforceTower.vue');
+    const scene = read('packages/ui/src/utils/workforce-tower-scene.ts');
+    expect(tower).toContain('setHoverFloor');
+    expect(tower).toContain('@mouseenter="setHover(f)"');
+    expect(scene).toContain('setHoverFloor');
+    expect(scene).toContain('hoverGroup');
+    expect(scene).toContain('is-hover');
+    expect(tower).toContain('transform:translate(-100%,-50%)');
+  });
+
   it('行走姿态为自然小步，步幅不再 ±0.85rad 大劈叉', () => {
     const scene = read('packages/ui/src/utils/workforce-tower-scene.ts');
     expect(scene).toContain('自然步行');

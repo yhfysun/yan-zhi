@@ -43,6 +43,8 @@ export interface TowerSceneController {
   setCutaway: (v: boolean) => void;
   /** 任务状态实时变化时只更新状态/灯光/员工姿态，不重建场景、不重置视角 */
   setFloors: (floors: TowerFloor[]) => void;
+  /** 悬停左侧楼层列表 / 3D 标签时高亮对应楼层（null = 取消） */
+  setHoverFloor: (no: string | null) => void;
   focusFloor: (no: string) => void;
   resetView: () => void;
   resize: () => void;
@@ -1025,6 +1027,37 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
     });
   }
 
+  // 悬停楼层高亮：左侧楼层列表 / 3D 楼层标签 hover 时，对应楼层在楼体上亮起描边
+  const hoverGroup = new THREE.Group();
+  hoverGroup.visible = false;
+  const hoverShellMat = new THREE.MeshBasicMaterial({
+    color: 0x8fd8ff, transparent: true, opacity: 0.14, depthWrite: false,
+    side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+  });
+  const hoverShell = new THREE.Mesh(new THREE.BoxGeometry(1, FLOOR_H * 0.92, 1), hoverShellMat);
+  hoverGroup.add(hoverShell);
+  const hoverEdgeMat = new THREE.LineBasicMaterial({ color: 0xc8efff, transparent: true, opacity: 0.9 });
+  const hoverEdges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, FLOOR_H * 0.92, 1)), hoverEdgeMat);
+  hoverGroup.add(hoverEdges);
+  scene.add(hoverGroup);
+  function setHoverFloor(no: string | null) {
+    const idx = no ? liveFloors.findIndex((f) => f.no === no) : -1;
+    if (idx < 0) {
+      hoverGroup.visible = false;
+      floorLabels.forEach((it) => it.el.classList.remove('is-hover'));
+      return;
+    }
+    const meta = metas[idx];
+    if (!meta) { hoverGroup.visible = false; return; }
+    hoverGroup.position.set(meta.cx, meta.y, 0);
+    const w = meta.segW + 0.6;
+    const d = TOWER_D + 0.55;
+    hoverShell.scale.set(w, 1, d);
+    hoverEdges.scale.set(w, 1, d);
+    hoverGroup.visible = true;
+    floorLabels.forEach((it, i) => it.el.classList.toggle('is-hover', i === idx));
+  }
+
   // 二次元 VRM 员工与 Q 版占位
   const workers: THREE.Object3D[] = [];
   let vrmLoaded = 0;
@@ -1297,7 +1330,8 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
       const lx = (meta ? meta.cx : MAIN_X) - (meta ? meta.segW / 2 + 0.6 : TOWER_W / 2 + 0.6);
       const v = new THREE.Vector3(lx, y, TOWER_D / 2);
       v.project(camera);
-      item.el.style.left = `${Math.max(8, Math.min(w - 92, (v.x * 0.5 + 0.5) * w))}px`;
+      // 标签在建筑左侧、右缘贴锚点（CSS translateX(-100%)），不遮挡楼体
+      item.el.style.left = `${Math.max(108, Math.min(w - 12, (v.x * 0.5 + 0.5) * w))}px`;
       item.el.style.top = `${Math.max(48, Math.min(h - 28, (-v.y * 0.5 + 0.5) * h))}px`;
       item.el.style.display = v.z <= 1 ? 'flex' : 'none';
     });
@@ -1382,6 +1416,10 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
       (b.mesh.material as THREE.MeshBasicMaterial).opacity = 0.35 + pulse * 0.65;
       b.mesh.scale.setScalar(0.85 + pulse * 0.5);
     });
+    if (hoverGroup.visible) {
+      hoverShellMat.opacity = 0.12 + (0.5 + Math.sin(t * 3.2) * 0.5) * 0.08;
+      hoverEdgeMat.opacity = 0.75 + Math.sin(t * 3.2) * 0.18;
+    }
     glass.opacity = cutaway ? 0.14 : (day ? 0.40 : 0.46);
     glassLight.opacity = cutaway ? 0.10 : (day ? 0.30 : 0.36);
     ceilMat.opacity = day ? 0.8 : 1;
@@ -1429,6 +1467,7 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
     setDay(v) { applyDay(v); },
     setCutaway(v) { cutaway = v; },
     setFloors(next) { applyFloors(next); },
+    setHoverFloor(no) { setHoverFloor(no); },
     resetView() { theta = 0.22; phi = 0.02; radius = fitRadius(); target.set(2.4, 9.5, 4); updateCamera(); },
     /** 点楼层时近景聚焦到该层，玻璃更透，看清二次元员工与专属办公设施 */
     focusFloor(no) {
