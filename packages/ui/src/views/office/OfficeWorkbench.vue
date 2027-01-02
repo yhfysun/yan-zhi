@@ -24,8 +24,8 @@
         <small>{{ fileSub }}</small>
       </div>
       <div class="office-mobile-actions">
-        <WorkspaceModeSwitch />
-        <MobileModeSwitch />
+        <!-- 模式切换已收口到「指挥台」：办公移动顶栏只保留指挥台入口 + 新建 -->
+        <button class="office-mobile-cockpit" type="button" aria-label="智能体指挥台" title="智能体指挥台" @click="goMobileCockpit">指挥台</button>
         <button class="office-mobile-icon-btn" type="button" aria-label="从模板新建" @click="openTemplateDialog('all')">
           <el-icon :size="20"><Plus /></el-icon>
           <span>新建</span>
@@ -321,8 +321,7 @@ import FilePreview from '../../components/FilePreview.vue';
 import LeadToggle from '../../components/workbench/LeadToggle.vue';
 import ChatDialogs from '../../components/chat/ChatDialogs.vue';
 import ChatSkillCards from '../../components/chat/ChatSkillCards.vue';
-import MobileModeSwitch from '../../components/MobileModeSwitch.vue';
-import WorkspaceModeSwitch from '../../components/workbench/WorkspaceModeSwitch.vue';
+
 import { useWorkspaceFiles, type OfficeDocKind } from '../../composables/office/useWorkspaceFiles';
 import { useResizable } from '../../composables/useResizable';
 import { officeSelectedFile } from '../../stores/officeWorkbench';
@@ -414,6 +413,10 @@ async function openOfficeTask(conversationId: string) {
   setMode('office');
   setForm('office', 'work');
   await router.push('/chat');
+}
+
+function goMobileCockpit(): void {
+  void router.push('/mobile-home').catch(() => {});
 }
 
 async function openFileDrawer() {
@@ -1315,7 +1318,19 @@ function openLocal() {
   .office-wb.is-mobile-shell .office-mobile-title b { font-size: 14px; line-height: 1.35; }
   .office-wb.is-mobile-shell .office-mobile-title small { margin-top: 2px; color: var(--color-text-tertiary); font-size: 10px; }
   .office-wb.is-mobile-shell .office-mobile-actions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
-  .office-wb.is-mobile-shell .office-mobile-actions :deep(.mode-pill) { min-height: 40px; padding: 0 8px; font-size: 11px; }
+  .office-wb.is-mobile-shell .office-mobile-cockpit {
+    height: 32px;
+    padding: 0 10px;
+    flex: none;
+    border: 1px solid color-mix(in srgb, var(--color-primary) 28%, transparent);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--color-primary) 8%, transparent);
+    color: var(--color-primary);
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
   .office-wb.is-mobile-shell .wb-tree-shell {
     position: absolute;
     z-index: 42;

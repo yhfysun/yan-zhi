@@ -109,7 +109,9 @@ describe('P2-1 办公工作台骨架', () => {
     expect(WORKBENCH).toContain('useMobileShell');
     expect(WORKBENCH).toContain('fileDrawerOpen');
     expect(WORKBENCH).toMatch(/class="office-mobile-bar"/);
-    expect(WORKBENCH).toMatch(/<WorkspaceModeSwitch/);
+    expect(WORKBENCH).toContain('office-mobile-cockpit');
+    expect(WORKBENCH).not.toContain('<MobileModeSwitch');
+    expect(WORKBENCH).not.toContain('<WorkspaceModeSwitch');
     expect(WORKBENCH).toMatch(/data-action="open-file-drawer"/);
     expect(WORKBENCH).toMatch(/class="wb-file-drawer-mask"/);
     expect(WORKBENCH).toMatch(/watch\(selectedPath[\s\S]*fileDrawerOpen\.value = false/);

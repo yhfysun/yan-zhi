@@ -56,20 +56,23 @@
         <header
           v-else-if="mobileShellAsRoot && route.name !== 'chat' && !isShellPage && !isMobileSettingsChild && !hidesMobileWorkspaceControls"
           class="mobile-topbar"
-          :class="{ 'has-workspace-controls': showMobileModeControls }"
         >
-          <MobileModeSwitch v-if="showMobileModeControls" />
           <span class="mobile-topbar-title">{{ pageTitle }}</span>
           <div class="mobile-topbar-actions">
-            <WorkspaceModeSwitch v-if="showMobileModeControls" />
+            <!-- 移动端模式切换已收口到「指挥台」（/mobile-home），顶栏不再堆模式下拉；只保留指挥台入口 -->
+            <button
+              v-if="route.path !== '/mobile-home'"
+              class="mobile-cockpit-entry"
+              type="button"
+              aria-label="智能体指挥台"
+              title="智能体指挥台"
+              @click="goMobileCockpit"
+            >指挥台</button>
             <WellbeingBell />
             <span v-if="authStore.isLoggedIn" class="mobile-user-avatar" :title="userIdentityTitle(authStore.user)">
               {{ userAvatarLabel(authStore.user) }}
             </span>
             <button v-else-if="!isLocalClient && !authStore.isPersonalEdition" class="mobile-user-avatar" type="button" aria-label="登录" @click="$router.push('/login')">登</button>
-            <!-- 2026-11-21 用户要求：本地模式身份位「本」与「更多」按钮删除 —— 底部 TabBar 的
-                 「我的」直达 /settings（含设置），抽屉里的入口全部可以从「我的」到达，
-                 这两个常驻按钮只占空间没有独立价值（聊天页 ChatTopbar 的「更多」保留）。 -->
           </div>
         </header>
         <main data-yz-id="app-main-content" class="main-content" :class="{ 'is-chat': route.name === 'chat', 'no-shell-topbar': isShellPage || hidesMobileWorkspaceControls || hasMobileOwnHeader, 'is-office-ai-shell': officeAiShellActive }">
@@ -208,7 +211,7 @@ import { useAuthStore } from './stores/auth';
 import { useSettingsStore } from './stores/settings';
 import { usePluginStore } from './stores/plugin';
 import SideNav from './components/SideNav.vue';
-import MobileModeSwitch from './components/MobileModeSwitch.vue';
+
 import { SHELL_VIEW_LOADERS } from './generated/build-modes';
 import { syncPluginRoutes } from './router';
 import { resolvePluginComponent } from './plugin-component-registry';
@@ -225,7 +228,7 @@ import { useSidebarState } from './composables/useSidebarState';
 import { useResizable } from './composables/useResizable';
 import { mobileNavDrawerOpen } from './composables/useMobileNavDrawer';
 import { installNativeContextMenu } from './composables/useNativeContextMenu';
-import WorkspaceModeSwitch from './components/workbench/WorkspaceModeSwitch.vue';
+
 import { syncPluginWindowHotkeys } from './composables/pluginWindowHotkeys';
 import { installSelectAllScope } from './utils/selectAllScope';
 import { isModeWindow, isConvWindow, convIdOfWindow, modeKeyOfRoute } from './utils/modeWindow';
@@ -382,19 +385,11 @@ const hidesMobileWorkspaceControls = computed(
     || route.path.startsWith('/learning'),
 );
 
-/** 独立工具页只显示页面标题；工作模式切换仅在真正的工作台模式页出现。 */
-const MOBILE_TITLE_ONLY_ROUTES = new Set([
-  '/scheduled-tasks', '/task-board', '/publish-queue', '/contacts', '/mail',
-  '/phone-use', '/clip-sync', '/multi-device', '/transfer', '/transfer-mobile', '/notif-sync',
-  '/knowledge', '/models', '/tools', '/skills', '/page-assets', '/agents', '/browser', '/memory', '/plugins',
-]);
-const showMobileModeControls = computed(() => {
-  if (!mobileShellAsRoot.value || hidesMobileWorkspaceControls.value || isShellPage.value || isMobileSettingsChild.value) {
-    return false;
-  }
-  if (route.path.startsWith('/admin/') || MOBILE_TITLE_ONLY_ROUTES.has(route.path)) return false;
-  return route.path === '/office' || modeKeyOfRoute(route.path) !== null;
-});
+/** 移动端顶栏都收口为「标题 + 指挥台入口 + 身份」：模式切换只在指挥台 / 应用里保留；
+ *  原独立工具页（'/mail'、'/knowledge' 等）不再需要特殊模式切换白名单。 */
+function goMobileCockpit(): void {
+  void appRouter.push('/mobile-home').catch(() => {});
+}
 
 function backToSettings(): void {
   const group = typeof route.query.group === 'string' ? route.query.group : '';
@@ -1356,8 +1351,23 @@ html.yz-learning-study .main-content.no-shell-topbar {
   margin-left: auto;
 }
 
-/* 工作台模式页由左侧模式胶囊承担当前位置，标题位让给 AI/人工切换，避免 390px 下被截成“游...”。 */
-.mobile-topbar.has-workspace-controls .mobile-topbar-title { display: none; }
+/* 移动端顶栏收口：只有页面标题 + 指挥台入口 + 身份；模式切换不再进顶栏 */
+.mobile-cockpit-entry {
+  height: 30px;
+  padding: 0 10px;
+  flex: none;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 28%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--color-primary) 8%, transparent);
+  color: var(--color-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.mobile-cockpit-entry:active {
+  background: color-mix(in srgb, var(--color-primary) 16%, transparent);
+}
 
 /* 顶栏图标按钮：44×44 触控区（视觉 30px 图标底），与 TabBar 项观感一致 */
 .mobile-icon-btn {

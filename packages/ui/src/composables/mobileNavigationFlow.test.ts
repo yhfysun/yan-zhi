@@ -44,15 +44,19 @@ describe('移动端统一导航与返回路径', () => {
     );
   });
 
-  it('移动工作台把工作/审查形态切换收口到顶部，使用层叠双图标且不显示中文文字', () => {
+  it('移动端顶栏与模式切换收口：只保留指挥台入口，顶栏不再放 MobileModeSwitch / WorkspaceModeSwitch', () => {
     const marker = APP.indexOf('class="mobile-topbar"');
     const start = APP.lastIndexOf('<header', marker);
     const mobileTopbar = APP.slice(
       start,
       APP.indexOf('</header>', start),
     );
-    expect(mobileTopbar).toContain('<WorkspaceModeSwitch v-if="showMobileModeControls" />');
-    expect(CHAT_TOPBAR).toContain('<WorkspaceModeSwitch');
+    expect(mobileTopbar).not.toContain('<MobileModeSwitch');
+    expect(mobileTopbar).not.toContain('<WorkspaceModeSwitch');
+    expect(mobileTopbar).toContain('mobile-cockpit-entry');
+    expect(CHAT_TOPBAR).toContain('mobile-chat-cockpit');
+    expect(CHAT_TOPBAR).not.toContain('<MobileModeSwitch');
+    expect(CHAT_TOPBAR).not.toContain('<WorkspaceModeSwitch');
     expect(WORKSPACE_SWITCH).toContain('<FormStackSwitch');
     expect(WORKSPACE_SWITCH).not.toContain('AI 协作');
     expect(WORKSPACE_SWITCH).not.toContain('人工工作台');
@@ -97,8 +101,9 @@ describe('移动端统一导航与返回路径', () => {
     expect(APP).toContain("route.name === 'news'");
     expect(APP).toContain("route.name === 'sentiment'");
     expect(APP).toContain("route.path.startsWith('/learning')");
-    expect(APP).toContain('<MobileModeSwitch v-if="showMobileModeControls" />');
-    expect(APP).toContain('<WorkspaceModeSwitch v-if="showMobileModeControls" />');
+    expect(APP).not.toContain('<MobileModeSwitch');
+    expect(APP).not.toContain('<WorkspaceModeSwitch');
+    expect(APP).toContain('mobile-cockpit-entry');
     expect(APP).toContain("'/mail'");
     expect(APP).toContain("'/knowledge'");
     expect(APP).toContain("notes: '笔记'");

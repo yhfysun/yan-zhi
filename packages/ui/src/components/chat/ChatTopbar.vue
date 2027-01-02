@@ -24,11 +24,13 @@
         <el-icon :size="19"><MoreFilled /></el-icon>
       </button>
     </div>
+    <!-- 移动端模式切换收口到「指挥台」：对话页顶栏只留指挥台入口 + 会话轨迹，不再放模式切换 -->
     <div class="mobile-chat-mode-row">
-      <MobileModeSwitch />
-      <WorkspaceModeSwitch class="mobile-chat-lead" />
+      <button class="mobile-chat-cockpit" type="button" aria-label="智能体指挥台" title="智能体指挥台" @click="goMobileCockpit">
+        <el-icon :size="15"><Share /></el-icon><span>指挥台</span>
+      </button>
       <button v-if="store.currentConvId" class="mobile-chat-traj" type="button" aria-label="会话轨迹" title="会话轨迹" @click="trajDrawerOpen = true">
-        <el-icon :size="16"><Share /></el-icon><span>轨迹</span>
+        <el-icon :size="15"><DataLine /></el-icon><span>轨迹</span>
       </button>
     </div>
   </div>
@@ -112,10 +114,8 @@
       </el-button>
     </el-tooltip>
     <div class="chat-topbar-actions">
-      <!-- 模式切换已统一收进主顶栏模式下拉（WebTopBar ModeSwitcher），此处不再重复入口 -->
-      <!-- ★ 例外（2026-11-15 用户实报）：移动端没有侧栏 ModeSwitcher，mobile-topbar 又不渲染
-           对话页（ChatTopbar 自带会话抽屉入口）⇒ 手机上对话页没有模式切换入口 —— 补挂。 -->
-      <MobileModeSwitch v-if="isMobile" />
+      <!-- 模式切换已全部收口到「指挥台」：桌面由 WebTopBar ModeSwitcher 承担，移动端走 /mobile-home，
+           顶栏不再重复放 MobileModeSwitch。 -->
 
       <!-- ★ 移动端隐藏（2026-11-15 用户实报顶栏图标重叠）：上下文栏/文件面板/右侧栏
            视图都是桌面工作区形态的能力（右侧栏本身手机上没有），入口全保留只会在
@@ -214,6 +214,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { Expand, FolderOpened, Fold, DataLine, Monitor, Operation, DocumentAdd, SwitchButton, Avatar, Platform, MoreFilled, Search, Share, Message } from '@element-plus/icons-vue';
 import TrajectoryView from '../../views/TrajectoryView.vue';
@@ -227,9 +228,12 @@ import { useSettingsStore } from '../../stores/settings';
 import { useSpaceStore } from '../../stores/space';
 import { isLocalClient } from '../../api/client';
 import ChatFilePanel from './ChatFilePanel.vue';
-import MobileModeSwitch from '../MobileModeSwitch.vue';
-import WorkspaceModeSwitch from '../workbench/WorkspaceModeSwitch.vue';
 import { userAvatarLabel, userDisplayName, userIdentityTitle } from '../../utils/userIdentity';
+
+const router = useRouter();
+function goMobileCockpit(): void {
+  void router.push('/mobile-home').catch(() => {});
+}
 
 const {
   drawerOpen, currentConv, store, isMobile, authStore,
@@ -372,8 +376,8 @@ function openConsoleTab() {
   min-height: 0;
   flex-direction: column;
   align-items: stretch;
-  gap: 6px;
-  padding: 6px 8px 8px;
+  gap: 4px;
+  padding: 4px 8px 6px;
 }
 
 .mobile-chat-primary-row,
@@ -408,24 +412,31 @@ function openConsoleTab() {
   color: var(--color-primary);
 }
 
+.mobile-chat-cockpit,
 .mobile-chat-traj {
   display: inline-flex;
-  min-width: 48px;
-  height: 44px;
+  min-width: 0;
+  height: 32px;
   flex: none;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  padding: 0 8px;
+  padding: 0 10px;
   border: 1px solid var(--color-border);
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--color-surface);
   color: var(--color-text-secondary);
   font: inherit;
   font-size: 11.5px;
-  font-weight: 650;
+  font-weight: 600;
+}
+.mobile-chat-cockpit {
+  border-color: color-mix(in srgb, var(--color-primary) 28%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 8%, transparent);
+  color: var(--color-primary);
 }
 
+.mobile-chat-cockpit:active,
 .mobile-chat-traj:active {
   background: var(--color-surface-hover);
   color: var(--color-text);
