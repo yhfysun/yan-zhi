@@ -72,4 +72,31 @@ describe('skin readability surfaces', () => {
     expect(SKIN_CSS).toContain('--skin-glass-alpha: 0.18;');
     expect(SKIN_CSS).toContain('--skin-glass-alpha: 0.14;');
   });
+
+  it('gives new-refactor floating surfaces opaque skin tokens instead of 14% glass', () => {
+    expect(SKIN_CSS).toContain('--color-surface: color-mix(in srgb, var(--skin-surface-raised, var(--skin-surface, #f8fafc)) 88%, transparent);');
+    expect(SKIN_CSS).toContain('--surface-float: var(--skin-dropdown-bg, var(--skin-surface-raised, var(--skin-surface, #f8fafc)));');
+    expect(SKIN_CSS).toContain('--color-bg-elevated: var(--surface-float);');
+    expect(SKIN_CSS).toContain('--surface-panel: color-mix(in srgb, var(--skin-dropdown-bg');
+  });
+
+  it('skins scene-pack popup, right rail, mobile sheets and 3D office panels', () => {
+    expect(SKIN_CSS).toContain('html[data-skin="on"] .main-content > *');
+    expect(SKIN_CSS).toContain('html[data-skin="on"] .office-ai-route > *');
+    for (const selector of [
+      'html[data-skin="on"] .yz-pack-panel',
+      'html[data-skin="on"] .yz-rail',
+      'html[data-skin="on"] .chat-right-rail',
+      'html[data-skin="on"] .as-sheet',
+      'html[data-skin="on"] .mh-sheet',
+      'html[data-skin="on"] .wt-rail',
+      'html[data-skin="on"] .wf-rail',
+      'html[data-skin="on"] .wt-modal',
+      'html[data-skin="on"] .wf-modal',
+      'html[data-skin="on"] .rc-menu',
+    ]) {
+      expect(SKIN_CSS, `missing skin rule for ${selector}`).toContain(selector);
+    }
+    expect(SKIN_CSS).toMatch(/html\[data-skin="on"\] \.yz-pack-panel \{[\s\S]*?var\(--skin-dropdown-bg/);
+  });
 });

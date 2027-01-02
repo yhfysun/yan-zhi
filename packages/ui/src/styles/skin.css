@@ -191,8 +191,16 @@ html[data-skin="on"] .home-page {
   --el-fill-color-blank: var(--skin-input-bg, color-mix(in srgb, var(--skin-glass-tint, #f5f1ea) 92%, transparent));
 
   /* 数据工作台独立 token 体系接入皮肤：本体/数据源/SQL控制台面板跟随玻璃皮肤 */
-  --color-surface: var(--glass-bg);
+  /* 2027-01-02：重构批次组件把 --color-surface 当通用卡片/面板表面使用；皮肤下若仍是
+     14~18% 玻璃底，卡片和弹层会透出下层内容（场景包面板叠字实报）。改为 88% 皮肤实底：
+     既有壁纸微透，又保证文字可读；页面级透明仍由下方 .chat-column/.right-panel 等规则控制。 */
+  --color-surface: color-mix(in srgb, var(--skin-surface-raised, var(--skin-surface, #f8fafc)) 88%, transparent);
   --surface-modal: var(--skin-surface-raised, var(--skin-surface, var(--color-bg)));
+  /* 2027-01-02 重构新组件浮起/面板语义 token：皮肤下必须是可读表面，
+     不能落回 14~18% 的 --glass-bg（否则下拉/浮层透出下层文字，实报场景包面板叠字）。 */
+  --surface-float: var(--skin-dropdown-bg, var(--skin-surface-raised, var(--skin-surface, #f8fafc)));
+  --color-bg-elevated: var(--surface-float);
+  --surface-panel: color-mix(in srgb, var(--skin-dropdown-bg, var(--skin-surface-raised, var(--skin-surface, #f8fafc))) 86%, transparent);
   --el-fill-color: rgba(26, 26, 26, 0.045);
   --el-fill-color-light: rgba(26, 26, 26, 0.05);
   --el-fill-color-lighter: rgba(26, 26, 26, 0.035);
@@ -2232,4 +2240,178 @@ html[data-theme="dark"][data-skin="on"] .settings-drawer {
       color-mix(in srgb, var(--skin-surface, #1d1d1c) 70%, transparent)
     ),
     var(--skin-dialog-pattern, none) !important;
+}
+
+/* ============================================================
+   2027-01-02 重构新组件 · 皮肤模式整体适配
+   ------------------------------------------------------------
+   重构批次新增的壳层/浮层/工作台大量直接消费 --color-surface / --surface-float /
+   --color-bg-elevated。皮肤层把 --color-surface 接管成 14~18% 玻璃底后，
+   这些浮层（开发场景包、操作表、指挥台底部弹层、大厦/星云面板）会透出下层
+   内容造成文字重叠。这里统一给新组件可读的皮肤表面，并让壁纸在面板外继续透出。 */
+
+/* 重构新增的整页工作台（设计/剪辑/数控/办公等）根容器统一透出壁纸：
+   只清底色不动背景图，页面内卡片改由上方 88% --color-surface 承担可读性。 */
+html[data-skin="on"] .main-content > *,
+html[data-skin="on"] .office-ai-route > * {
+  background-color: transparent !important;
+}
+
+/* 左侧场景包浮层（AppRail Teleport 到 body）：近实皮肤表面 + 菜单底图 */
+html[data-skin="on"] .yz-pack-panel {
+  background-color: var(--skin-dropdown-bg, var(--skin-surface-raised, var(--skin-surface))) !important;
+  background-image:
+    linear-gradient(var(--skin-menu-veil), var(--skin-menu-veil)),
+    var(--skin-menu-pattern, var(--skin-dialog-pattern, none)) !important;
+  background-size: auto, var(--skin-pattern-size, cover) !important;
+  background-repeat: no-repeat, var(--skin-pattern-repeat, no-repeat) !important;
+  background-position: center !important;
+  color: var(--skin-text, var(--color-text)) !important;
+  border-color: color-mix(in srgb, var(--skin-text, var(--color-text)) 15%, transparent) !important;
+}
+html[data-skin="on"] .yz-pack-panel .pack-hd { color: var(--skin-text-secondary, var(--color-text-secondary)) !important; }
+html[data-skin="on"] .yz-pack-panel .pack-hd b,
+html[data-skin="on"] .yz-pack-panel .pk-nm { color: var(--skin-text, var(--color-text)) !important; }
+html[data-skin="on"] .yz-pack-panel .pk-ds { color: var(--skin-text-tertiary, var(--color-text-tertiary)) !important; }
+html[data-skin="on"] .yz-pack-panel .pack-item {
+  border-color: color-mix(in srgb, var(--skin-text, var(--color-text)) 12%, transparent);
+}
+html[data-skin="on"] .yz-pack-panel .pack-item:hover {
+  background-color: var(--skin-dropdown-hover, var(--glass-bg-hover)) !important;
+}
+
+/* 应用图标轨 / 聊天右侧悬浮图标轨 */
+html[data-skin="on"] .yz-rail {
+  background-color: color-mix(in srgb, var(--skin-surface-raised, var(--skin-surface)) 76%, transparent) !important;
+  border-right-color: var(--glass-border) !important;
+}
+html[data-skin="on"] .chat-right-rail {
+  background-color: color-mix(in srgb, var(--surface-float, var(--skin-surface-raised, var(--skin-surface))) 94%, transparent) !important;
+  border-color: var(--glass-border) !important;
+  color: var(--skin-text, var(--color-text));
+}
+html[data-skin="on"] .chat-right-rail .rail-btn { color: var(--skin-text-secondary, var(--color-text-secondary)); }
+html[data-skin="on"] .chat-right-rail .rail-btn:hover {
+  background-color: var(--skin-surface-hover, var(--glass-bg-hover));
+  color: var(--skin-text, var(--color-text));
+}
+
+/* 移动端通用底部操作表 / 指挥台底部模式选择弹层 */
+html[data-skin="on"] .as-sheet,
+html[data-skin="on"] .mh-sheet {
+  background-color: var(--skin-dropdown-bg, var(--skin-surface-raised, var(--skin-surface))) !important;
+  background-image:
+    linear-gradient(var(--skin-popover-veil), var(--skin-popover-veil)),
+    var(--skin-dialog-pattern, none) !important;
+  background-size: auto, var(--skin-pattern-size, cover) !important;
+  background-repeat: no-repeat, var(--skin-pattern-repeat, no-repeat) !important;
+  background-position: center !important;
+  color: var(--skin-text, var(--color-text)) !important;
+}
+
+/* 移动端指挥台：壁纸透出 + 卡片/输入区走皮肤可读表面 */
+html[data-skin="on"] .mh-page { background: transparent !important; }
+html[data-skin="on"] .mh-hero,
+html[data-skin="on"] .mh-tasks,
+html[data-skin="on"] .mh-dispatch,
+html[data-skin="on"] .mh-icon-btn {
+  background-color: color-mix(in srgb, var(--skin-surface-raised, var(--skin-surface)) 86%, transparent) !important;
+  border-color: var(--glass-border) !important;
+}
+html[data-skin="on"] .mh-wait-card {
+  background-color: color-mix(in srgb, var(--color-warning, rgb(217, 119, 6)) 8%,
+    color-mix(in srgb, var(--skin-surface-raised, var(--skin-surface)) 86%, transparent)) !important;
+  border-color: color-mix(in srgb, var(--color-warning, rgb(217, 119, 6)) 38%, transparent) !important;
+}
+html[data-skin="on"] .mh-input,
+html[data-skin="on"] .mh-pick-chip {
+  background-color: var(--skin-input-bg, var(--skin-surface-raised, var(--skin-surface))) !important;
+  border-color: var(--skin-input-border, var(--glass-border)) !important;
+  color: var(--skin-input-text, var(--skin-text, var(--color-text))) !important;
+}
+
+/* 3D 办公（大厦 / 星系）：根容器透出壁纸，左右栏/卡片/弹窗改皮肤表面 */
+html[data-skin="on"] .wt-wrap,
+html[data-skin="on"] .wf-nebula {
+  background: transparent !important;
+  color: var(--skin-text, var(--color-text));
+}
+html[data-skin="on"] .wt-rail,
+html[data-skin="on"] .wt-command,
+html[data-skin="on"] .wf-rail,
+html[data-skin="on"] .wf-command,
+html[data-skin="on"] .wt-mobile-bottom,
+html[data-skin="on"] .wf-mobile-bottom {
+  background-color: color-mix(in srgb, var(--skin-surface-raised, var(--skin-surface)) 80%, transparent) !important;
+  border-color: var(--glass-border) !important;
+}
+html[data-skin="on"] .wt-stage,
+html[data-skin="on"] .wf-stage { background: transparent !important; }
+html[data-skin="on"] .wt-mini,
+html[data-skin="on"] .wf-mini {
+  background-color: color-mix(in srgb, var(--skin-surface-raised, var(--skin-surface)) 88%, transparent) !important;
+  border-color: var(--glass-border) !important;
+}
+html[data-skin="on"] .wt-command textarea,
+html[data-skin="on"] .wt-modal textarea,
+html[data-skin="on"] .wf-dispatch textarea,
+html[data-skin="on"] .wf-modal textarea {
+  background-color: var(--skin-input-bg, var(--skin-surface-raised, var(--skin-surface))) !important;
+  border-color: var(--skin-input-border, var(--glass-border)) !important;
+  color: var(--skin-input-text, var(--skin-text, var(--color-text))) !important;
+}
+html[data-skin="on"] .wt-modal,
+html[data-skin="on"] .wf-modal {
+  background-color: var(--skin-dropdown-bg, var(--skin-surface-raised, var(--skin-surface))) !important;
+  background-image:
+    linear-gradient(var(--skin-popover-veil), var(--skin-popover-veil)),
+    var(--skin-dialog-pattern, none) !important;
+  background-size: auto, var(--skin-pattern-size, cover) !important;
+  background-repeat: no-repeat, var(--skin-pattern-repeat, no-repeat) !important;
+  background-position: center !important;
+  color: var(--skin-text, var(--color-text)) !important;
+  border-color: var(--glass-border) !important;
+}
+
+/* 移动端页面骨架 / 富文本编辑器 / 日历右键菜单 / 引导面板 */
+html[data-skin="on"] .mps-header {
+  background-color: var(--skin-chrome-bg) !important;
+  border-bottom-color: var(--glass-border) !important;
+  color: var(--skin-text, var(--color-text));
+}
+html[data-skin="on"] .rc {
+  background-color: color-mix(in srgb, var(--skin-surface-raised, var(--skin-surface)) 86%, transparent) !important;
+  border-color: var(--glass-border) !important;
+  color: var(--skin-text, var(--color-text));
+}
+html[data-skin="on"] .rc-bar,
+html[data-skin="on"] .rc-pop,
+html[data-skin="on"] .rc-fsbar {
+  background-color: color-mix(in srgb, var(--skin-surface-raised, var(--skin-surface)) 82%, transparent) !important;
+  border-color: var(--glass-border) !important;
+}
+html[data-skin="on"] .rc-ed { color: var(--skin-text, var(--color-text)); }
+html[data-skin="on"] .rc-menu,
+html[data-skin="on"] .rc-in,
+html[data-skin="on"] .cal-ctx,
+html[data-skin="on"] .cal-birthday {
+  background-color: var(--skin-dropdown-bg, var(--skin-surface-raised, var(--skin-surface))) !important;
+  border-color: var(--glass-border) !important;
+  color: var(--skin-text, var(--color-text)) !important;
+}
+html[data-skin="on"] .rc-menu .rc-mi { color: var(--skin-text, var(--color-text)); }
+html[data-skin="on"] .yz-onb-panel {
+  background-color: var(--skin-dropdown-bg, var(--skin-surface-raised, var(--skin-surface))) !important;
+  background-image:
+    linear-gradient(var(--skin-popover-veil), var(--skin-popover-veil)),
+    var(--skin-dialog-pattern, none) !important;
+  background-size: auto, var(--skin-pattern-size, cover) !important;
+  background-repeat: no-repeat, var(--skin-pattern-repeat, no-repeat) !important;
+  background-position: center !important;
+  color: var(--skin-text, var(--color-text)) !important;
+}
+html[data-skin="on"] .onb-btn:not(.primary) {
+  background-color: color-mix(in srgb, var(--skin-surface-raised, var(--skin-surface)) 86%, transparent) !important;
+  border-color: var(--glass-border) !important;
+  color: var(--skin-text, var(--color-text)) !important;
 }

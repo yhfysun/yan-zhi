@@ -123,7 +123,7 @@ function openConsole(): void {
   padding: 4px;
   border-radius: 12px;
   border: 1px solid var(--color-border-light, var(--color-border));
-  background: color-mix(in srgb, var(--color-surface) 94%, transparent);
+  background: color-mix(in srgb, var(--surface-float, var(--color-surface)) 94%, transparent);
   box-shadow: 0 4px 16px color-mix(in srgb, var(--color-text) 10%, transparent);
 }
 .rail-btn {
