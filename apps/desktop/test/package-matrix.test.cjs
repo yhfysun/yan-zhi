@@ -95,7 +95,7 @@ test('每个 target 独立 artifact：名字与产物路径都带 target，避�
   const mac = jobBlock('build-macos');
   const win = jobBlock('build-windows');
   assert.match(mac, /name: macOS-\$\{\{ matrix\.target \}\}-DMG/);
-  assert.match(mac, /path: dist-release\/desktop\/\$\{\{ matrix\.target \}\}\/\*\/\*\.dmg/);
+  assert.match(mac, /path:(?: \|\s*\n\s*| )dist-release\/desktop\/\$\{\{ matrix\.target \}\}\/\*\/\*\.dmg/);
   assert.match(win, /name: Windows-\$\{\{ matrix\.target \}\}-Installer/);
   assert.match(win, /path: dist-release\/desktop\/\$\{\{ matrix\.target \}\}\/\*\/\*\.exe/);
   // 旧的按 edition 的矩阵或整树通配会把多个包混进一个 artifact

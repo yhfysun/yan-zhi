@@ -28,7 +28,7 @@ test('清单包含全部模式且顺序稳定', () => {
   // 顺序由 modes.catalog.json 固定（新增模式必须同步这里，否则 CI quality 会假红）
   assert.deepEqual(allModeKeys(catalog), [
     'office', 'live', 'dev', 'embedded', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director',
-    'design-studio', 'cnc-studio', 'electronics-studio', 'novel', 'shop', 'learning', 'visual-learning', 'career', 'game-studio', 'video-commerce', 'qa',
+    'design-studio', 'modeling-studio', 'cnc-studio', 'electronics-studio', 'novel', 'shop', 'learning', 'visual-learning', 'career', 'game-studio', 'video-commerce', 'qa',
   ]);
 });
 
@@ -38,7 +38,7 @@ test('resolveModes：显式模式优先于档位预设', () => {
   assert.deepEqual(resolveModes({ catalog, edition: 'basic' }), ['office', 'dev', 'wf', 'rpa']);
   assert.deepEqual(resolveModes({ catalog, edition: 'pro' }), [
     'office', 'live', 'dev', 'embedded', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director',
-    'design-studio', 'cnc-studio', 'electronics-studio', 'novel', 'shop', 'learning', 'visual-learning', 'career', 'game-studio', 'video-commerce', 'qa',
+    'design-studio', 'modeling-studio', 'cnc-studio', 'electronics-studio', 'novel', 'shop', 'learning', 'visual-learning', 'career', 'game-studio', 'video-commerce', 'qa',
   ]);
 });
 
@@ -127,7 +127,7 @@ test('构建清单记录排除项与标记串', () => {
   const manifest = buildManifest({ catalog, modes: ['office', 'dev'], edition: 'basic', now: new Date('2026-10-23T03:00:00Z') });
   assert.deepEqual(manifest.modes, ['office', 'dev']);
   assert.deepEqual(manifest.excludedModes, [
-    'live', 'embedded', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'design-studio',
+    'live', 'embedded', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'design-studio', 'modeling-studio',
     'cnc-studio', 'electronics-studio', 'novel', 'shop', 'learning', 'visual-learning', 'career', 'game-studio', 'video-commerce', 'qa',
   ]);
   assert.ok(manifest.markers.includes('OpsConsole'));
@@ -216,7 +216,7 @@ test('未选模式标记必须是专属词：通用英文词不得让 basic 档�
   // "Learning" 命中学习内容包里的英文文献标题（The Learning Scientists）。
   // 两者都在共享 chunk 里，与直播/学习模式入口无关 → 换成模式专属组件名。
   assert.deepEqual(catalog.modes.live.markers, ['LiveStudioGame']);
-  assert.deepEqual(catalog.modes.learning.markers, ['LearningSessionShell']);
+  assert.deepEqual(catalog.modes.learning.markers, ['LearningSessionShell', 'data-guardian-workbench']);
 
   const os = require('node:os');
   const { spawnSync } = require('node:child_process');
