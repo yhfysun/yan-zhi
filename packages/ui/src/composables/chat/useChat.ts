@@ -3,6 +3,7 @@ import { isChatSelectableAgent } from '../../utils/agentSelectable';
 import { DEFAULT_CONTEXT_WINDOW } from '../../utils/context-window';
 import { hasLocalPath, isLocalPath, normalizePath, resolveOpenTarget, splitLocalPaths, toWindowsPath } from '../../utils/file-open';
 import { buildToolResultIndex } from '../../utils/tool-result';
+import { AUTO_MODEL_ID, readAutoModelMode, saveAutoModelMode } from '../../utils/model-auto';
 import {
   buildResearchConversationState,
   extractResearchCitationIds,
@@ -841,6 +842,7 @@ function createChat() {  const router = useRouter();
   }
 
   const selectedModelId = ref('');
+  const autoModelMode = ref(readAutoModelMode());
   const webConnectorSelection = ref<WebConnectorSelection | null>(null);
   function modelFromWebConnector(selection: WebConnectorSelection): Model {
     const type = selection.modelType || 'llm';
@@ -2852,6 +2854,13 @@ async function healStalePlatform() {
   }
 
   function onModelChange(modelId: string) {
+    if (modelId === AUTO_MODEL_ID) {
+      autoModelMode.value = true;
+      saveAutoModelMode(true);
+      return;
+    }
+    autoModelMode.value = false;
+    saveAutoModelMode(false);
     const model = chatModels.value.find((m) => m.id === modelId);
     if (model && agentStore.selectedAgent) {
       agentStore.updateAgent(agentStore.selectedId, { modelId: model.modelId, platformId: model.platformId });
@@ -2865,6 +2874,28 @@ async function healStalePlatform() {
         void store.updateConversation(store.currentConvId, { modelId: model.modelId, platformId: model.platformId });
       }
     }
+  }
+
+  /** 自动模式：让后端按模型稳定性排序并逐个快速探测，返回首个可用模型；失败回落默认模型 */
+  async function resolveAutoModel(): Promise<{ platform: Platform; model: Model } | null> {
+    try {
+      const r = await api.post<any>('/model-pools/auto-pick', { agentId: agentStore.selectedId || undefined });
+      const data: any = r && typeof r === 'object' && 'data' in r ? (r as any).data : r;
+      if (data?.modelId) {
+        const model = chatModels.value.find((m) => m.id === data.modelId)
+          || platformStore.models.find((m) => m.id === data.modelId);
+        const platform = platformStore.platforms.find((p) => p.id === (data.platformId || model?.platformId));
+        if (model && platform) {
+          if (data.probed > 1) ElMessage.info(`自动模式：前 ${data.probed - 1} 个模型不可用，已切换到「${data.alias || model.modelId}」`);
+          return { platform, model };
+        }
+      }
+    } catch (e: any) {
+      ElMessage.warning(e?.message || '自动选择模型失败，已回退默认模型');
+    }
+    const fallback = chatModels.value.find((m) => m.enabled && CHAT_MODEL_TYPES.includes(m.type));
+    const fp = fallback ? platformStore.platforms.find((p) => p.id === fallback.platformId) : undefined;
+    return fallback && fp ? { platform: fp, model: fallback } : null;
   }
 
   /**
@@ -3827,7 +3858,8 @@ async function healStalePlatform() {
       && platformStore.platforms.some((item) => item.id === webConnectorSelection.value?.connectorId);
     // 模型下拉读的是候选池维护的全量清单；platformStore.models 可能被平台详情页替换成
     // 单平台清单。发送校验必须与下拉同源，否则「明明显示已选模型」仍会被判成未选择。
-    const hasModel = (!!selectedModelId.value && !!chatModels.value.find((m) => m.id === selectedModelId.value))
+    const hasModel = (autoModelMode.value && chatModels.value.length > 0)
+      || (!!selectedModelId.value && !!chatModels.value.find((m) => m.id === selectedModelId.value))
       || hasWebConnectorMain;
     if (!hasPlatform || !hasModel) {
       const userContent = [input.value.trim(), annotationBlock].filter(Boolean).join('\n\n');
@@ -3896,10 +3928,23 @@ async function healStalePlatform() {
     const webMainSelection = agentStore.selectedId === 'a_builtin_web_connector_agent'
       ? webConnectorSelection.value
       : null;
-    let model: Model | undefined = webMainSelection
-      ? modelFromWebConnector(webMainSelection)
-      : chatModels.value.find((m) => m.id === selectedModelId.value);
-    let platform: Platform | undefined = platformStore.platforms.find((p) => p.id === model?.platformId);
+    let model: Model | undefined;
+    let platform: Platform | undefined;
+    // 自动模式：后端按稳定性排序 → 逐个快速探测（单模型 1.8s 超时）→ 返回首个可用模型
+    if (!webMainSelection && autoModelMode.value) {
+      const picked = await resolveAutoModel();
+      if (picked) {
+        model = picked.model;
+        platform = picked.platform;
+        selectedModelId.value = model.id;
+      }
+    }
+    if (!model) {
+      model = webMainSelection
+        ? modelFromWebConnector(webMainSelection)
+        : chatModels.value.find((m) => m.id === selectedModelId.value);
+      platform = platformStore.platforms.find((p) => p.id === model?.platformId);
+    }
     if (!platform || !model) {
       // 自愈回退：选第一个可用的对话模型，避免 stale 平台导致整条消息发不出去也不显示
       const alt = chatModels.value.find((m) => m.enabled && CHAT_MODEL_TYPES.includes(m.type));
@@ -5608,7 +5653,7 @@ ${q.text}
     researchSources, researchGroups, researchSteps, researchFailures, researchBudget, openResearchTab, openResearchSource,
     dismissBrowserExpanded,
     expandedFileCategories, fileSearch, workspaceFiles, selectedFilePaths, filePanelUploadRef, search, messagesRef, showMount, showSkills, skillSearch, filteredSkillStore, toggleSkillMount,
-    selectedModelId, webConnectorSelection, setWebConnectorSelection, expandedReasoning, expandedTools, expandedToolGroups, collapsedToolGroups, collapsedMessages, expandedAgentProcess, expandedStepTools, activeNavRound,
+    selectedModelId, autoModelMode, webConnectorSelection, setWebConnectorSelection, expandedReasoning, expandedTools, expandedToolGroups, collapsedToolGroups, collapsedMessages, expandedAgentProcess, expandedStepTools, activeNavRound,
     userRoundIndices, mountedSkillIds, drawerOpen, convCollapsed, sideTab, contextSidebarOpen, toggleContextSidebar, batchMode, selectedConvIds,
     rootConversations, conversationsBySpace, spaceCollapsed, toggleSpaceCollapse, rootCollapsed, toggleRootCollapse,
     // 目录按模式隔离（2026-12-13）：侧栏渲染用可见目录，而非全量 spaceStore.rootSpaces

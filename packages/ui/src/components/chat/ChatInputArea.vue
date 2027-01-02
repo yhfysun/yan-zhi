@@ -955,6 +955,14 @@
               <el-input v-model="modelSearch" size="small" placeholder="搜索模型" clearable class="pop-model-search">
                 <template #prefix><el-icon><Search /></el-icon></template>
               </el-input>
+              <div
+                class="pop-select-item pop-select-auto"
+                :class="{ active: autoModelMode }"
+                @click.stop="pickAutoModel"
+              >
+                <span class="pop-select-name"><el-icon :size="13"><Aim /></el-icon> 自动模式</span>
+                <span class="pop-select-auto-hint">按稳定性自动探测</span>
+              </div>
               <!-- 候选池开关：仅配置了池时可点（池空 = 本来就是全量，不显示该行） -->
               <div
                 v-if="effectivePoolGroups.length"
@@ -1086,6 +1094,14 @@
               >
                 <template #prefix><el-icon><Search /></el-icon></template>
               </el-input>
+              <div
+                class="pop-select-item pop-select-auto"
+                :class="{ active: autoModelMode }"
+                @click.stop="pickAutoModel"
+              >
+                <span class="pop-select-name"><el-icon :size="13"><Aim /></el-icon> 自动模式</span>
+                <span class="pop-select-auto-hint">按稳定性自动探测</span>
+              </div>
               <!-- 候选池开关：仅配置了池时可点（池空 = 本来就是全量，不显示该行） -->
               <div
                 v-if="effectivePoolGroups.length"
@@ -1266,6 +1282,7 @@ import { useSettingsStore, usePlatformStore, useModelPoolStore } from '../../sto
 import { poolModelsOf } from '../../utils/model-pools';
 import { useScreenRecorderStore } from '../../stores/screen-recorder';
 import { formatContextWindow } from '../../utils/context-window';
+import { AUTO_MODEL_ID } from '../../utils/model-auto';
 import { normalizePricing, resolvePresetPricing, type Model, type GoalTemplate } from '@yan-zhi/shared';
 import { useRouter } from 'vue-router';
 import AgentAvatar from '../AgentAvatar.vue';
@@ -1290,7 +1307,7 @@ const {
   triggerFileUpload, input, inputRef, send, sending, agentStore, onAgentSwitch, modelGroups,
   webConnectorSelection, setWebConnectorSelection,
   currentScene, clearScene,
-  selectedModelId, onModelChange, openPlatformConfig, startNewChat, uploadedFiles, stopChat,
+  selectedModelId, autoModelMode, onModelChange, openPlatformConfig, startNewChat, uploadedFiles, stopChat,
   queuedList, sendQueuedNow, editQueued, removeQueued, reorderQueued,
   formatSize, removeFile, fileInputRef, handleFileChange, addFiles,
   workspaceFiles, selectedFilePaths, pinnedFilePaths, toggleFileSelect, toggleFilePin, previewFile,
@@ -2491,6 +2508,7 @@ async function exportGoalAudit() {
   }
 }
 const currentModelName = computed(() => {
+  if (autoModelMode.value) return '自动模式';
   for (const g of modelGroups.value) {
     const m = g.models.find((x) => x.id === selectedModelId.value);
     if (m) return m.alias || m.modelId;
@@ -2679,6 +2697,14 @@ function pickModel(modelId: string) {
   //   只关桌面那个 → 触屏上点完模型下拉一直挂在那挡住输入框（与原缺陷同类）。
   mobileModelPopOpen.value = false;
   closeCtxPanelNow();
+}
+/** 自动模式：发送时按模型稳定性自动探测并快速切换（选择器高亮「自动模式」） */
+function pickAutoModel() {
+  onModelChange(AUTO_MODEL_ID);
+  modelPopOpen.value = false;
+  mobileModelPopOpen.value = false;
+  closeCtxPanelNow();
+  ElMessage.success('已开启自动模式：按模型稳定性自动探测，失败自动切换下一个');
 }
 
 // ===== 打开模型下拉时定位到「当前选中的模型」=====

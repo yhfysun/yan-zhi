@@ -26,8 +26,9 @@ import {
   validateModelPools,
   type ModelPools,
 } from '../services/model-pools.js';
-import { healthStateAt, listModelHealth, loadModelHealthMap, modelHealthScoreAt } from '../services/model-health.js';
+import { healthStateAt, listModelHealth, loadModelHealthMap, modelHealthScoreAt, recordModelFailure, recordModelSuccess, stableHealthOrder } from '../services/model-health.js';
 import { classifyIntent, pickModelByIntent, INTENT_LABELS } from '../services/intent-classifier.js';
+import { buildClientFromRow } from '../services/llm-call.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -124,6 +125,89 @@ router.put('/agents/:aid', (req: Request, res: Response) => {
   db.prepare('UPDATE agent SET model_pools_json = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(v.pools || {}), Date.now(), aid);
   const row = db.prepare('SELECT model_pools_json FROM agent WHERE id = ?').get(aid) as any;
   res.json({ data: poolsToDto(JSON.parse(row?.model_pools_json || '{}') as ModelPools) });
+});
+
+// ── 自动模式：按稳定性排序 → 逐个快速探测（失败立刻换下一个），返回首个可用模型 ──
+// 前端「自动模式」在发送前调用；命中结果短缓存 30s，避免每条消息都重新探测。
+const AUTO_PICK_TIMEOUT_MS = 1800;
+const AUTO_PICK_MAX_CANDIDATES = 4;
+const AUTO_PICK_TTL_MS = 30_000;
+const autoPickCache = new Map<string, { at: number; payload: any }>();
+router.post('/auto-pick', async (req: Request, res: Response) => {
+  const uid = userId(req);
+  const agentId = typeof req.body?.agentId === 'string' && req.body.agentId ? req.body.agentId : undefined;
+  const slot = req.body?.slot === 'vision' ? 'vision' : 'llm';
+  const cacheKey = `${uid}:${agentId || ''}:${slot}`;
+  const cached = autoPickCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < AUTO_PICK_TTL_MS) {
+    res.json({ data: { ...cached.payload, cached: true } });
+    return;
+  }
+  let pool: ReturnType<typeof resolvePool>;
+  try {
+    pool = resolvePool(db, { userId: uid, agentId }, slot);
+  } catch {
+    pool = [];
+  }
+  if (!pool.length) {
+    res.status(404).json({ error: '当前没有可用模型，请先在「模型平台」接入并启用一个模型' });
+    return;
+  }
+  const health = loadModelHealthMap(db, uid, pool.map((e) => e.model.id));
+  const now = Date.now();
+  // 稳定性优先：健康分从高到低（冷却中的模型排最后），同分保持候选池顺序
+  const ordered = stableHealthOrder(pool, (e) => modelHealthScoreAt(health.get(e.model.id), now));
+  const candidates = ordered.slice(0, AUTO_PICK_MAX_CANDIDATES);
+  const attempts: Array<{ modelId: string; alias: string; platformId: string; ok: boolean; durationMs: number; msg?: string }> = [];
+  for (const entry of candidates) {
+    const row = db.prepare(
+      `SELECT p.id AS platform_id, p.api_url, p.api_key_enc, p.protocol, p.headers_json, m.id AS model_pk, m.model_id, m.alias
+         FROM model m JOIN platform p ON p.id = m.platform_id
+        WHERE m.id = ? AND (m.user_id = ? OR p.is_public = 1)`,
+    ).get(entry.model.id, uid) as any;
+    const alias = entry.model.alias || entry.model.modelId;
+    if (!row) {
+      attempts.push({ modelId: entry.model.id, alias, platformId: entry.platformId, ok: false, durationMs: 0, msg: '模型记录已不存在' });
+      continue;
+    }
+    const started = Date.now();
+    let ok = false;
+    let msg = '';
+    try {
+      const client = buildClientFromRow(row);
+      const result = await Promise.race([
+        client.chatTest(),
+        new Promise<{ ok: boolean; msg: string }>((resolve) => {
+          const timer = setTimeout(() => resolve({ ok: false, msg: '探测超时（快速失败）' }), AUTO_PICK_TIMEOUT_MS);
+          // Node 定时器不阻塞进程退出；unref 只在存在时调用
+          (timer as any)?.unref?.();
+        }),
+      ]);
+      ok = !!result?.ok;
+      msg = result?.msg || '';
+    } catch (e: any) {
+      msg = e?.message || '探测失败';
+    }
+    const durationMs = Date.now() - started;
+    if (ok) recordModelSuccess(db, uid, entry.platformId, entry.model.id);
+    else recordModelFailure(db, uid, entry.platformId, entry.model.id, msg || '自动探测失败');
+    attempts.push({ modelId: entry.model.id, alias, platformId: entry.platformId, ok, durationMs, ...(msg ? { msg } : {}) });
+    if (ok) {
+      const payload = {
+        modelId: entry.model.id,
+        platformId: entry.platformId,
+        platformName: entry.platformName,
+        alias,
+        modelApiId: entry.model.modelId,
+        attempts,
+        probed: attempts.length,
+      };
+      autoPickCache.set(cacheKey, { at: Date.now(), payload });
+      res.json({ data: payload });
+      return;
+    }
+  }
+  res.status(503).json({ error: `自动探测失败：前 ${attempts.length} 个候选模型均不可用，请检查模型平台配置`, data: { attempts } });
 });
 
 // ── 智能模型路由建议（2026-12-19，融入 OpenHuman O5）──
