@@ -3215,3 +3215,53 @@
 .chat-column .cis { flex: none; }
 
 /* 轨迹运行统计已并入全局 AppStatusBar（应用唯一状态栏），不再另起浮动栏。 */
+
+/* ===== 侧栏原生感（2026-01-02 重做）：像 Codex / Trae 的紧凑列表，而不是网页侧边栏 ===== */
+.sidebar-tabs { align-items: center; padding: 6px 8px 4px; border-bottom: 0; background: transparent; }
+.sidebar-tabs-spacer { flex: 1; }
+.sidebar-collapse-btn.sidebar-collapse-desktop {
+  width: 26px; min-width: 26px; min-height: 26px; margin: 0;
+  border-radius: 6px; color: var(--color-text-secondary);
+}
+.sidebar-collapse-btn.sidebar-collapse-desktop:hover {
+  background: var(--color-surface-hover); color: var(--color-text);
+}
+.conv-header { padding: 2px 8px 6px; flex-shrink: 0; }
+.conv-search-row { gap: 4px; }
+.conv-search-row .el-input__wrapper {
+  background: color-mix(in srgb, var(--color-text) 4%, transparent);
+  box-shadow: none !important; border: 1px solid transparent;
+  border-radius: 7px; min-height: 28px; padding: 0 8px;
+}
+.conv-search-row .el-input__wrapper:hover { background: color-mix(in srgb, var(--color-text) 6%, transparent); }
+.conv-search-row .el-input__wrapper.is-focus {
+  background: var(--color-surface);
+  border-color: color-mix(in srgb, var(--color-primary) 45%, transparent);
+}
+.conv-new-icon { width: 28px; height: 28px; border: 0; border-radius: 7px; color: var(--color-text-secondary); }
+.conv-new-icon:hover { background: var(--color-surface-hover); color: var(--color-text); }
+.conv-tree { padding: 2px 6px 10px; overflow-x: hidden; overflow-y: auto; }
+.tree-node { margin-bottom: 1px; min-width: 0; }
+.tree-node-head { padding: 5px 7px; border-radius: 7px; gap: 5px; min-width: 0; }
+.tree-node-head:hover { background: var(--color-surface-hover); }
+.tree-node-label { font-size: 12px; font-weight: 500; color: var(--color-text-secondary); }
+.tree-root .tree-node-label, .tree-pinned .tree-node-label { color: var(--color-text); font-weight: 600; }
+.tree-count { background: transparent; padding: 0 4px; font-size: 10px; color: var(--color-text-tertiary); }
+.tree-children { padding-left: 4px; }
+.conv-item {
+  min-height: 30px; padding: 4px 8px; border-radius: 6px; gap: 6px;
+  margin-bottom: 1px; min-width: 0; overflow: hidden;
+  color: var(--color-text-secondary);
+}
+/* 去掉每行重复的对话小图标，列表只留标题 + 时间，贴近 Trae / Codex 的原生任务列表 */
+.conv-item > .el-icon:not(.pin-icon) { display: none; }
+.conv-item:hover { background: var(--color-surface-hover); color: var(--color-text); }
+.conv-item.active { background: var(--color-primary-soft); color: var(--color-text); }
+.conv-item.active::before { width: 2px; height: 48%; }
+.conv-item .conv-title { font-size: 12.5px; font-weight: 400; color: inherit; }
+.conv-item.active .conv-title { font-weight: 600; color: var(--color-primary); }
+.conv-main { gap: 4px; }
+.conv-meta { font-size: 10px; max-width: 62px; color: var(--color-text-tertiary); gap: 3px; }
+.conv-meta .conv-dot:not(.run) { display: none; }
+.task-row-actions { gap: 2px; }
+.task-row-act { width: 22px; height: 22px; border-radius: 5px; }

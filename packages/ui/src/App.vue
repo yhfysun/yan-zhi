@@ -1116,6 +1116,56 @@ authStore.loadUser();
 @import './styles/learning-theme.css';
 @import './styles/mobile-mode-shell.css';
 
+/* ===== 全局滚动条：常态隐藏 + 悬停容器才淡入；去掉 Windows 经典箭头，避免「网页感」 ===== */
+html body * {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+html body *:hover {
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+html body *::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+  background: transparent;
+}
+html body *::-webkit-scrollbar-track {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+html body *::-webkit-scrollbar-corner { background: transparent !important; }
+html body *::-webkit-scrollbar-button,
+html body *::-webkit-scrollbar-button:start:decrement,
+html body *::-webkit-scrollbar-button:end:increment {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  background: transparent !important;
+}
+html body *::-webkit-scrollbar-thumb {
+  border-radius: 999px !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  border: 2px solid transparent !important;
+  background-clip: padding-box !important;
+  box-shadow: none !important;
+}
+html body *:hover::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb) !important;
+  background-clip: padding-box !important;
+}
+html body *::-webkit-scrollbar-thumb:hover,
+html body *::-webkit-scrollbar-thumb:active {
+  background-color: var(--scrollbar-thumb-hover) !important;
+  background-clip: padding-box !important;
+}
+/* 皮肤模式原本强制常显滚动条，这里统一为悬停才显示 */
+html[data-skin="on"] body *::-webkit-scrollbar-thumb { background-color: transparent !important; }
+html[data-skin="on"] body *:hover::-webkit-scrollbar-thumb { background-color: var(--scrollbar-thumb) !important; }
+html[data-skin="on"] body *::-webkit-scrollbar-thumb:hover { background-color: var(--scrollbar-thumb-hover) !important; }
+html[data-skin="on"] body *::-webkit-scrollbar-track { background: transparent !important; background-image: none !important; }
+
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body, #app { height: 100%; }
 

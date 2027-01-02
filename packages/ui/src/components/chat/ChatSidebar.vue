@@ -4,6 +4,7 @@
       <div class="sb-tab" :class="{ active: sideTab === 'chat' }" title="任务" @click="sideTab = 'chat'">
         <el-icon><ChatDotRound /></el-icon> <span class="sb-label">任务</span><span class="sb-label-short">任务</span>
       </div>
+      <span class="sidebar-tabs-spacer"></span>
       <button
         v-if="isTouchShell"
         class="sidebar-collapse-btn"
@@ -13,6 +14,16 @@
         @click="collapseTaskSidebar"
       >
         <el-icon><Fold /></el-icon>
+      </button>
+      <button
+        v-else
+        class="sidebar-collapse-btn sidebar-collapse-desktop"
+        type="button"
+        title="收起侧栏"
+        aria-label="收起侧栏"
+        @click="collapseTaskSidebar"
+      >
+        <el-icon :size="14"><Fold /></el-icon>
       </button>
     </div>
 
