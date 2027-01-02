@@ -39,7 +39,6 @@
           <div class="wt-actions">
             <button type="button" class="wt-mini" @click="emit('switch-view', 'nebula')">切换星系办公</button>
             <button type="button" class="wt-mini" @click="resetView">复位视角</button>
-            <button type="button" class="wt-mini" @click="toggleDay">夜景/白天</button>
           </div>
         </header>
         <div ref="hostRef" class="wt-host">
@@ -138,6 +137,7 @@ import {
   type TowerFloor,
   type TowerSceneController,
 } from '../../utils/workforce-tower-scene';
+import { useSettingsStore } from '../../stores/settings';
 
 const props = defineProps<{
   floors: TowerFloor[];
@@ -153,11 +153,13 @@ const emit = defineEmits<{
 
 const STATUS_LABEL = { green: '执行中', amber: '待确认', blue: '审查中', gray: '待命' };
 const statusLabel = STATUS_LABEL;
+const settingsStore = useSettingsStore();
+/** 白天/黑夜统一跟随全局主题按钮（顶栏的日月切换），不再单独放内部切换按钮 */
+const isDarkTheme = computed(() => settingsStore.settings.darkMode);
 const hostRef = ref<HTMLElement | null>(null);
 const labelHostRef = ref<HTMLElement | null>(null);
 const selected = ref('');
 const hoverFloor = ref<TowerFloor | null>(null);
-const day = ref(true);
 const fallback = ref(false);
 const dispatchText = ref('');
 const floorTask = ref('');
@@ -223,7 +225,6 @@ function submitDispatch() {
   if (f) emit('send-task', { floor: f.no, agent: f.agents[0]?.name || '', title: text, route: f.route });
   dispatchText.value = '';
 }
-function toggleDay() { day.value = !day.value; controller?.setDay(day.value); }
 function resetView() { controller?.resetView(); }
 
 function mountScene() {
@@ -240,6 +241,7 @@ function mountScene() {
       onSelectFloor: openFloor,
       onHoverFloor: (f) => { setHover(f); },
     });
+    controller.setDay(!isDarkTheme.value);
     fallback.value = false;
   } catch {
     fallback.value = true;
@@ -249,6 +251,7 @@ onMounted(mountScene);
 onBeforeUnmount(() => { controller?.dispose(); controller = null; });
 // 任务状态实时联动：只更新楼层灯条/员工姿态/标签，不重建场景，避免视角重置与闪烁
 watch(() => props.floors, (next) => { controller?.setFloors(next); }, { deep: true });
+watch(isDarkTheme, (dark) => { controller?.setDay(!dark); });
 </script>
 
 <style scoped>
@@ -354,4 +357,40 @@ watch(() => props.floors, (next) => { controller?.setFloors(next); }, { deep: tr
 .wt-agent.is-idle{opacity:.72}
 @media(max-width:1150px){.wt-rail,.wt-command{display:none}}
 @media(prefers-reduced-motion:reduce){.wt-mini,.wt-floor{transition:none}}
+
+/* ===== 2027-01-02 主题统一：面板走应用语义 token，白天/黑夜跟随顶栏全局主题按钮 ===== */
+.wt-wrap{--gold:var(--color-primary);--muted:var(--color-text-secondary);--line:var(--color-border-light,var(--color-border));--bg:var(--color-bg);--card:var(--color-surface);
+  background:var(--bg);color:var(--color-text)}
+.wt-stats div,.wt-brief,.wt-agent,.wt-fallback button{background:var(--card);border-color:var(--line);color:var(--color-text)}
+.wt-floor{color:var(--color-text)}
+.wt-floor:hover{background:var(--color-surface-hover,var(--color-bg-secondary));border-color:var(--line)}
+.wt-floor.on{background:color-mix(in srgb,var(--color-primary) 10%,transparent);border-color:color-mix(in srgb,var(--color-primary) 38%,transparent)}
+.wt-floor.is-active .wt-meta b{color:var(--color-text)}
+.wt-floor.is-waiting .wt-meta b{color:color-mix(in srgb,var(--color-warning,rgb(217,119,6)) 85%,var(--color-text))}
+.wt-run{background:color-mix(in srgb,var(--color-success,rgb(16,185,129)) 14%,transparent);color:color-mix(in srgb,var(--color-success,rgb(16,185,129)) 82%,var(--color-text))}
+.wt-wait{background:var(--color-warning,rgb(246,183,92));color:rgb(26,32,48)}
+.wt-stage{background:var(--color-bg)}
+.wt-stage-head h3{background:rgba(10,20,35,.62);color:rgb(230,238,251)}
+.wt-mini{background:var(--card);border-color:var(--line);color:var(--color-text)}
+.wt-mini:hover{border-color:var(--color-primary);color:var(--color-primary)}
+.wt-labels :deep(.yz-tower-floor-label){border-color:color-mix(in srgb,var(--color-primary) 40%,transparent);background:rgba(8,16,30,.86);color:rgb(230,238,251)}
+.wt-labels :deep(.yz-tower-floor-label::after){background:linear-gradient(90deg,color-mix(in srgb,var(--color-primary) 60%,transparent),transparent)}
+.wt-labels :deep(.yz-tower-floor-label.is-hover){border-color:var(--color-primary);background:rgba(8,16,30,.96);box-shadow:0 0 0 2px color-mix(in srgb,var(--color-primary) 18%,transparent)}
+.wt-labels :deep(.yz-tower-floor-label i){color:var(--color-primary)}
+.wt-hover{background:rgba(10,17,30,.92);border-color:rgba(140,175,220,.2);color:rgb(230,238,251)}
+.wt-hover-task{color:rgb(219,232,248)}
+.wt-hover-idle{color:rgb(140,156,181)}
+.wt-brief b i{background:var(--color-success,rgb(16,185,129))}
+.wt-brief p,.wt-approval p,.wt-agent span,.wt-modal-desc,.wt-modal p,.wt-fallback p,.wt-empty{color:var(--muted)}
+.wt-approval{border-color:color-mix(in srgb,var(--color-warning,rgb(217,119,6)) 38%,transparent);background:color-mix(in srgb,var(--color-warning,rgb(217,119,6)) 10%,transparent)}
+.wt-approval b{color:color-mix(in srgb,var(--color-warning,rgb(217,119,6)) 88%,var(--color-text))}
+.wt-btns .yes{background:var(--color-success,rgb(16,185,129));color:rgb(7,34,24)}
+.wt-btns .no{background:var(--color-surface-hover,rgba(127,127,127,.14));color:var(--color-text)}
+.wt-command textarea,.wt-modal textarea{background:var(--color-bg-secondary,var(--color-surface));border-color:var(--line);color:var(--color-text)}
+.wt-primary{background:var(--color-primary);color:rgb(255,255,255)}
+.wt-modal{background:var(--color-surface);border-color:var(--line);color:var(--color-text)}
+.wt-modal header button{color:var(--muted)}
+.wt-modal-actions button:last-child{border-color:var(--line);color:var(--color-text)}
+.wt-chips button{background:var(--card);border-color:var(--line);color:var(--color-text)}
+.wt-chips button em{background:var(--color-warning,rgb(246,183,92));color:rgb(26,32,48)}
 </style>

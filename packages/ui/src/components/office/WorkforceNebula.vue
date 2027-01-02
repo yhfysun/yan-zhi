@@ -147,6 +147,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { getWorkforceModes, modeAccentColor, WORKFORCE_ZONES, type WorkforceModeMeta } from '../../utils/workforce-modes';
 import { createWorkforceNebulaScene, type WorkforceNebulaController, type WorkforceRequestLike } from '../../utils/workforce-nebula-scene';
+import { useSettingsStore } from '../../stores/settings';
 
 const props = defineProps<{
   requests?: WorkforceRequestLike[];
@@ -169,6 +170,9 @@ const filters = [
   { key: 'done', label: '已完成' },
 ] as const;
 
+const settingsStore = useSettingsStore();
+/** 星系明暗跟随全局主题按钮（亮色主题=较亮的暮蓝星场，暗色=深空） */
+const isDarkTheme = computed(() => settingsStore.settings.darkMode);
 const requests = computed(() => props.requests || []);
 const modes = computed(() => getWorkforceModes(Boolean(props.mobile)));
 const zones = [
@@ -249,6 +253,7 @@ function mountScene() {
       onSelectMode: openMode,
       onHoverMode: (key) => { hoverKey.value = key || ''; },
     });
+    controller.setLight(!isDarkTheme.value);
     fallback.value = false;
   } catch {
     fallback.value = true;
@@ -258,6 +263,7 @@ function mountScene() {
 onMounted(mountScene);
 onBeforeUnmount(() => { controller?.dispose(); controller = null; });
 watch(() => props.mobile, () => requestAnimationFrame(mountScene));
+watch(isDarkTheme, (dark) => { controller?.setLight(!dark); });
 // 只在活动状态真正变化（任务新增/开始/结束/待确认）时重建星云，避免消息流更新导致视角反复重置
 watch(activitySignature, () => requestAnimationFrame(mountScene));
 </script>
@@ -346,4 +352,37 @@ watch(activitySignature, () => requestAnimationFrame(mountScene));
 .wf-chips button i{width:6px;height:6px;border-radius:50%}
 @media(max-width:1150px){.wf-rail,.wf-command{display:none}}
 @media(prefers-reduced-motion:reduce){.wf-mini,.wf-mode-row{transition:none}}
+
+/* ===== 2027-01-02 主题统一：面板走应用语义 token，星场亮暗跟随顶栏全局主题按钮 ===== */
+.wf-nebula{--gold:var(--color-primary);--muted:var(--color-text-secondary);--line:var(--color-border-light,var(--color-border));--bg:var(--color-bg);--card:var(--color-surface);
+  background:var(--bg);color:var(--color-text)}
+.wf-rail,.wf-command{border-color:var(--line)}
+.wf-nums div,.wf-req,.wf-fallback-grid button,.wf-chips button{background:var(--card);border-color:var(--line);color:var(--color-text)}
+.wf-mode-row{color:var(--color-text)}
+.wf-mode-row:hover,.wf-mode-row.on{background:color-mix(in srgb,var(--color-primary) 10%,transparent)}
+.wf-count.wait{color:color-mix(in srgb,var(--color-warning,rgb(217,119,6)) 85%,var(--color-text))}
+.wf-stage{background:var(--bg)}
+.wf-canvas-host{background:rgb(5,8,18)}
+.wf-stage-head{border-color:var(--line)}
+.wf-mini{background:var(--card);border-color:var(--line);color:var(--color-text)}
+.wf-mini:hover,.wf-mini.on{border-color:var(--color-primary);color:var(--color-primary)}
+.wf-hover-bar{background:rgba(10,17,30,.92);border-color:rgba(140,175,220,.2);color:rgb(230,238,251)}
+.wf-hover-bar span{color:rgb(140,156,181)}
+.wf-filter{border-color:var(--line)}
+.wf-filter button{color:var(--muted);border-color:var(--line)}
+.wf-filter button.on{background:color-mix(in srgb,var(--color-primary) 12%,transparent);color:var(--color-primary);border-color:color-mix(in srgb,var(--color-primary) 40%,transparent)}
+.wf-req:hover{border-color:color-mix(in srgb,var(--color-primary) 42%,transparent)}
+.wf-rs.run{background:color-mix(in srgb,var(--color-success,rgb(16,185,129)) 14%,transparent);color:color-mix(in srgb,var(--color-success,rgb(16,185,129)) 82%,var(--color-text))}
+.wf-rs.wait{background:color-mix(in srgb,var(--color-warning,rgb(217,119,6)) 15%,transparent);color:color-mix(in srgb,var(--color-warning,rgb(217,119,6)) 85%,var(--color-text))}
+.wf-rs.queue{background:color-mix(in srgb,var(--color-primary) 14%,transparent);color:var(--color-primary)}
+.wf-rs.done{background:color-mix(in srgb,var(--color-text-secondary) 14%,transparent);color:var(--muted)}
+.wf-dispatch{border-color:var(--line)}
+.wf-dispatch textarea,.wf-modal textarea{background:var(--color-bg-secondary,var(--color-surface));border-color:var(--line);color:var(--color-text)}
+.wf-primary{background:var(--color-primary);color:rgb(255,255,255)}
+.wf-fallback p,.wf-empty,.wf-modal-desc{color:var(--muted)}
+.wf-modal{background:var(--color-surface);border-color:var(--line);color:var(--color-text);box-shadow:0 16px 48px rgba(0,0,0,.35)}
+.wf-modal header button{color:var(--muted)}
+.wf-modal-row{background:var(--color-bg-secondary,var(--color-bg));color:var(--color-text)}
+.wf-modal-actions button:last-child{border-color:var(--line);color:var(--color-text)}
+.wf-chips button{color:var(--color-text)}
 </style>

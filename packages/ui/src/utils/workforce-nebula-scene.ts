@@ -618,9 +618,13 @@ export function createWorkforceNebulaScene(
       if (enabled && physics.settled) injectNebulaEnergy(bodies);
     },
     setLight: (enabled: boolean) => {
-      scene.background = new THREE.Color(enabled ? 0x101f38 : 0x050812);
-      if (scene.fog instanceof THREE.FogExp2) scene.fog.color.setHex(enabled ? 0x101f38 : 0x050812);
-      renderer.toneMappingExposure = enabled ? 1.35 : 1.25;
+      // enabled = 亮色主题：较亮的暮蓝星场 + 更高曝光；暗色 = 深空
+      scene.background = new THREE.Color(enabled ? 0x1c3357 : 0x050812);
+      if (scene.fog instanceof THREE.FogExp2) scene.fog.color.setHex(enabled ? 0x1c3357 : 0x050812);
+      renderer.toneMappingExposure = enabled ? 1.5 : 1.22;
+      const starMat = stars.material as THREE.PointsMaterial;
+      starMat.opacity = enabled ? 0.55 : 0.95;
+      starMat.needsUpdate = true;
     },
     resetView: () => {
       theta = isPortrait() ? 0.12 : 0.25;
