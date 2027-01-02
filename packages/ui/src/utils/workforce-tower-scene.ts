@@ -390,7 +390,8 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
     || (f.tasks || []).length > 0
     || (f.agents || []).some((a) => a.status !== 'gray')
   ));
-  let activityTarget = hasLiveActivity(liveFloors) ? 1 : 0;
+  /** 活动度：有任务 = 1（全速），全楼待命 = 0.55（园区仍保持低速巡航/散步，不冻结画面） */
+  let activityTarget = hasLiveActivity(liveFloors) ? 1 : 0.55;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xcfe4f5);
   scene.fog = new THREE.FogExp2(0xd6e9f7, 0.0055);
@@ -1099,26 +1100,28 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
         parts.rArm.rotation.x = s * 0.26 + 0.05;
       }
     } else if (status === 'gray') {
-      // 摸鱼喝茶：无任务时在休憩区放松（后仰慢晃 + 端杯抿一口 + 偶尔伸懒腰），不是机械待机
-      const sip = Math.max(0, Math.sin(t * 0.75 + phase));
-      const lift = sip > 0.55 ? Math.pow((sip - 0.55) / 0.45, 2) : 0;
-      const stretch = Math.max(0, Math.sin(t * 0.32 + phase * 2));
-      if (hip) { hip.rotation.x = -0.06 + Math.sin(t * 0.6 + phase) * 0.03; hip.position.y = hip.userData.baseY; }
-      if (lLeg) lLeg.rotation.x = 0.05;
-      if (rLeg) rLeg.rotation.x = -0.05;
-      if (lKnee) lKnee.rotation.x = 0.06;
-      if (rKnee) rKnee.rotation.x = 0.06;
-      if (lArm) lArm.rotation.x = -0.16 - lift * 1.5 + Math.sin(t * 0.6 + phase) * 0.05;
-      if (rArm) rArm.rotation.x = -0.1 - lift * 1.85 - stretch * 0.22;
-      if (spine) spine.rotation.x = -0.06 + Math.sin(t * 0.5 + phase) * 0.035;
+      // 摸鱼喝茶：无任务时也不再僵站 —— 左右晃、端杯抿一口、伸懒腰、小步原地踱两下
+      const sip = Math.max(0, Math.sin(t * 0.95 + phase));
+      const lift = sip > 0.45 ? Math.pow((sip - 0.45) / 0.55, 2) : 0;
+      const stretch = Math.max(0, Math.sin(t * 0.42 + phase * 1.7));
+      const sway = Math.sin(t * 0.85 + phase) * 0.06;
+      const shuffle = Math.sin(t * 1.5 + phase) * 0.09;
+      if (hip) { hip.rotation.x = -0.06 + Math.sin(t * 0.7 + phase) * 0.04; hip.position.y = hip.userData.baseY; }
+      if (lLeg) lLeg.rotation.x = 0.05 + Math.max(0, shuffle) * 0.6;
+      if (rLeg) rLeg.rotation.x = -0.05 + Math.max(0, -shuffle) * 0.6;
+      if (lKnee) lKnee.rotation.x = 0.06 + Math.max(0, shuffle) * 0.4;
+      if (rKnee) rKnee.rotation.x = 0.06 + Math.max(0, -shuffle) * 0.4;
+      if (lArm) lArm.rotation.x = -0.2 - lift * 1.55 + Math.sin(t * 0.8 + phase) * 0.08;
+      if (rArm) rArm.rotation.x = -0.12 - lift * 1.9 - stretch * 0.28;
+      if (spine) { spine.rotation.x = -0.06 + Math.sin(t * 0.6 + phase) * 0.045; spine.rotation.z = sway; }
       if (parts) {
-        parts.body.position.y = 0;
-        parts.body.rotation.x = -0.05 + Math.sin(t * 0.5 + phase) * 0.03;
-        parts.body.rotation.z = Math.sin(t * 0.4 + phase) * 0.04;
-        parts.lLeg.rotation.x = 0.05;
-        parts.rLeg.rotation.x = -0.05;
-        parts.lArm.rotation.x = -0.16 - lift * 1.5;
-        parts.rArm.rotation.x = -0.1 - lift * 1.85 - stretch * 0.22;
+        parts.body.position.y = Math.sin(t * 1.2 + phase) * 0.006;
+        parts.body.rotation.x = -0.05 + Math.sin(t * 0.6 + phase) * 0.04;
+        parts.body.rotation.z = sway;
+        parts.lLeg.rotation.x = 0.05 + Math.max(0, shuffle) * 0.55;
+        parts.rLeg.rotation.x = -0.05 + Math.max(0, -shuffle) * 0.55;
+        parts.lArm.rotation.x = -0.2 - lift * 1.55 + Math.sin(t * 0.8 + phase) * 0.08;
+        parts.rArm.rotation.x = -0.12 - lift * 1.9 - stretch * 0.28;
       }
     } else {
       if (hip) { hip.rotation.x = 0; hip.position.y = hip.userData.baseY; }
@@ -1192,7 +1195,7 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
   function applyFloors(next: TowerFloor[]) {
     liveFloors = Array.isArray(next) ? next.slice() : [];
     const anyActive = hasLiveActivity(liveFloors);
-    activityTarget = anyActive ? 1 : 0;
+    activityTarget = anyActive ? 1 : 0.55;
     floorWindows.forEach((fw) => {
       if (fw.floorIdx == null) return;
       const st = floorStatus(liveFloors[fw.floorIdx]);
@@ -1325,7 +1328,7 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
 
   const clock = new THREE.Clock();
   let frameId = 0;
-  /** 活动度：有真实任务时无人机/车流/数据流按常态运动，全楼待命时全部停驻（不再空转假活动） */
+  /** 活动度：有任务时无人机/车流全速，全楼待命时低速巡航（车仍在路上，员工外出散步/喝茶） */
   let activityFactor = activityTarget;
   let motionT = 0;
   function animate() {
@@ -1339,9 +1342,12 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
       d.mesh.position.set(Math.cos(a) * d.radius, d.y + Math.sin(motionT * 0.7 + d.phase) * 0.3, Math.sin(a) * d.radius * 0.7);
       d.mesh.rotation.y = -a;
     });
-    cars.forEach((c) => {
+    cars.forEach((c, idx) => {
       const [min, max] = c.span;
-      const pos = c.dir === 1 ? min + ((motionT * c.speed) % (max - min)) : max - ((motionT * c.speed) % (max - min));
+      const range = max - min;
+      // 错开初始位置，避免挂在端点/镜头外导致「车不见了」
+      const dist = ((motionT * c.speed + idx * 11.7 + 6) % range + range) % range;
+      const pos = c.dir === 1 ? min + dist : max - dist;
       if (c.axis === 'x') c.mesh.position.set(pos, 0.05, c.lane);
       else c.mesh.position.set(c.lane, 0.05, pos);
     });
@@ -1352,17 +1358,16 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
       let stride = w.userData.stride || 0;
       let speed = 0;
       if (w.userData.span) {
-        if (activityFactor > 0.04) {
-          const ws = towerWalkState(t, w.userData.baseX, w.userData.span, w.userData.phase || 0, dt, {
-            stride: w.userData.stride,
-            yaw: w.rotation.y,
-          });
-          w.position.x = ws.x;
-          w.rotation.y = ws.yaw;
-          w.userData.stride = ws.stride;
-          stride = ws.stride;
-          speed = Math.abs(ws.vx);
-        }
+        // 园区散步的人不随任务停止：无任务时也在楼外走动（摸鱼散步），有任务时照常巡走
+        const ws = towerWalkState(t, w.userData.baseX, w.userData.span, w.userData.phase || 0, dt, {
+          stride: w.userData.stride,
+          yaw: w.rotation.y,
+        });
+        w.position.x = ws.x;
+        w.rotation.y = ws.yaw;
+        w.userData.stride = ws.stride;
+        stride = ws.stride;
+        speed = Math.abs(ws.vx);
       }
       poseWorker(w, w.userData.status, t, w.userData.phase || 0, stride, speed);
     });

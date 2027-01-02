@@ -274,19 +274,53 @@
       <PlatformDetail :key="detailId" :platform-id="detailId" embedded @models-changed="refreshModelCounts" />
     </el-dialog>
 
-    <!-- 新增平台 · 第一步：选择厂商（宫格收进弹窗 2026-10-18）；点厂商 → 第二步弹「添加 {厂商}」填信息 -->
+    <!-- 新增平台 · 第一步：选择厂商（搜索 + 分类宫格；网页会话/订阅账号为轻量入口卡） -->
     <el-dialog
       v-model="showVendorPicker"
-      title="新增平台 · 选择厂商"
-      width="880px"
+      width="920px"
       top="6vh"
       class="vendor-picker-dialog"
+      :show-close="false"
+      destroy-on-close
     >
+      <template #header>
+        <div class="vp-head">
+          <div class="vp-head-text">
+            <h2 class="vp-title">添加模型平台</h2>
+            <p class="vp-sub">选一个厂商填入 API Key，或接入网页会话 / 订阅账号</p>
+          </div>
+          <button type="button" class="vp-close" aria-label="关闭" @click="showVendorPicker = false">
+            <el-icon :size="16"><Close /></el-icon>
+          </button>
+        </div>
+      </template>
+      <div class="vp-quick">
+        <button type="button" class="vp-quick-card" @click="openGenericWebSession">
+          <span class="vp-quick-ic"><el-icon :size="16"><Monitor /></el-icon></span>
+          <span class="vp-quick-txt">
+            <b>网页 AI 连接器</b>
+            <small>AFS / 豆包 / 千问 / DeepSeek / 海外模型</small>
+          </span>
+          <el-icon class="vp-quick-arrow" :size="14"><ArrowRight /></el-icon>
+        </button>
+        <button
+          type="button"
+          class="vp-quick-card"
+          title="订阅账号接入（Codex / CodeBuddy / WorkBuddy / Trae CN）"
+          @click="openSubscriptionProviders"
+        >
+          <span class="vp-quick-ic"><el-icon :size="16"><Key /></el-icon></span>
+          <span class="vp-quick-txt">
+            <b>订阅账号接入</b>
+            <small>Codex / CodeBuddy / WorkBuddy / Trae CN</small>
+          </span>
+          <el-icon class="vp-quick-arrow" :size="14"><ArrowRight /></el-icon>
+        </button>
+      </div>
       <PlatformPresetGrid ref="presetGridRef" :show-head="false" @pick="onPickPreset" @open="onPresetOpen" @custom="onCustomPick" />
-      <div class="vendor-manual">
-        <el-button type="primary" plain @click="openGenericWebSession">网页 AI 连接器（AFS / 豆包 / 千问 / DeepSeek / 海外模型）</el-button>
-        <el-button type="primary" plain @click="openSubscriptionProviders">订阅账号接入（Codex / CodeBuddy / WorkBuddy / Trae CN）</el-button>
-        <el-button text type="primary" @click="openManualForm">没找到厂商？手动填写完整表单 →</el-button>
+      <div class="vp-foot">
+        <span>没找到需要的厂商？</span>
+        <button type="button" class="vp-link" @click="openManualForm">用完整表单手动配置</button>
       </div>
     </el-dialog>
 
@@ -323,7 +357,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
-import { Plus, Connection, Download, Delete, RefreshLeft, Close, MoreFilled, Setting, Coin } from '@element-plus/icons-vue';
+import { Plus, Connection, Download, Delete, RefreshLeft, Close, MoreFilled, Setting, Coin, Monitor, Key, ArrowRight } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { ModelType, PlatformApiKey } from '@yan-zhi/shared';
 import { usePlatformStore } from '../stores';
@@ -970,7 +1004,7 @@ async function toggleShare(p: any) {
 /* ===== 列表 + 右侧详情（2026-11-02）=====
    宽屏时详情用容器而不是弹窗；宽度由 .rs-handle 拖拽（useResizable 持久化）。 */
 .models-body { display: flex; height: 100%; min-height: 0; }
-.platform-list-pane { flex: 1; min-width: 320px; overflow-y: auto; padding: 0 36px 24px; }
+.platform-list-pane { flex: 1; min-width: 320px; overflow-y: auto; padding: 0 20px 24px; }
 .platform-detail-pane {
   flex: 0 0 auto;
   position: relative;
@@ -992,7 +1026,7 @@ async function toggleShare(p: any) {
 .platform-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-  gap: 20px;
+  gap: 14px;
 }
 .models-body.has-detail .platform-grid {
   grid-template-columns: repeat(auto-fill, minmax(340px, 460px));
@@ -1001,43 +1035,42 @@ async function toggleShare(p: any) {
 .filter-select { width: 116px; }
 
 .platform-card {
-  background: var(--glass-bg);
-  backdrop-filter: var(--glass-filter);
-  /* ★ 3D 层次（2026-11-01 用户实报「卡片 3D 感没了」）：
-     静置 = 双层软阴影（贴地 1px 锐影 + 6px 漫射影）压出浮起感；
-     悬停 = 上浮 2px + 阴影加深。皮肤若下发卡片变体底图，阴影叠加在其上不冲突
-     （skin.css 只在 hover 改 border/box-shadow 光晕，静置态无阴影规则）。 */
-  box-shadow:
-    0 1px 2px color-mix(in srgb, var(--color-text) 6%, transparent),
-    0 6px 18px color-mix(in srgb, var(--color-text) 8%, transparent);
-  transition: box-shadow 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-light, var(--color-border));
+  border-radius: 12px;
+  transition: border-color .15s ease, background .15s ease;
 }
 .platform-card:hover {
-  transform: translateY(-2px);
-  box-shadow:
-    0 2px 4px color-mix(in srgb, var(--color-text) 7%, transparent),
-    0 14px 30px color-mix(in srgb, var(--color-text) 14%, transparent);
+  border-color: color-mix(in srgb, var(--color-primary) 45%, var(--color-border));
+  background: color-mix(in srgb, var(--color-primary) 3%, var(--color-surface));
 }
+.platform-card :deep(.el-card__body) { padding: 14px 16px; }
 /* 禁用的平台整卡降透明度 + 名称变灰，一眼可辨 */
 .platform-card-disabled { opacity: 0.55; }
 .platform-card-disabled .platform-name { text-decoration: line-through; color: var(--color-text-secondary); }
 .card-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .card-info { flex: 1; min-width: 0; cursor: pointer; }
 .card-info:hover .platform-name { color: var(--color-primary); }
-.platform-logo { width: 48px; height: 48px; flex: 0 0 auto; border-radius: 12px; background: linear-gradient(135deg, #3B82F6, #2563EB); color: white; display: flex; align-items: center; justify-content: center; font-weight: 700; }
+.platform-logo {
+  width: 40px; height: 40px; flex: 0 0 auto; border-radius: 10px;
+  background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+  color: var(--color-primary);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 13px; font-weight: 600; letter-spacing: .02em;
+}
 .platform-name { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; transition: color 0.2s; }
-.platform-url { overflow: hidden; font-size: 12px; color: var(--color-text-secondary); text-overflow: ellipsis; white-space: nowrap; }
-.status-dot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; }
-.status-dot.healthy { background: #10b981; box-shadow: 0 0 6px #10b981; }
-.status-dot.down { background: #ef4444; }
-.status-dot.unknown { background: #94a3b8; }
-.platform-meta { margin-top: 12px; font-size: 13px; color: var(--color-text-secondary); display: flex; flex-wrap: wrap; gap: 6px; }
+.platform-url { overflow: hidden; font-size: 11.5px; color: var(--color-text-secondary); text-overflow: ellipsis; white-space: nowrap; }
+.status-dot { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; }
+.status-dot.healthy { background: rgb(16, 185, 129); box-shadow: 0 0 0 3px rgba(16, 185, 129, .14); }
+.status-dot.down { background: rgb(239, 68, 68); }
+.status-dot.unknown { background: rgb(148, 163, 184); }
+.platform-meta { margin-top: 10px; font-size: 12px; color: var(--color-text-secondary); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .meta-sep { opacity: 0.5; }
 /* ★ 卡片操作行最多 6 个按钮（测试/管理模型/编辑/禁用/共享/删除），340px 卡片装不下一行
    → 必须 wrap，否则溢出被 el-card(overflow:hidden) 裁掉「删除」+ 出横向滚动条（2026-11-01 用户实报）。
    EP 自带 .el-button+.el-button{margin-left:12px} 会与 gap 叠加成 20px 且换行后行首仍缩进
    → 统一归零，间距只由 gap 控制（同 shop.css 的 .shop-mcard-actions 写法）。 */
-.card-actions { margin-top: 12px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.card-actions { margin-top: 10px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .card-actions .el-button + .el-button { margin-left: 0; }
 /* 2026-12-05：去掉 flex:1 —— 它让「管理模型」独占整行剩余宽度，宽得变形。
    改为内容自适应宽度，与「测试」「更多」自然并排。 */
@@ -1060,7 +1093,7 @@ async function toggleShare(p: any) {
   z-index: 99;
   width: 48px;
   height: 48px;
-  box-shadow: 0 4px 16px rgba(124, 58, 237, 0.45);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--color-primary) 28%, transparent);
   border-radius: 50%;
   bottom: calc(56px + 12px + env(safe-area-inset-bottom, 0px));
 }
@@ -1191,8 +1224,7 @@ async function toggleShare(p: any) {
 .apikey-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
 .apikey-actions .el-button { padding: 5px 6px; }
 
-/* 新增平台弹窗第一步：宫格底部「手动填写」兜底入口 */
-.vendor-manual { margin-top: 12px; text-align: center; }
+/* 新增平台弹窗第一步：入口卡与弹窗样式见下方全局块（.vendor-picker-dialog） */
 
 </style>
 
@@ -1220,7 +1252,68 @@ async function toggleShare(p: any) {
 .platform-detail-dialog .page-title {
   display: block !important;
 }
-/* 新增平台 · 厂商选择弹窗：窄屏收窄，避免 880px 溢出 */
+/* 新增平台 · 第一步厂商选择弹窗（2027-01-02 重做：轻量入口卡 + 可搜索分类宫格） */
+.vendor-picker-dialog {
+  --vp-border: var(--color-border-light, var(--color-border));
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--color-surface);
+}
+.vendor-picker-dialog .el-dialog__header { margin: 0; padding: 18px 20px 12px; }
+.vendor-picker-dialog .el-dialog__body { padding: 0 20px 16px; }
+.vp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.vp-title { margin: 0; font-size: 16px; font-weight: 600; color: var(--color-text); letter-spacing: -.01em; line-height: 1.35; }
+.vp-sub { margin: 4px 0 0; font-size: 12px; color: var(--color-text-secondary); line-height: 1.5; }
+.vp-close {
+  flex: none; width: 28px; height: 28px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--color-text-secondary);
+  display: flex; align-items: center; justify-content: center; cursor: pointer;
+  transition: background .15s ease, color .15s ease;
+}
+.vp-close:hover { background: var(--color-bg-secondary); color: var(--color-text); }
+.vp-quick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+.vp-quick-card {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  border: 1px solid var(--vp-border); border-radius: 12px;
+  background: var(--color-surface); color: inherit; text-align: left; cursor: pointer;
+  transition: border-color .15s ease, background .15s ease;
+}
+.vp-quick-card:hover {
+  border-color: color-mix(in srgb, var(--color-primary) 45%, var(--vp-border));
+  background: color-mix(in srgb, var(--color-primary) 4%, var(--color-surface));
+}
+.vp-quick-ic {
+  flex: none; width: 32px; height: 32px; border-radius: 9px;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+}
+.vp-quick-txt { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.vp-quick-txt b { font-size: 12.5px; font-weight: 600; color: var(--color-text); line-height: 1.3; }
+.vp-quick-txt small {
+  font-size: 11px; color: var(--color-text-secondary); line-height: 1.35;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.vp-quick-arrow { margin-left: auto; flex: none; color: var(--color-text-secondary); opacity: .5; transition: transform .15s ease, opacity .15s ease; }
+.vp-quick-card:hover .vp-quick-arrow { opacity: 1; transform: translateX(2px); }
+.vp-foot {
+  display: flex; align-items: center; justify-content: center; gap: 4px;
+  padding-top: 12px; font-size: 12px; color: var(--color-text-secondary);
+}
+.vp-link { border: 0; background: transparent; padding: 0; color: var(--color-primary); font: inherit; cursor: pointer; }
+.vp-link:hover { text-decoration: underline; }
+
+/* 新增平台 · 厂商选择弹窗：窄屏收窄，避免 920px 溢出 */
+@media (max-width: 767px) {
+  .vendor-picker-dialog {
+    width: calc(100vw - 16px) !important;
+    max-width: none !important;
+    margin: 8px auto !important;
+  }
+  .vendor-picker-dialog .el-dialog__header { padding: 14px 14px 10px; }
+  .vendor-picker-dialog .el-dialog__body { padding: 0 12px 12px; }
+  .vp-quick { grid-template-columns: 1fr; }
+}
 @media (max-width: 767px) {
   .platform-detail-dialog {
     width: calc(100vw - 16px) !important;
