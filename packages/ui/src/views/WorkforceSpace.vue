@@ -19,20 +19,27 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import OfficeSurfaces from '../components/office/OfficeSurfaces.vue';
 import { useChat } from '../composables/chat/useChat';
 import { useMobileShell } from '../composables/useMobileShell';
 import { setForm, setMode } from '../stores/mode';
+import { readWorkforceView, saveWorkforceView, type WorkforceView } from '../utils/workforce-view';
 
 const route = useRoute();
 const router = useRouter();
 const chat = useChat();
 const mobileShell = useMobileShell();
 
-const kind = computed<'tower' | 'nebula'>(() => (route.path === '/nebula' ? 'nebula' : 'tower'));
+const kind = computed<WorkforceView>(() => {
+  if (route.path === '/nebula') return 'nebula';
+  if (route.path === '/tower') return 'tower';
+  return readWorkforceView();
+});
+// 记住上次视图：在 /tower 与 /nebula 之间切换、或退出后从 Rail 再进来，都回到上次选择
+watch(kind, (view) => saveWorkforceView(view), { immediate: true });
 
 // 大厦/星云是全局运行视图：读取所有模式的真实会话（此前按 office 过滤导致其它模式任务在大楼/星云里“消失”）
 const tasks = computed(() => [...(chat.store?.conversations || [])]
@@ -46,7 +53,8 @@ const waitingIds = computed(() => new Set(tasks.value.filter((t) => (
   && (t.taskPlan?.steps || []).some((step) => ['waiting', 'pending', 'blocked', 'paused'].includes(String(step.status)))
 )).map((t) => t.id)));
 
-function go(view: 'tower' | 'nebula') {
+function go(view: WorkforceView) {
+  saveWorkforceView(view);
   void router.push(view === 'nebula' ? '/nebula' : '/tower');
 }
 /** 星体/楼层派活：回办公对话并预填任务（与办公工作台口径一致） */

@@ -37,7 +37,7 @@
         :class="{ on: isEntryActive(entry) }"
         :aria-label="entry.label"
         :title="entry.label"
-        @click="emit('navigate', entry.route)"
+        @click="emit('navigate', routeOf(entry))"
       >
         <span class="rail-ic">
           <svg class="rail-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
@@ -96,6 +96,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue';
 import { SCENE_PACKS, type ScenePack } from '../../utils/scene-packs';
 import { navLayout } from '../../utils/nav-layout';
+import { lastWorkforceRoute } from '../../utils/workforce-view';
 
 const props = defineProps<{
   /** 当前激活路由（用于高亮，由壳层传入） */
@@ -166,6 +167,11 @@ const railEntries = computed<RailEntry[]>(() => {
   }
   return out;
 });
+
+/** 「3D 办公」入口恢复上次选择的视图（/tower 或 /nebula）；其余入口原样跳转 */
+function routeOf(entry: { key: string; route: string }): string {
+  return entry.key === 'tower' ? lastWorkforceRoute() : entry.route;
+}
 
 /** 高亮只认当前路由所属场景包：避免离开模式页（如 /library、/settings）时旧包继续亮着 */
 function isEntryActive(entry: { key: string; route: string }): boolean {
