@@ -20,15 +20,16 @@
           :key="f.no"
           type="button"
           class="wt-floor"
-          :class="{ on: selected === f.no }"
+          :class="{ on: selected === f.no, 'is-active': isFloorActive(f), 'is-waiting': isFloorWaiting(f) }"
           :title="`${f.name} · ${f.route}`"
           @click="openFloor(f.no)"
           @mouseenter="hoverFloor = f"
           @mouseleave="hoverFloor = null"
         >
-          <span class="wt-no">{{ f.no }}</span>
+          <span class="wt-no">{{ f.no }}<i class="wt-dot" :class="floorStatusClass(f)"></i></span>
           <span class="wt-meta"><b>{{ f.name }}</b><small>{{ f.desc }}</small></span>
           <span v-if="f.wait" class="wt-wait">{{ f.wait }} 件</span>
+          <span v-else-if="f.running" class="wt-run">{{ f.running }} 运行</span>
         </button>
       </aside>
 
@@ -52,12 +53,17 @@
         <div ref="labelHostRef" class="wt-labels"></div>
         <div v-if="hoverFloor" class="wt-hover" aria-live="polite">
           <b>{{ hoverFloor.no }} · {{ hoverFloor.name }}</b> · {{ hoverFloor.route }}
-          <span>{{ hoverFloor.agents.map((a) => `${a.name}：${a.task}`).join(' / ') }}</span>
+          <template v-if="hoverFloor.tasks && hoverFloor.tasks.length">
+            <span v-for="t in hoverFloor.tasks" :key="t.id" class="wt-hover-task" :class="t.status">
+              <i></i>{{ t.agent }}：{{ t.title }}<em>{{ t.status === 'amber' ? '待确认' : '执行中' }}</em>
+            </span>
+          </template>
+          <span v-else class="wt-hover-idle">{{ hoverFloor.agents.map((a) => a.name).join(' / ') }} · 摸鱼喝茶中，暂无任务</span>
         </div>
       </section>
 
       <aside v-if="!mobile" class="wt-command" aria-label="今日简报与审批">
-        <div class="wt-brief"><b><i></i>今日简报 · 总管</b><p>{{ workingCount }} 人工作中 · {{ waitCount }} 件待确认 · 巡逻无人机在岗</p></div>
+        <div class="wt-brief"><b><i></i>今日简报 · 总管</b><p v-if="workingCount">{{ workingCount }} 个智能体工作中 · {{ waitCount }} 件待确认 · {{ activeFloorCount }} 层亮灯</p><p v-else>全楼待命中 · 员工摸鱼喝茶中，派个活就开工</p></div>
         <div class="wt-sec">待我确认</div>
         <div v-for="item in waitApprovals" :key="item.floor + item.agent" class="wt-approval">
           <b>{{ item.floor }} · 需要老板确认</b>
@@ -76,12 +82,20 @@
 
     <div v-if="mobile" class="wt-mobile-bottom">
       <div class="wt-chips">
-        <button v-for="f in floors" :key="f.no" type="button" @click="openFloor(f.no)">
-          <b>{{ f.no }}</b>{{ f.short }}<em v-if="f.wait">{{ f.wait }}</em>
+        <button
+          v-for="f in floors"
+          :key="f.no"
+          type="button"
+          :class="{ 'is-active': isFloorActive(f), 'is-waiting': isFloorWaiting(f) }"
+          @click="openFloor(f.no)"
+        >
+          <b>{{ f.no }}</b>{{ f.short }}
+          <em v-if="f.wait">{{ f.wait }}</em>
+          <em v-else-if="f.running" class="run">{{ f.running }}</em>
         </button>
       </div>
       <div class="wt-sec">待我确认</div>
-      <div v-for="item in waitApprovals" :key="item.floor + item.agent" class="wt-approval">
+      <div v-for="item in waitApprovals" :key="`${item.floor}-${item.agent}-${item.task}`" class="wt-approval">
         <b>{{ item.floor }} · 需要老板确认</b><p>{{ item.task }}</p>
         <div class="wt-btns">
           <button type="button" class="yes" @click="decide('accepted', item)">接受</button>
@@ -97,9 +111,16 @@
           <button type="button" aria-label="关闭" @click="closeFloor">✕</button>
         </header>
         <p>对应模式：<code>{{ selectedFloor.route }}</code> · {{ selectedFloor.desc }}</p>
-        <div v-for="a in selectedFloor.agents" :key="a.name" class="wt-agent">
-          <b>{{ a.name }} · {{ statusLabel[a.status] }}</b><span>{{ a.task }}</span>
-        </div>
+        <template v-if="selectedFloor.tasks && selectedFloor.tasks.length">
+          <div v-for="t in selectedFloor.tasks" :key="t.id" class="wt-agent">
+            <b>{{ t.agent }} · {{ statusLabel[t.status] }}</b><span>{{ t.title }}</span>
+          </div>
+        </template>
+        <template v-else>
+          <div v-for="a in selectedFloor.agents" :key="a.name" class="wt-agent is-idle">
+            <b>{{ a.name }} · 摸鱼喝茶中</b><span>暂无任务，待命中</span>
+          </div>
+        </template>
         <textarea v-model="floorTask" rows="2" placeholder="给这一层派个活…" aria-label="给这一层派活"></textarea>
         <div class="wt-modal-actions">
           <button type="button" class="wt-primary" @click="sendAndGo">发送任务并进入</button>
@@ -111,7 +132,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   createWorkforceTowerScene,
   type TowerFloor,
@@ -143,12 +164,28 @@ const floorTask = ref('');
 let controller: TowerSceneController | null = null;
 
 const selectedFloor = computed(() => props.floors.find((f) => f.no === selected.value) || null);
-const workingCount = computed(() => props.floors.reduce(
-  (n, f) => n + f.agents.filter((a) => a.status === 'green' || a.status === 'blue').length, 0));
-const waitCount = computed(() => props.floors.reduce((n, f) => n + f.wait, 0));
-const waitApprovals = computed(() => props.floors.flatMap((f) => f.agents
-  .filter((a) => a.status === 'amber')
-  .map((a) => ({ floor: f.no, agent: a.name, task: a.task }))));
+const workingCount = computed(() => props.floors.reduce((n, f) => (
+  n + (typeof f.running === 'number' ? f.running : f.agents.filter((a) => a.status === 'green' || a.status === 'blue').length)
+), 0));
+const waitCount = computed(() => props.floors.reduce((n, f) => n + (typeof f.waiting === 'number' ? f.waiting : f.wait), 0));
+const activeFloorCount = computed(() => props.floors.filter(isFloorActive).length);
+const waitApprovals = computed(() => props.floors.flatMap((f) => {
+  const tasks = (f.tasks || []).filter((t) => t.status === 'amber');
+  if (tasks.length) return tasks.map((t) => ({ floor: f.no, agent: t.agent, task: t.title }));
+  return f.agents.filter((a) => a.status === 'amber').map((a) => ({ floor: f.no, agent: a.name, task: a.task }));
+}));
+function floorStatusClass(f: TowerFloor): string {
+  if (f.agents.some((a) => a.status === 'amber')) return 'amber';
+  if (f.agents.some((a) => a.status === 'green')) return 'green';
+  if (f.agents.some((a) => a.status === 'blue')) return 'blue';
+  return 'gray';
+}
+function isFloorActive(f: TowerFloor): boolean {
+  return typeof f.active === 'boolean' ? f.active : floorStatusClass(f) !== 'gray';
+}
+function isFloorWaiting(f: TowerFloor): boolean {
+  return (f.wait || 0) > 0 || f.agents.some((a) => a.status === 'amber');
+}
 
 function openFloor(no: string) {
   selected.value = no;
@@ -201,6 +238,8 @@ function mountScene() {
 }
 onMounted(mountScene);
 onBeforeUnmount(() => { controller?.dispose(); controller = null; });
+// 任务状态实时联动：只更新楼层灯条/员工姿态/标签，不重建场景，避免视角重置与闪烁
+watch(() => props.floors, (next) => { controller?.setFloors(next); }, { deep: true });
 </script>
 
 <style scoped>
@@ -216,7 +255,14 @@ onBeforeUnmount(() => { controller?.dispose(); controller = null; });
 .wt-floor{display:flex;align-items:center;gap:7px;width:100%;border:1px solid transparent;background:transparent;
   color:#e6eefb;border-radius:8px;padding:7px 6px;cursor:pointer;text-align:left;font-size:11.5px;white-space:nowrap}
 .wt-floor:hover,.wt-floor.on{background:var(--card);border-color:var(--line)}
-.wt-no{font-size:10px;font-weight:800;color:var(--gold);width:28px;flex:none}
+.wt-no{font-size:10px;font-weight:800;color:var(--gold);width:38px;flex:none;display:flex;align-items:center;gap:4px}
+.wt-dot{width:6px;height:6px;border-radius:50%;background:rgb(85,99,122);flex:none}
+.wt-dot.green{background:rgb(92,230,170);box-shadow:0 0 6px rgba(92,230,170,.75)}
+.wt-dot.amber{background:rgb(246,183,92);box-shadow:0 0 6px rgba(246,183,92,.8)}
+.wt-dot.blue{background:rgb(108,200,255)}
+.wt-floor.is-active .wt-meta b{color:rgba(244,249,255,1)}
+.wt-floor.is-waiting .wt-meta b{color:rgba(255,215,154,1)}
+.wt-run{background:rgba(92,230,170,.18);color:rgb(125,255,200);font-size:9px;font-weight:800;padding:1px 5px;border-radius:5px;flex:none}
 .wt-meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
 .wt-meta b{overflow:hidden;text-overflow:ellipsis}.wt-meta small{font-size:9.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
 .wt-wait{background:#f6b75c;color:#1a2030;font-size:9px;font-weight:800;padding:1px 5px;border-radius:5px;flex:none}
@@ -233,9 +279,17 @@ onBeforeUnmount(() => { controller?.dispose(); controller = null; });
   border:1px solid rgba(240,196,122,.32);background:rgba(8,16,30,.82);color:#e6eefb;border-radius:6px;
   padding:3px 6px;font-size:10px;cursor:pointer;pointer-events:auto;white-space:nowrap}
 .wt-labels :deep(.yz-tower-floor-label i){font-style:normal;color:var(--gold);font-weight:800}
+.wt-labels :deep(.yz-tower-floor-label em){font-style:normal;background:rgb(246,183,92);color:rgb(26,32,48);font-size:9px;font-weight:800;border-radius:6px;padding:0 4px;margin-left:1px}
+.wt-labels :deep(.yz-tower-floor-label[data-status="green"]){border-color:rgba(92,230,170,.55)}
+.wt-labels :deep(.yz-tower-floor-label[data-status="amber"]){border-color:rgba(246,183,92,.7)}
+.wt-labels :deep(.yz-tower-floor-label[data-status="gray"]){opacity:.6}
 .wt-hover{position:absolute;left:10px;right:10px;bottom:10px;background:rgba(10,17,30,.9);border:1px solid var(--line);
   border-radius:8px;padding:6px 10px;font-size:10.5px;pointer-events:none;z-index:5}
-.wt-hover span{display:block;color:var(--muted);margin-top:2px}
+.wt-hover-task{display:flex;align-items:center;gap:6px;color:rgb(219,232,248);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wt-hover-task i{width:6px;height:6px;border-radius:50%;background:rgb(92,230,170);flex:none}
+.wt-hover-task.amber i{background:rgb(246,183,92)}
+.wt-hover-task em{font-style:normal;margin-left:auto;color:var(--gold);font-size:9.5px;flex:none}
+.wt-hover-idle{display:block;color:var(--muted);margin-top:2px}
 .wt-command{width:288px;flex:none;border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;overflow-y:auto;padding:8px 10px}
 .wt-brief{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:9px 10px;margin-bottom:8px}
 .wt-brief b{font-size:12px;display:flex;align-items:center;gap:6px}
@@ -281,6 +335,10 @@ onBeforeUnmount(() => { controller?.dispose(); controller = null; });
   color:#e6eefb;border-radius:999px;padding:6px 10px;font-size:11px;cursor:pointer;white-space:nowrap}
 .wt-chips button b{color:var(--gold)}
 .wt-chips button em{font-style:normal;background:#f6b75c;color:#1a2030;border-radius:8px;padding:0 4px;font-size:9px}
+.wt-chips button em.run{background:rgba(92,230,170,.85);color:rgb(7,34,24)}
+.wt-chips button.is-active{border-color:rgba(92,230,170,.5)}
+.wt-chips button.is-waiting{border-color:rgba(246,183,92,.65)}
+.wt-agent.is-idle{opacity:.72}
 @media(max-width:1150px){.wt-rail,.wt-command{display:none}}
 @media(prefers-reduced-motion:reduce){.wt-mini,.wt-floor{transition:none}}
 </style>

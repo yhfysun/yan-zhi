@@ -63,7 +63,8 @@
         </div>
         <footer v-if="hoverMode" class="wf-hover-bar" aria-live="polite">
           <b>{{ hoverMode.label }}</b> · {{ hoverMode.route }} · {{ hoverMode.desc }}
-          <span>最近任务：{{ hoverRecent.length ? hoverRecent.map((r) => r.title).join(' / ') : '暂无' }}</span>
+          <span v-if="hoverActive.length">正在执行 {{ hoverActive.length }} 项：{{ hoverActive.map((r) => `${r.agent ? `${r.agent}：` : ''}${r.title}（${STATUS[r.status]}）`).join(' / ') }}</span>
+          <span v-else>暂无任务 · 静止待命中</span>
         </footer>
       </section>
 
@@ -130,7 +131,7 @@
         <div class="wf-modal-title">最近任务</div>
         <div v-if="!selectedRecent.length" class="wf-empty">该模式暂无最近任务</div>
         <div v-for="r in selectedRecent" :key="r.id || r.title" class="wf-modal-row" @click="emit('open-route', selectedMode?.route || '')">
-          <span>{{ r.title }}</span><span class="wf-rs" :class="r.status">{{ STATUS[r.status] }}</span>
+          <span>{{ r.agent ? `${r.agent}：` : '' }}{{ r.title }}</span><span class="wf-rs" :class="r.status">{{ STATUS[r.status] }}</span>
         </div>
         <textarea v-model="modalTask" rows="2" placeholder="给该模式派个活…" aria-label="给该模式派活"></textarea>
         <div class="wf-modal-actions">
@@ -191,8 +192,12 @@ let controller: WorkforceNebulaController | null = null;
 
 const selectedMode = computed(() => modeOf(selected.value));
 const hoverMode = computed(() => modeOf(hoverKey.value));
-const selectedRecent = computed(() => modeRequests(selected.value).slice(0, 3));
-const hoverRecent = computed(() => modeRequests(hoverKey.value).slice(0, 3));
+const selectedRecent = computed(() => sortActiveFirst(modeRequests(selected.value)).slice(0, 4));
+const hoverActive = computed(() => modeRequests(hoverKey.value).filter((r) => r.status !== 'done').slice(0, 3));
+const activitySignature = computed(() => requests.value.map((r) => `${r.id || r.title}:${r.mode}:${r.status}`).join('|'));
+function sortActiveFirst(list: WorkforceRequestLike[]): WorkforceRequestLike[] {
+  return [...list.filter((r) => r.status !== 'done'), ...list.filter((r) => r.status === 'done')];
+}
 
 function modeOf(key: string): WorkforceModeMeta | undefined {
   return modes.value.find((m) => m.key === key);
@@ -253,7 +258,8 @@ function mountScene() {
 onMounted(mountScene);
 onBeforeUnmount(() => { controller?.dispose(); controller = null; });
 watch(() => props.mobile, () => requestAnimationFrame(mountScene));
-watch(() => props.requests, () => requestAnimationFrame(mountScene), { deep: true });
+// 只在活动状态真正变化（任务新增/开始/结束/待确认）时重建星云，避免消息流更新导致视角反复重置
+watch(activitySignature, () => requestAnimationFrame(mountScene));
 </script>
 
 <style scoped>

@@ -101,7 +101,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { api } from '../../api/client';
-import { ALL_WORKFORCE_MODES, MOBILE_WORKFORCE_MODE_SET } from '../../utils/workforce-modes';
+import { buildNebulaRequests, buildTowerFloors } from '../../utils/workforce-runtime';
 import WorkforceTower from './WorkforceTower.vue';
 import WorkforceNebula from './WorkforceNebula.vue';
 import PageHeader from '../common/PageHeader.vue';
@@ -112,8 +112,11 @@ export interface OfficeTaskLike {
   id: string;
   title?: string;
   mode?: string;
+  modes?: string[] | null;
+  agentId?: string | null;
   updatedAt?: number;
   createdAt?: number;
+  taskPlan?: { steps?: Array<{ status?: string }> } | null;
 }
 
 const props = defineProps<{
@@ -145,50 +148,11 @@ const category = ref<string>('');
 const events = ref<Record<string, any>[]>([]);
 const loading = ref(false);
 
-/** 七层 → 真实模式映射（路由/描述统一从 BUILD_MODE_DEFS 派生，不硬编码） */
-const FLOOR_DEFS: { no: string; name: string; short: string; modeKey: string; roles: [string, string] }[] = [
-  { no: '7F', name: '平台与连接', short: '平台连接', modeKey: 'dev', roles: ['模型调度员', '连接管理员'] },
-  { no: '6F', name: '知识与学习', short: '知识学习', modeKey: 'learning', roles: ['单词教练', '阅读助教'] },
-  { no: '5F', name: '内容与资料', short: '内容资料', modeKey: 'design-studio', roles: ['文档撰稿人', '笔记管家'] },
-  { no: '4F', name: '业务模式', short: '业务模式', modeKey: 'novel', roles: ['小说主笔', '设计师'] },
-  { no: '3F', name: '工程与数据', short: '工程数据', modeKey: 'qa', roles: ['代码工程师', '审查员'] },
-  { no: '2F', name: '协同与自动化', short: '协同自动', modeKey: 'wf', roles: ['自动化专员', '日程秘书'] },
-  { no: '1F', name: '办公总管', short: '办公总管', modeKey: 'office', roles: ['总管', '验收员'] },
-];
+/** 真实任务 → 七层大楼：22 模式全归属、真实角色名、运行/待确认/摸鱼三态（见 workforce-runtime.ts） */
+const towerFloors = computed<TowerFloor[]>(() => buildTowerFloors(props.tasks, props.runningIds, props.waitingIds));
 
-/** 真实任务 → 楼层员工状态；没有任务时全部待命，不造本地假审批与假请求 */
-const towerFloors = computed<TowerFloor[]>(() => {
-  const defs = props.mobile
-    ? FLOOR_DEFS.filter((d) => MOBILE_WORKFORCE_MODE_SET.has(d.modeKey))
-    : FLOOR_DEFS;
-  return defs.map((d) => {
-    const mode = ALL_WORKFORCE_MODES.find((m) => m.key === d.modeKey);
-    const tasks = props.tasks.filter((t) => t.mode === d.modeKey || (t.title || '').includes(mode?.short || ''));
-    const running = tasks.filter((t) => props.runningIds.has(t.id));
-    const waiting = tasks.filter((t) => props.waitingIds.has(t.id));
-    return {
-      no: d.no, name: d.name, short: d.short,
-      route: mode?.route || '/chat',
-      desc: mode?.desc || '',
-      wait: waiting.length,
-      agents: d.roles.map((role, i) => ({
-        name: role,
-        status: (waiting[i] ? 'amber' : running[i] ? 'green' : 'gray') as TowerFloor['agents'][number]['status'],
-        task: waiting[i]?.title || running[i]?.title || '待命',
-      })),
-    };
-  });
-});
-
-/** 真实任务 → 星云请求流（无任务时星体按真实待命态呈现，不造本地假请求） */
-const nebulaRequests = computed(() =>
-  props.tasks.map((t) => ({
-    id: t.id,
-    mode: t.mode || 'office',
-    title: t.title || '',
-    status: (props.waitingIds.has(t.id) ? 'wait' : props.runningIds.has(t.id) ? 'run' : 'done') as 'run' | 'wait' | 'queue' | 'done',
-  })),
-);
+/** 真实任务 → 星云请求流（有任务点亮活动，无任务暗淡静止；不造本地假请求） */
+const nebulaRequests = computed(() => buildNebulaRequests(props.tasks, props.runningIds, props.waitingIds));
 
 const ideas = computed(() => {
   const waiting = props.tasks.filter((t) => props.waitingIds.has(t.id)).slice(0, 3);

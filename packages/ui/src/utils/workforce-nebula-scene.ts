@@ -20,6 +20,8 @@ export interface WorkforceRequestLike {
   mode: string;
   title: string;
   status: 'run' | 'wait' | 'queue' | 'done';
+  /** 执行智能体角色名（来自 mode-teams；hover 显示「谁在做什么」） */
+  agent?: string;
 }
 
 export interface WorkforceNebulaOptions {
@@ -46,7 +48,12 @@ interface SceneNode {
   group: THREE.Group;
   hit: THREE.Mesh;
   ring: THREE.Mesh;
+  material: THREE.MeshStandardMaterial;
   label: HTMLElement;
+  /** 有真实活动任务 = 点亮活动；无任务 = 暗淡静止 */
+  active: boolean;
+  waiting: boolean;
+  restPos: { x: number; y: number; z: number };
 }
 
 interface Packet {
@@ -216,7 +223,7 @@ export function createWorkforceNebulaScene(
   const physics: NebulaPhysicsState = createNebulaPhysicsState();
   const nodes: SceneNode[] = [];
   const hitMeshes: THREE.Mesh[] = [];
-  const vehicles: { group: THREE.Group; model: THREE.Group; radius: number; speed: number; phase: number }[] = [];
+  const vehicles: { group: THREE.Group; model: THREE.Group; radius: number; speed: number; phase: number; angle: number }[] = [];
   const flowDots: { mesh: THREE.Mesh; radius: number; phase: number }[] = [];
   const flashes: Flash[] = [];
   const loader = new THREE.TextureLoader();
@@ -234,27 +241,31 @@ export function createWorkforceNebulaScene(
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = 4;
     textures.push(texture);
+    const cnt = activeCounts[m.key] || 0;
+    const hasActivity = cnt > 0;
+    const hasWait = requests.some((r) => r.mode === m.key && r.status === 'wait');
     const material = new THREE.MeshStandardMaterial({
-      color: 0xffffff, map: texture, roughness: 0.82, metalness: 0.04,
-      emissive: 0x1a1a1a, emissiveIntensity: 0.32, emissiveMap: texture,
+      color: hasActivity ? 0xffffff : 0x9aa8bd,
+      map: texture, roughness: hasActivity ? 0.78 : 0.9, metalness: 0.04,
+      emissive: hasActivity ? (hasWait ? 0xffb45c : 0x7fd4ff) : 0x0a0f18,
+      emissiveIntensity: hasActivity ? 0.46 : 0.08, emissiveMap: texture,
     });
     const hit = new THREE.Mesh(new THREE.SphereGeometry(body.radius, 32, 24), material);
     hit.userData.mode = m.key;
     group.add(hit);
     hitMeshes.push(hit);
 
-    const cnt = activeCounts[m.key] || 0;
-    const hasWait = requests.some((r) => r.mode === m.key && r.status === 'wait');
-    const ringCol = hasWait ? 0xf0a83a : cnt ? 0x3dd090 : 0x6f85a8;
+    const ringCol = hasWait ? 0xf0a83a : hasActivity ? 0x3dd090 : 0x6f85a8;
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(body.radius * 1.22, body.radius * 1.28, 48),
       new THREE.MeshBasicMaterial({
-        color: ringCol, opacity: 0.38, transparent: true,
+        color: ringCol, opacity: hasActivity ? 0.55 : 0.06, transparent: true,
         side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
       }),
     );
     ring.rotation.x = Math.PI / 2.3;
     group.add(ring);
+    if (!hasActivity) group.scale.setScalar(0.97);
 
     const kind = (['plane', 'satellite', 'carrier'] as const)[i % 3];
     const model = kind === 'plane' ? makePlane() : kind === 'carrier' ? makeCarrier() : makeSatellite();
@@ -271,9 +282,10 @@ export function createWorkforceNebulaScene(
       group: vg, model, radius: vr,
       speed: (kind === 'plane' ? 0.55 : kind === 'carrier' ? 0.32 : 0.48) * (1 + (i % 3) * 0.1),
       phase: i * 1.7,
+      angle: 0,
     });
 
-    if (cnt > 0) {
+    if (hasActivity) {
       const dot = new THREE.Mesh(
         new THREE.SphereGeometry(0.085, 8, 6),
         new THREE.MeshBasicMaterial({
@@ -290,13 +302,19 @@ export function createWorkforceNebulaScene(
       'position:absolute;display:flex;align-items:center;gap:5px;transform:translate(-50%,-50%);' +
       'padding:2px 7px;border-radius:999px;background:rgba(8,14,26,.78);border:1px solid rgba(150,180,225,.22);' +
       'color:#e6eefb;font-size:10.5px;font-weight:650;white-space:nowrap;pointer-events:auto;cursor:pointer;';
-    label.innerHTML = `<i style="width:6px;height:6px;border-radius:50%;background:${modeAccentColor(i)};flex:none"></i><span>${m.short}</span>`;
+    if (hasActivity) label.style.borderColor = hasWait ? 'rgba(240,168,58,.65)' : 'rgba(92,230,160,.6)';
+    label.style.opacity = hasActivity ? '1' : '.62';
+    label.innerHTML = `<i style="width:6px;height:6px;border-radius:50%;background:${hasActivity ? (hasWait ? '#f0a83a' : '#3dd090') : modeAccentColor(i)};flex:none"></i><span>${m.short}</span>`;
     label.setAttribute('aria-label', `${m.label} ${m.route}`);
     label.addEventListener('click', () => onSelectMode?.(m.key));
     label.addEventListener('mouseenter', (e) => showTip(e, m.key));
-    label.addEventListener('mouseleave', hideTip);
+    label.addEventListener('mouseleave', () => { labelHoverKey = ''; hideTip(); });
     labelHost.appendChild(label);
-    nodes.push({ mode: m, body, group, hit, ring, label });
+    nodes.push({
+      mode: m, body, group, hit, ring, material, label,
+      active: hasActivity, waiting: hasWait,
+      restPos: { x: body.pos.x, y: body.pos.y, z: body.pos.z },
+    });
   });
 
   // 星云核心（请求分发源，不是太阳）
@@ -311,9 +329,9 @@ export function createWorkforceNebulaScene(
   );
   cloud.add(coreGlow);
 
-  // 请求包严格来自真实请求；无请求时不生成假包
+  // 请求包严格来自真实活动请求（run/wait/queue）；已完成任务不发包，无活动时不生成假包
   const packets: Packet[] = [];
-  requests.slice(0, 14).forEach((r, i) => {
+  requests.filter((r) => r.status !== 'done').slice(0, 14).forEach((r, i) => {
     const target = nodes.find((n) => n.mode.key === r.mode);
     if (!target) return;
     const dot = new THREE.Mesh(
@@ -343,26 +361,40 @@ export function createWorkforceNebulaScene(
     flashes.push({ mesh, life: 0 });
   }
 
-  function showTip(e: MouseEvent, key: string) {
+  let labelHoverKey = '';
+  let canvasHoverKey = '';
+  const STATUS_TEXT = { run: '执行中', wait: '待确认', queue: '排队中', done: '已完成' } as const;
+  function showTipAt(key: string, clientX: number, clientY: number, e?: MouseEvent) {
     const node = nodes.find((n) => n.mode.key === key);
     if (!node) return;
-    const rs = requests.filter((r) => r.mode === key).slice(0, 3);
-    const statusText = { run: '执行中', wait: '待确认', queue: '排队中', done: '已完成' };
-    const recent = rs.length
-      ? rs.map((r) => `<div style="margin-top:3px">· ${escapeHtml(r.title)} <span style="color:${r.status === 'wait' ? '#f0a83a' : r.status === 'done' ? '#3dd090' : '#5b9cf6'}">${statusText[r.status]}</span></div>`).join('')
-      : '<div style="margin-top:3px">· 暂无最近任务</div>';
+    const all = requests.filter((r) => r.mode === key);
+    const active = all.filter((r) => r.status !== 'done');
+    const colorOf = (s: WorkforceRequestLike['status']) => (s === 'wait' ? '#f0a83a' : s === 'done' ? '#7f8fa8' : '#3dd090');
+    const activeRows = active.slice(0, 4)
+      .map((r) => `<div style="margin-top:3px">· ${r.agent ? `${escapeHtml(r.agent)}：` : ''}${escapeHtml(r.title)} <span style="color:${colorOf(r.status)}">${STATUS_TEXT[r.status]}</span></div>`)
+      .join('');
+    const body = active.length
+      ? `<div style="margin-top:6px;color:#a9b9d4;font-weight:700">正在执行 ${active.length} 项</div>${activeRows}`
+      : '<div style="margin-top:6px;color:#8d9bb2">暂无任务 · 静止待命中</div>';
     tip.innerHTML = `<b>${escapeHtml(node.mode.label)} · ${escapeHtml(node.mode.short)}</b><br>${escapeHtml(node.mode.route)} · ${escapeHtml(node.mode.desc)}`
-      + `<div style="margin-top:6px;color:#a9b9d4;font-weight:700">最近任务</div>${recent}`
-      + '<div style="margin-top:6px;font-size:9.5px;color:#8d9bb2">单击星体 → 发送任务并跳转</div>';
+      + body
+      + '<div style="margin-top:6px;font-size:9.5px;color:#8d9bb2">单击星体 → 查看 / 派活</div>';
     tip.style.display = 'block';
     const b = host.getBoundingClientRect();
-    tip.style.left = `${Math.min(Math.max(8, e.clientX - b.left + 10), Math.max(8, b.width - 290))}px`;
-    tip.style.top = `${Math.max(50, e.clientY - b.top - 90)}px`;
+    tip.style.left = `${Math.min(Math.max(8, clientX - b.left + 10), Math.max(8, b.width - 290))}px`;
+    tip.style.top = `${Math.max(50, clientY - b.top - 90)}px`;
     onHoverMode?.(key, e);
+  }
+  function showTip(e: MouseEvent, key: string) {
+    labelHoverKey = key;
+    showTipAt(key, e.clientX, e.clientY, e);
   }
   function hideTip() {
     tip.style.display = 'none';
     onHoverMode?.(null);
+  }
+  function hideIfFree() {
+    if (!labelHoverKey && !canvasHoverKey) hideTip();
   }
 
   let theta = 0.25, phi = 0.22, radius = 47, showFlow = true;
@@ -448,9 +480,30 @@ export function createWorkforceNebulaScene(
     const hit = ray.intersectObjects(hitMeshes, false)[0];
     if (hit) onSelectMode?.(String(hit.object.userData.mode));
   };
+  /** 悬停星体本体也能看「正在运行的智能体在执行什么任务」（不只在标签上） */
+  const onCanvasMove = (e: PointerEvent) => {
+    if (dragging) return;
+    const b = renderer.domElement.getBoundingClientRect();
+    ptr.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1);
+    ray.setFromCamera(ptr, camera);
+    const hit = ray.intersectObjects(hitMeshes, false)[0];
+    if (hit) {
+      canvasHoverKey = String(hit.object.userData.mode);
+      showTipAt(canvasHoverKey, e.clientX, e.clientY);
+    } else if (canvasHoverKey) {
+      canvasHoverKey = '';
+      hideIfFree();
+    }
+  };
+  const onCanvasLeave = () => {
+    canvasHoverKey = '';
+    hideIfFree();
+  };
   renderer.domElement.addEventListener('pointerdown', onPointerDown);
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
+  renderer.domElement.addEventListener('pointermove', onCanvasMove);
+  renderer.domElement.addEventListener('pointerleave', onCanvasLeave);
   renderer.domElement.addEventListener('wheel', onWheel, { passive: true });
   renderer.domElement.addEventListener('click', onClick);
   const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => resize()) : null;
@@ -467,15 +520,30 @@ export function createWorkforceNebulaScene(
     const t = clock.elapsedTime;
     const prevCollisions = physics.collisions;
     const prevBounces = physics.boundaryBounces;
-    const result = stepNebulaPhysics(bodies, physics, dt, t);
+    const anyActive = nodes.some((n) => n.active);
+    const result = anyActive
+      ? stepNebulaPhysics(bodies, physics, dt, t)
+      : { collisions: physics.collisions, boundaryBounces: physics.boundaryBounces, avgSpeed: 0, settled: true, lastCollision: physics.lastCollision };
     core.rotation.y += dt * 0.35;
     core.rotation.x += dt * 0.18;
     coreGlow.scale.setScalar(1 + Math.sin(t * 1.5) * 0.08);
     nodes.forEach((n, i) => {
-      n.group.position.set(n.body.pos.x, n.body.pos.y, n.body.pos.z);
-      n.hit.rotation.y += dt * 0.1;
-      (n.ring.material as THREE.MeshBasicMaterial).opacity = result.settled ? 0.24 : 0.38;
-      void i;
+      const body = bodies[i];
+      if (n.active) {
+        n.group.position.set(body.pos.x, body.pos.y, body.pos.z);
+        n.hit.rotation.y += dt * 0.16;
+        n.material.emissiveIntensity = (n.waiting ? 0.55 : 0.46) + (0.5 + Math.sin(t * 2.1 + i) * 0.2) * 0.22;
+        n.group.scale.setScalar(1 + Math.sin(t * 1.9 + i) * 0.025);
+        (n.ring.material as THREE.MeshBasicMaterial).opacity = 0.44 + Math.sin(t * 2.3 + i) * 0.16;
+      } else {
+        // 无任务星球：静止在待命位置，不旋转、不发光、光环熄灭
+        body.pos.x = n.restPos.x; body.pos.y = n.restPos.y; body.pos.z = n.restPos.z;
+        body.vel.x = 0; body.vel.y = 0; body.vel.z = 0;
+        n.group.position.set(n.restPos.x, n.restPos.y, n.restPos.z);
+        n.material.emissiveIntensity = 0.08;
+        n.group.scale.setScalar(0.97);
+        (n.ring.material as THREE.MeshBasicMaterial).opacity = 0.05;
+      }
     });
     if (physics.collisions > prevCollisions) {
       const a = nodes.find((n) => n.mode.key === physics.lastCollision.split(' ↔ ')[0]);
@@ -486,9 +554,11 @@ export function createWorkforceNebulaScene(
       const n = nodes[Math.floor(t) % nodes.length];
       if (n) addFlash(n.group.position.clone(), 0x7cc0ff);
     }
-    vehicles.forEach((v) => {
-      v.group.rotation.y = -t * v.speed - v.phase;
-      v.model.position.set(v.radius, Math.sin(t + v.phase) * 0.08, 0);
+    vehicles.forEach((v, idx) => {
+      const active = nodes[idx]?.active ?? false;
+      if (active) v.angle += dt * v.speed;
+      v.group.rotation.y = -v.angle - v.phase;
+      v.model.position.set(v.radius, active ? Math.sin(t + v.phase) * 0.08 : 0, 0);
     });
     flowDots.forEach((d) => {
       const a = t * 0.55 + d.phase;
@@ -572,6 +642,8 @@ export function createWorkforceNebulaScene(
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('pointermove', onCanvasMove);
+      renderer.domElement.removeEventListener('pointerleave', onCanvasLeave);
       renderer.domElement.removeEventListener('wheel', onWheel);
       renderer.domElement.removeEventListener('click', onClick);
       scene.traverse((obj) => {

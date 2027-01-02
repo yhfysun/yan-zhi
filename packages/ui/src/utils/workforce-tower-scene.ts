@@ -10,7 +10,23 @@ import { towerWalkState } from './workforce-tower-walk';
  * 关键口径：全楼不使用暗窗/亮窗假贴图，玻璃幕墙半透明，直接看到楼板、工位、屏幕与员工。
  */
 export interface TowerAgent { name: string; status: 'green' | 'amber' | 'blue' | 'gray'; task: string }
-export interface TowerFloor { no: string; name: string; short: string; route: string; desc: string; wait: number; agents: TowerAgent[] }
+export interface TowerTaskBrief {
+  id: string;
+  title: string;
+  status: 'green' | 'amber' | 'blue';
+  agent: string;
+  modeKey?: string;
+}
+export interface TowerFloor {
+  no: string; name: string; short: string; route: string; desc: string; wait: number; agents: TowerAgent[];
+  /** 楼层是否有真实活动任务（false = 全员摸鱼喝茶待命） */
+  active?: boolean;
+  /** 真实运行中任务数 / 待确认任务数（可超过 2 名可视化员工） */
+  running?: number;
+  waiting?: number;
+  /** 该层全部活动任务摘要，供 hover/弹窗展示「谁在做什么」 */
+  tasks?: TowerTaskBrief[];
+}
 export interface TowerSceneOptions {
   host: HTMLElement;
   labelHost: HTMLElement;
@@ -25,6 +41,8 @@ export interface TowerSceneController {
   readonly workerCount: number;
   setDay: (v: boolean) => void;
   setCutaway: (v: boolean) => void;
+  /** 任务状态实时变化时只更新状态/灯光/员工姿态，不重建场景、不重置视角 */
+  setFloors: (floors: TowerFloor[]) => void;
   focusFloor: (no: string) => void;
   resetView: () => void;
   resize: () => void;
@@ -359,6 +377,20 @@ function buildFloorInterior(g: THREE.Group, y: number, floorIdx: number, w: numb
 
 export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneController {
   const { host, labelHost, vrmBase = '/vrm/', vrmBuffers = null, floors = [], onSelectFloor, onHoverFloor } = opts;
+  let liveFloors: TowerFloor[] = floors.slice();
+  const floorStatus = (f: TowerFloor | undefined): TowerAgent['status'] => {
+    const list = f?.agents || [];
+    if (list.some((a) => a.status === 'amber')) return 'amber';
+    if (list.some((a) => a.status === 'green')) return 'green';
+    if (list.some((a) => a.status === 'blue')) return 'blue';
+    return 'gray';
+  };
+  const hasLiveActivity = (list: TowerFloor[]): boolean => list.some((f) => (
+    (f.running || 0) + (f.waiting || 0) > 0
+    || (f.tasks || []).length > 0
+    || (f.agents || []).some((a) => a.status !== 'gray')
+  ));
+  let activityTarget = hasLiveActivity(liveFloors) ? 1 : 0;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xcfe4f5);
   scene.fog = new THREE.FogExp2(0xd6e9f7, 0.0055);
@@ -419,7 +451,7 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
   const glassLight = makeGlassMat(0.32);
   const glassMats = [glass, glassLight];
 
-  const floorWindows: { mesh: THREE.Mesh; base: number; phase: number }[] = [];
+  const floorWindows: { mesh: THREE.Mesh; base: number; phase: number; floorIdx?: number }[] = [];
   const dataStreams: { mesh: THREE.Mesh; minY: number; maxY: number; phase: number; speed: number }[] = [];
   const beacons: { mesh: THREE.Mesh; phase: number }[] = [];
   const floorCount = Math.max(7, Math.ceil(floors.length / 2));
@@ -542,7 +574,7 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
       // 楼层状态细条挂在楼板边梁上（不遮窗）
       const stBar = new THREE.Mesh(new THREE.BoxGeometry(seg.width - 0.7, 0.035, 0.03), glowMat(STATUS_COLOR[st], 0.85));
       stBar.position.set(0, y + FLOOR_H - 0.16, seg.depth / 2 + 0.11); sg.add(stBar);
-      floorWindows.push({ mesh: stBar, base: STATUS_COLOR[st], phase: f * 0.8 + si });
+      floorWindows.push({ mesh: stBar, base: STATUS_COLOR[st], phase: f * 0.8 + si, floorIdx });
       metas.unshift({ y: segY + y + FLOOR_H / 2, segW: seg.width, cx });
     }
     // 退台露台：浅石材女儿墙 + 局部绿化（不用整片绿板）
@@ -587,7 +619,7 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
     buildFloorInterior(eastSeg0, y, Math.min(floors.length - 1, 4 + f), 5.0, 4.0, ceilMat);
     const stBar = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.035, 0.03), glowMat(STATUS_COLOR.blue, 0.8));
     stBar.position.set(0, y + FLOOR_H - 0.16, 2.08); eastSeg0.add(stBar);
-    floorWindows.push({ mesh: stBar, base: STATUS_COLOR.blue, phase: f + 4 });
+    floorWindows.push({ mesh: stBar, base: STATUS_COLOR.blue, phase: f + 4, floorIdx: Math.min(floors.length - 1, 4 + f) });
   }
   const eastUpperH = FLOOR_H * 2;
   const eastSeg1 = addGlassVolume(eastG, EAST_X - 0.5, eastBaseH, -0.8, 4.3, eastUpperH, 3.6, 2, { glassMat: glassLight });
@@ -596,7 +628,7 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
     buildFloorInterior(eastSeg1, y, Math.min(floors.length - 1, 2 + f), 4.3, 3.6, ceilMat);
     const stBar = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.035, 0.03), glowMat(STATUS_COLOR.green, 0.8));
     stBar.position.set(0, y + FLOOR_H - 0.16, 1.88); eastSeg1.add(stBar);
-    floorWindows.push({ mesh: stBar, base: STATUS_COLOR.green, phase: f + 8 });
+    floorWindows.push({ mesh: stBar, base: STATUS_COLOR.green, phase: f + 8, floorIdx: Math.min(floors.length - 1, 2 + f) });
   }
   const eastRoofLawn = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 2.8), mat(0x4a9860, { roughness: 0.92 }));
   eastRoofLawn.rotation.x = -Math.PI / 2; eastRoofLawn.position.set(EAST_X - 0.5, eastBaseH + eastUpperH + 0.24, -0.8); eastG.add(eastRoofLawn);
@@ -977,17 +1009,15 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
     drones.push({ mesh: d, radius: 12 + i * 1.8, y: 8 + i * 3.2, speed: 0.16 + i * 0.035, phase: i * 1.6 });
   }
 
-  // 楼层热点标签
+  // 楼层热点标签（数据动态更新：楼层状态/任务数实时反映到标签）
   const floorLabels: { el: HTMLButtonElement; floor: TowerFloor; idx: number }[] = [];
   if (labelHost) {
     floors.forEach((f, i) => {
       const el = document.createElement('button');
       el.type = 'button';
       el.className = 'yz-tower-floor-label';
-      el.setAttribute('aria-label', `${f.name} ${f.route || ''}`);
-      el.innerHTML = `<i>${f.no}</i><span>${f.short || f.name}</span>`;
-      el.addEventListener('click', () => onSelectFloor?.(f.no));
-      el.addEventListener('mouseenter', (e) => onHoverFloor?.(f, e));
+      el.addEventListener('click', () => onSelectFloor?.(liveFloors[i]?.no || f.no));
+      el.addEventListener('mouseenter', (e) => onHoverFloor?.(liveFloors[i] || null, e));
       el.addEventListener('mouseleave', () => onHoverFloor?.(null));
       labelHost.appendChild(el);
       floorLabels.push({ el, floor: f, idx: i });
@@ -1030,14 +1060,24 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
     const bob = walking ? Math.abs(Math.sin(stride)) * 0.06 * amp : 0;
     const sway = walking ? Math.sin(stride) * 0.06 * amp : 0;
     if (root.userData.mode === 'sit') {
+      const waitRaise = status === 'amber';
       if (hip) { hip.rotation.x = -1.25; hip.position.y = hip.userData.baseY; }
       if (lLeg) lLeg.rotation.x = -1.35;
       if (rLeg) rLeg.rotation.x = -1.35;
       if (lKnee) lKnee.rotation.x = 1.3;
       if (rKnee) rKnee.rotation.x = 1.3;
-      if (lArm) lArm.rotation.x = -0.75 + Math.sin(t * 9 + phase) * 0.12;
-      if (rArm) rArm.rotation.x = -0.75 + Math.cos(t * 9 + phase) * 0.12;
+      if (lArm) lArm.rotation.x = waitRaise ? -0.35 : -0.75 + Math.sin(t * 9 + phase) * 0.12;
+      if (rArm) rArm.rotation.x = waitRaise ? -1.75 + Math.sin(t * 3.2 + phase) * 0.12 : -0.75 + Math.cos(t * 9 + phase) * 0.12;
       if (spine) spine.rotation.x = 0.12 + Math.sin(t * 2 + phase) * 0.02;
+      if (parts) {
+        parts.body.position.y = 0;
+        parts.body.rotation.x = 0.12;
+        parts.body.rotation.z = 0;
+        parts.lLeg.rotation.x = -1.35;
+        parts.rLeg.rotation.x = -1.35;
+        parts.lArm.rotation.x = waitRaise ? -0.35 : -0.85 + Math.sin(t * 9 + phase) * 0.12;
+        parts.rArm.rotation.x = waitRaise ? -1.7 + Math.sin(t * 3.2 + phase) * 0.1 : -0.85 + Math.cos(t * 9 + phase) * 0.12;
+      }
     } else if (walking) {
       if (hip) { hip.rotation.x = 0.08 * amp; hip.position.y = hip.userData.baseY + bob; }
       if (lLeg) lLeg.rotation.x = s * 0.85;
@@ -1055,6 +1095,28 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
         parts.rLeg.rotation.x = -s * 0.85;
         parts.lArm.rotation.x = -s * 0.7;
         parts.rArm.rotation.x = s * 0.7;
+      }
+    } else if (status === 'gray') {
+      // 摸鱼喝茶：无任务时在休憩区放松（后仰慢晃 + 端杯抿一口 + 偶尔伸懒腰），不是机械待机
+      const sip = Math.max(0, Math.sin(t * 0.75 + phase));
+      const lift = sip > 0.55 ? Math.pow((sip - 0.55) / 0.45, 2) : 0;
+      const stretch = Math.max(0, Math.sin(t * 0.32 + phase * 2));
+      if (hip) { hip.rotation.x = -0.06 + Math.sin(t * 0.6 + phase) * 0.03; hip.position.y = hip.userData.baseY; }
+      if (lLeg) lLeg.rotation.x = 0.05;
+      if (rLeg) rLeg.rotation.x = -0.05;
+      if (lKnee) lKnee.rotation.x = 0.06;
+      if (rKnee) rKnee.rotation.x = 0.06;
+      if (lArm) lArm.rotation.x = -0.16 - lift * 1.5 + Math.sin(t * 0.6 + phase) * 0.05;
+      if (rArm) rArm.rotation.x = -0.1 - lift * 1.85 - stretch * 0.22;
+      if (spine) spine.rotation.x = -0.06 + Math.sin(t * 0.5 + phase) * 0.035;
+      if (parts) {
+        parts.body.position.y = 0;
+        parts.body.rotation.x = -0.05 + Math.sin(t * 0.5 + phase) * 0.03;
+        parts.body.rotation.z = Math.sin(t * 0.4 + phase) * 0.04;
+        parts.lLeg.rotation.x = 0.05;
+        parts.rLeg.rotation.x = -0.05;
+        parts.lArm.rotation.x = -0.16 - lift * 1.5;
+        parts.rArm.rotation.x = -0.1 - lift * 1.85 - stretch * 0.22;
       }
     } else {
       if (hip) { hip.rotation.x = 0; hip.position.y = hip.userData.baseY; }
@@ -1079,25 +1141,38 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
   }
 
   function workerSpots() {
-    const spots: { x: number; y: number; z: number; mode: string; status: string; idx: number; span?: number }[] = [];
-    const pushSpot = (x: number, y: number, z: number, mode: 'sit' | 'stand' | 'walk', status: string, span?: number) => {
-      spots.push({ x, y, z, mode, status, idx: spots.length, ...(span !== undefined ? { span } : {}) });
+    const spots: {
+      x: number; y: number; z: number; mode: string; status: string; idx: number;
+      span?: number; floorIdx: number; slot: number; ambient?: string;
+    }[] = [];
+    const pushSpot = (
+      x: number, y: number, z: number, mode: 'sit' | 'stand' | 'walk', status: string,
+      floorIdx: number, slot: number, span?: number, ambient?: string,
+    ) => {
+      spots.push({
+        x, y, z, mode, status, idx: spots.length, floorIdx, slot,
+        ...(span !== undefined ? { span } : {}),
+        ...(ambient ? { ambient } : {}),
+      });
     };
     metas.forEach((meta, idx) => {
       const f = floors[idx];
-      const agent = (f?.agents || [])[0] || { status: 'gray' };
-      pushSpot(meta.cx - 0.9, meta.y - FLOOR_H / 2 + 0.04, 0.8, agent.status === 'gray' ? 'stand' : 'sit', agent.status);
-      pushSpot(meta.cx + 0.9, meta.y - FLOOR_H / 2 + 0.04, 0.8, 'stand', (f?.agents || [])[1]?.status || 'green');
+      const agent0 = (f?.agents || [])[0] || { status: 'gray' };
+      const agent1 = (f?.agents || [])[1] || { status: 'gray' };
+      pushSpot(meta.cx - 0.9, meta.y - FLOOR_H / 2 + 0.04, 0.8, agent0.status === 'gray' ? 'stand' : 'sit', agent0.status, idx, 0);
+      pushSpot(meta.cx + 0.9, meta.y - FLOOR_H / 2 + 0.04, 0.8, agent1.status === 'gray' ? 'stand' : 'sit', agent1.status, idx, 1);
     });
     for (let i = 0; i < 4; i++) {
-      const f = floors[Math.min(floors.length - 1, 2 + i)];
+      const fi = Math.min(floors.length - 1, 2 + i);
+      const f = floors[fi];
       const y = LOBBY_H + (i % 2) * FLOOR_H;
-      pushSpot(EAST_X + (i % 2 ? -0.7 : 0.7), y + 0.04, 0.5, f?.agents?.[0]?.status === 'gray' ? 'stand' : 'sit', f?.agents?.[0]?.status || 'blue');
+      pushSpot(EAST_X + (i % 2 ? -0.7 : 0.7), y + 0.04, 0.5, f?.agents?.[0]?.status === 'gray' ? 'stand' : 'sit', f?.agents?.[0]?.status || 'gray', fi, 0);
     }
-    pushSpot(atriumX - 1.2, 0.1, 1.4, 'stand', 'green');
-    pushSpot(atriumX + 1.2, LOBBY_H + 0.04, 1.2, 'stand', 'amber');
-    pushSpot(-3.2, 0.1, 8.8, 'walk', 'green', 1.6);
-    pushSpot(3.6, 0.1, 13.5, 'walk', 'blue', 1.4);
+    // 公共区域/园区员工：全楼有任务时才上岗，全楼空闲时一起摸鱼喝茶
+    pushSpot(atriumX - 1.2, 0.1, 1.4, 'stand', 'gray', -1, 0, undefined, 'green');
+    pushSpot(atriumX + 1.2, LOBBY_H + 0.04, 1.2, 'stand', 'gray', -1, 1, undefined, 'amber');
+    pushSpot(-3.2, 0.1, 8.8, 'walk', 'gray', -1, 2, 1.6, 'green');
+    pushSpot(3.6, 0.1, 13.5, 'walk', 'gray', -1, 3, 1.4, 'blue');
     return spots;
   }
 
@@ -1110,6 +1185,46 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
     c.userData = { ...s, chibiParts: c.userData.chibiParts, phase: s.idx * 1.3, baseX: s.x, isPlaceholder: true };
     scene.add(c); workers.push(c);
   });
+
+  /** 任务状态实时同步：员工姿态/mode、楼层灯条、标签、飞行器/车流活动度（不重建场景） */
+  function applyFloors(next: TowerFloor[]) {
+    liveFloors = Array.isArray(next) ? next.slice() : [];
+    const anyActive = hasLiveActivity(liveFloors);
+    activityTarget = anyActive ? 1 : 0;
+    floorWindows.forEach((fw) => {
+      if (fw.floorIdx == null) return;
+      const st = floorStatus(liveFloors[fw.floorIdx]);
+      fw.base = STATUS_COLOR[st];
+      (fw.mesh.material as THREE.MeshBasicMaterial).color.setHex(STATUS_COLOR[st]);
+    });
+    floorLabels.forEach((item, i) => {
+      const f = liveFloors[i];
+      if (!f) return;
+      item.floor = f;
+      const st = floorStatus(f);
+      item.el.dataset.status = st;
+      item.el.setAttribute('aria-label', `${f.no} ${f.name} · ${st === 'gray' ? '待命中' : st === 'amber' ? `${f.wait || 1} 件待确认` : '工作中'}`);
+      const activeCount = (f.running || 0) + (f.waiting || 0);
+      item.el.innerHTML = `<i>${f.no}</i><span>${f.short || f.name}</span>${activeCount ? `<em>${activeCount}</em>` : ''}`;
+    });
+    workers.forEach((w) => {
+      const fi = Number(w.userData.floorIdx ?? -1);
+      if (fi >= 0) {
+        const f = liveFloors[fi];
+        const slot = Number(w.userData.slot ?? 0);
+        const agent = f?.agents?.[slot];
+        const st = agent?.status || floorStatus(f);
+        w.userData.status = st;
+        w.userData.task = agent?.task || '';
+        if (!w.userData.span) w.userData.mode = st === 'gray' ? 'stand' : 'sit';
+      } else {
+        const st = anyActive ? (w.userData.ambient || 'green') : 'gray';
+        w.userData.status = st;
+        if (w.userData.mode !== 'walk') w.userData.mode = 'stand';
+      }
+    });
+  }
+  applyFloors(liveFloors);
 
   if (vrmBuffers || vrmBase) {
     Promise.all(['sakurada_fumiriya.vrm', 'sendagaya_shino.vrm'].map(async (file, vi) => {
@@ -1150,6 +1265,7 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
       }
       replacements.forEach((c) => { scene.add(c); workers.push(c); });
       vrmLoaded = templates.length;
+      applyFloors(liveFloors);
     }).catch((err) => { console.warn('[YZTower] VRM 加载失败:', err && (err.message || err)); });
   }
 
@@ -1207,42 +1323,52 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
 
   const clock = new THREE.Clock();
   let frameId = 0;
+  /** 活动度：有真实任务时无人机/车流/数据流按常态运动，全楼待命时全部停驻（不再空转假活动） */
+  let activityFactor = activityTarget;
+  let motionT = 0;
   function animate() {
     if (disposed) return;
     frameId = requestAnimationFrame(animate);
     const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+    activityFactor += (activityTarget - activityFactor) * Math.min(1, dt * 2.2);
+    motionT += dt * activityFactor;
     drones.forEach((d) => {
-      const a = t * d.speed + d.phase;
-      d.mesh.position.set(Math.cos(a) * d.radius, d.y + Math.sin(t * 0.7 + d.phase) * 0.3, Math.sin(a) * d.radius * 0.7);
+      const a = motionT * d.speed + d.phase;
+      d.mesh.position.set(Math.cos(a) * d.radius, d.y + Math.sin(motionT * 0.7 + d.phase) * 0.3, Math.sin(a) * d.radius * 0.7);
       d.mesh.rotation.y = -a;
     });
     cars.forEach((c) => {
       const [min, max] = c.span;
-      const pos = c.dir === 1 ? min + ((t * c.speed) % (max - min)) : max - ((t * c.speed) % (max - min));
+      const pos = c.dir === 1 ? min + ((motionT * c.speed) % (max - min)) : max - ((motionT * c.speed) % (max - min));
       if (c.axis === 'x') c.mesh.position.set(pos, 0.05, c.lane);
       else c.mesh.position.set(c.lane, 0.05, pos);
     });
     dataStreams.forEach((s) => {
-      s.mesh.position.y = s.minY + ((t * s.speed + s.phase * 3) % (s.maxY - s.minY));
+      s.mesh.position.y = s.minY + ((motionT * s.speed + s.phase * 3) % (s.maxY - s.minY));
     });
     workers.forEach((w) => {
       let stride = w.userData.stride || 0;
       let speed = 0;
       if (w.userData.span) {
-        const ws = towerWalkState(t, w.userData.baseX, w.userData.span, w.userData.phase || 0, dt, {
-          stride: w.userData.stride,
-          yaw: w.rotation.y,
-        });
-        w.position.x = ws.x;
-        w.rotation.y = ws.yaw;
-        w.userData.stride = ws.stride;
-        stride = ws.stride;
-        speed = Math.abs(ws.vx);
+        if (activityFactor > 0.04) {
+          const ws = towerWalkState(t, w.userData.baseX, w.userData.span, w.userData.phase || 0, dt, {
+            stride: w.userData.stride,
+            yaw: w.rotation.y,
+          });
+          w.position.x = ws.x;
+          w.rotation.y = ws.yaw;
+          w.userData.stride = ws.stride;
+          stride = ws.stride;
+          speed = Math.abs(ws.vx);
+        }
       }
       poseWorker(w, w.userData.status, t, w.userData.phase || 0, stride, speed);
     });
     floorWindows.forEach((fw) => {
-      (fw.mesh.material as THREE.MeshBasicMaterial).opacity = (cutaway ? 0.5 : 0.78) + Math.sin(t * 1.1 + fw.phase) * 0.12;
+      const gray = fw.base === STATUS_COLOR.gray;
+      const baseOp = cutaway ? 0.45 : gray ? 0.28 : 0.8;
+      const pulse = gray ? 0 : Math.sin(t * 1.9 + fw.phase) * 0.14;
+      (fw.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0.12, baseOp + pulse);
     });
     beacons.forEach((b) => {
       const pulse = Math.max(0, Math.sin(t * 2.2 + b.phase));
@@ -1295,6 +1421,7 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
     get workerCount() { return workers.length; },
     setDay(v) { applyDay(v); },
     setCutaway(v) { cutaway = v; },
+    setFloors(next) { applyFloors(next); },
     resetView() { theta = 0.22; phi = 0.02; radius = fitRadius(); target.set(2.4, 9.5, 4); updateCamera(); },
     /** 点楼层时近景聚焦到该层，玻璃更透，看清二次元员工与专属办公设施 */
     focusFloor(no) {

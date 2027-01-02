@@ -25,7 +25,6 @@ import { ElMessage } from 'element-plus';
 import OfficeSurfaces from '../components/office/OfficeSurfaces.vue';
 import { useChat } from '../composables/chat/useChat';
 import { useMobileShell } from '../composables/useMobileShell';
-import { conversationVisibleInMode } from '../utils/task-mode-visibility';
 import { setForm, setMode } from '../stores/mode';
 
 const route = useRoute();
@@ -35,10 +34,11 @@ const mobileShell = useMobileShell();
 
 const kind = computed<'tower' | 'nebula'>(() => (route.path === '/nebula' ? 'nebula' : 'tower'));
 
+// 大厦/星云是全局运行视图：读取所有模式的真实会话（此前按 office 过滤导致其它模式任务在大楼/星云里“消失”）
 const tasks = computed(() => [...(chat.store?.conversations || [])]
-  .filter((task) => conversationVisibleInMode(task, 'office'))
   .filter((task) => !task.archivedAt && !task.deletedAt && task.source !== 'browser-page')
-  .sort((a, b) => Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0)));
+  .sort((a, b) => Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0))
+  .slice(0, 200));
 
 const runningIds = computed(() => chat.store?.runningConvIds || new Set<string>());
 const waitingIds = computed(() => new Set(tasks.value.filter((t) => (
