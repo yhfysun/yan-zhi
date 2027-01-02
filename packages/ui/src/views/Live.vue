@@ -1,11 +1,7 @@
 <template>
   <div class="page live-page">
-    <header class="page-header">
-      <div>
-        <h2 class="page-title">直播模式</h2>
-        <div class="page-sub">{{ livePageSubtitle }}</div>
-      </div>
-      <div class="header-actions">
+    <PageHeader hide-title class="live-page-head" title="直播模式" :subtitle="livePageSubtitle">
+      <template #actions>
         <span class="live-status" :class="{ 'live-status--on': live }">
           <i />{{ statusText }}
         </span>
@@ -17,8 +13,8 @@
         </el-button>
         <el-button v-if="!live" type="primary" :icon="VideoPlay" @click="onStart">开播</el-button>
         <el-button v-else type="danger" :icon="VideoPause" @click="onStop">下播</el-button>
-      </div>
-    </header>
+      </template>
+    </PageHeader>
 
     <div class="live-layout">
       <section class="live-stage-wrap">
@@ -555,6 +551,7 @@ import { ElMessage } from 'element-plus'
 import { Gamepad2, PawPrint, UserRound } from 'lucide-vue-next'
 import { api } from '../api/client'
 import PetPerformer from '../components/live/PetPerformer.vue'
+import PageHeader from '../components/common/PageHeader.vue'
 import AvatarPerformer from '../components/live/AvatarPerformer.vue'
 import DanmakuGame from '../components/live/DanmakuGame.vue'
 import LiveStudioGame from '../components/live/LiveStudioGame.vue'

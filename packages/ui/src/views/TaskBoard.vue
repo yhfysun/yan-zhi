@@ -80,9 +80,14 @@
     </div>
 
     <div class="tb-workspace">
-      <el-empty v-if="!store.projects.length && !store.loading" description="还没有看板项目，先新建一个" class="tb-empty">
-        <el-button type="primary" @click="projectDialog = true">新建看板项目</el-button>
-      </el-empty>
+      <EmptyState
+        v-if="!store.projects.length && !store.loading"
+        class="tb-empty"
+        compact
+        title="还没有看板项目，先新建一个"
+        action-text="新建看板项目"
+        @action="projectDialog = true"
+      />
 
       <!-- 看板视图 -->
       <div v-else-if="viewMode === 'board'" class="tb-columns">
@@ -936,6 +941,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { Filter, MoreFilled } from '@element-plus/icons-vue';
 import MarkdownPreview from '../components/code/MarkdownPreview.vue';
 import VoiceInputButton from '../components/common/VoiceInputButton.vue';
+import EmptyState from '../components/common/EmptyState.vue';
 import TaskAiDelegation from '../components/task/TaskAiDelegation.vue';
 import { useAgentStore } from '../stores/agent';
 import { useAuthStore } from '../stores/auth';
@@ -3276,7 +3282,7 @@ onBeforeUnmount(() => {
   padding: 10px;
   border-radius: 14px;
   background-color: var(--color-surface);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  box-shadow: var(--shadow-sm);
 }
 .platform-mobile .tb-toolbar-left {
   display: contents;
@@ -3292,7 +3298,7 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .platform-mobile .tb-project-select .el-select__wrapper {
-  min-height: 40px;
+  min-height: var(--ctl-h);
   border-radius: 10px;
 }
 .platform-mobile .tb-toolbar-left > .el-dropdown {
@@ -3305,7 +3311,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  min-height: 40px;
+  min-height: var(--ctl-h);
   padding: 0 10px;
   border-radius: 10px;
 }
@@ -3313,7 +3319,7 @@ onBeforeUnmount(() => {
   grid-column: 1;
   grid-row: 2;
   width: 100%;
-  min-height: 42px;
+  min-height: var(--ctl-h);
   margin: 0;
   border-radius: 11px;
   font-weight: 600;
@@ -3326,7 +3332,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   gap: 4px;
   min-width: 84px;
-  min-height: 42px;
+  min-height: var(--ctl-h);
   margin: 0;
   border-radius: 11px;
 }
@@ -3385,7 +3391,7 @@ onBeforeUnmount(() => {
 .platform-mobile .tb-filters > .el-button {
   grid-column: 1 / -1;
   justify-self: end;
-  min-height: 32px;
+  min-height: var(--ctl-h);
   margin: 0;
   padding: 0 8px;
   color: var(--color-text-secondary);
@@ -3408,5 +3414,4 @@ onBeforeUnmount(() => {
 .platform-mobile .tb-dash-grid { grid-template-columns: 1fr; }
 .platform-mobile .tb-gantt-name { width: 120px; }
 .platform-mobile .tb-empty { padding: 0 12px; }
-.platform-mobile .tb-empty .el-empty__description { margin-bottom: 12px; }
 </style>

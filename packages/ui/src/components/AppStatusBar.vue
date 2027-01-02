@@ -384,10 +384,10 @@ const territory = computed<{ label: string; value: string } | null>(() => {
     case 'dev':
       return { label: '项目', value: codeStore.projectName || '未选择项目' };
     case 'shop':
-      return workbenchContextOf('shop')
+      return workbenchContextOf('shop', chatStore.currentConvId)
         || { label: '项目', value: convTitle.value || '未选择项目' };
     default:
-      return workbenchContextOf(effectiveMode.value);
+      return workbenchContextOf(effectiveMode.value, chatStore.currentConvId);
   }
 });
 const currentLabel = computed(() => {

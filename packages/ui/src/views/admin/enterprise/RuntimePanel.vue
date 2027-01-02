@@ -195,7 +195,7 @@
           <span class="event-kind">{{ e.kind }}</span>
           <pre>{{ eventText(e) }}</pre>
         </div>
-        <el-empty v-if="!events.length" description="暂无事件" />
+        <el-empty v-if="!events.length" description="还没有运行事件，服务产生活动后会显示在这里" />
       </div>
     </el-drawer>
   </div>

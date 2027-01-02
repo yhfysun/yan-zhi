@@ -2,7 +2,8 @@
 /**
  * 学习场景独立 OS 窗口（2026-12-30）：
  *   · /standalone/note  —— 写笔记浮窗的独立版（可拖边缩放、位置尺寸记忆，关闭不合并）；
- *   · /standalone/video —— 视频课工作台独立版（关闭时主进程发 learning-video:merge-back 自动合并回主窗）。
+ *   · /standalone/video      —— 视频课工作台独立版（关闭时主进程发 learning-video:merge-back 自动合并回主窗）；
+ *   · /standalone/video-notes—— 视频课笔记独立版（视频仍留在主窗，笔记与工作台同源实时同步）。
  * 外壳统一用 ChildWindowFrame（原生标题栏拖拽、最小化/最大化/关闭、系统负责拖边缩放）。
  */
 import { computed, onMounted, ref } from 'vue';
@@ -16,7 +17,7 @@ import type { LearningV2VideoRef } from '@yan-zhi/shared/learning/v2-types';
 
 const route = useRoute();
 const kind = computed(() => String(route.params.kind || ''));
-const title = computed(() => (kind.value === 'video' ? '视频课工作台' : '写笔记'));
+const title = computed(() => (kind.value === 'video' ? '视频课工作台' : kind.value === 'video-notes' ? '课程笔记' : '写笔记'));
 const icon = computed(() => (kind.value === 'video' ? Video : NotebookPen));
 
 const ready = ref(false);
@@ -25,10 +26,10 @@ const videoPayload = ref<{ video: LearningV2VideoRef; storageKey: string; defaul
 
 onMounted(async () => {
   try {
-    if (kind.value === 'video') {
+    if (kind.value === 'video' || kind.value === 'video-notes') {
       videoPayload.value = await takeChildWindowPayload<{
         video: LearningV2VideoRef; storageKey: string; defaultTitle?: string;
-      }>('learning-video');
+      }>(kind.value === 'video' ? 'learning-video' : 'learning-video-notes');
     } else {
       notePayload.value = await takeChildWindowPayload<{
         title: string; content: string; categoryName: string;
@@ -50,6 +51,15 @@ function closeWindow() {
       :video="videoPayload.video"
       :storage-key="videoPayload.storageKey"
       :default-title="videoPayload.defaultTitle"
+      standalone
+      @close="closeWindow"
+    />
+    <VideoLessonPane
+      v-else-if="ready && kind === 'video-notes' && videoPayload"
+      :video="videoPayload.video"
+      :storage-key="videoPayload.storageKey"
+      :default-title="videoPayload.defaultTitle"
+      notes-only
       standalone
       @close="closeWindow"
     />

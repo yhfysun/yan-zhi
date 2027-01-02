@@ -93,8 +93,8 @@ describe('语义按钮皮肤契约', () => {
     expect(offenders).toEqual([]);
     // 钉住已修的三处宽高成对
     const models = read('packages/ui/src/views/Models.vue');
-    expect(models).toMatch(/\.platform-action-menu \.el-button \{ width: 32px; height: 32px;/);
-    expect(models).toMatch(/\.platform-action-menu \.el-button \{ width: 36px; height: 36px;/);
+    // 按钮尺寸已统一到 var(--ctl-h)，宽高仍成对（2027-01-02 token 收敛）
+    expect(models.match(/\.platform-action-menu \.el-button \{ width: var\(--ctl-h\); height: var\(--ctl-h\);/g)?.length).toBeGreaterThanOrEqual(2);
     expect(read('packages/ui/src/views/PlatformDetail.vue')).toMatch(/\.model-card-actions \.el-button\.is-circle \{ width: 30px; height: 30px;/);
   });
 

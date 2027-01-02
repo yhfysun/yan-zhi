@@ -206,7 +206,7 @@
             </div>
           </template>
           <div v-if="!treeRows.length" class="ops-group-empty">
-            {{ treeSearching ? '没有匹配的资源' : '暂无资源，在列表空白处右键新建连接' }}
+            <EmptyState compact :title="treeSearching ? '没有匹配的资源' : '暂无资源，在列表空白处右键新建连接'" />
           </div>
         </div>
 
@@ -398,7 +398,7 @@
                             </template>
                           </el-table-column>
                         </el-table>
-                        <div v-else class="ops-empty">点上方「刷新」查看该主机上的容器</div>
+                        <div v-else class="ops-empty"><EmptyState compact title="点上方「刷新」查看该主机上的容器" /></div>
                       </div>
 
                       <!-- 数据库（database 类型连接，只读） -->
@@ -450,7 +450,7 @@
                             show-overflow-tooltip
                           />
                         </el-table>
-                        <div v-else-if="w.dbResult && !w.dbResult.rows.length" class="ops-empty">查询成功，0 行结果</div>
+                        <div v-else-if="w.dbResult && !w.dbResult.rows.length" class="ops-empty"><EmptyState compact title="查询成功，0 行结果" /></div>
                       </div>
 
                       <!-- 对话模式：内置运维助手（每个窗口独立会话） -->
@@ -853,7 +853,7 @@
                         <el-icon :size="13"><ArrowRight /></el-icon>
                       </button>
                     </div>
-                    <div v-else class="ops-human-empty">暂无连接</div>
+                    <div v-else class="ops-human-empty"><EmptyState compact title="还没有连接，点「新增连接」接入一台主机" /></div>
                   </section>
                 </template>
               </div>
@@ -889,7 +889,7 @@
                   </template>
                 </el-table-column>
               </el-table>
-              <div v-else class="ops-empty">暂无操作记录 —— 对话模式/工具执行的每一条 ssh/docker/db 操作都会落在这里</div>
+              <div v-else class="ops-empty"><EmptyState compact title="暂无操作记录 —— 对话模式/工具执行的每一条 ssh/docker/db 操作都会落在这里" /></div>
             </div>
           </el-tab-pane>
 
@@ -1072,6 +1072,7 @@ import LeadToggle from '../../components/workbench/LeadToggle.vue';
 import { activeMode, leadOf, setLead, type LeadMode } from '../../stores/mode';
 import { useChatStore } from '../../stores/chat';
 import ConsoleShell from '../../components/console/ConsoleShell.vue';
+import EmptyState from '../../components/common/EmptyState.vue';
 import WorkspaceDirDialog from '../../components/WorkspaceDirDialog.vue';
 import { useResizable } from '../../composables/useResizable';
 
@@ -1297,7 +1298,7 @@ const activeConn = computed(() => connOf(activeWin.value));
 
 /** 底部状态栏：当前连接（运维模式的「上下文」就是这台机器） */
 watch(activeConn, (c) => {
-  setWorkbenchContext('ops', { label: '连接', value: c?.name || '未连接' });
+  setWorkbenchContext('ops', { label: '连接', value: c?.name || '未连接' }, chatStore.currentConvId);
 }, { immediate: true });
 const canFileNow = computed(() => !!activeWin.value && supportsFileFor(activeWin.value));
 function connOf(w: OpsWin | null): OpsConn | null {
@@ -4108,7 +4109,7 @@ onUnmounted(() => {
 }
 .ops-ai-start-examples button:hover { border-color: var(--color-primary); color: var(--color-primary); }
 .ops-ai-start-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-.ops-ai-start-actions button { display: inline-flex; min-height: 38px; align-items: center; gap: 6px; padding: 0 13px; border-radius: 7px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.ops-ai-start-actions button { display: inline-flex; min-height: var(--ctl-h); align-items: center; gap: 6px; padding: 0 13px; border-radius: 7px; font-size: 12px; font-weight: 600; cursor: pointer; }
 .ops-ai-start-primary { border: 0; background: var(--color-primary); color: #fff; }
 .ops-ai-start-secondary { border: 1px solid var(--glass-border); background: transparent; color: var(--color-text); }
 .ops-ai-start-actions > span { margin-left: auto; color: var(--color-text-tertiary); font-size: 10.5px; }
@@ -4144,7 +4145,7 @@ onUnmounted(() => {
 }
 .ops-start-connection-list em.danger { background: color-mix(in srgb, var(--el-color-danger) 12%, transparent); color: var(--el-color-danger); }
 .ops-start-connections-empty { display: grid; gap: 8px; padding: 22px 16px; color: var(--color-text-tertiary); font-size: 11px; text-align: center; }
-.ops-start-connections-empty button { min-height: 34px; border: 1px solid var(--glass-border); border-radius: 7px; background: transparent; color: var(--color-primary); cursor: pointer; }
+.ops-start-connections-empty button { min-height: var(--ctl-h); border: 1px solid var(--glass-border); border-radius: 7px; background: transparent; color: var(--color-primary); cursor: pointer; }
 .ops-human-start {
   grid-column: 1 / -1; display: grid; width: min(860px, 100%); max-width: 860px; gap: 12px;
   align-self: start; justify-self: center; padding: 8px 0 0;
@@ -4154,7 +4155,7 @@ onUnmounted(() => {
 .ops-human-head > div { min-width: 0; flex: 1; }
 .ops-human-head h2 { margin: 0; font-size: 16px; }
 .ops-human-head p { margin: 4px 0 0; color: var(--color-text-secondary); font-size: 11.5px; line-height: 1.6; }
-.ops-human-head > button { display: inline-flex; min-height: 34px; align-items: center; gap: 6px; padding: 0 12px; border: 0; border-radius: 7px; background: var(--color-primary); color: #fff; font-size: 11.5px; cursor: pointer; }
+.ops-human-head > button { display: inline-flex; min-height: var(--ctl-h); align-items: center; gap: 6px; padding: 0 12px; border: 0; border-radius: 7px; background: var(--color-primary); color: #fff; font-size: 11.5px; cursor: pointer; }
 .ops-human-list { display: grid; border-top: 1px solid var(--glass-border); }
 .ops-human-list > button {
   display: grid; width: 100%; min-height: 52px; grid-template-columns: 8px minmax(0, 1fr) auto auto 14px;
@@ -4685,6 +4686,13 @@ onUnmounted(() => {
 .ops-audit { height: 100%; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 .ops-audit-via { margin-left: 4px; }
 .ops-empty { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px; font-size: 12px; color: var(--color-text-tertiary); text-align: center; line-height: 1.8; }
+/* 统一空态组件：仅本页空态容器复用原留白与字阶，不额外占高 */
+.ops-empty :deep(.es-wrap.is-compact),
+.ops-human-empty :deep(.es-wrap.is-compact),
+.ops-group-empty :deep(.es-wrap.is-compact) { padding: 0; gap: 0; }
+.ops-empty :deep(.es-title),
+.ops-human-empty :deep(.es-title),
+.ops-group-empty :deep(.es-title) { font: inherit; color: inherit; line-height: inherit; }
 .ops-log-view {
   margin: 0; max-height: 60vh; overflow: auto; padding: 10px; border-radius: 8px;
   background: #141414; color: #e5e5e0; font-size: 12px; font-family: Consolas, monospace; white-space: pre-wrap;

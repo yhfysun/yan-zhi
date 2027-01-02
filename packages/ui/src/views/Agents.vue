@@ -321,7 +321,7 @@
           </el-button>
         </div>
         <div v-if="!marketItemsLoading && !visibleMarketItems.length" class="hub-empty">
-          <el-empty description="暂无已上架智能体" :image-size="72" />
+          <el-empty description="还没有已上架智能体，可在本地智能体中选一个上架" :image-size="72" />
         </div>
         <div v-else class="agent-grid">
           <el-card v-for="item in visibleMarketItems" :key="item.id" class="agent-card" shadow="hover">
@@ -352,13 +352,9 @@
 
     <!-- ===== 远程智能体列表页 ===== -->
     <template v-if="currentView === 'remote-agents'">
-      <div v-if="filteredRemoteAgents.length === 0 && remoteAgentKeyword.trim()" style="padding: 40px 0; text-align: center; color: var(--color-text-secondary);">
-        没有匹配的远程智能体
-      </div>
+      <EmptyState v-if="filteredRemoteAgents.length === 0 && remoteAgentKeyword.trim()" compact title="没有匹配的远程智能体" />
 
-      <div v-else-if="remoteAgentItems.length === 0" style="padding: 40px 0; text-align: center; color: var(--color-text-secondary);">
-        该远程商城暂无可用智能体
-      </div>
+      <EmptyState v-else-if="remoteAgentItems.length === 0" compact title="该远程商城暂无可用智能体" />
 
       <div v-else class="agent-grid">
         <el-card v-for="item in filteredRemoteAgents" :key="item.id" class="agent-card remote-agent-card" shadow="hover">
@@ -498,7 +494,7 @@
           <el-tag v-else size="small" type="success">当前版本</el-tag>
         </article>
       </div>
-      <el-empty v-else description="暂无版本记录" :image-size="56" />
+      <el-empty v-else description="还没有版本记录，保存新版本后在此对比" :image-size="56" />
     </el-dialog>
   </PageFrame>
 </template>
@@ -530,6 +526,7 @@ import MarketplaceShell from '../components/marketplace/MarketplaceShell.vue';
 import MarketplaceCard from '../components/marketplace/MarketplaceCard.vue';
 import MarketplaceEmpty from '../components/marketplace/MarketplaceEmpty.vue';
 import PageFrame from '../components/common/PageFrame.vue';
+import EmptyState from '../components/common/EmptyState.vue';
 import SearchToolbar from '../components/common/SearchToolbar.vue';
 import { useMobileShell } from '../composables/useMobileShell';
 import { canManageAgent } from '../utils/agentManageable';
@@ -1200,7 +1197,7 @@ async function remove(agent: Agent) {
   .agent-meta { margin: 7px 0 5px; }
   .agent-actions { gap: 0; padding-top: 5px; }
   .agent-actions .el-button {
-    min-height: 36px; margin: 0; padding: 0 7px; font-size: 12px; flex: 0 0 auto;
+    min-height: var(--ctl-h); margin: 0; padding: 0 7px; font-size: 12px; flex: 0 0 auto;
   }
 }
 

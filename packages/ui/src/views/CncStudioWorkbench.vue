@@ -168,7 +168,17 @@
       />
     </div>
 
-    <div v-else-if="lead === 'human'" class="cnc-workspace">
+    <SplitPane
+      v-else-if="lead === 'human'"
+      class="cnc-workspace"
+      storage-key="cnc-left-rail"
+      :default-size="286"
+      :min="200"
+      :max="460"
+      collapsible
+      aria-label="调整参数栏与预览区宽度"
+    >
+      <template #first>
       <aside class="cnc-left-panel" :class="{ 'is-mobile-open': leftOpen }" aria-label="模型与打印参数">
         <div class="cnc-panel-head">
           <div>
@@ -413,6 +423,18 @@
         </div>
       </aside>
 
+      </template>
+      <template #second>
+      <SplitPane
+        class="cnc-right-split"
+        storage-key="cnc-right-rail"
+        :default-size="352"
+        :min="260"
+        :max="520"
+        reverse
+        aria-label="调整检查栏宽度"
+      >
+      <template #first>
       <main class="cnc-stage-column">
         <section class="cnc-stage" aria-label="三维打印模型预览">
           <CncModelStage :params="params" :printer="printer" :preview-mode="previewMode" />
@@ -460,6 +482,8 @@
         </section>
       </main>
 
+      </template>
+      <template #second>
       <aside class="cnc-right-panel" :class="{ 'is-mobile-open': rightOpen }" aria-label="打印检查与 AI 助手">
         <div class="cnc-panel-head">
           <div>
@@ -529,7 +553,10 @@
           :estimate="estimate"
         />
       </aside>
-    </div>
+      </template>
+      </SplitPane>
+      </template>
+    </SplitPane>
 
     <div v-else class="cnc-ai-workspace">
       <CncAssistant
@@ -623,6 +650,7 @@ import {
   Upload,
   Weight,
 } from 'lucide-vue-next';
+import SplitPane from '../components/common/SplitPane.vue';
 import CncAssistant from '../components/cnc-studio/CncAssistant.vue';
 import CncDevicePanel from '../components/cnc-studio/CncDevicePanel.vue';
 import CncModelStage from '../components/cnc-studio/CncModelStage.vue';
@@ -1585,9 +1613,10 @@ onBeforeUnmount(() => {
 .cnc-ai-workspace {
   flex: 1;
   min-height: 0;
-  display: grid;
+  display: flex;
   overflow: hidden;
 }
+.cnc-right-split { flex: 1 1 auto; min-height: 0; display: flex; }
 
 .cnc-manual-host {
   position: relative;
@@ -1595,14 +1624,6 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: flex;
   overflow: hidden;
-}
-
-.cnc-workspace {
-  grid-template-columns: 286px minmax(0, 1fr) 352px;
-}
-
-.cnc-ai-workspace {
-  grid-template-columns: minmax(0, 1fr) 358px;
 }
 
 .cnc-left-panel,
@@ -1850,7 +1871,7 @@ onBeforeUnmount(() => {
 
 .cnc-material-grid button {
   min-width: 0;
-  min-height: 43px;
+  min-height: var(--ctl-h);
   display: grid;
   align-content: center;
   gap: 2px;
@@ -2391,8 +2412,8 @@ onBeforeUnmount(() => {
 }
 
 .cnc-assistant-embedded {
-  flex: 1 1 260px;
-  min-height: 260px;
+  flex: 1 1 390px;
+  min-height: 320px;
   border-top: 1px solid var(--color-border);
 }
 
@@ -2525,10 +2546,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 1320px) {
-  .cnc-workspace {
-    grid-template-columns: 260px minmax(0, 1fr) 324px;
-  }
-
   .cnc-workflow-tabs span {
     padding: 0 7px;
   }
@@ -2541,10 +2558,6 @@ onBeforeUnmount(() => {
 
   .cnc-workflow-tabs {
     display: none;
-  }
-
-  .cnc-workspace {
-    grid-template-columns: 246px minmax(0, 1fr) 300px;
   }
 
   .cnc-metrics {
@@ -2599,8 +2612,9 @@ onBeforeUnmount(() => {
 
   .cnc-workspace {
     position: relative;
-    display: block;
   }
+  .cnc-workspace > .yz-split-handle,
+  .cnc-right-split > .yz-split-handle { display: none; }
 
   .cnc-stage-column {
     height: 100%;

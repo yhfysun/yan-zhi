@@ -22,6 +22,7 @@ import {
   buildTencentHeaders,
   ensureTencentFromAuth,
   ensureTencentFromLocal,
+  fetchTencentModelIds,
   findNewestAuthFile,
   inspectLocalTencentAuth,
   isEncryptedField,
@@ -38,6 +39,11 @@ let authDir = '';
 let baseUrl = '';
 let server: http.Server | null = null;
 let devicePollReady = false;
+let deviceAuthStatePlatform = '';
+let deviceTokenCookie = '';
+let deviceAccountQuery = '';
+let v3ConfigCalls = 0;
+let v3ConfigUserAgent = '';
 const seenHeaders: Array<Record<string, string>> = [];
 
 function writeAuthFile(name: string, body: object, mtimeOffsetMs = 0): string {
@@ -68,6 +74,13 @@ beforeAll(async () => {
   server = http.createServer((req, res) => {
     const headers = req.headers as Record<string, string>;
     seenHeaders.push(headers);
+    if (req.url?.startsWith('/v3/config')) {
+      v3ConfigCalls += 1;
+      v3ConfigUserAgent = String(headers['user-agent'] || '');
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ code: 0, data: { models: [{ id: 'hy-4.5' }, { id: 'glm-5.3-flash' }] } }));
+      return;
+    }
     if (req.url?.startsWith('/console/enterprises/ent-9/models')) {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ data: [{ id: 'hy-4.5' }, { id: 'glm-5.3-flash' }, { id: '' }] }));
@@ -79,19 +92,24 @@ beforeAll(async () => {
       return;
     }
     if (req.url?.startsWith('/v2/plugin/auth/state')) {
-      const platform = new URL(req.url, 'http://x').searchParams.get('platform');
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ code: 0, data: { state: 'state-wb-1', authUrl: `https://copilot.tencent.com/login?platform=${platform}&state=state-wb-1` } }));
+      deviceAuthStatePlatform = new URL(req.url, 'http://x').searchParams.get('platform') || '';
+      res.writeHead(200, {
+        'content-type': 'application/json',
+        'set-cookie': 'tgw_l7_route=route_test_1; Path=/; sameSite=None; Secure',
+      });
+      res.end(JSON.stringify({ code: 0, data: { state: 'state-wb-1', authUrl: `https://copilot.tencent.com/login?platform=${deviceAuthStatePlatform}&state=state-wb-1` } }));
       return;
     }
     if (req.url?.startsWith('/v2/plugin/auth/token?state=')) {
+      deviceTokenCookie = String(headers.cookie || '');
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify(devicePollReady
         ? { code: 0, data: { accessToken: 'tok_oauth_1', refreshToken: 'rt_oauth_1', expiresAt: Date.now() + 3600_000, domain: 'www.codebuddy.cn' } }
         : { code: 11217, msg: 'login ing...' }));
       return;
     }
-    if (req.url?.startsWith('/v2/plugin/account')) {
+    if (req.url?.startsWith('/v2/plugin/login/account?state=')) {
+      deviceAccountQuery = req.url;
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ code: 0, data: { uid: 'u-oauth-1', enterpriseId: 'ent-9', nickname: '授权用户' } }));
       return;
@@ -264,11 +282,16 @@ describe('腾讯系官方设备码授权（加密登录态的正规接入路径�
     const started = await startTencentDeviceLogin('workbuddy', redirectFetch);
     expect(started.platform).toBe('workbuddy');
     expect(started.state).toBe('state-wb-1');
-    expect(started.authUrl).toContain('platform=workbuddy');
-    expect(await pollTencentDeviceLogin(started.state, redirectFetch)).toEqual({ pending: true });
+    // 必须是官方 CLI/插件设备码通道；platform=workbuddy 是客户端自身登录，不会把 state 绑定到 token
+    expect(deviceAuthStatePlatform).toBe('CLI');
+    expect(started.authUrl).toContain('platform=CLI');
+    expect(started.cookie).toBe('tgw_l7_route=route_test_1');
+    expect(await pollTencentDeviceLogin(started.state, redirectFetch, started.cookie)).toEqual({ pending: true });
+    expect(deviceTokenCookie).toBe('tgw_l7_route=route_test_1');
 
     devicePollReady = true;
-    const polled = await pollTencentDeviceLogin(started.state, redirectFetch);
+    const polled = await pollTencentDeviceLogin(started.state, redirectFetch, started.cookie);
+    expect(deviceAccountQuery).toContain('state=state-wb-1');
     expect(polled.pending).toBe(false);
     if (polled.pending) return;
     expect(polled.auth).toMatchObject({
@@ -303,5 +326,17 @@ describe('腾讯系官方设备码授权（加密登录态的正规接入路径�
     expect(chunks.filter((c) => c.delta?.content).map((c) => c.delta!.content).join('')).toBe('腾讯');
     const authHeaders = seenHeaders.slice(before);
     expect(authHeaders.some((h) => h['authorization'] === 'Bearer tok_oauth_1' && h['x-user-id'] === 'u-oauth-1')).toBe(true);
+    expect(v3ConfigCalls).toBeGreaterThan(0);
+    expect(v3ConfigUserAgent).toContain('WorkBuddy/');
+  });
+
+  it('个人账号（enterpriseId 为空）也能从 /v3/config 同步模型目录', async () => {
+    v3ConfigCalls = 0;
+    const ids = await fetchTencentModelIds({
+      accessToken: 'tok_oauth_1', refreshToken: '', expiresAt: Date.now() + 3600_000,
+      uid: 'u-oauth-1', enterpriseId: '', file: '',
+    }, redirectFetch);
+    expect(v3ConfigCalls).toBe(1);
+    expect(ids).toEqual(['hy-4.5', 'glm-5.3-flash']);
   });
 });

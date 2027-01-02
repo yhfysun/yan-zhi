@@ -807,7 +807,7 @@
                           <div v-if="!(mcpStore.tools[s.id] || []).length" class="plus-menu-empty">该连接器暂无工具（先点名称连接/授权）</div>
                         </div>
                       </div>
-                      <div v-if="!filteredConnectors.length" class="plus-menu-empty">暂无可选能力</div>
+                      <div v-if="!filteredConnectors.length" class="plus-menu-empty">没有匹配的能力，换个关键词试试</div>
                     </div>
                     <div class="plus-menu-divider"></div>
                     <div class="plus-menu-item" @click="closePlus(openManageConnectors)">

@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import express from 'express';
+import { promises as fsp } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { Server } from 'node:http';
 import { db } from '../src/db.js';
 import { __resetBrandKitSchemaForTest, upsertBrandKit } from '../src/services/brand-kit.js';
@@ -53,6 +56,10 @@ describe('视觉创作共享路由（不依赖 shop-ops 插件）', () => {
       forbiddenClaims: ['全网第一'],
       colors: ['#0F766E'],
     });
+    const listRes = await fetch(`${base}/brand-kits`);
+    expect(listRes.status).toBe(200);
+    const list = await listRes.json() as any;
+    expect(list.data.some((k: any) => k.projectId === projectId && k.brandName === 'YANZHI')).toBe(true);
     const res = await fetch(`${base}/brand-kits/${projectId}`);
     expect(res.status).toBe(200);
     const body = await res.json() as any;
@@ -102,5 +109,66 @@ describe('视觉创作共享路由（不依赖 shop-ops 插件）', () => {
     const detailBody = (await detail.json() as any).data;
     expect(detailBody.project.projectConversationId).toBeTruthy();
     expect(detailBody.planStatus).toBe('confirmed');
+  });
+
+  it('上传外部原图归档到项目 uploads，选版绑定在重编译方案后不丢', async () => {
+    const create = await fetch(`${base}/projects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: '原图绑定测试',
+        templateId: 'tpl_visual_hero',
+        brief: { productName: '咖啡', sellingPoints: ['3 秒冷溶'] },
+      }),
+    });
+    const project = (await create.json() as any).data;
+    const external = path.join(os.tmpdir(), `yz-visual-upload-${Date.now()}.png`);
+    await fsp.writeFile(external, Buffer.from('fake-png-bytes'));
+    const upload = await fetch(`${base}/projects/${project.id}/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filePath: external, name: '原图.png', role: 'product' }),
+    });
+    expect(upload.status).toBe(201);
+    const asset = (await upload.json() as any).data;
+    expect(asset.filePath).toContain(`${project.projectConversationId}\\uploads`);
+    expect(asset.conversationFileId).toBeTruthy();
+
+    const selected = await fetch(`${base}/projects/${project.id}/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'select', assetId: asset.id }),
+    });
+    expect((await selected.json() as any).data.status).toBe('selected');
+
+    // 重新编译方案后仍继承项目级选中资产
+    const compiled = await fetch(`${base}/projects/${project.id}/plan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ templateId: 'tpl_visual_hero', delivery: 'both' }),
+    });
+    const plan = (await compiled.json() as any).data.plan;
+    expect(plan.modules[0].assetSlots.some((s: any) => s.selectedAssetId === asset.id)).toBe(true);
+
+    const preview = await fetch(`${base}/projects/${project.id}/assets/${asset.id}/file`);
+    expect(preview.status).toBe(200);
+    expect(await preview.text()).toBe('fake-png-bytes');
+    await fsp.rm(external, { force: true });
+  });
+
+  it('能力探测与 executeApiTool 同口径：llm_enabled=0 的平台不报生图可用', async () => {
+    const platformId = 'p_visual_disabled_llm';
+    const modelId = 'm_visual_disabled_llm';
+    db.prepare('INSERT OR IGNORE INTO platform (id, user_id, name, protocol, api_url, status, llm_enabled, created_at) VALUES (?, ?, ?, ?, ?, 1, 0, ?)')
+      .run(platformId, USER, '禁用平台', 'openai', 'https://example.invalid', Date.now());
+    db.prepare('INSERT OR IGNORE INTO model (id, platform_id, user_id, model_id, type, enabled, visible, priority, created_at) VALUES (?, ?, ?, ?, ?, 1, 1, 999, ?)')
+      .run(modelId, platformId, USER, 'disabled-image-model', 'image', Date.now());
+    try {
+      const res = await fetch(`${base}/capabilities`);
+      expect((await res.json() as any).data.capabilities.hasImageModel).toBe(false);
+    } finally {
+      db.prepare('DELETE FROM model WHERE id = ?').run(modelId);
+      db.prepare('DELETE FROM platform WHERE id = ?').run(platformId);
+    }
   });
 });

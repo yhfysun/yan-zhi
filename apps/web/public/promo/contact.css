@@ -319,6 +319,10 @@ button, a { -webkit-tap-highlight-color: transparent; }
   .chat-send-btn { width: 46px; height: 46px; }
 }
 
+.chat-quick-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
+.chat-quick-action { border: 1px solid rgba(16, 185, 150, .35); background: rgba(16, 185, 150, .08); color: #0d8a6f; border-radius: 999px; padding: 7px 12px; font-size: 12px; cursor: pointer; transition: background .15s ease-out; }
+.chat-quick-action:hover { background: rgba(16, 185, 150, .16); }
+
 @media (max-width: 360px) {
   .contact-topbar-title { padding-left: 9px; font-size: 13px; }
   .chat-messages { padding-left: 10px; padding-right: 10px; }

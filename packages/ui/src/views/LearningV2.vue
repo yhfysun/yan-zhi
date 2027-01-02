@@ -78,6 +78,7 @@ import KnowledgeGameLearningPanel from '../components/learning/v2/KnowledgeGameL
 import LearningSessionShell from '../components/learning/v2/LearningSessionShell.vue';
 import LearningResearchDrawer from '../components/learning/v2/LearningResearchDrawer.vue';
 import LearningContentManager from '../components/learning/v2/LearningContentManager.vue';
+import KnowledgeGraphDialog from '../components/learning/v2/KnowledgeGraphDialog.vue';
 import LearningEventDetailDialog from '../components/learning/v2/LearningEventDetailDialog.vue';
 import ResizablePane from '../components/learning/v2/ResizablePane.vue';
 import LearningSpeechButton from '../components/learning/v2/LearningSpeechButton.vue';
@@ -271,6 +272,7 @@ const videoLinkDraft = ref('');
 const videoLessons = ref<Record<string, LearningV2VideoRef>>(loadVideoLessons());
 // 视频馆（平台宫格入口，与图书馆同构）
 const videoHubOpen = ref(false);
+const knowledgeGraphOpen = ref(false);
 const mobileSubjectsOpen = ref(false);
 const mobileMoreOpen = ref(false);
 const mobileCoursePickerOpen = ref(false);
@@ -2565,6 +2567,7 @@ onBeforeUnmount(() => {
           <button class="lv2-tool-chip" type="button" @click="selectPage('studio')">实践</button>
           <button class="lv2-tool-chip" type="button" @click="selectPage('practice')">练习</button>
           <button class="lv2-tool-chip" type="button" @click="selectPage('coach')">陪练</button>
+          <button class="lv2-tool-chip" type="button" data-learning-graph-entry @click="knowledgeGraphOpen = true">知识图谱</button>
           <button class="lv2-library-button" type="button" title="管理科目数据" aria-label="管理科目数据" @click="contentManagerOpen = true"><PackageOpen :size="17" /><span>科目数据</span></button>
           <button class="lv2-library-button" type="button" title="打开公共图书馆" aria-label="打开公共图书馆" @click="libraryOpen = true"><Library :size="17" /><span>图书馆</span></button>
           <button class="lv2-library-button" type="button" title="打开视频馆" aria-label="打开视频馆" data-video-hub-entry @click="videoHubOpen = true"><Video :size="17" /><span>视频馆</span></button>
@@ -3752,6 +3755,11 @@ onBeforeUnmount(() => {
       </div>
     </Teleport>
 
+    <KnowledgeGraphDialog
+      v-model:visible="knowledgeGraphOpen"
+      :subject-name="subject.name"
+      :topics="[]"
+    />
     <LearningContentManager
       :open="contentManagerOpen"
       :subjects="subjects"
@@ -3796,7 +3804,7 @@ onBeforeUnmount(() => {
   display: grid;
   place-items: center;
   padding: 16px;
-  background: rgba(15, 23, 42, .48);
+  background: rgb(4 5 7 / 48%);
 }
 .lv2-vocab-panel {
   width: min(920px, 100%);

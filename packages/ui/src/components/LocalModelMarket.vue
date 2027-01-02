@@ -97,7 +97,7 @@
           </div>
         </div>
       </div>
-      <el-empty v-if="filteredItems.length === 0" description="暂无模型" :image-size="70" />
+      <el-empty v-if="filteredItems.length === 0" description="还没有可用模型，先下载或导入本地模型" :image-size="70" />
     </template>
 
     <div class="ollama-box">

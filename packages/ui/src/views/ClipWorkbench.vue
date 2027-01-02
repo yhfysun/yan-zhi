@@ -2033,26 +2033,28 @@
            没有列表就只能显示"当前会话"的工程，几个片子之间切来切去全靠记忆。
          一个项目 = 一条时间线 = 一个剪辑任务（决策记录，与剪映"草稿"粒度一致）。 -->
     <div v-if="view === 'projects'" class="cp-projects">
-      <div class="cp-pj-head">
-        <span class="cp-pj-title">剪辑项目</span>
-        <span class="cp-pj-count">{{ projectList.length }} 个项目</span>
-        <span class="cp-spacer"></span>
-        <span class="cp-pj-dir" :title="currentSpaceDir || '未绑定项目目录：产物落在默认数据目录。绑定后素材与成片都归档到该目录（团队交接/多机迁移更省事）'">
-          <el-icon :size="12"><FolderOpened /></el-icon>
-          {{ currentSpaceDir ? shortPath(currentSpaceDir) : '默认目录' }}
-        </span>
-        <button class="cp-btn ghost" @click="spaceDirPicker = true" title="把项目目录绑定到工作目录（复用空间机制）">
-          <el-icon :size="13"><FolderOpened /></el-icon>项目目录
-        </button>
-        <button class="cp-btn ghost" :disabled="loadingList" @click="loadProjects" title="重新读取项目列表">
-          <el-icon :size="13"><Refresh /></el-icon>刷新
-        </button>
-        <button class="cp-btn primary" @click="newProjectDialog = true">
-          <el-icon :size="13"><Plus /></el-icon>新建项目
-        </button>
-      </div>
+      <PageHeader hide-title class="cp-pj-head" title="剪辑项目" :subtitle="`${projectList.length} 个项目`">
+        <template #actions>
+          <span class="cp-pj-dir" :title="currentSpaceDir || '未绑定项目目录：产物落在默认数据目录。绑定后素材与成片都归档到该目录（团队交接/多机迁移更省事）'">
+            <el-icon :size="12"><FolderOpened /></el-icon>
+            {{ currentSpaceDir ? shortPath(currentSpaceDir) : '默认目录' }}
+          </span>
+          <button class="cp-btn ghost" @click="spaceDirPicker = true" title="把项目目录绑定到工作目录（复用空间机制）">
+            <el-icon :size="13"><FolderOpened /></el-icon>项目目录
+          </button>
+          <button class="cp-btn ghost" :disabled="loadingList" @click="loadProjects" title="重新读取项目列表">
+            <el-icon :size="13"><Refresh /></el-icon>刷新
+          </button>
+          <button v-if="lead === 'ai'" class="cp-btn ghost" type="button" @click="aiStartOpen = !aiStartOpen">
+            交给 AI 剪辑师
+          </button>
+          <button class="cp-btn primary" @click="newProjectDialog = true">
+            <el-icon :size="13"><Plus /></el-icon>新建项目
+          </button>
+        </template>
+      </PageHeader>
 
-      <section v-if="lead === 'ai'" class="cp-ai-project-start">
+      <section v-if="lead === 'ai' && aiStartOpen" class="cp-ai-project-start">
         <div class="cp-ai-project-copy">
           <span class="cp-ai-project-mark"><el-icon :size="20"><MagicStick /></el-icon></span>
           <div>
@@ -2084,9 +2086,29 @@
       </section>
 
       <div v-if="loadingList" class="cp-empty">正在读取项目…</div>
-      <div v-else-if="!projectList.length" class="cp-empty">
-        {{ lead === 'ai' ? '写下第一支片子的目标，创建工程后剪辑师会接着处理。' : '还没有剪辑项目。点「新建项目」选好画幅即可开始。' }}
-      </div>
+      <section v-else-if="!projectList.length" class="cp-start-guide">
+        <EmptyState
+          v-if="!(lead === 'ai' && aiStartOpen)"
+          :title="lead === 'ai' ? '写下第一支片子的目标，创建工程后剪辑师会接着处理。' : '还没有剪辑项目。点「新建项目」选好画幅即可开始。'"
+          compact
+        />
+        <div class="cp-start-steps">
+          <div v-for="(step, si) in startSteps" :key="step.title" class="cp-start-step">
+            <span class="cp-start-num">0{{ si + 1 }}</span>
+            <div>
+              <b>{{ step.title }}</b>
+              <p>{{ step.desc }}</p>
+            </div>
+          </div>
+        </div>
+        <div class="cp-start-dir">
+          <el-icon :size="14"><FolderOpened /></el-icon>
+          <span>{{ currentSpaceDir ? `当前项目目录：${shortPath(currentSpaceDir)}` : '尚未绑定项目目录，产物暂时落在默认数据目录。' }}</span>
+          <button class="cp-btn ghost" type="button" @click="spaceDirPicker = true">
+            {{ currentSpaceDir ? '更换目录' : '绑定项目目录' }}
+          </button>
+        </div>
+      </section>
       <div v-else class="cp-pj-grid">
         <div
           v-for="p in projectList"
@@ -2593,6 +2615,8 @@ import {
   Close, EditPen, Film, FolderOpened, Headset, List, Loading, MagicStick, Microphone, Picture, Plus, Refresh, RefreshLeft, RefreshRight, Scissor, Star, Timer, Tools, VideoCamera, VideoPlay, View, WarningFilled,
 } from '@element-plus/icons-vue';
 import ChatMessageList from '../components/chat/ChatMessageList.vue';
+import PageHeader from '../components/common/PageHeader.vue';
+import EmptyState from '../components/common/EmptyState.vue';
 import ChatInputArea from '../components/chat/ChatInputArea.vue';
 import WorkspaceDirDialog from '../components/WorkspaceDirDialog.vue';
 import DramaOutputPickerDialog, { type DramaImportCandidate } from '../components/drama/DramaOutputPickerDialog.vue';
@@ -2601,6 +2625,7 @@ import ClipVectorLayer from '../components/clip/ClipVectorLayer.vue';
 import { useSpaceStore } from '../stores/space';
 import { leadOf, activeMode, type LeadMode } from '../stores/mode';
 import { setWorkbenchContext } from '../stores/workbenchContext';
+import { useChatStore } from '../stores/chat';
 import { useChat } from '../composables/chat/useChat';
 import { useResizable } from '../composables/useResizable';
 import { api, API_BASE, mediaAuthQuery } from '../api/client';
@@ -2803,6 +2828,12 @@ const newName = ref('');
 const newSize = ref('1080x1920');
 const newFps = ref(30);
 const aiProjectBrief = ref('');
+const aiStartOpen = ref(true);
+const startSteps = [
+  { title: '说清成片目标', desc: '写清时长、画幅、素材类型与风格；工程创建后交给剪辑师。' },
+  { title: '绑定目录并导入素材', desc: '素材与成片归档到指定工作目录，便于交接与迁移。' },
+  { title: '剪辑台微调与导出', desc: '检查时间线、字幕与转场，确认后输出成片。' },
+];
 let pendingAiProjectBrief = '';
 const creating = ref(false);
 const delDialog = ref(false);
@@ -2819,10 +2850,11 @@ const compoundStack = ref<Array<{ id: string; name: string }>>([]);
 const projectName = ref('');
 
 /** 底部状态栏：剪辑项目（编辑中 = 项目名；列表页 = 项目数）——状态栏只认这一份 */
+const clipContextChatStore = useChatStore();
 watch([view, projectName, projectList], () => {
   setWorkbenchContext('clip', view.value === 'editor'
     ? { label: '项目', value: projectName.value || '未命名剪辑' }
-    : { label: '项目', value: `共 ${projectList.value.length} 个` });
+    : { label: '项目', value: `共 ${projectList.value.length} 个` }, clipContextChatStore.currentConvId);
 }, { immediate: true });
 
 const dirty = ref(false);
@@ -5641,6 +5673,7 @@ function setAiProjectBrief(text: string) {
 }
 
 function startAiProject() {
+  aiStartOpen.value = false;
   pendingAiProjectBrief = aiProjectBrief.value.trim()
     || '先根据我接下来导入的素材，制作一版节奏清晰、字幕完整、适合直接预览的成片。';
   if (!newName.value.trim()) {
@@ -9019,9 +9052,17 @@ onMounted(async () => {
 .cp-ai-project-presets button:hover { border-color: var(--el-color-success); color: var(--el-color-success-dark-2); }
 .cp-ai-project-actions { display: flex; align-items: center; gap: 10px; }
 .cp-ai-project-actions > span { color: var(--el-text-color-placeholder); font-size: 10px; }
-.cp-pj-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
-.cp-pj-title { font-size: 15px; font-weight: 600; }
-.cp-pj-count { font-size: 12px; color: var(--el-text-color-secondary); }
+.cp-start-guide { display: grid; gap: 14px; max-width: 1040px; margin: 0 auto; }
+.cp-start-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.cp-start-step { display: flex; gap: 10px; padding: 14px; border: 1px solid var(--el-border-color-lighter); border-radius: 10px; background: var(--el-bg-color); }
+.cp-start-num { flex: none; font-size: 11px; font-weight: 700; color: var(--el-color-success-dark-2); }
+.cp-start-step b { font-size: 12.5px; }
+.cp-start-step p { margin: 5px 0 0; color: var(--el-text-color-secondary); font-size: 11px; line-height: 1.6; }
+.cp-start-dir { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border: 1px dashed var(--el-border-color); border-radius: 8px; color: var(--el-text-color-secondary); font-size: 11.5px; }
+.cp-start-dir span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 860px) { .cp-start-steps { grid-template-columns: 1fr; } }
+/* 页头改用统一 PageHeader 组件（批次 5）：只保留落位与右边距，标题/副题/发丝线由组件承接 */
+.cp-pj-head { margin-bottom: 12px; padding: 0 0 10px; background: transparent; }
 .cp-pj-dir { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--el-text-color-placeholder); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cp-pj-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
 .cp-pj-card { position: relative; display: flex; flex-direction: column; border: 1px solid var(--el-border-color-lighter); border-radius: 8px; background: var(--el-bg-color); overflow: hidden; cursor: pointer; transition: box-shadow .15s, border-color .15s; }

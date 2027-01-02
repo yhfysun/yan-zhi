@@ -233,6 +233,7 @@ const tencentDeviceAttempts = new Map<string, {
   state: string;
   platform: 'workbuddy' | 'codebuddy';
   presetKey: 'workbuddy-subscription' | 'codebuddy-subscription';
+  cookie?: string;
   timer: NodeJS.Timeout;
 }>();
 
@@ -243,7 +244,9 @@ router.post('/generic/tencent/auth/start', async (req: Request, res: Response) =
     const started = await startTencentDeviceLogin(platform);
     const timer = setTimeout(() => tencentDeviceAttempts.delete(started.state), 10 * 60_000);
     timer.unref?.();
-    tencentDeviceAttempts.set(started.state, { userId: userId(req), state: started.state, platform, presetKey, timer });
+    tencentDeviceAttempts.set(started.state, {
+      userId: userId(req), state: started.state, platform, presetKey, cookie: started.cookie, timer,
+    });
     res.status(201).json({ data: { attemptId: started.state, authUrl: started.authUrl, platform } });
   } catch (error: any) {
     res.status(502).json({ error: error?.message || '发起腾讯官方授权失败' });
@@ -261,7 +264,7 @@ router.get('/generic/tencent/auth/:attemptId', async (req: Request, res: Respons
     return;
   }
   try {
-    const polled = await pollTencentDeviceLogin(entry.state);
+    const polled = await pollTencentDeviceLogin(entry.state, fetch, entry.cookie);
     if (polled.pending) {
       res.json({ data: { status: 'pending' } });
       return;

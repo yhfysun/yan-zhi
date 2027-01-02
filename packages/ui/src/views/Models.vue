@@ -48,7 +48,7 @@
 
     <!-- 内置厂商宫格已收进「新增平台」弹窗（2026-10-18）：页面不再常驻，点按钮先选厂商、再填信息 -->
 
-    <div class="models-body">
+    <div class="models-body" :class="{ 'has-detail': splitOpen }">
       <div class="platform-list-pane">
         <div class="platform-grid">
       <div
@@ -121,10 +121,11 @@
           </template>
         </div>
       </el-card>
-      <el-empty v-if="!store.loading && store.platforms.length === 0" description="还没有平台，点击右下角新增" />
-      <el-empty
+      <EmptyState v-if="!store.loading && store.platforms.length === 0" compact title="还没有平台，点击右下角新增" />
+      <EmptyState
         v-else-if="!store.loading && filteredPlatforms.length === 0"
-        description="没有匹配的平台，换个关键字或筛选条件试试"
+        compact
+        title="没有匹配的平台，换个关键字或筛选条件试试"
       />
         </div>
       </div>
@@ -247,7 +248,7 @@
             <el-tag v-if="m.type" size="small" type="info">{{ m.type }}</el-tag>
           </el-checkbox>
         </el-checkbox-group>
-        <div v-if="filteredFetchedModels.length === 0" class="fetched-empty">没有匹配的模型，换个关键字试试</div>
+        <EmptyState v-if="filteredFetchedModels.length === 0" compact title="没有匹配的模型，换个关键字试试" />
       </div>
 
       <!-- footer：新增态带「上一步」回厂商选择；编辑态维持默认底栏 -->
@@ -309,6 +310,7 @@
     />
     <SubscriptionProvidersDialog
       v-model="showSubscriptionProviders"
+      :focus-preset-key="providersFocusKey"
       @open-codex="openSubscriptionPlatform"
       @saved="onSubscriptionSaved"
     />
@@ -331,11 +333,13 @@ import { useResizable } from '../composables/useResizable';
 import { useMobileShell } from '../composables/useMobileShell';
 import { waitForBackend } from '../api/backend-ready';
 import { DEFAULT_CONTEXT_WINDOW } from '../utils/context-window';
+import { dedupePlatformList } from '../utils/platform-list-dedupe';
 import PlatformDetail from './PlatformDetail.vue';
 import LocalModelMarket from '../components/LocalModelMarket.vue';
 import FormDialog from '../components/FormDialog.vue';
 import StatusActionBar from '../components/common/StatusActionBar.vue';
 import PageFrame from '../components/common/PageFrame.vue';
+import EmptyState from '../components/common/EmptyState.vue';
 import SearchToolbar from '../components/common/SearchToolbar.vue';
 import PlatformPresetGrid from '../components/PlatformPresetGrid.vue';
 import AddPresetDialog from '../components/AddPresetDialog.vue';
@@ -366,6 +370,7 @@ const webSessionPlatformId = ref('');
 const showSubscription = ref(false);
 const subscriptionPlatformId = ref('');
 const showSubscriptionProviders = ref(false);
+const providersFocusKey = ref('');
 
 /** 新增平台第一步：弹厂商选择；宫格首次打开时由自身 onMounted 加载，之后每次打开刷新「已添加」态 */
 function openAdd() {
@@ -413,6 +418,18 @@ function openSubscriptionPlatform() {
 /** 订阅账号专区（方案 §3.3）：Codex / Trae CN / C 类通用渠道统一入口 */
 function openSubscriptionProviders() {
   showVendorPicker.value = false;
+  providersFocusKey.value = '';
+  showSubscriptionProviders.value = true;
+}
+
+/** 订阅平台按渠道分派：只有 Codex 走 ChatGPT OAuth 对话框，其余进订阅账号接入专区 */
+function openSubscriptionFor(p: { id: string; presetKey?: string | null }): void {
+  if (p.presetKey === 'codex-subscription') {
+    subscriptionPlatformId.value = p.id;
+    showSubscription.value = true;
+    return;
+  }
+  providersFocusKey.value = p.presetKey || '';
   showSubscriptionProviders.value = true;
 }
 
@@ -476,7 +493,7 @@ const protocolFilter = ref('');
 const statusFilter = ref('');
 const filteredPlatforms = computed(() => {
   const kw = platformKeyword.value.trim().toLowerCase();
-  return store.platforms.filter((p: any) => {
+  return dedupePlatformList(store.platforms).filter((p: any) => {
     if (protocolFilter.value && (p.protocol || 'openai') !== protocolFilter.value) return false;
     if (statusFilter.value && (p.status || 'unknown') !== statusFilter.value) return false;
     if (!kw) return true;
@@ -708,8 +725,7 @@ function editPlatform(p: any) {
     return;
   }
   if (p.protocol === 'subscription') {
-    subscriptionPlatformId.value = p.id;
-    showSubscription.value = true;
+    openSubscriptionFor(p);
     return;
   }
   // 目录厂商平台（preset）可编辑：名称/Token/停顿开放，协议/API URL 由厂商文档决定（表单内只读）
@@ -865,8 +881,7 @@ async function delKey(k: PlatformApiKey) {
 async function test(id: string) {
   const platform = store.platforms.find((item) => item.id === id);
   if (platform?.protocol === 'subscription') {
-    subscriptionPlatformId.value = id;
-    showSubscription.value = true;
+    openSubscriptionFor(platform);
     return;
   }
   testing.value = id;
@@ -882,8 +897,7 @@ async function test(id: string) {
 function openPlatform(id: string) {
   const platform = store.platforms.find((item) => item.id === id);
   if (platform?.protocol === 'subscription') {
-    subscriptionPlatformId.value = id;
-    showSubscription.value = true;
+    openSubscriptionFor(platform);
     return;
   }
   detailId.value = id;
@@ -972,15 +986,17 @@ async function toggleShare(p: any) {
 .platform-detail-pane :deep(.page) { flex: 1; min-height: 0; overflow-y: auto; padding: 0 18px 16px; }
 .platform-detail-pane :deep(.page-header) { padding-top: 0; }
 
-/* 2026-12-05：卡片宽度封顶 460px —— 详情面板打开后左侧 pane 被拉到 661px，
-   minmax(340px,1fr) 会让卡片一路撑满，内容（logo+一行按钮）只占 234px，右侧 400px 全空，
-   看起来又宽又空。用 auto-fill + minmax(340px, 460px) 让卡片在够宽时排成两列，
-   单列时也封顶不再拉伸；justify-content:start 避免剩余空间把卡片硬拉宽。 */
+/* 默认全宽铺满：1320px 下排三列等宽，不留右侧 380px 空白。
+   仅详情面板打开（左侧 pane 收窄到 ~661px）时封顶 460px，
+   避免单列被 1fr 拉伸到卡片内容只占 234px、右侧 400px 全空（2026-12-05 审计）。 */
 .platform-grid {
   display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 20px;
+}
+.models-body.has-detail .platform-grid {
   grid-template-columns: repeat(auto-fill, minmax(340px, 460px));
   justify-content: start;
-  gap: 20px;
 }
 .filter-select { width: 116px; }
 
@@ -1027,9 +1043,9 @@ async function toggleShare(p: any) {
    改为内容自适应宽度，与「测试」「更多」自然并排。 */
 .card-actions .platform-manage-btn { flex: 0 0 auto; min-width: 132px; }
 .card-actions .platform-test-btn { flex: 0 0 auto; }
-/* 2026-12-05：circle 按钮必须宽高相等才是正圆。原来只设 width:32px，
+/* 2026-12-05：circle 按钮必须宽高相等才是正圆。原来只设固定宽度，
    高度仍是 small 档的 ~24px → 被拉成扁椭圆（用户截图红框实报）。 */
-.platform-action-menu .el-button { width: 32px; height: 32px; padding: 0; }
+.platform-action-menu .el-button { width: var(--ctl-h); height: var(--ctl-h); padding: 0; }
 .platform-action-danger { color: var(--el-color-danger); }
 .form-tip { font-size: 12px; color: var(--color-text-secondary); margin-top: 4px; line-height: 1.5; }
 .form-tip code { background: rgba(59, 130, 246, 0.1); padding: 1px 4px; border-radius: 3px; font-family: "JetBrains Mono", "Cascadia Code", monospace; }
@@ -1066,14 +1082,14 @@ async function toggleShare(p: any) {
   .card-actions .el-button {
     width: auto;
     min-width: 0;
-    min-height: 36px;
+    min-height: var(--ctl-h);
     margin: 0;
     padding: 0 11px;
     font-size: 12px;
   }
   .card-actions .platform-manage-btn { flex: 1; min-width: 0; }
   .card-actions .platform-test-btn { flex: 0 0 68px; }
-  .platform-action-menu .el-button { width: 36px; height: 36px; padding: 0; }
+  .platform-action-menu .el-button { width: var(--ctl-h); height: var(--ctl-h); padding: 0; }
 }
 
 .platform-loading {
@@ -1148,7 +1164,6 @@ async function toggleShare(p: any) {
 }
 .fetched-count { font-size: 12px; color: var(--color-text-secondary); }
 .fetched-search { width: 180px; margin-left: auto; flex-shrink: 0; }
-.fetched-empty { padding: 12px 8px; font-size: 12px; color: var(--color-text-secondary); text-align: center; }
 .fetched-list { display: flex; flex-direction: column; gap: 4px; }
 .fetched-item {
   display: flex !important;
@@ -1246,7 +1261,7 @@ async function toggleShare(p: any) {
   }
   .model-edit-dialog .el-dialog__footer .el-button {
     width: 100%;
-    min-height: 40px;
+    min-height: var(--ctl-h);
     margin: 0;
   }
   .vendor-picker-dialog { width: 94% !important; }

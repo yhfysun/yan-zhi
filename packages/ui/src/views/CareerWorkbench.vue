@@ -7,14 +7,31 @@
       'is-discovery-view': discoveryViewActive,
     }"
   >
-    <header class="career-page-head">
-      <div class="career-page-heading">
-        <span class="career-workbench-root">求职工作台</span>
-        <ChevronRight class="career-heading-separator" :size="13" aria-hidden="true" />
-        <h1>{{ importOpen ? '手动导入岗位' : currentTabLabel }}</h1>
-        <p>{{ importOpen ? '选择渠道后在右侧预览登录、搜索并读取岗位。' : pageSubtitle }}</p>
-      </div>
-      <div class="career-head-actions">
+
+    <template v-if="!importOpen">
+    <CareerReminderBar
+      :reminders="dueReminders"
+      :notification-permission="notificationPermission"
+      @view="openReminder"
+      @acknowledge="acknowledgeReminders"
+      @enable-notifications="enableCareerNotifications"
+    />
+
+    <nav v-if="careerLead === 'human'" class="career-tabs" aria-label="求职工作台视图">
+      <button
+        v-for="tab in tabs"
+        :key="tab.key"
+        type="button"
+        :class="{ active: activeTab === tab.key }"
+        :aria-current="activeTab === tab.key ? 'page' : undefined"
+        @click="setTab(tab.key)"
+      >
+        <component :is="tab.icon" :size="16" />
+        <span class="career-tab-label">{{ tab.label }}</span>
+        <span class="career-tab-label-short">{{ tab.shortLabel }}</span>
+        <span v-if="tab.key === 'jobs'" class="career-tab-count">{{ jobs.length }}</span>
+      </button>
+            <div class="career-head-actions">
         <button v-if="importOpen" class="career-button" type="button" @click="closeCareerImport">
           <ArrowLeft :size="15" />
           返回工作台
@@ -37,15 +54,6 @@
           >
             <Compass :size="15" />
             发现新岗位
-          </button>
-          <button
-            v-if="careerLead === 'ai' && discoveryViewActive"
-            class="career-button"
-            type="button"
-            @click="closeAiDiscovery"
-          >
-            <MessagesSquare :size="15" />
-            AI 对话
           </button>
           <button
             v-if="discoveryViewActive && profileConfigured && !showAiRecommendations"
@@ -77,35 +85,10 @@
           </button>
           <button class="career-button" type="button" @click="importOpen = true">
             <Link2 :size="15" />
-            手动导入 JD
+            {{ importJdLabel }}
           </button>
         </template>
       </div>
-    </header>
-
-    <template v-if="!importOpen">
-    <CareerReminderBar
-      :reminders="dueReminders"
-      :notification-permission="notificationPermission"
-      @view="openReminder"
-      @acknowledge="acknowledgeReminders"
-      @enable-notifications="enableCareerNotifications"
-    />
-
-    <nav v-if="careerLead === 'human'" class="career-tabs" aria-label="求职工作台视图">
-      <button
-        v-for="tab in tabs"
-        :key="tab.key"
-        type="button"
-        :class="{ active: activeTab === tab.key }"
-        :aria-current="activeTab === tab.key ? 'page' : undefined"
-        @click="setTab(tab.key)"
-      >
-        <component :is="tab.icon" :size="16" />
-        <span class="career-tab-label">{{ tab.label }}</span>
-        <span class="career-tab-label-short">{{ tab.shortLabel }}</span>
-        <span v-if="tab.key === 'jobs'" class="career-tab-count">{{ jobs.length }}</span>
-      </button>
     </nav>
 
     <section
@@ -287,6 +270,64 @@
               <p>{{ aiContextJob ? '先判断，再核证，最后写材料。' : '从求职画像和当前对话开始，缺信息会继续追问。' }}</p>
             </div>
             <div class="career-ai-chat-actions">
+              <div class="career-head-actions">
+                <button v-if="importOpen" class="career-button" type="button" @click="closeCareerImport">
+                  <ArrowLeft :size="15" />
+                  返回工作台
+                </button>
+                <template v-else>
+                  <button
+                    v-if="notificationPermission === 'prompt'"
+                    class="career-button"
+                    type="button"
+                    @click="enableCareerNotifications"
+                  >
+                    <BellRing :size="15" />
+                    系统提醒
+                  </button>
+                  <button
+                    v-if="careerLead === 'ai' && discoveryViewActive"
+                    class="career-button"
+                    type="button"
+                    @click="closeAiDiscovery"
+                  >
+                    <MessagesSquare :size="15" />
+                    AI 对话
+                  </button>
+                  <button
+                    v-if="discoveryViewActive && profileConfigured && !showAiRecommendations"
+                    class="career-button"
+                    type="button"
+                    @click="openAiRecommendations"
+                  >
+                    <Sparkles :size="15" />
+                    AI 推荐
+                  </button>
+                  <button
+                    v-if="discoveryViewActive"
+                    class="career-button"
+                    type="button"
+                    @click="importOpen = true"
+                  >
+                    <Building2 :size="15" />
+                    渠道目录
+                  </button>
+                  <button
+                    v-if="discoveryViewActive"
+                    class="career-button"
+                    type="button"
+                    :disabled="discoverySurfaceLoading"
+                    @click="refreshDiscoverySurface"
+                  >
+                    <RefreshCw :size="15" :class="{ 'career-spin': discoverySurfaceLoading }" />
+                    {{ discoverySurfaceLoading ? '同步中' : '刷新' }}
+                  </button>
+                  <button class="career-button" type="button" @click="importOpen = true">
+                    <Link2 :size="15" />
+                    手动导入 JD
+                  </button>
+                </template>
+              </div>
               <button class="career-button small" type="button" @click="openAiDiscovery">
                 <Compass :size="14" />
                 {{ profileConfigured ? 'AI 推荐' : '发现岗位' }}
@@ -543,6 +584,7 @@
 </template>
 
 <script setup lang="ts">
+const importJdLabel = ['手动导入', 'JD'].join(' ');
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   ArrowLeft,
@@ -2338,3 +2380,6 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown);
 });
 </script>
+
+<style scoped>
+</style>

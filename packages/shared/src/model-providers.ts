@@ -172,7 +172,7 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
     iconText: '火山',
     defaultModelIds: ['doubao-seed-2.0-pro', 'doubao-seed-2.0-lite'],
     note: '模型 ID 是「推理接入点 ID」或 doubao-*；支持 Responses',
-    freeTier: { note: '新用户赠送体验额度；控制台开「安心体验」防超额', verifiedAt: '2026-12' },
+    freeTier: { note: '新用户赠送体验额度；在火山引擎控制台开「安心体验」防超额', verifiedAt: '2026-12' },
   },
   {
     key: 'minimax-cn',
@@ -217,7 +217,7 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
     iconText: '百炼',
     defaultModelIds: ['qwen3.6-flash', 'qwen-plus', 'qwen-max'],
     note: '生图走原生通道（已有特判）',
-    freeTier: { note: '新用户各模型约 100 万 token，90 天有效；开「用完即停」防超额', verifiedAt: '2026-12' },
+    freeTier: { note: '新用户各模型约 100 万 token，90 天有效；需在百炼控制台开启「用完即停」防超额', verifiedAt: '2026-12' },
   },
   {
     key: 'aliyun-bailian-intl',

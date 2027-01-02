@@ -589,6 +589,8 @@
             <el-tooltip content="导出 Word" placement="top"><el-button text size="small" circle @click="exportAssistantDocx(vr.round)"><el-icon><Document /></el-icon></el-button></el-tooltip>
             <el-tooltip content="引用" placement="top"><el-button text size="small" circle @click="quoteMsg(vr.round.finalAssistant!)"><el-icon><Link /></el-icon></el-button></el-tooltip>
             <el-tooltip content="重新生成" placement="top"><el-button text size="small" circle :disabled="store.streaming" @click="regenerateMsg"><el-icon><Refresh /></el-icon></el-button></el-tooltip>
+            <el-tooltip content="决策简报卡（解析结构化行）" placement="top"><el-button text size="small" circle @click="showDecisionBrief(vr.round)"><el-icon><DataAnalysis /></el-icon></el-button></el-tooltip>
+            <el-tooltip content="去 AI 味重写（复制清理后正文）" placement="top"><el-button text size="small" circle @click="copyDeSloppedAssistant(vr.round)"><el-icon><Scissor /></el-icon></el-button></el-tooltip>
             <el-tooltip content="蒸馏为 Skill" placement="top"><el-button text size="small" circle @click="distillAssistantMsg(vr.round)"><el-icon><Files /></el-icon></el-button></el-tooltip>
             <el-tooltip content="删除" placement="top"><el-button text size="small" circle @click="delMsg(vr.round.finalAssistant!)"><el-icon><Delete /></el-icon></el-button></el-tooltip>
             <el-tooltip content="折叠" placement="top"><el-button text size="small" circle @click.stop="toggleMsgCollapse(vr.round.finalAssistant!.id)"><el-icon><Fold /></el-icon></el-button></el-tooltip>
@@ -913,13 +915,16 @@
   <MediaHoverFloat />
   <!-- 计划步骤运行详情（2026-10-23）：点 Top3 胶囊或「全部步骤」列表项打开 -->
   <PlanStepDetailDialog ref="planDetailRef" :conv-id="store.currentConvId" />
+  <el-dialog v-model="briefDialogOpen" title="决策简报卡" width="620px" append-to-body>
+    <DecisionBriefCard v-if="briefData" :brief="briefData" />
+  </el-dialog>
 </template>
 
 <script setup lang="ts">
 import {
   ChatDotRound, CaretRight, CaretBottom, ArrowDown, ArrowRight, Loading, CircleCheck,
   CircleClose, CopyDocument, EditPen, Files, Delete, View, Fold, Refresh, Link, Download, Share,
-  Grid, Document, Connection, ChatLineSquare, Lock, WarningFilled, Timer, Reading,
+  Grid, Document, Connection, ChatLineSquare, Lock, WarningFilled, Timer, Reading, Scissor, DataAnalysis,
 } from '@element-plus/icons-vue';
 import { ref, reactive, watch, nextTick, computed, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue';
 import { ElMessage } from 'element-plus';
@@ -942,6 +947,9 @@ import SubAgentRoundView from './SubAgentRoundView.vue';
 import DeliverableFileCard from './DeliverableFileCard.vue';
 import ConversationImageStrip from './ConversationImageStrip.vue';
 import { isImage } from '../../utils/conversation-file-media';
+import { cleanAiSlop } from '../../utils/ai-slop-clean';
+import { parseDecisionBrief, type DecisionBrief } from '../../utils/decision-brief';
+import DecisionBriefCard from './DecisionBriefCard.vue';
 import DataQueryWorkbench from './DataQueryWorkbench.vue';
 // 信息图只在消息里出现 ```infographic 围栏时才加载（AntV Infographic 包体大，不进首屏）
 const InfographicBlock = defineAsyncComponent(() => import('./InfographicBlock.vue'));
@@ -1271,6 +1279,28 @@ async function onMuteCostNotice() {
   const ok = await costStore.muteNotice(store.currentConvId);
   if (ok) ElMessage.success('本会话费用提醒已静默（记账照常）');
   else ElMessage.error('静默失败（后端不可用），本条仅收起');
+}
+const briefDialogOpen = ref(false);
+const briefData = ref<DecisionBrief | null>(null);
+function showDecisionBrief(round: any) {
+  const parsed = parseDecisionBrief(round?.finalAssistant?.content || '');
+  if (!parsed) {
+    ElMessage.info('未在正文里识别到「代码 | buy/watch/sell | 评分」结构化行，无法生成简报卡');
+    return;
+  }
+  briefData.value = parsed;
+  briefDialogOpen.value = true;
+}
+async function copyDeSloppedAssistant(round: any) {
+  const raw = round?.finalAssistant?.content;
+  if (!raw) { ElMessage.info('没有可清理的正文'); return; }
+  const { text, removed } = cleanAiSlop(raw);
+  try {
+    await navigator.clipboard.writeText(text);
+    ElMessage.success(removed ? `已去 AI 味并复制（清理 ${removed} 处模板句）` : '未发现模板句，已复制原文');
+  } catch {
+    ElMessage.warning('复制失败，请手动选择文本');
+  }
 }
 async function onCopyCostNotice() {
   if (!costNotice.value) return;
@@ -2774,5 +2804,15 @@ watch(activeNavRound, () => {
   color: var(--color-text-secondary);
   font-size: 11px;
   line-height: 1.45;
+}
+.inline-ask-body::-webkit-scrollbar { width: 6px; }
+/* 桌面端：ask_user 确认卡 / 费用条与回复卡片、输入框共用同一条可调阅读列 */
+@media (min-width: 768px) {
+  .inline-ask-card,
+  .cost-notice-bar {
+    max-width: none;
+    margin-left: max(24px, calc((100% - var(--chat-reading-w, var(--chat-column-max, 760px))) / 2));
+    margin-right: max(24px, calc((100% - var(--chat-reading-w, var(--chat-column-max, 760px))) / 2));
+  }
 }
 </style>

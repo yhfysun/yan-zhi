@@ -33,7 +33,7 @@
         <p class="nfm-note">
           默认只同步 IM 与验证码类应用；包名白/黑名单在电脑端「多设备协同」里修改。验证码类通知在电脑端会直接写入剪贴板，不进会话。
         </p>
-        <div v-if="!items.length" class="nfm-empty">暂无通知</div>
+        <div v-if="!items.length" class="nfm-empty">还没有通知，有新消息时会同步到这里</div>
         <ul v-else class="nfm-list">
           <li v-for="(n, i) in items" :key="`${n.key}:${n.postedAt}:${i}`">
             <div class="nfm-item-top">
@@ -167,7 +167,7 @@ onMounted(() => { void refresh(); });
   border: 1px solid var(--glass-border, var(--el-border-color-lighter));
   border-radius: 16px;
   background: var(--glass-bg, var(--el-bg-color));
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  box-shadow: var(--shadow-sm);
 }
 .nfm-status { display: flex; align-items: flex-start; gap: 10px; }
 .nfm-status-dot {

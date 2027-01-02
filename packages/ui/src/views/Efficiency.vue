@@ -160,7 +160,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 34px;
+  min-height: var(--ctl-h);
   padding: 0 12px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);

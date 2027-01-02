@@ -1,11 +1,22 @@
 <template>
   <div class="qa-mode-page" :class="['qa-form-' + form, { 'qa-is-compact': isCompact }]">
-    <aside v-if="form === 'work'" class="qa-chat-pane">
+    <SplitPane
+      storage-key="qa-chat-shell"
+      :default-size="380"
+      :min="260"
+      :max="620"
+      :disabled="form !== 'work' || isCompact"
+      collapsible
+      aria-label="调整对话与工作台宽度"
+    >
+    <template #first>
+    <aside v-if="form === 'work' && !isCompact" class="qa-chat-pane">
       <div class="qa-chat-head">
         <span class="qa-brand-icon"><el-icon :size="16"><Aim /></el-icon></span>
         <div>
           <strong>测试工程师</strong>
           <span>AI 设计检查、执行并归因</span>
+          <span class="qa-task-chip" :title="qaConversationTitle">当前任务：{{ qaConversationTitle }}</span>
         </div>
       </div>
       <div class="qa-chat-body">
@@ -32,6 +43,8 @@
       <ChatInputArea ref="chatInputRef" />
     </aside>
 
+    </template>
+    <template #second>
     <div v-show="form === 'review' || !isCompact" class="qa-shell">
     <header class="qa-topbar">
       <div class="qa-brand">
@@ -39,6 +52,7 @@
         <div class="qa-brand-copy">
           <strong>{{ disciplineTitle }}</strong>
           <span class="qa-node-chip">本机运行时</span>
+          <span class="qa-task-chip" :title="qaConversationTitle">任务：{{ qaConversationTitle }}</span>
         </div>
       </div>
       <div v-if="discipline === 'protocol'" class="qa-top-actions">
@@ -65,7 +79,12 @@
       <button type="button" :class="{ active: discipline === 'protocol' }" @click="discipline = 'protocol'">接口与协议</button>
       <button type="button" :class="{ active: discipline === 'performance' }" @click="discipline = 'performance'">性能</button>
       <button type="button" :class="{ active: discipline === 'security' }" @click="discipline = 'security'">安全与渗透</button>
-      <button type="button" :class="{ active: discipline === 'appscan' }" @click="discipline = 'appscan'">HCL AppScan</button>
+      <button
+        v-if="appscanAvailable || appscanRevealed"
+        type="button"
+        :class="{ active: discipline === 'appscan' }"
+        @click="discipline = 'appscan'"
+      >HCL AppScan</button>
     </nav>
 
     <template v-if="discipline === 'protocol'">
@@ -79,6 +98,22 @@
         <span>运行记录</span>
         <span class="qa-tab-count">{{ runs.length }}</span>
       </button>
+      <div v-if="activeTab === 'debug'" class="qa-layout-switch" role="group" aria-label="响应区布局">
+        <button
+          v-for="opt in ([{ key: 'horizontal', label: '左右并排', icon: '◫' }, { key: 'vertical', label: '上下堆叠', icon: '◧' }, { key: 'tabs', label: '单栏切换', icon: '▣' }] as const)"
+          :key="opt.key"
+          type="button"
+          :class="{ active: evidenceLayout === opt.key }"
+          :title="opt.label"
+          :aria-label="opt.label"
+          @click="setEvidenceLayout(opt.key)"
+        >{{ opt.icon }}</button>
+      </div>
+    </nav>
+
+    <nav v-if="activeTab === 'debug' && evidenceLayout === 'tabs'" class="qa-evidence-tabs" aria-label="单栏视图切换">
+      <button type="button" :class="{ active: evidencePane === 'editor' }" @click="evidencePane = 'editor'">请求编辑</button>
+      <button type="button" :class="{ active: evidencePane === 'evidence' }" @click="evidencePane = 'evidence'">响应与证据</button>
     </nav>
 
     <nav v-if="isCompact" class="qa-mobile-nav" aria-label="移动端测试工作台分屏">
@@ -93,7 +128,16 @@
       </template>
     </nav>
 
-    <main v-if="activeTab === 'debug'" class="qa-debug-layout">
+    <SplitPane
+      v-if="activeTab === 'debug'"
+      storage-key="qa-debug-left"
+      :default-size="220"
+      :min="160"
+      :max="380"
+      :disabled="isCompact"
+      class="qa-debug-layout"
+    >
+      <template #first>
       <aside v-show="!isCompact || mobileDebugPane === 'requests'" class="qa-requests">
         <div class="qa-pane-head">
           <div>
@@ -112,10 +156,19 @@
             </button>
           </div>
         </div>
-        <div v-if="!requests.length" class="qa-empty qa-empty-side">暂无保存的请求</div>
+        <input
+          v-if="requests.length"
+          v-model="requestSearch"
+          class="qa-request-search"
+          type="search"
+          aria-label="搜索请求"
+          placeholder="搜索名称 / URL / 方法"
+        />
+        <div v-if="!requests.length" class="qa-empty qa-empty-side"><EmptyState compact title="暂无保存的请求，点右上角 + 新建" /></div>
+        <div v-else-if="!filteredRequests.length" class="qa-empty qa-empty-side"><EmptyState compact title="没有匹配的请求" /></div>
         <div v-else class="qa-request-list">
           <button
-            v-for="item in requests"
+            v-for="item in filteredRequests"
             :key="item.id"
             type="button"
             class="qa-request-row"
@@ -128,7 +181,34 @@
         </div>
       </aside>
 
-      <section v-show="!isCompact || mobileDebugPane === 'editor'" class="qa-editor">
+      </template>
+      <template #second>
+      <SplitPane
+        storage-key="qa-debug-evidence"
+        :direction="evidenceLayout === 'vertical' ? 'vertical' : 'horizontal'"
+        :default-size="evidenceLayout === 'vertical' ? 260 : 440"
+        :min="220"
+        :max="900"
+        :disabled="isCompact || evidenceLayout === 'tabs'"
+      >
+      <template #first>
+      <section v-show="(!isCompact || mobileDebugPane === 'editor') && evidencePane !== 'evidence'" class="qa-editor">
+        <div v-if="openRequestTabs.length" class="qa-request-tabs" role="tablist" aria-label="已打开的请求">
+          <div
+            v-for="tab in openRequestTabs"
+            :key="tab.id"
+            class="qa-request-tab"
+            :class="{ active: tab.id === draft.id }"
+            role="tab"
+            :aria-selected="tab.id === draft.id"
+          >
+            <button type="button" class="qa-request-tab-select" @click="selectRequest(tab)">
+              <span class="qa-method" :class="protocolClass(tab.protocol)">{{ protocolLabel(tab) }}</span>
+              <span>{{ tab.name || '未命名请求' }}</span>
+            </button>
+            <button type="button" class="qa-request-tab-close" :aria-label="`关闭 ${tab.name || '未命名请求'}`" @click="closeRequestTab(tab.id)">×</button>
+          </div>
+        </div>
         <div class="qa-editor-head">
           <input v-model="draft.name" class="qa-name-input" aria-label="请求名称" placeholder="请求名称" />
           <div class="qa-protocols" role="tablist" aria-label="请求协议">
@@ -371,6 +451,14 @@
         </div>
 
         <footer class="qa-editor-actions">
+          <button class="qa-btn" type="button" @click="sendToPerformance">
+            <el-icon><Monitor /></el-icon>
+            <span>送到压测</span>
+          </button>
+          <button class="qa-btn" type="button" @click="sendToSecurity">
+            <el-icon><Aim /></el-icon>
+            <span>送到安全扫描</span>
+          </button>
           <button class="qa-btn" type="button" @click="saveRequest">
             <el-icon><Document /></el-icon>
             <span>保存请求</span>
@@ -382,11 +470,13 @@
         </footer>
       </section>
 
-      <section v-show="!isCompact || mobileDebugPane === 'evidence'" class="qa-evidence">
+      </template>
+      <template #second>
+      <section v-show="(!isCompact || mobileDebugPane === 'evidence') && evidencePane !== 'editor'" class="qa-evidence">
         <div class="qa-pane-head">
           <div>
             <span class="qa-eyebrow">响应与证据</span>
-            <strong>{{ lastRun ? statusLabel(lastRun.status) : '暂无结果' }}</strong>
+            <strong>{{ lastRun ? statusLabel(lastRun.status) : '未运行' }}</strong>
           </div>
           <div v-if="lastRun" class="qa-view-toggle">
             <button type="button" :class="{ active: viewMode === 'text' }" @click="viewMode = 'text'">文本</button>
@@ -395,7 +485,7 @@
           </div>
         </div>
         <div v-if="suiteSummary" class="qa-suite-summary">{{ suiteSummary }}</div>
-        <div v-if="!lastRun" class="qa-empty qa-empty-main">暂无结果</div>
+        <div v-if="!lastRun" class="qa-empty qa-empty-main"><EmptyState compact title="选择请求并点击运行，结果会显示在这里" /></div>
         <div v-else class="qa-evidence-body">
           <div class="qa-run-summary">
             <span class="qa-status" :class="statusClass(lastRun.status)">{{ statusLabel(lastRun.status) }}</span>
@@ -430,9 +520,21 @@
           <pre v-else class="qa-pre qa-response-pre">{{ responseBody(lastRun) }}</pre>
         </div>
       </section>
-    </main>
+      </template>
+      </SplitPane>
+      </template>
+    </SplitPane>
 
-    <main v-else class="qa-runs-layout">
+    <SplitPane
+      v-else
+      storage-key="qa-runs-list"
+      :default-size="300"
+      :min="200"
+      :max="500"
+      :disabled="isCompact"
+      class="qa-runs-layout"
+    >
+      <template #first>
       <aside v-show="!isCompact || mobileRunPane === 'list'" class="qa-run-list">
         <div class="qa-pane-head">
           <div>
@@ -440,7 +542,7 @@
             <strong>{{ runs.length }} 条记录</strong>
           </div>
         </div>
-        <div v-if="!runs.length" class="qa-empty qa-empty-side">暂无运行记录</div>
+        <div v-if="!runs.length" class="qa-empty qa-empty-side"><EmptyState compact title="还没有运行记录，执行一次请求后会出现在这里" /></div>
         <button
           v-for="item in runs"
           :key="item.id"
@@ -457,7 +559,7 @@
         </button>
       </aside>
       <section v-show="!isCompact || mobileRunPane === 'detail'" class="qa-run-detail">
-        <div v-if="!selectedRun" class="qa-empty qa-empty-main">暂无运行记录</div>
+        <div v-if="!selectedRun" class="qa-empty qa-empty-main"><EmptyState compact title="选择左侧一次运行，查看详细结果" /></div>
         <template v-else>
           <div class="qa-detail-head">
             <div>
@@ -504,7 +606,8 @@
           <pre v-else class="qa-pre qa-response-pre">{{ responseBody(selectedRun) }}</pre>
         </template>
       </section>
-    </main>
+      </template>
+    </SplitPane>
 
     <el-dialog v-model="envDialogVisible" :title="envDraft.id ? '环境变量' : '新建环境'" width="620px" append-to-body>
       <div class="qa-env-dialog">
@@ -558,15 +661,27 @@
     </el-dialog>
     </template>
     <QaPerformancePanel v-else-if="discipline === 'performance'" />
-    <QaSecurityPanel v-else-if="discipline === 'security'" />
-    <QaAppScanPanel v-else-if="discipline === 'appscan'" @open-security="discipline = 'security'" />
-  </div>
+    <QaSecurityPanel
+      v-else-if="discipline === 'security'"
+      @open-appscan="openAppScanPanel"
+    />
+    <QaAppScanPanel
+      v-else-if="discipline === 'appscan'"
+      @open-security="discipline = 'security'"
+      @connected="appscanAvailable = true"
+    />
+      </div>
+    </template>
+    </SplitPane>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
+import SplitPane from '../../components/common/SplitPane.vue';
+import EmptyState from '../../components/common/EmptyState.vue';
+import { handoffToAppScan } from '../../components/qa/qaHandoff';
 import {
   Aim,
   ArrowDown,
@@ -617,6 +732,10 @@ const assertionOptions: Array<{ value: QaAssertionType; label: string }> = [
 ];
 
 const activeTab = ref<'debug' | 'runs'>('debug');
+const evidenceLayout = ref<'horizontal' | 'vertical' | 'tabs'>('horizontal');
+const evidencePane = ref<'both' | 'editor' | 'evidence'>('both');
+const requestSearch = ref('');
+const openRequestIds = ref<string[]>([]);
 const requests = ref<QaRequestDefinition[]>([]);
 const environments = ref<QaEnvironment[]>([]);
 const runs = ref<QaRun[]>([]);
@@ -633,6 +752,19 @@ const importText = ref('');
 const importing = ref(false);
 const form = activeForm;
 const discipline = ref<'protocol' | 'performance' | 'security' | 'appscan'>('protocol');
+const appscanAvailable = ref(false);
+const appscanRevealed = ref(false);
+
+function openAppScanPanel(url: string): void {
+  appscanRevealed.value = true;
+  if (url) handoffToAppScan(url);
+  discipline.value = 'appscan';
+}
+
+async function loadAppScanStatus(): Promise<void> {
+  const res = await api.get<{ available: boolean }>('/plugin/qa-mode/appscan/status');
+  if (!('error' in res)) appscanAvailable.value = !!res.data?.available;
+}
 const disciplineTitle = computed(() => ({
   protocol: '接口与协议测试',
   performance: '性能测试',
@@ -641,6 +773,19 @@ const disciplineTitle = computed(() => ({
 }[discipline.value]));
 const chatStore = useChatStore();
 const chatHasMessages = computed(() => chatStore.currentMessages.length > 0);
+/** 当前对话任务：测试模式的草稿与执行上下文只属于当前会话，不跨会话/跨模式复用 */
+const qaConversation = computed(() => chatStore.conversations.find((c) => c.id === chatStore.currentConvId) || null);
+const qaConversationTitle = computed(() => qaConversation.value?.title || '未命名测试任务');
+watch(() => chatStore.currentConvId, (id, prev) => {
+  if (!prev || id === prev) return;
+  draft.value = defaultDraft();
+  headersText.value = '';
+  lastRun.value = null;
+  suiteSummary.value = '';
+  selectedRunId.value = '';
+  requestSearch.value = '';
+  openRequestIds.value = [];
+});
 const chatInputRef = ref<InstanceType<typeof ChatInputArea> | null>(null);
 const isCompact = ref(false);
 const mobileDebugPane = ref<'requests' | 'editor' | 'evidence'>('requests');
@@ -725,11 +870,68 @@ function syncDraft(): QaRequestDefinition {
   return draft.value;
 }
 
+/** 集合搜索：按名称、URL、主机与方法过滤（对齐 Postman / Apifox 的接口树检索） */
+const filteredRequests = computed(() => {
+  const q = requestSearch.value.trim().toLowerCase();
+  if (!q) return requests.value;
+  return requests.value.filter((item) => [item.name, item.url, item.host, item.method, item.protocol]
+    .some((v) => String(v || '').toLowerCase().includes(q)));
+});
+
+/** 多请求标签：切换集合项时保留已打开标签，支持并排对照（Burp Repeater / Postman） */
+const openRequestTabs = computed(() =>
+  openRequestIds.value
+    .map((id) => requests.value.find((item) => item.id === id))
+    .filter((item): item is QaRequestDefinition => !!item),
+);
+
+function openRequestTab(id: string): void {
+  if (!id || openRequestIds.value.includes(id)) return;
+  openRequestIds.value = [...openRequestIds.value, id].slice(-8);
+}
+
+function closeRequestTab(id: string): void {
+  openRequestIds.value = openRequestIds.value.filter((item) => item !== id);
+  if (draft.value.id === id) {
+    const fallback = openRequestIds.value[openRequestIds.value.length - 1];
+    const target = requests.value.find((item) => item.id === fallback);
+    if (target) selectRequest(target);
+    else newRequest();
+  }
+}
+
+/** 请求上下文流转：把当前请求直接送到压测 / 安全扫描（Burp "Send to" 范式），不重新录入 */
+async function sendToPerformance(): Promise<void> {
+  const req = syncDraft();
+  const url = (req.url || '').trim();
+  if (!url) { ElMessage.warning('请先填写请求 URL'); return; }
+  discipline.value = 'performance';
+  await nextTick();
+  window.dispatchEvent(new CustomEvent('yz:qa-send-to-performance', {
+    detail: { method: req.method, url, headers: req.headers, body: req.body },
+  }));
+}
+
+async function sendToSecurity(): Promise<void> {
+  const req = syncDraft();
+  const url = (req.url || '').trim();
+  if (!url) { ElMessage.warning('请先填写请求 URL'); return; }
+  discipline.value = 'security';
+  await nextTick();
+  window.dispatchEvent(new CustomEvent('yz:qa-send-to-security', { detail: { url } }));
+}
+
+function setEvidenceLayout(layout: 'horizontal' | 'vertical' | 'tabs'): void {
+  evidenceLayout.value = layout;
+  evidencePane.value = layout === 'tabs' ? 'editor' : 'both';
+}
+
 function selectRequest(item: QaRequestDefinition): void {
   draft.value = clone(item);
   headersText.value = headersToText(item.headers);
   lastRun.value = null;
   suiteSummary.value = '';
+  if (item.id) openRequestTab(item.id);
   if (isCompact.value) mobileDebugPane.value = 'editor';
 }
 
@@ -890,6 +1092,7 @@ async function deleteRequest(): Promise<void> {
     return;
   }
   requests.value = requests.value.filter((item) => item.id !== draft.value.id);
+  openRequestIds.value = openRequestIds.value.filter((id) => id !== draft.value.id);
   newRequest();
 }
 
@@ -1220,6 +1423,7 @@ onMounted(() => {
     compactMedia.addEventListener?.('change', syncCompact);
   }
   void loadBootstrap();
+  void loadAppScanStatus();
 });
 
 onBeforeUnmount(() => {
@@ -1239,9 +1443,9 @@ onBeforeUnmount(() => {
 
 .qa-chat-pane {
   display: flex;
-  flex: 0 0 380px;
+  flex: 1 1 auto;
   flex-direction: column;
-  width: 380px;
+  width: 100%;
   min-width: 0;
   min-height: 0;
   border-right: 1px solid var(--color-border, #d9dee5);
@@ -1347,8 +1551,9 @@ onBeforeUnmount(() => {
 
 .qa-shell {
   display: flex;
-  flex: 1;
+  flex: 1 1 auto;
   flex-direction: column;
+  width: 100%;
   height: 100%;
   min-width: 0;
   background: var(--color-bg, #f6f7f9);
@@ -1412,6 +1617,16 @@ onBeforeUnmount(() => {
   color: var(--color-text-secondary, #667085);
 }
 
+.qa-task-chip {
+  display: inline-block;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--color-text-secondary, #667085);
+}
+
 .qa-env-select {
   width: 150px;
 }
@@ -1421,6 +1636,97 @@ onBeforeUnmount(() => {
   padding: 0 16px;
   border-bottom: 1px solid var(--color-border, #d9dee5);
   background: var(--color-surface, #ffffff);
+}
+
+.qa-layout-switch,
+.qa-evidence-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+.qa-evidence-tabs {
+  margin: 0;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--color-border, #d9dee5);
+  background: var(--color-surface-sunken, #f6f8fa);
+}
+.qa-layout-switch button,
+.qa-evidence-tabs button {
+  min-width: 28px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-secondary, #667085);
+  font-size: 12px;
+  cursor: pointer;
+}
+.qa-layout-switch button.active,
+.qa-evidence-tabs button.active {
+  color: var(--color-primary, #0f766e);
+  border-color: color-mix(in srgb, var(--color-primary, #0f766e) 30%, transparent);
+  background: color-mix(in srgb, var(--color-primary, #0f766e) 8%, var(--color-surface, #fff));
+  font-weight: 600;
+}
+
+.qa-request-search {
+  width: calc(100% - 16px);
+  margin: 0 8px 8px;
+  padding: 6px 9px;
+  border: 1px solid var(--color-border, #d9dee5);
+  border-radius: 6px;
+  background: var(--color-surface-sunken, #f8fafc);
+  color: var(--color-text, #1f2933);
+  font-size: 12px;
+}
+
+.qa-request-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px 0;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--color-border, #d9dee5);
+  background: var(--color-surface-sunken, #f6f8fa);
+}
+.qa-request-tab {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+}
+.qa-request-tab.active {
+  border-color: var(--color-border, #d9dee5);
+  background: var(--color-surface, #fff);
+}
+.qa-request-tab-select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 180px;
+  padding: 5px 6px 5px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text, #1f2933);
+  font-size: 12px;
+  cursor: pointer;
+}
+.qa-request-tab-select span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qa-request-tab-close {
+  padding: 0 7px 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary, #667085);
+  cursor: pointer;
 }
 
 .qa-discipline-tabs {
@@ -1482,19 +1788,15 @@ onBeforeUnmount(() => {
   display: none;
 }
 
-.qa-debug-layout {
-  display: grid;
-  grid-template-columns: 220px minmax(420px, 1fr) minmax(360px, 0.9fr);
-  flex: 1;
-  min-height: 0;
-}
-
+.qa-debug-layout,
 .qa-runs-layout {
-  display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
+  display: flex;
   flex: 1;
+  width: 100%;
   min-height: 0;
 }
+.qa-debug-layout > .yz-split-handle,
+.qa-runs-layout > .yz-split-handle { flex: 0 0 6px; }
 
 .qa-requests,
 .qa-run-list {
@@ -1661,7 +1963,7 @@ onBeforeUnmount(() => {
 .qa-view-toggle button.active {
   color: #0f766e;
   background: var(--color-surface, #ffffff);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+  box-shadow: var(--shadow-1);
   font-weight: 600;
 }
 
@@ -1921,6 +2223,9 @@ onBeforeUnmount(() => {
   color: var(--color-text-secondary, #667085);
   font-size: 13px;
 }
+/* 统一空态组件：复用原容器留白与字阶，不额外占高 */
+.qa-empty :deep(.es-wrap.is-compact) { padding: 0; gap: 0; }
+.qa-empty :deep(.es-title) { font: inherit; color: inherit; line-height: inherit; }
 
 .qa-suite-summary {
   margin-bottom: 10px;

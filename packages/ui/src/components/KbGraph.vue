@@ -61,7 +61,7 @@
         <div class="kb-entity-panel-body">
           <div v-if="entityInfo.description" class="kb-entity-about">{{ entityInfo.description }}</div>
           <div class="kb-entity-slices-label">来源切片（{{ entityInfo.chunks.length }} 个）：</div>
-          <div v-if="entityInfo.chunks.length === 0" style="color:var(--color-text-secondary);font-size:12px">暂无关联切片</div>
+          <div v-if="entityInfo.chunks.length === 0" style="color:var(--color-text-secondary);font-size:12px">该实体还没有关联切片，先导入相关文档</div>
           <div v-for="(c, i) in entityInfo.chunks" :key="c.id" class="kb-entity-slice">
             <div class="kb-entity-slice-title">片 {{ c.chunkIndex }} · {{ c.docId?.slice(0, 8) || '' }}</div>
             <pre class="kb-entity-slice-body">{{ c.content }}</pre>

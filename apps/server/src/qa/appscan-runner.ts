@@ -3,22 +3,95 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import type { PluginStorage } from '@yan-zhi/core';
 import type { QaAppScanResult, QaAppScanStatus } from '@yan-zhi/shared';
+
+const STORAGE_KEY = 'appscan:cli_path';
 
 const WINDOWS_CANDIDATES = [
   'C:\\Program Files (x86)\\HCL\\AppScan Standard\\AppScanCMD.exe',
   'C:\\Program Files\\HCL\\AppScan Standard\\AppScanCMD.exe',
+  'C:\\Program Files (x86)\\HCL\\AppScan\\AppScanCMD.exe',
+  'C:\\Program Files\\HCL\\AppScan\\AppScanCMD.exe',
   'C:\\Program Files (x86)\\AppScan\\AppScanCMD.exe',
   'C:\\Program Files\\AppScan\\AppScanCMD.exe',
 ];
 
-function resolveCommandPath(): string | undefined {
-  const explicit = String(process.env.YANZHI_APPSCAN_CMD || '').trim();
-  const candidates = explicit ? [explicit, ...WINDOWS_CANDIDATES] : WINDOWS_CANDIDATES;
-  return candidates.find((candidate) => fs.existsSync(candidate));
+function isExeFile(file: string): boolean {
+  try {
+    return fs.existsSync(file) && fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
 }
 
-export function detectAppScanStatus(): QaAppScanStatus {
+/** 扫描常见安装盘符下的 HCL / AppScan 目录，覆盖自定义安装位置（不依赖 reg.exe） */
+function installRootCandidates(): string[] {
+  if (process.platform !== 'win32') return [];
+  const out: string[] = [];
+  const roots = ['C:\\', 'D:\\', 'E:\\', 'C:\\Program Files', 'C:\\Program Files (x86)', 'D:\\Program Files'];
+  for (const root of roots) {
+    try {
+      for (const dir of fs.readdirSync(root, { withFileTypes: true })) {
+        if (!dir.isDirectory() || !/hcl|appscan|ibm/i.test(dir.name)) continue;
+        const base = path.join(root, dir.name);
+        out.push(path.join(base, 'AppScanCMD.exe'));
+        try {
+          for (const child of fs.readdirSync(base, { withFileTypes: true })) {
+            if (!child.isDirectory()) continue;
+            const nested = path.join(base, child.name);
+            out.push(path.join(nested, 'AppScanCMD.exe'));
+            if (/appscan/i.test(child.name)) {
+              try {
+                for (const leaf of fs.readdirSync(nested, { withFileTypes: true })) {
+                  if (leaf.isDirectory()) out.push(path.join(nested, leaf.name, 'AppScanCMD.exe'));
+                }
+              } catch { /* ignore */ }
+            }
+          }
+        } catch { /* ignore */ }
+      }
+    } catch { /* 盘符不存在或无权限时跳过 */ }
+  }
+  return out;
+}
+
+function discoverTemplates(root: string): Record<string, string> {
+  const templateRoot = path.join(root, 'Templates');
+  const templates: Record<string, string> = {};
+  try {
+    for (const file of fs.readdirSync(templateRoot)) {
+      if (!file.toLowerCase().endsWith('.scant')) continue;
+      const key = file.toLowerCase().includes('quick') ? 'quick'
+        : file.toLowerCase().includes('regular') ? 'regular'
+          : file.toLowerCase().replace(/\.scant$/i, '');
+      templates[key] = path.join(templateRoot, file);
+    }
+  } catch { /* 模板目录不存在：仍允许使用已有 .scan 文件 */ }
+  return templates;
+}
+
+export async function getConfiguredAppScanPath(storage: PluginStorage): Promise<string> {
+  try {
+    return String(await storage.get<string>(STORAGE_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export async function setConfiguredAppScanPath(storage: PluginStorage, commandPath: string): Promise<QaAppScanStatus> {
+  const trimmed = String(commandPath || '').trim();
+  if (trimmed && !isExeFile(trimmed)) {
+    throw new Error(`找不到可执行的 AppScanCMD.exe：${trimmed}`);
+  }
+  if (trimmed && path.basename(trimmed).toLowerCase() !== 'appscancmd.exe') {
+    throw new Error('请选择 AppScanCMD.exe（HCL AppScan Standard 命令行程序）');
+  }
+  await storage.set(STORAGE_KEY, trimmed);
+  return detectAppScanStatus(trimmed);
+}
+
+export function detectAppScanStatus(configuredPath = ''): QaAppScanStatus {
   const platform = process.platform;
   if (platform !== 'win32') {
     return {
@@ -28,29 +101,42 @@ export function detectAppScanStatus(): QaAppScanStatus {
       message: 'HCL AppScan Standard 仅支持 Windows 本机安装；当前系统未启用。',
     };
   }
-  const commandPath = resolveCommandPath();
+  const explicit = String(process.env.YANZHI_APPSCAN_CMD || '').trim();
+  const candidates = [configuredPath, explicit, ...WINDOWS_CANDIDATES, ...installRootCandidates()].filter(Boolean);
+  const commandPath = candidates.find((candidate) => isExeFile(candidate));
   if (!commandPath) {
     return {
       available: false,
       platform,
       templates: {},
-      message: '未检测到 AppScanCMD.exe。安装 HCL AppScan Standard 后会自动识别，也可用 YANZHI_APPSCAN_CMD 指定路径。',
+      message: '未检测到 AppScanCMD.exe。可在下方选择本机 AppScan Standard 安装目录中的 AppScanCMD.exe，或直接启动 AppScan 桌面版。',
     };
   }
   const root = path.dirname(commandPath);
-  const templateRoot = path.join(root, 'Templates');
-  const quick = path.join(templateRoot, 'Quick and Light Scan.scant');
-  const regular = path.join(templateRoot, 'Regular Scan.scant');
+  const templates = discoverTemplates(root);
+  const guiPath = path.join(root, 'AppScan.exe');
   return {
     available: true,
     platform,
     commandPath,
-    templates: {
-      ...(fs.existsSync(quick) ? { quick } : {}),
-      ...(fs.existsSync(regular) ? { regular } : {}),
-    },
-    message: '已检测到 HCL AppScan Standard CLI。',
-  };
+    templates,
+    ...(isExeFile(guiPath) ? { guiPath } : {}),
+    message: `已就绪：${commandPath}`,
+  } as QaAppScanStatus;
+}
+
+/** 直接启动 HCL AppScan Standard 桌面版（不经过伪装扫描） */
+export function openAppScanGui(configuredPath = ''): { ok: boolean; message: string } {
+  const status = detectAppScanStatus(configuredPath);
+  const guiPath = (status as QaAppScanStatus & { guiPath?: string }).guiPath;
+  if (!guiPath) return { ok: false, message: '未检测到 AppScan.exe，请确认已安装 HCL AppScan Standard 桌面版' };
+  try {
+    const child = spawn(guiPath, [], { cwd: path.dirname(guiPath), detached: true, shell: false, windowsHide: false, stdio: 'ignore' });
+    child.unref();
+    return { ok: true, message: `已启动 HCL AppScan Standard：${guiPath}` };
+  } catch (error) {
+    return { ok: false, message: `启动 AppScan 失败：${error instanceof Error ? error.message : String(error)}` };
+  }
 }
 
 export interface RunAppScanInput {
@@ -68,8 +154,8 @@ function reportExtension(type: string): string {
   return 'txt';
 }
 
-export async function runAppScan(input: RunAppScanInput, outputRoot: string): Promise<QaAppScanResult> {
-  const status = detectAppScanStatus();
+export async function runAppScan(input: RunAppScanInput, outputRoot: string, configuredPath = ''): Promise<QaAppScanResult> {
+  const status = detectAppScanStatus(configuredPath);
   if (!status.available || !status.commandPath) {
     return {
       ok: false,
@@ -109,7 +195,7 @@ export async function runAppScan(input: RunAppScanInput, outputRoot: string): Pr
       throw new Error('模板扫描文件必须是已存在的 .scan 文件');
     }
   } else if (!templatePath) {
-    throw new Error(`缺少 AppScan ${input.template} 扫描模板`);
+    throw new Error(`缺少 AppScan ${input.template} 扫描模板，可选择 Quick/Regular 模板或指定已有 .scan 文件`);
   }
   const reportType = input.reportType && ['Html', 'Xml', 'Pdf', 'Txt'].includes(input.reportType)
     ? input.reportType

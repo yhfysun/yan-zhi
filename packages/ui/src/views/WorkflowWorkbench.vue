@@ -14,24 +14,22 @@
     :class="[`is-lead-${lead}`, { 'is-side-collapsed': sideCollapsed, 'is-chat-collapsed': chatCollapsed }]"
     :style="{ '--wf-side-w': sideW + 'px', '--wf-chat-w': chatW + 'px', '--wf-main-w': viewW + 'px' }"
   >
-    <header class="wf-top">
-      <span class="wf-badge" title="工作流模式（切换请用顶栏模式下拉）">
-        <el-icon :size="13"><Connection /></el-icon>工作流模式
-      </span>
-      <span class="wf-hint">选一个工作流 → 填入参 → 运行，节点级进度实时可见</span>
-      <span class="wf-spacer"></span>
-      <!-- 左栏收起统一走应用顶栏；这里只保留右对话栏的内部开关。 -->
-      <button class="wf-icon-btn" :class="{ on: !chatCollapsed }" :title="chatCollapsed ? '展开对话' : '收起对话'" @click="toggleChat">
-        <el-icon :size="13"><ChatDotRound v-if="!chatCollapsed" /><Expand v-else /></el-icon>
-      </button>
-      <!-- 形态切换：**收进顶栏**，不用右下角悬浮。
-           悬浮位（LeadToggle 默认 right:16 / bottom:16）在本模式正好压在
-           对话栏的发送按钮上（对话栏就在最右），两者叠在一起没法点。
-           收进这一组图标按钮后，它和其它模式仍是同一个组件、同一个 lead 语义。
-           「刷新」已由它取代：本页三栏的取数都有各自的触发点
-           （切工作流、切形态、运行完成都会重新拉），单独一个刷新按钮是冗余的。 -->
-      <LeadToggle class="wf-lead" :model-value="lead" mode="wf" @update:model-value="onLeadChange" />
-    </header>
+    <!-- 页头改用统一 PageHeader（批次 5）：标题/副题/发丝线由组件承接 -->
+    <PageHeader hide-title class="wf-top" title="工作流模式" subtitle="选一个工作流 → 填入参 → 运行，节点级进度实时可见">
+      <template #actions>
+        <!-- 左栏收起统一走应用顶栏；这里只保留右对话栏的内部开关。 -->
+        <button class="wf-icon-btn" :class="{ on: !chatCollapsed }" :title="chatCollapsed ? '展开对话' : '收起对话'" @click="toggleChat">
+          <el-icon :size="13"><ChatDotRound v-if="!chatCollapsed" /><Expand v-else /></el-icon>
+        </button>
+        <!-- 形态切换：**收进顶栏**，不用右下角悬浮。
+             悬浮位（LeadToggle 默认 right:16 / bottom:16）在本模式正好压在
+             对话栏的发送按钮上（对话栏就在最右），两者叠在一起没法点。
+             收进这一组图标按钮后，它和其它模式仍是同一个组件、同一个 lead 语义。
+             「刷新」已由它取代：本页三栏的取数都有各自的触发点
+             （切工作流、切形态、运行完成都会重新拉），单独一个刷新按钮是冗余的。 -->
+        <LeadToggle class="wf-lead" :model-value="lead" mode="wf" @update:model-value="onLeadChange" />
+      </template>
+    </PageHeader>
 
     <div class="wf-body">
       <!-- ===== 左栏：可运行工作流 + 运行历史 ===== -->
@@ -66,7 +64,7 @@
               :title="`最近一次：${a.lastRun.status}`"
             ></span>
           </div>
-          <div v-if="!filtered.length" class="wf-empty">暂无工作流型智能体</div>
+          <EmptyState v-if="!filtered.length" class="wf-empty" compact title="没有匹配的工作流型智能体，换个关键词或新建一个" />
         </div>
 
         <!-- 运行历史（折叠抽屉，默认收起）。
@@ -97,7 +95,7 @@
               <span class="wf-hist-status">{{ runStatusText(r.status) }}</span>
               <span class="wf-hist-time">{{ timeAgo(r.createdAt) }}</span>
             </div>
-            <div v-if="!wf.runs.value.length" class="wf-empty">暂无运行记录</div>
+            <EmptyState v-if="!wf.runs.value.length" class="wf-empty" compact title="还没有运行记录，执行一次工作流后会出现在这里" />
           </div>
         </div>
       </aside>
@@ -110,10 +108,7 @@
 
       <!-- ===== 中栏（human）/ 右栏（ai）：运行台 ===== -->
       <section class="wf-main">
-        <div v-if="!current" class="wf-blank">
-          <el-icon :size="28"><Connection /></el-icon>
-          <p>从左侧选择一个工作流</p>
-        </div>
+        <EmptyState v-if="!current" class="wf-blank" :icon="Connection" title="从左侧选择一个工作流" />
 
         <div v-else class="wf-run">
           <section class="wf-flow-overview" aria-label="工作流运行概览">
@@ -343,10 +338,12 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { ArrowDown, ArrowRight, WarningFilled, Clock, Expand, ChatDotRound, ChatLineSquare, Plus, Check } from '@element-plus/icons-vue';
+import { ArrowDown, ArrowRight, WarningFilled, Clock, Expand, ChatDotRound, ChatLineSquare, Plus, Check, Connection } from '@element-plus/icons-vue';
 import ChatMessageList from '../components/chat/ChatMessageList.vue';
 import ChatInputArea from '../components/chat/ChatInputArea.vue';
 import LeadToggle from '../components/workbench/LeadToggle.vue';
+import PageHeader from '../components/common/PageHeader.vue';
+import EmptyState from '../components/common/EmptyState.vue';
 import RunMonitor from '../components/workflow/RunMonitor.vue';
 import DebugInspector from '../components/workflow/DebugInspector.vue';
 import WorkflowPicker from '../components/workflow/WorkflowPicker.vue';
@@ -357,6 +354,7 @@ import { useAgentStore } from '../stores/agent';
 import { activeMode, leadOf, setLead, type LeadMode } from '../stores/mode';
 import { conversationVisibleInMode } from '../utils/task-mode-visibility';
 import { setWorkbenchContext } from '../stores/workbenchContext';
+import { useChatStore } from '../stores/chat';
 import { useResizable } from '../composables/useResizable';
 import { useChat } from '../composables/chat/useChat';
 import {
@@ -562,8 +560,9 @@ const todaySuccessCount = computed(() => {
 const failedRunCount = computed(() => wf.runs.value.filter((run) => run.status === 'failed').length);
 
 /** 底部状态栏：当前工作流（工作流模式的「上下文」就是这个被选中的工作流） */
+const wfContextChatStore = useChatStore();
 watch(current, (w) => {
-  setWorkbenchContext('wf', { label: '工作流', value: w?.name || '未选择工作流' });
+  setWorkbenchContext('wf', { label: '工作流', value: w?.name || '未选择工作流' }, wfContextChatStore.currentConvId);
 }, { immediate: true });
 
 function isLong(f: { type: string; description?: string }): boolean {
@@ -816,16 +815,8 @@ watch(() => agentStore.agents.length, ensureFixedAgent);
 @media (max-width: 900px) {
   .wf-page { height: auto; min-height: 100%; }
 }
-.wf-top {
-  display: flex; align-items: center; gap: 10px; padding: 8px 14px;
-  border-bottom: 1px solid var(--el-border-color-lighter); flex: none;
-}
-.wf-badge {
-  display: inline-flex; align-items: center; gap: 4px; font-size: 12px;
-  padding: 2px 8px; border-radius: 10px; background: var(--el-fill-color); color: var(--el-text-color-regular);
-}
-.wf-hint { font-size: 12px; color: var(--el-text-color-secondary); }
-.wf-spacer { flex: 1; }
+/* 页头改用统一 PageHeader 组件（批次 5）：只保留落位，标题/副题/发丝线由组件承接 */
+.wf-top { flex: none; }
 .wf-btn {
   font-size: 12px; padding: 4px 12px; border-radius: 6px; cursor: pointer;
   border: 1px solid var(--el-border-color); background: transparent; color: var(--el-text-color-regular);
@@ -945,16 +936,15 @@ watch(() => agentStore.agents.length, ensureFixedAgent);
 .wf-dot.is-completed { background: #3b6d11; }
 .wf-dot.is-failed { background: #a32d2d; }
 .wf-dot.is-running { background: #185fa5; }
-.wf-empty { font-size: 12px; color: var(--el-text-color-placeholder); padding: 10px 8px; }
+/* 空态改用统一 EmptyState 组件（批次 5）：只保留列表内留白 */
+.wf-empty { padding: 10px 8px; }
 
 /* 中栏（运行台）：宽度由变量驱动（AI 形态固定宽、human 形态 flex:1 撑满剩余） */
 .wf-main {
   flex: 1 1 auto; min-width: 0; overflow: auto; padding: 14px 16px;
 }
-.wf-blank {
-  height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 8px; color: var(--el-text-color-placeholder); font-size: 13px;
-}
+/* 空态改用统一 EmptyState 组件（批次 5）：只保留中栏撑满与垂直居中 */
+.wf-blank { height: 100%; }
 .wf-flow-overview {
   margin-bottom: 14px;
   overflow: hidden;
@@ -1265,11 +1255,8 @@ watch(() => agentStore.agents.length, ensureFixedAgent);
 }
 
 @media (max-width: 640px) {
-  /* 顶栏：说明文字先收，保证模式徽标与图标按钮一排放得下 */
+  /* 顶栏（PageHeader）：窄屏收紧内边距与间距 */
   .wf-top { flex-wrap: wrap; gap: 6px; padding: 6px 10px; }
-  .wf-hint { display: none; }
-  .wf-spacer { min-width: 0; }
-  .wf-badge { font-size: 11px; padding: 2px 6px; }
   .wf-page { height: auto; min-height: 100%; }
   .wf-side { max-height: 30vh; }
   .wf-main { min-height: 300px; }

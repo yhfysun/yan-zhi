@@ -5,6 +5,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { BookOpen, ClipboardList, LayoutDashboard, Play, TrendingUp } from 'lucide-vue-next';
 import QRCode from 'qrcode';
+import { guardianNative, type GuardianNativeStatus } from '../native/guardian';
 import GuardianBank from '../components/guardian/GuardianBank.vue';
 import GuardianStudySession from '../components/guardian/GuardianStudySession.vue';
 import { guardianApi, type EntitlementView, type GuardianChild, type GuardianRule, type UnlockAction } from '../components/guardian/guardian-api';
@@ -32,6 +33,9 @@ const error = ref('');
 const busy = ref(false);
 const courseMap = ref<Record<string, { subjectKey: string; subjectName: string; courseName: string } | null>>({});
 const scoreInputs = ref<Record<string, number>>({});
+const nativeStatus = ref<GuardianNativeStatus | null>(null);
+const whitelistText = ref('');
+const eyeCareMin = ref(30);
 const pairQr = ref('');
 const pairText = ref('');
 const pairExpires = ref(0);
@@ -130,7 +134,28 @@ async function refresh() {
         courseMap.value[tag] = await guardianApi.v2Course(tag).catch(() => null);
       }
     }
+    if (guardianNative.isSupported()) nativeStatus.value = await guardianNative.status();
   } catch (e: any) { error.value = e.message || '加载失败'; }
+}
+
+async function nativeAction(kind: 'usage' | 'overlay' | 'admin' | 'start' | 'stop' | 'lock') {
+  try {
+    if (kind === 'usage') await guardianNative.requestUsageAccess();
+    else if (kind === 'overlay') await guardianNative.requestOverlay();
+    else if (kind === 'admin') await guardianNative.requestDeviceAdmin();
+    else if (kind === 'lock') await guardianNative.lockScreen();
+    else {
+      const policy = {
+        whitelist: whitelistText.value.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean),
+        eyeCareMin: eyeCareMin.value,
+        lockUntil: 0,
+      };
+      if (kind === 'start') await guardianNative.startGuardian(policy);
+      else await guardianNative.stopGuardian();
+    }
+    nativeStatus.value = await guardianNative.status();
+    error.value = '';
+  } catch (e: any) { error.value = e.message || '原生守护操作失败'; }
 }
 
 async function init() {
@@ -307,6 +332,27 @@ onMounted(init);
             <span>{{ d.name || d.device_id }} · {{ d.platform }}</span>
             <small>{{ d.status }} · 能力 L{{ d.capability_level }}</small>
           </div>
+          <h4>设备守护能力（Android 原生）</h4>
+          <p v-if="!nativeStatus" class="gz-muted">当前为应用内守护（L0）：未启用系统级计时/白名单/锁屏，不承诺防卸载。</p>
+          <template v-else>
+            <p class="gz-muted">能力 L{{ nativeStatus.capabilityLevel }} · 前台检测 {{ nativeStatus.usageAccess ? '已授权' : '未授权' }} · 悬浮窗 {{ nativeStatus.overlay ? '已授权' : '未授权' }} · 设备管理员 {{ nativeStatus.deviceAdmin ? '已授权' : '未授权' }} · 守护服务 {{ nativeStatus.serviceRunning ? '运行中' : '未启动' }}</p>
+            <div class="gz-actions">
+              <button type="button" @click="nativeAction('usage')">授权前台检测</button>
+              <button type="button" @click="nativeAction('overlay')">授权悬浮窗</button>
+              <button type="button" @click="nativeAction('admin')">授权设备管理员</button>
+              <button type="button" @click="nativeAction('lock')">立即锁屏</button>
+            </div>
+            <div class="gz-fields">
+              <label>允许应用包名（逗号分隔，空=不限）<input v-model="whitelistText" placeholder="com.yanzhi.mobile" /></label>
+              <label>护眼提醒（分钟）<input v-model.number="eyeCareMin" type="number" min="0" max="240" /></label>
+            </div>
+            <div class="gz-actions">
+              <button type="button" @click="nativeAction('start')">启动后台守护</button>
+              <button type="button" @click="nativeAction('stop')">停止后台守护</button>
+            </div>
+            <p v-if="nativeStatus.lastEvent" class="gz-muted">最近原生事件：{{ nativeStatus.lastEvent }}{{ nativeStatus.blockedPackage ? ` (${nativeStatus.blockedPackage})` : '' }}</p>
+          </template>
+
           <h4>扫码绑定学生守护端</h4>
           <div class="gz-pair">
             <button type="button" @click="generatePairCode">生成绑定二维码</button>

@@ -157,8 +157,8 @@
         <span>添加模型</span>
       </div>
 
-      <el-empty v-if="models.length === 0 && !fetching" description="暂无模型，点击拉取远程模型或手动添加" />
-      <el-empty v-else-if="filteredModels.length === 0" description="没有匹配的模型，换个关键字或类型试试" :image-size="60" />
+      <EmptyState v-if="models.length === 0 && !fetching" compact title="暂无模型，点击拉取远程模型或手动添加" />
+      <EmptyState v-else-if="filteredModels.length === 0" compact title="没有匹配的模型，换个关键字或类型试试" />
     </div>
 
     <!-- 手动添加 / 编辑模型：分类 Tab，常用字段放首页；内容自适应高度，不再强制 80vh 滚动 -->
@@ -467,6 +467,7 @@ import { normalizePricing, resolvePresetPricing } from '@yan-zhi/shared';
 import ResourceAclDialog from '../components/common/ResourceAclDialog.vue';
 import { filterModels, modelTypeOptions as buildModelTypeOptions, isFilterActive } from '../utils/modelFilter';
 import SearchToolbar from '../components/common/SearchToolbar.vue';
+import EmptyState from '../components/common/EmptyState.vue';
 import FormDialog from '../components/FormDialog.vue';
 import { useMobileShell } from '../composables/useMobileShell';
 
@@ -1085,7 +1086,7 @@ async function testCapabilityInForm(c: { value: string; label: string; kind: str
   width: 100%;
 }
 .model-type-choice {
-  min-height: 44px;
+  min-height: var(--ctl-h);
   padding: 6px 8px;
   border: 1px solid var(--color-border);
   border-radius: 8px;
@@ -1137,7 +1138,7 @@ async function testCapabilityInForm(c: { value: string; label: string; kind: str
 }
 .model-dialog-tab {
   position: relative; display: flex; align-items: center; justify-content: center; gap: 6px;
-  min-width: 0; height: 36px; padding: 0 8px; border: 0; border-radius: 7px;
+  min-width: 0; height: var(--ctl-h); padding: 0 8px; border: 0; border-radius: 7px;
   background: transparent; color: var(--color-text-secondary);
   font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
   transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;

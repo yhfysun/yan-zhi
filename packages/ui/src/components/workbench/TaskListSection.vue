@@ -139,7 +139,7 @@
                   @keydown.esc.prevent="rows.cancelRename"
                 />
               </button>
-              <div v-if="!child.convs.length" class="tls-empty">暂无任务</div>
+              <div v-if="!child.convs.length" class="tls-empty">还没有任务，发送一条消息即可创建</div>
             </div>
           </div>
           <button
@@ -184,7 +184,7 @@
               @keydown.esc.prevent="rows.cancelRename"
             />
           </button>
-          <div v-if="!grp.convs.length && !(grp.children || []).length" class="tls-empty">暂无任务</div>
+          <div v-if="!grp.convs.length && !(grp.children || []).length" class="tls-empty">还没有任务，发送一条消息即可创建</div>
         </div>
       </div>
 

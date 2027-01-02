@@ -8,6 +8,56 @@
     </header>
 
     <div class="context-sidebar-body">
+      <ChatContextQuickView
+        v-if="quickView"
+        :view="quickView"
+        @back="quickView = ''"
+        @open-route="openRoute"
+      />
+      <template v-else>
+      <!-- 工作台快捷：定时任务真实列表 + 看板/发布/审计在面板内直接查看 -->
+      <section class="context-section">
+        <div class="context-section-heading">
+          <el-icon><Timer /></el-icon>
+          <span>工作台快捷</span>
+          <button
+            type="button"
+            class="ctx-head-action"
+            title="在面板内查看全部定时任务"
+            aria-label="在面板内查看全部定时任务"
+            @click="quickView = 'scheduled'"
+          >
+            <ArrowRight :size="13" />
+          </button>
+        </div>
+        <div v-if="scheduledLoading" class="context-empty">正在读取定时任务…</div>
+        <div v-else-if="!recentScheduledTasks.length" class="context-empty">
+          暂无定时任务。点右上角进入定时任务页创建。
+        </div>
+        <div v-else class="context-item-list">
+          <button
+            v-for="t in recentScheduledTasks"
+            :key="t.id"
+            type="button"
+            class="context-item ctx-scheduled-item"
+            @click="openScheduledTasks"
+          >
+            <span class="context-item-name">{{ t.name }}</span>
+            <span class="context-item-desc">{{ scheduleLabel(t) }}</span>
+          </button>
+        </div>
+        <div class="ctx-quick-links">
+          <button type="button" @click="quickView = 'task-board'">任务看板</button>
+          <button type="button" @click="quickView = 'publish-queue'">发布中心</button>
+          <button type="button" @click="quickView = 'audit'">审计时间线</button>
+        </div>
+      </section>
+
+      <!-- 子智能体执行详情：点右侧栏条目即可看见它干了啥（按需拉取步骤树，不进主对话 DOM） -->
+      <section class="context-section">
+        <ChatSubAgentPanel />
+      </section>
+
       <section class="context-section">
         <div class="context-section-heading">
           <el-icon><Collection /></el-icon>
@@ -41,7 +91,7 @@
           <el-icon><Collection /></el-icon>
           <span>知识库</span>
         </div>
-        <div v-if="mountedKnowledge.length === 0" class="context-empty">暂无已挂载知识库</div>
+        <div v-if="mountedKnowledge.length === 0" class="context-empty">还没有挂载知识库，点下方「知识库」添加</div>
         <div v-else class="context-item-list">
           <div v-for="item in mountedKnowledge" :key="item.id" class="context-item">
             <el-icon><Collection /></el-icon>
@@ -146,7 +196,7 @@
         <div class="ctx-compact-hint">
           自动压缩只在接近窗口上限时触发；此处可**主动**压一次（摘要会记入下方历史，可回退）。
         </div>
-        <div v-if="summaries.length === 0" class="context-empty">暂无压缩记录</div>
+        <div v-if="summaries.length === 0" class="context-empty">还没有压缩记录，对话较长时会自动生成摘要</div>
         <div v-else class="context-item-list">
           <div v-for="s in summaries" :key="s.id" class="context-item">
             <div class="context-item-copy">
@@ -158,16 +208,21 @@
           </div>
         </div>
       </section>
+      </template>
     </div>
   </aside>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import { Close, Collection, Connection, Files, MagicStick } from '@element-plus/icons-vue';
+import { computed, onMounted, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
+import { Close, Collection, Connection, Files, MagicStick, Timer } from '@element-plus/icons-vue';
 import { ArrowRight, BellRing, Plus } from 'lucide-vue-next';
 import { ElMessage } from 'element-plus';
 import { useChat } from '../../composables/chat/useChat';
+import { useScheduledTaskStore } from '../../stores/scheduledTask';
+import ChatSubAgentPanel from './ChatSubAgentPanel.vue';
+import ChatContextQuickView, { type QuickViewKey } from './ChatContextQuickView.vue';
 import type { Skill } from '../../stores/skill';
 import { api } from '../../api/client';
 
@@ -180,6 +235,26 @@ const {
   skillStore,
   showSkills,
 } = useChat();
+
+const router = useRouter();
+const quickView = ref<QuickViewKey | ''>('');
+const scheduledStore = useScheduledTaskStore();
+const scheduledLoading = computed(() => scheduledStore.loading);
+const recentScheduledTasks = computed(() => scheduledStore.tasks.slice(0, 3));
+function scheduleLabel(t: { cronExpr?: string | null; intervalMinutes?: number | null }): string {
+  if (t.cronExpr) return `周期 ${t.cronExpr}`;
+  if (t.intervalMinutes) return `每 ${t.intervalMinutes} 分钟`;
+  return '单次 / 未设周期';
+}
+function openRoute(path: string): void {
+  void router.push(path);
+}
+function openScheduledTasks(): void {
+  openRoute('/scheduled-tasks');
+}
+onMounted(() => {
+  void scheduledStore.loadTasks();
+});
 
 const mountedKnowledge = computed<Array<{ id: string; name: string }>>(() => []);
 
@@ -533,6 +608,36 @@ watch([currentConvId, () => contextSidebarOpen.value], ([cid, open]) => {
   gap: 7px;
 }
 
+.ctx-scheduled-item {
+  width: 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
+  cursor: pointer;
+}
+.ctx-scheduled-item:hover {
+  border-color: var(--color-primary);
+}
+.ctx-quick-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.ctx-quick-links button {
+  padding: 5px 9px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--el-fill-color-blank);
+  color: var(--el-text-color-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+.ctx-quick-links button:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
 .context-item {
   display: flex;
   align-items: flex-start;

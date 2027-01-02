@@ -5,6 +5,7 @@ import { createApp, h, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import ElementPlus from 'element-plus';
 import * as Icons from '@element-plus/icons-vue';
+import { useRoute } from 'vue-router';
 
 const {
   openBrowserUrlMock, echartsInitMock, setOptionMock, disposeMock,
@@ -28,6 +29,19 @@ const {
   klineOverrideIndicatorMock: vi.fn(),
 }));
 
+// 页面 setup 用 useRoute/useRouter 同步正文阅读 query；真实挂载测试需提供响应式路由桩
+vi.mock('vue-router', async () => {
+  const { reactive } = await import('vue');
+  const route = reactive<{ query: Record<string, string>; path: string }>({ query: { read: '' }, path: '/' });
+  const apply = (to: { query?: Record<string, string>; path?: string }) => {
+    if (to?.query) route.query = { ...to.query };
+    if (to?.path) route.path = to.path;
+  };
+  return {
+    useRoute: () => route,
+    useRouter: () => ({ push: vi.fn((to) => apply(to)), replace: vi.fn((to) => apply(to)), back: vi.fn() }),
+  };
+});
 // usePlatform 从 core/platform/types 取适配器；mock 掉避免 setup 阶段 warn 噪音
 vi.mock('@yan-zhi/core/platform/types', () => ({
   getPlatformAdapter: () => ({ platform: 'desktop' }),
@@ -220,6 +234,9 @@ async function settle(times = 8): Promise<void> {
 }
 
 async function mountPage() {
+  const route = useRoute();
+  route.query = { read: '' };
+  route.path = '/';
   const host = document.createElement('div');
   document.body.appendChild(host);
   const pinia = createPinia();

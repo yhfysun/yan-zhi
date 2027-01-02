@@ -40,16 +40,21 @@ const props = withDefaults(
 
 const router = useRouter();
 
-/** 返回：外部给了 backHandler 则交给外部（页内层级回退）；否则有历史（由其它页推入）则回退，
- *  直接落在骨架页（无历史）时兜底回任务页 */
+/** 返回：外部给了 backHandler 则交给外部（页内层级回退）；否则按真实历史逐级回退，
+ *  绝不在无历史时直接 replace('/chat') 跳回初始菜单（用户实报「返回直接到最初始菜单」）。 */
 function goBack() {
   if (props.backHandler) {
     props.backHandler();
     return;
   }
   const st = window.history.state as { back?: string } | null;
-  if (st?.back) router.back();
-  else void router.replace('/chat').catch(() => {});
+  if (st?.back || window.history.length > 1) {
+    router.back();
+    return;
+  }
+  const path = router.currentRoute.value.path;
+  const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+  void router.replace(parent || '/settings').catch(() => {});
 }
 </script>
 

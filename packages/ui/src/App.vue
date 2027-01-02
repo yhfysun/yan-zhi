@@ -8,8 +8,13 @@
       </main>
     </template>
 
+    <!-- 首次启动三步引导（总方案 §六，批次 6）：非 bare 路由且未完成过引导才显示 -->
+    <OnboardingGuide v-if="onboardingVisible" @done="onboardingVisible = false" />
+
     <!-- 内容区域 -->
     <div v-else class="app-body">
+      <!-- 自定义布局对话框：不占顶栏按钮，由「更多 → 自定义侧栏布局」事件唤起 -->
+      <LayoutControl />
       <template v-if="$route.name === 'login' || $route.name === 'license'">
         <main class="main-content full">
           <router-view />
@@ -188,10 +193,14 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { ElMessage } from 'element-plus';
+import OnboardingGuide from './components/common/OnboardingGuide.vue';
+import LayoutControl from './components/shell/LayoutControl.vue';
+import { isOnboardingDone } from './utils/onboarding';
 import { useRoute, useRouter } from 'vue-router';
 import { ArrowLeft } from '@element-plus/icons-vue';
 import AppStatusBar from './components/AppStatusBar.vue';
 import { activeMode } from './stores/mode';
+import { clearWorkbenchContext } from './stores/workbenchContext';
 import { isRcMobileHostSupported } from './native/rc-host';
 import { officeAiSidebarCollapsed } from './stores/officeWorkbench';
 import { useAuthStore } from './stores/auth';
@@ -214,6 +223,7 @@ import { usePlatform } from './composables/usePlatform';
 import { useSidebarState } from './composables/useSidebarState';
 import { useResizable } from './composables/useResizable';
 import { mobileNavDrawerOpen } from './composables/useMobileNavDrawer';
+import { installNativeContextMenu } from './composables/useNativeContextMenu';
 import WorkspaceModeSwitch from './components/workbench/WorkspaceModeSwitch.vue';
 import { syncPluginWindowHotkeys } from './composables/pluginWindowHotkeys';
 import { installSelectAllScope } from './utils/selectAllScope';
@@ -286,6 +296,8 @@ const isElectron = typeof window !== 'undefined' && !!(window as any).electronAP
  * 若再套一层 SideNav / 顶栏就会出现「窗口里还有一整套应用导航」的错位。
  */
 const isBareRoute = computed(() => route.meta?.bare === true);
+/** 首次启动引导可见性：bare 路由与已完成过引导的会话不再弹出（启动时判定一次） */
+const onboardingVisible = !isBareRoute.value && !isOnboardingDone();
 /** 企业登录/初始化使用完整品牌页：不挂应用状态栏、设置/反馈/设计器等外壳浮层。 */
 const isAuthRoute = computed(() => route.name === 'login' || route.name === 'setup');
 const isShelllessRoute = computed(() => isBareRoute.value || isAuthRoute.value);
@@ -510,6 +522,14 @@ function scheduleModeViewWarmup() {
 // 会话/模式窗口共用的 chat 实例按需加载：登录页/非会话首屏不把整套聊天 store
 // 与消息渲染依赖拖进启动模块图；首次切模式或打开会话时再加载一次。
 const chatStore = useChatStore();
+
+// 任务上下文隔离（防串模式 / 串会话）：切模式清旧模式上下文，同模式切会话清该模式全部上下文。
+// 必须在工作台 watch 回填新值之前触发（本 watch 在 App setup 期创建，先于子组件 watch）。
+watch([activeMode, () => chatStore.currentConvId], (next, prev) => {
+  if (!prev || !prev[0]) return;
+  if (prev[0] !== next[0]) clearWorkbenchContext(prev[0]);
+  else if (prev[1] !== next[1]) clearWorkbenchContext(next[0]);
+});
 const browserRuntimeStore = useBrowserRuntimeStore();
 const appBrowserRuntimeVisible = computed(() => isElectron && browserRuntimeStore.visible);
 const appBrowserRuntimeExpanded = computed(() => appBrowserRuntimeVisible.value && chatStore.browserExpanded);
@@ -635,7 +655,10 @@ async function syncDesktopCapabilityRelay(): Promise<void> {
   } catch { /* 远程后端旧版本/未登录都不影响远控 IP 直连 */ }
 }
 
+let offNativeContextMenu: (() => void) | null = null;
 onMounted(async () => {
+  // 桌面端原生右键菜单（2027-01-02）：输入框剪切/复制/粘贴 + 选中文本复制（仅 Electron 生效）
+  offNativeContextMenu = installNativeContextMenu();
   offBrowserDownloadPrompt = browserViewBridge?.onDownloadDirPrompt?.((payload) => {
     if (!payload?.requestId) return;
     browserDownloadPrompt.value = {
@@ -844,6 +867,8 @@ const offWindowFailed = pluginWindowEvents?.on?.('failed', (p) => {
   ElMessage.error(`打开失败：${String(p?.error || '未知原因')}`);
 });
 onUnmounted(() => {
+  offNativeContextMenu?.();
+  offNativeContextMenu = null;
   offBrowserDownloadPrompt?.();
   offBrowserDownloadPrompt = undefined;
   offWindowOpened?.();
@@ -1089,6 +1114,7 @@ authStore.loadUser();
 @import './styles/element-unify.css';
 @import './styles/task-row.css';
 @import './styles/learning-theme.css';
+@import './styles/mobile-mode-shell.css';
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body, #app { height: 100%; }

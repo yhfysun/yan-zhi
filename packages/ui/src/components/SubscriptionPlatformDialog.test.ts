@@ -21,9 +21,13 @@ describe('SubscriptionPlatformDialog', () => {
     expect(source).toContain('api.delete');
   });
 
-  it('模型平台页提供订阅入口，并对订阅平台打开专用对话框', () => {
+  it('模型平台页提供订阅入口，并按 presetKey 分派对话框（非 Codex 不弹 ChatGPT 登录）', () => {
     expect(models).toContain('SubscriptionPlatformDialog');
-    expect(models).toContain("if (platform?.protocol === 'subscription')");
+    expect(models).toContain("p.presetKey === 'codex-subscription'");
+    expect(models).toContain('openSubscriptionFor(');
+    expect(models).toContain('providersFocusKey.value = p.presetKey');
+    expect(models).toContain(':focus-preset-key="providersFocusKey"');
+    expect(providers).toContain('focusPresetKey?: string');
   });
 });
 

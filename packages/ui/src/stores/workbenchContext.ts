@@ -6,8 +6,11 @@
 // 那些就地计算不出来的，由工作台在自己的状态变化时回填到这里（模式 key → 一项），
 // 状态栏只认这一份，不反向去 import 各插件的内部状态。
 //
-// ★ 不做清理：这些值描述的是「该模式上一次的当前项」，只有切到那个模式时才被读；
-//   页面没挂载过就说不知道（null），状态栏据此整项不渲染，而不是硬凑一个假值。
+// ★ 隔离契约（2027-01-01）：
+//   - 同一个模式内切换会话时，旧会话的项目/目标/连接上下文绝不能残留到新会话；
+//   - 因此支持按 (mode, conversationId) 分桶写入，读取时按当前会话严格匹配；
+//   - 仍保留旧的 mode 级写入签名以兼容既有工作台与测试；
+//   - 切模式 / 切会话时调用 clearWorkbenchContext 立即清理，避免陈旧状态被回填。
 import { reactive } from 'vue';
 
 export interface WorkbenchContext {
@@ -15,12 +18,47 @@ export interface WorkbenchContext {
   value: string;
 }
 
-const registry = reactive<Record<string, WorkbenchContext | null>>({});
-
-export function setWorkbenchContext(mode: string, ctx: WorkbenchContext | null): void {
-  registry[mode] = ctx;
+interface ModeBucket {
+  /** 兼容旧调用：未传 conversationId 时写入的 mode 级上下文 */
+  fallback: WorkbenchContext | null;
+  /** 按会话隔离的上下文：key = conversationId */
+  byConversation: Record<string, WorkbenchContext | null>;
 }
 
-export function workbenchContextOf(mode: string): WorkbenchContext | null {
-  return registry[mode] ?? null;
+const registry = reactive<Record<string, ModeBucket>>({});
+
+function bucketOf(mode: string): ModeBucket {
+  if (!registry[mode]) registry[mode] = { fallback: null, byConversation: {} };
+  return registry[mode];
+}
+
+/**
+ * 回填当前上下文。
+ * 传 conversationId 时写入会话分桶（推荐，状态栏只在同会话读取）；
+ * 不传时写入 mode 级兼容槽位。
+ */
+export function setWorkbenchContext(mode: string, ctx: WorkbenchContext | null, conversationId?: string): void {
+  const bucket = bucketOf(mode);
+  if (conversationId) bucket.byConversation[conversationId] = ctx;
+  // fallback 仅供旧调用方（不传 conversationId）读取；状态栏严格按当前会话读分桶，
+  // 且切会话/切模式会清整个 bucket，不会出现旧会话残留。
+  bucket.fallback = ctx;
+}
+
+/**
+ * 读取当前上下文。
+ * 传 conversationId 时**只**返回该会话的上下文，绝不回落到其它会话（防串会话）；
+ * 不传时返回 mode 级兼容槽位。
+ */
+export function workbenchContextOf(mode: string, conversationId?: string): WorkbenchContext | null {
+  const bucket = registry[mode];
+  if (!bucket) return null;
+  if (conversationId) return bucket.byConversation[conversationId] ?? null;
+  return bucket.fallback ?? null;
+}
+
+/** 切模式 / 切会话时清理：不传 mode 则整表清空 */
+export function clearWorkbenchContext(mode?: string): void {
+  if (mode) delete registry[mode];
+  else for (const key of Object.keys(registry)) delete registry[key];
 }

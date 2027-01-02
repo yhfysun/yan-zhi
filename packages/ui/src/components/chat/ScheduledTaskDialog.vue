@@ -154,8 +154,8 @@
         <EmptyState
           v-else-if="taskStore.tasks.length === 0"
           icon="⏰"
-          title="暂无定时任务"
-          description="右击空白处可新建定时任务与分组"
+          title="还没有定时任务"
+          description="按设定时间自动执行，适合周期提醒与批量处理；也可右击空白处新建分组。"
           action-text="新建定时任务"
           @action="openCreate()"
         />

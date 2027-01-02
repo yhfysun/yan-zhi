@@ -32,6 +32,17 @@
         </button>
       </div>
     </header>
+    <!-- 移动端办公模式内 7 Tab（与桌面 wb-surface-tabs 同源，横向滚动，筛选固定不随内容滚走） -->
+    <nav v-if="mobileShell" class="wb-mobile-tabs" aria-label="办公主视图">
+      <button
+        v-for="tab in surfaceTabs"
+        :key="tab.key"
+        type="button"
+        :class="{ active: workSurface === tab.key }"
+        :disabled="tab.key === 'editor' && !selectedPath"
+        @click="setWorkSurface(tab.key)"
+      >{{ tab.label }}</button>
+    </nav>
 
     <!-- 左：任务目录（任务台形态）—— 与 AI 形态 /chat 共用同一套 ChatSidebar（空间/任务目录，按当前模式过滤） -->
     <aside v-if="!mobileShell && !wbNavCollapsed" class="wb-nav-shell" aria-label="任务目录">
@@ -85,21 +96,15 @@
       <header v-if="!mobileShell" class="wb-main-head">
         <nav class="wb-surface-tabs" aria-label="办公主视图">
           <button
+            v-for="tab in surfaceTabs"
+            :key="tab.key"
             type="button"
-            :class="{ active: workSurface === 'tasks' }"
-            @click="setWorkSurface('tasks')"
+            :class="{ active: workSurface === tab.key }"
+            :disabled="tab.key === 'editor' && !selectedPath"
+            @click="setWorkSurface(tab.key)"
           >
-            <el-icon :size="14"><Grid /></el-icon>
-            任务台
-          </button>
-          <button
-            type="button"
-            :class="{ active: workSurface === 'editor' }"
-            :disabled="!selectedPath"
-            @click="setWorkSurface('editor')"
-          >
-            <el-icon :size="14"><Document /></el-icon>
-            文件编辑
+            <el-icon v-if="tab.icon" :size="14"><component :is="tab.icon" /></el-icon>
+            {{ tab.label }}
           </button>
         </nav>
         <div class="wb-main-title">
@@ -115,20 +120,17 @@
 
       <!-- 原型任务台与现有文件编辑器并列为主视图，选中文件不再让任务上下文消失。 -->
       <div v-if="workSurface === 'tasks'" class="wb-desk">
-        <header class="wb-desk-brief">
-          <div>
-            <span>今日任务台</span>
-            <h1>{{ officeGreeting }}</h1>
-            <p>{{ officeTaskSummary }}</p>
-          </div>
-          <div class="wb-desk-brief-actions">
+        <!-- 统一页头（批次 4）：问候=标题、任务摘要=副题、「今日任务台」眉标走 meta 插槽，动作按钮走 actions 插槽 -->
+        <PageHeader class="wb-desk-brief" :title="officeGreeting" :subtitle="officeTaskSummary">
+          <template #meta><span class="wb-desk-eyebrow">今日任务台</span></template>
+          <template #actions>
             <el-button :icon="FolderOpened" @click="showWorkspaceDir = true">
               {{ rootDir ? '切换工作区' : '选择工作区' }}
             </el-button>
             <el-button :icon="Refresh" @click="refresh()">刷新文件</el-button>
             <el-button type="primary" :icon="Plus" @click="startOfficeTask">新建任务</el-button>
-          </div>
-        </header>
+          </template>
+        </PageHeader>
 
         <div class="wb-desk-stats" aria-label="任务概览">
           <div><span>正在执行</span><b>{{ runningOfficeTasks.length }}</b><small>实时运行中的任务</small></div>
@@ -219,7 +221,7 @@
         </div>
       </div>
 
-      <div v-else class="wb-editor">
+      <div v-else-if="workSurface === 'editor'" class="wb-editor">
         <div class="wb-editor-pulse" aria-label="办公任务状态">
           <button type="button" @click="setWorkSurface('tasks')">
             <i class="running"></i>执行中 <b>{{ runningOfficeTasks.length }}</b>
@@ -265,6 +267,22 @@
         <OfficeDocumentView v-else :path="selectedPath" />
       </div>
 
+      <OfficeSurfaces
+        v-else
+        :surface="workSurface"
+        :tasks="officeTasks"
+        :running-ids="chat.store?.runningConvIds || emptyIdSet"
+        :waiting-ids="waitingIdSet"
+        :mobile="mobileShell"
+        :files="workspaceFiles"
+        @go-work="goWork"
+        @open-task="openOfficeTask"
+        @open-file="openTab"
+        @send-task="startOfficeTaskWithPrompt"
+        @open-route="openSurfaceRoute"
+        @decide="handleSurfaceDecide"
+      />
+
       <!-- 审查 → 工作：兼容旧悬浮按钮（顶栏形态切换器为唯一常驻入口） -->
       <LeadToggle :model-value="'human'" mode="office" @update:model-value="goWork" />
       <footer v-if="mobileShell && selectedPath" class="wb-mobile-actions">
@@ -287,16 +305,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, nextTick, onMounted, ref, watch, type Component } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import {
   ChatDotRound, CircleCheck, Clock, Close, Collection, Document, Download, Expand, Files, FolderOpened, Grid, Link, Plus, Refresh, Warning,
 } from '@element-plus/icons-vue';
 import WorkspaceFileTree from '../../components/office/WorkspaceFileTree.vue';
+import PageHeader from '../../components/common/PageHeader.vue';
 import OfficeTemplateDialog from '../../components/office/OfficeTemplateDialog.vue';
 import ChatSidebar from '../../components/chat/ChatSidebar.vue';
 import OfficeDocumentView from '../../components/office/OfficeDocumentView.vue';
+import OfficeSurfaces from '../../components/office/OfficeSurfaces.vue';
 import FilePreview from '../../components/FilePreview.vue';
 import LeadToggle from '../../components/workbench/LeadToggle.vue';
 import ChatDialogs from '../../components/chat/ChatDialogs.vue';
@@ -313,11 +333,25 @@ import { API_BASE, buildRequestHeaders } from '../../api/client';
 import { useChat } from '../../composables/chat/useChat';
 import { useMobileShell } from '../../composables/useMobileShell';
 
-const { selectedPath, rootDir, refresh, loadRoot, revealPath, select } = useWorkspaceFiles();
+const { selectedPath, rootDir, flatNodes, refresh, loadRoot, revealPath, select } = useWorkspaceFiles();
 const treeRef = ref<InstanceType<typeof WorkspaceFileTree> | null>(null);
 const fileDrawerRef = ref<HTMLElement | null>(null);
 const fileDrawerOpen = ref(false);
-const workSurface = ref<'tasks' | 'editor'>(selectedPath.value ? 'editor' : 'tasks');
+type OfficeSurface = 'tasks' | 'editor' | 'chat' | 'activity' | 'ideas' | 'library';
+const surfaceTabs: { key: OfficeSurface; label: string; icon: Component }[] = [
+  { key: 'tasks', label: '任务台', icon: Grid },
+  { key: 'editor', label: '文件编辑', icon: Document },
+  { key: 'chat', label: '对话', icon: ChatDotRound },
+  { key: 'activity', label: '动态', icon: Clock },
+  { key: 'ideas', label: '点子', icon: Files },
+  { key: 'library', label: '资料库', icon: Collection },
+];
+const route = useRoute();
+const workSurface = ref<OfficeSurface>(
+  surfaceTabs.some((t) => t.key === route.query.surface)
+    ? (route.query.surface as OfficeSurface)
+    : selectedPath.value ? 'editor' : 'tasks',
+);
 // ★ 多文件标签页（2026-12-13）：openTabs 记录已打开文件的路径（顺序 = 标签顺序），
 //   当前展示/激活的文件始终是 selectedPath（与左侧文件树高亮同源），点标签 = select(path)。
 //   这样「切标签 ↔ 选中文件」互相跟随，不会出现「编辑器显示 A、树里高亮 B」的错位。
@@ -420,9 +454,35 @@ function onWorkspaceFileSelected(path: string) {
   if (mobileShell.value) fileDrawerOpen.value = false;
 }
 
-function setWorkSurface(surface: 'tasks' | 'editor'): void {
+function setWorkSurface(surface: OfficeSurface): void {
   if (surface === 'editor' && !selectedPath.value) return;
   workSurface.value = surface;
+}
+
+const emptyIdSet = new Set<string>();
+const waitingIdSet = computed(() => new Set(waitingOfficeTasks.value.map((t) => t.id)));
+const workspaceFiles = computed(() => flatNodes.value.filter((n) => !n.isDir).map((n) => n.path));
+
+/** 星系 / 点子的派活落到真实聊天输入，不造本地假任务 */
+async function startOfficeTaskWithPrompt(title: string): Promise<void> {
+  const text = String(title || '').trim();
+  if (!text) return;
+  await startOfficeTask();
+  if (chat.store) {
+    chat.store.petAutoSend = true;
+    chat.store.prefillInput(text);
+  }
+}
+
+/** 大楼跳转真实路由；模式可用性、移动端阻断路径统一由 router 守卫收口 */
+function openSurfaceRoute(route: string): void {
+  if (!route) return;
+  void router.push(route);
+}
+
+/** 审批写回真实服务端前先提示，不伪造本地通过状态 */
+function handleSurfaceDecide(payload: { decision: 'accepted' | 'rejected'; floor: string; agent: string; task: string }): void {
+  ElMessage.info(`${payload.floor} · ${payload.decision === 'accepted' ? '已接受' : '已拒绝'}「${payload.task}」`);
 }
 
 // 工作台只承担审查形态：直接打开 /office 且上次停在工作形态时，回到聊天页；
@@ -846,37 +906,16 @@ function openLocal() {
   overflow: hidden;
   padding: 22px 24px 20px;
 }
+/* 页头改用统一 PageHeader 组件：只保留落位与眉标样式，标题/副题/发丝线由组件承接 */
 .wb-desk-brief {
   flex: none;
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 20px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--color-border);
+  padding: 0 0 16px;
 }
-.wb-desk-brief > div:first-child > span {
+.wb-desk-eyebrow {
   color: var(--color-primary);
   font-size: 10px;
   font-weight: 700;
-}
-.wb-desk-brief h1 {
-  margin: 4px 0 3px;
-  font-size: 25px;
-  line-height: 1.25;
-}
-.wb-desk-brief p {
-  margin: 0;
-  color: var(--color-text-secondary);
-  font-size: 12px;
-  line-height: 1.7;
-}
-.wb-desk-brief-actions {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 7px;
+  white-space: nowrap;
 }
 .wb-desk-stats {
   flex: none;
@@ -1182,6 +1221,40 @@ function openLocal() {
 .office-mobile-bar,
 .wb-drawer-head,
 .wb-mobile-actions { display: none; }
+.office-wb:not(.is-mobile-shell) .wb-mobile-tabs { display: none; }
+.wb-surface-tabs { max-width: 62%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+.wb-surface-tabs::-webkit-scrollbar { display: none; }
+.wb-surface-tabs button { white-space: nowrap; flex: none; }
+.wb-mobile-tabs {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+  scrollbar-width: none;
+}
+.wb-mobile-tabs::-webkit-scrollbar { display: none; }
+.wb-mobile-tabs button {
+  flex: none;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.wb-mobile-tabs button.active {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #fff;
+  font-weight: 650;
+}
+.wb-mobile-tabs button:disabled { opacity: .42; cursor: default; }
 
 @media (max-width: 1100px) {
   .office-wb:not(.is-mobile-shell) { flex-direction: column; }
@@ -1318,17 +1391,15 @@ function openLocal() {
     overflow-y: auto;
     padding: 12px 10px 22px;
   }
-  .office-wb.is-mobile-shell .wb-desk-brief {
-    flex-direction: column;
-    gap: 12px;
-  }
-  .office-wb.is-mobile-shell .wb-desk-brief h1 { margin: 3px 0 2px; font-size: 20px; }
-  .office-wb.is-mobile-shell .wb-desk-brief p { font-size: 11px; line-height: 1.55; }
-  .office-wb.is-mobile-shell .wb-desk-brief-actions {
+  .office-wb.is-mobile-shell .wb-desk-brief { padding: 0 0 12px; }
+  .office-wb.is-mobile-shell .wb-desk-brief :deep(.ph-row) { flex-wrap: wrap; }
+  .office-wb.is-mobile-shell .wb-desk-brief :deep(.ph-title) { font-size: 20px; }
+  .office-wb.is-mobile-shell .wb-desk-brief :deep(.ph-actions) {
     width: 100%;
+    flex-wrap: wrap;
     justify-content: stretch;
   }
-  .office-wb.is-mobile-shell .wb-desk-brief-actions :deep(.el-button) {
+  .office-wb.is-mobile-shell .wb-desk-brief :deep(.ph-actions .el-button) {
     flex: 1 1 96px;
     min-height: 40px;
     margin-left: 0;

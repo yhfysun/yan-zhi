@@ -143,7 +143,7 @@
 
     <el-dialog v-model="dreamLogOpen" title="记忆整理记录" width="560px">
       <el-skeleton v-if="dreamLogLoading" :rows="4" animated />
-      <el-empty v-else-if="!store.dreamLog.length" :image-size="66" description="暂无整理记录" />
+      <el-empty v-else-if="!store.dreamLog.length" :image-size="66" description="还没有整理记录，开启自动整理后会产生日志" />
       <el-timeline v-else>
         <el-timeline-item
           v-for="log in store.dreamLog"

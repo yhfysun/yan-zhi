@@ -228,7 +228,7 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 9px;
-  height: 38px;
+  height: var(--ctl-h);
   padding: 0 12px;
   border: none;
   border-radius: var(--radius-md);

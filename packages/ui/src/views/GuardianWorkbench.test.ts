@@ -47,6 +47,36 @@ describe('成长守护 · 接入学习模式且不新增一级模式', () => {
     expect(api).toContain('/api/learning/guardian');
     expect(api).not.toContain('fetch(');
   });
+
+  it('P1/P2 接线齐全：扫码绑定、文件直传、变式、特殊日程、遥控器与原生守护', () => {
+    const api = read('packages/ui/src/components/guardian/guardian-api.ts');
+    expect(api).toContain('pairCode:');
+    expect(api).toContain('redeemPair:');
+    expect(api).toContain('parseFile:');
+    expect(api).toContain('variants:');
+    expect(api).toContain('wrongQuestions:');
+    const bank = read('packages/ui/src/components/guardian/GuardianBank.vue');
+    expect(bank).toContain('type="file"');
+    expect(bank).toContain('错题变式');
+    const wb = read('packages/ui/src/views/GuardianWorkbench.vue');
+    expect(wb).toContain('generatePairCode');
+    expect(wb).toContain('parseCalendarInput');
+    expect(wb).toContain("nativeAction('start')");
+    const session = read('packages/ui/src/components/guardian/GuardianStudySession.vue');
+    expect(session).toContain('onKeydown');
+    expect(session).toContain('ArrowDown');
+    const bridge = read('packages/ui/src/native/guardian.ts');
+    expect(bridge).toContain('Plugins?.Guardian');
+    expect(bridge).toContain('capabilityLevel');
+    const catalog = JSON.parse(read('build/mobile.catalog.json'));
+    expect(catalog.profiles.guardian.modes).toEqual(['office', 'learning', 'visual-learning']);
+    const manifest = read('apps/mobile/android/app/src/main/AndroidManifest.xml');
+    expect(manifest).toContain('GuardianLockService');
+    expect(manifest).toContain('PACKAGE_USAGE_STATS');
+    expect(manifest).toContain('LEANBACK_LAUNCHER');
+    const main = read('apps/mobile/android/app/src/main/java/com/yanzhi/mobile/MainActivity.java');
+    expect(main).toContain('com.yanzhi.mobile.guardian.GuardianPlugin');
+  });
 });
 
 describe('成长守护 · 空态渲染', () => {

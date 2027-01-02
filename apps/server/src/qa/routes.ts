@@ -17,7 +17,10 @@ import type {
 import type { PluginStorage } from '@yan-zhi/core';
 import { runQaRequest } from './protocol-runner.js';
 import { runHttpPerformanceTest } from './performance-runner.js';
-import { detectAppScanStatus, runAppScan } from './appscan-runner.js';
+import {
+  detectAppScanStatus, getConfiguredAppScanPath, openAppScanGui,
+  runAppScan, setConfiguredAppScanPath,
+} from './appscan-runner.js';
 import { importPerformanceArtifact, MAX_IMPORT_BYTES } from './performance-cases.js';
 import { buildPerformanceReport, PERFORMANCE_REPORT_TEMPLATE } from './performance-report.js';
 import { SECURITY_REPORT_TEMPLATE } from '../plugins/sec-lab/report-formal.js';
@@ -869,8 +872,24 @@ export function createQaRouter(storage: PluginStorage): Router {
     }
   });
 
-  router.get('/appscan/status', (_req: Request, res: Response) => {
-    res.json({ data: detectAppScanStatus() });
+  router.get('/appscan/status', async (_req: Request, res: Response) => {
+    res.json({ data: detectAppScanStatus(await getConfiguredAppScanPath(storage)) });
+  });
+
+  router.post('/appscan/config', async (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const status = await setConfiguredAppScanPath(storage, String(body.commandPath || ''));
+      res.json({ data: status });
+    } catch (error) {
+      fail(res, 400, error instanceof Error ? error.message : String(error));
+    }
+  });
+
+  router.post('/appscan/open', async (_req: Request, res: Response) => {
+    const result = openAppScanGui(await getConfiguredAppScanPath(storage));
+    if (!result.ok) fail(res, 400, result.message);
+    else res.json({ data: result });
   });
 
   router.post('/appscan/run', async (req: Request, res: Response) => {
@@ -888,7 +907,7 @@ export function createQaRouter(storage: PluginStorage): Router {
           ? body.reportType as 'Html' | 'Xml' | 'Pdf' | 'Txt'
           : 'Html',
         confirmed: true,
-      }, dataDir);
+      }, dataDir, await getConfiguredAppScanPath(storage));
       res.json({ data: result });
     } catch (error) {
       fail(res, 400, `AppScan 执行失败：${error instanceof Error ? error.message : String(error)}`);

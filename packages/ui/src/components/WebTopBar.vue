@@ -178,6 +178,7 @@
           <el-icon :size="15"><Search /></el-icon>
           <span>搜索工作区</span>
         </button>
+        <!-- 自定义布局控件已移至「更多 → 自定义侧栏布局」，不占顶栏按钮 -->
         <el-popover
           v-model:visible="notificationOpen"
           trigger="click"
@@ -658,7 +659,9 @@ const petStore = usePetStore();
 // 「更多」下拉：按「能力 / 数据 / 连接」三组 hover 二级展开 + 底部独立项（记忆/插件/插件注入）
 // MCP 不再单列：已并入 /tools 工具页「MCP 服务」tab
 const moreItems = computed<HoverMenuItem[]>(() => [
-  // 工作台常用入口（2026-12-30）：侧栏标签曾被隐藏，定时任务等页面一度无菜单直达。
+  // 自定义布局（不占顶栏按钮，2027-01-02 用户反馈「按钮放错位置」后收进更多菜单）
+  { key: 'layout-customize', label: '自定义侧栏布局', icon: Setting, desc: '预设 · 显隐 · 排序' },
+  // 工作台常用入口：统一收进「工作台」分组，与其他分组结构一致；四项直达同时常驻右侧栏「工作台快捷」
   {
     key: 'group-workbench',
     label: '工作台',
@@ -666,7 +669,7 @@ const moreItems = computed<HoverMenuItem[]>(() => [
     children: [
       { key: 'scheduled-tasks', label: '定时任务', icon: Timer, path: '/scheduled-tasks', desc: '定时对话 · 工作流 · Runbook' },
       { key: 'publish-queue', label: '发布中心', icon: Promotion, path: '/publish-queue', desc: '发布队列与记录' },
-      { key: 'task-board', label: '任务看板', icon: Notebook, path: '/task-board', desc: '议题层任务看板' },
+      { key: 'task-board', label: '任务看板', icon: Notebook, path: '/task-board', desc: '项目议题与看板' },
       { key: 'audit', label: '审计时间线', icon: CircleCheck, path: '/audit', desc: '运行与工具调用记录' },
     ],
   },
@@ -1002,6 +1005,10 @@ function suppressMore() {
 
 function onMoreSelect(item: HoverMenuItem) {
   suppressMore();
+  if (item.key === 'layout-customize') {
+    window.dispatchEvent(new CustomEvent('yz-open-layout-customize'));
+    return;
+  }
   if (item.key === 'pet-toggle') {
     const next = !petStore.settings.enabled;
     petStore.update({ enabled: next });
@@ -1781,4 +1788,6 @@ onUnmounted(() => {
 /* 「更多」菜单 popper：外观统一由 HoverMenu.vue 的 .yz-menu-popper 基座提供
    （此前这里另写一份 → 与模式下拉漂移；保留 .more-menu-popper 仅作定位/调试锚点） */
 
+/* 2027-01-02：曾把 v2 下顶栏横排文字导航隐藏并收进「更多」，用户反馈「浏览器啥都没了」
+   → 恢复显示（入口不藏），顶栏保留 浏览器/资讯/效率/企业管理/推广 横排入口 */
 </style>

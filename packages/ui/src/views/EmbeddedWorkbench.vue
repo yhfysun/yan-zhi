@@ -26,6 +26,8 @@ import {
 } from '../stores/embedded';
 import EmbeddedSerialPanel from '../components/embedded/EmbeddedSerialPanel.vue';
 import EmbeddedHardwarePanel from '../components/embedded/EmbeddedHardwarePanel.vue';
+import SplitPane from '../components/common/SplitPane.vue';
+import EmptyState from '../components/common/EmptyState.vue';
 
 const router = useRouter();
 const activeTab = ref<'sim' | 'hw'>('sim');
@@ -74,6 +76,16 @@ onMounted(() => {
 
 <template>
   <div class="ewb">
+    <SplitPane
+      class="ewb-split"
+      storage-key="embedded-side"
+      :default-size="280"
+      :min="200"
+      :max="440"
+      collapsible
+      aria-label="调整实验列表与工作台宽度"
+    >
+    <template #first>
     <aside class="ewb-side">
       <div class="ewb-block">
         <div class="ewb-h">课程实验（{{ experiments.length }}）</div>
@@ -101,17 +113,13 @@ onMounted(() => {
       </div>
     </aside>
 
+    </template>
+    <template #second>
     <main class="ewb-main">
-      <header class="ewb-top">
-        <div>
-          <h2 class="ewb-title">嵌入式开发模式</h2>
-          <p class="ewb-desc">无硬件即可用应用内虚拟串口完成课程模拟实验；接真机时探测/编译/烧录/串口全走服务端协调器。</p>
-        </div>
-        <div class="ewb-top-right">
-          <div v-if="board" class="ewb-boardcur">目标板：{{ board.chip }}（{{ board.defaultBaud }}）</div>
-          <button v-if="returnRoute" class="ewb-back" @click="goBack">返回课程</button>
-        </div>
-      </header>
+      <div v-if="board || returnRoute" class="ewb-top-right">
+        <div v-if="board" class="ewb-boardcur">目标板：{{ board.chip }}（{{ board.defaultBaud }}）</div>
+        <button v-if="returnRoute" class="ewb-back" @click="goBack">返回课程</button>
+      </div>
 
       <nav class="ewb-tabs">
         <button :class="{ on: activeTab === 'sim' }" @click="activeTab = 'sim'">模拟实验</button>
@@ -126,7 +134,7 @@ onMounted(() => {
           @recorded="onRecorded"
         />
       </div>
-      <div v-else class="ewb-empty">左侧选择一个课程实验开始。</div>
+      <EmptyState v-else class="ewb-empty" compact title="左侧选择一个课程实验开始" />
       </template>
 
       <EmbeddedHardwarePanel
@@ -148,12 +156,15 @@ onMounted(() => {
         </ul>
       </section>
     </main>
+    </template>
+    </SplitPane>
   </div>
 </template>
 
 <style scoped>
 .ewb { display: flex; gap: 0; height: 100%; min-height: 0; background: var(--el-bg-color); color: var(--el-text-color-primary); }
-.ewb-side { width: 280px; flex: none; border-right: 1px solid var(--el-border-color-lighter); padding: 12px; overflow: auto; display: flex; flex-direction: column; gap: 18px; }
+.ewb-split { flex: 1 1 auto; min-height: 0; display: flex; }
+.ewb-side { width: 100%; flex: 1 1 auto; border-right: 1px solid var(--el-border-color-lighter); padding: 12px; overflow: auto; display: flex; flex-direction: column; gap: 18px; }
 .ewb-h { font-size: 12px; font-weight: 600; color: var(--el-text-color-secondary); margin-bottom: 8px; letter-spacing: .04em; }
 .ewb-exp, .ewb-evidence ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .ewb-exp-btn { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 7px 8px; border-radius: 6px; border: 1px solid transparent; background: transparent; cursor: pointer; }
@@ -167,15 +178,12 @@ onMounted(() => {
 .ewb-board-meta { font-size: 12px; color: var(--el-text-color-secondary); }
 .ewb-note { font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.5; }
 .ewb-main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 14px 16px; overflow: auto; gap: 12px; }
-.ewb-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-.ewb-title { margin: 0; font-size: 18px; }
-.ewb-desc { margin: 4px 0 0; font-size: 13px; color: var(--el-text-color-secondary); }
-.ewb-top-right { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.ewb-top-right { align-self: flex-end; display: flex; flex-direction: row; align-items: center; gap: 10px; }
 .ewb-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--el-border-color-lighter); }
-.ewb-tabs button { min-height: 34px; padding: 0 16px; border: 1px solid transparent; border-bottom: 2px solid transparent; background: transparent; color: var(--el-text-color-secondary); cursor: pointer; }
+.ewb-tabs button { min-height: var(--ctl-h); padding: 0 16px; border: 1px solid transparent; border-bottom: 2px solid transparent; background: transparent; color: var(--el-text-color-secondary); cursor: pointer; }
 .ewb-tabs button.on { color: var(--el-color-primary); border-bottom-color: var(--el-color-primary); font-weight: 600; }
 .ewb-boardcur { font-size: 12px; color: var(--el-text-color-secondary); }
-.ewb-back { min-height: 32px; padding: 0 14px; border-radius: 6px; border: 1px solid var(--el-color-primary); color: var(--el-color-primary); background: transparent; cursor: pointer; }
+.ewb-back { min-height: var(--ctl-h); padding: 0 14px; border-radius: 6px; border: 1px solid var(--el-color-primary); color: var(--el-color-primary); background: transparent; cursor: pointer; }
 .ewb-panel { flex: 1; min-height: 0; border: 1px solid var(--el-border-color-lighter); border-radius: 10px; padding: 12px; }
 .ewb-empty { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--el-text-color-secondary); }
 .ewb-evidence { border-top: 1px solid var(--el-border-color-lighter); padding-top: 10px; }

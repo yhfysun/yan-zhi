@@ -960,7 +960,7 @@ async function submitDirect(): Promise<void> {
   background: var(--color-surface);
   color: var(--color-primary);
   font-weight: 700;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  box-shadow: var(--shadow-sm);
 }
 .otp-category-row { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .otp-category-row::-webkit-scrollbar { display: none; }
@@ -1002,7 +1002,7 @@ async function submitDirect(): Promise<void> {
 }
 .otp-card:hover {
   border-color: color-mix(in srgb, var(--tpl-accent) 55%, var(--color-border));
-  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.09);
+  box-shadow: var(--shadow-lg);
   transform: translateY(-1px);
 }
 .otp-card:focus-visible { outline: 2px solid var(--tpl-accent); outline-offset: 2px; }
@@ -1026,7 +1026,7 @@ async function submitDirect(): Promise<void> {
   transform: translateX(-50%);
   border-radius: 2px;
   background: #fff;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+  box-shadow: var(--shadow-md);
 }
 :deep(.otp-paper-mark) {
   position: absolute;

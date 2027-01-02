@@ -1,58 +1,84 @@
 <template>
-  <div class="gtp">
+  <div class="gtp" :class="{ 'is-empty': isEmpty }">
     <div class="gtp-toolbar">
       <el-input v-model="search" size="small" clearable placeholder="搜索目标 / 网页监控" :prefix-icon="Search" />
       <el-button size="small" type="primary" :icon="Plus" @click="openAddWatch">新增网页监控</el-button>
     </div>
 
-    <section class="gtp-section" aria-label="目标列表">
-      <header class="gtp-section-head">
-        <strong>目标</strong>
-        <span>{{ filteredGoals.length }} 个</span>
-      </header>
-      <el-empty v-if="!filteredGoals.length" description="暂无目标，在任务输入框打开「目标模式」即可创建" :image-size="80" />
-      <div v-else class="gtp-list">
-        <article v-for="g in filteredGoals" :key="g.id" class="gtp-item">
-          <div class="gtp-item-main">
-            <div class="gtp-item-title">{{ g.objective }}</div>
-            <div class="gtp-item-meta">
-              <el-tag size="small" :type="goalStatusType(g.status)" effect="light">{{ goalStatusLabel(g.status) }}</el-tag>
-              <span>第 {{ g.currentBatch }} 批</span>
-              <span v-if="g.nextRunAt">下次 {{ formatTime(g.nextRunAt) }}</span>
-              <span>更新 {{ formatTime(g.updatedAt) }}</span>
-            </div>
-            <div v-if="g.lastError" class="gtp-error">{{ g.lastError }}</div>
-          </div>
-        </article>
-      </div>
-    </section>
+    <div v-if="loadError" class="gtp-banner gtp-banner--error">
+      <span>读取目标与监控失败：{{ loadError }}</span>
+      <el-button size="small" text @click="load">重试</el-button>
+    </div>
 
-    <section class="gtp-section" aria-label="网页变化监控">
-      <header class="gtp-section-head">
-        <strong>网页变化监控</strong>
-        <span>{{ filteredWatches.length }} 个</span>
-      </header>
-      <el-empty v-if="!filteredWatches.length" description="暂无网页监控，添加一个定时检查页面变化" :image-size="80" />
-      <div v-else class="gtp-list">
-        <article v-for="w in filteredWatches" :key="w.id" class="gtp-item">
-          <div class="gtp-item-main">
-            <div class="gtp-item-title">{{ w.name }}</div>
-            <div class="gtp-item-url">{{ w.url }}</div>
-            <div class="gtp-item-meta">
-              <el-tag size="small" :type="w.enabled ? 'success' : 'info'" effect="light">{{ w.enabled ? '启用' : '停用' }}</el-tag>
-              <span>每 {{ w.intervalMinutes }} 分钟</span>
-              <span v-if="w.lastCheckedAt">上次检查 {{ formatTime(w.lastCheckedAt) }}</span>
-              <span v-if="w.lastChangedAt">最近变化 {{ formatTime(w.lastChangedAt) }}</span>
-            </div>
-            <div v-if="w.lastError" class="gtp-error">{{ w.lastError }}</div>
-          </div>
-          <div class="gtp-item-actions">
-            <el-button size="small" :loading="checkingId === w.id" @click="checkNow(w)">立即检查</el-button>
-            <el-button size="small" type="danger" plain @click="removeWatch(w)">删除</el-button>
-          </div>
-        </article>
+    <div v-if="loading" class="gtp-loading">正在读取目标与监控…</div>
+
+    <template v-else>
+      <div v-if="search.trim() && !filteredGoals.length && !filteredWatches.length" class="gtp-banner">
+        <span>没有匹配「{{ search.trim() }}」的目标或网页监控</span>
+        <el-button size="small" text @click="search = ''">清空搜索</el-button>
       </div>
-    </section>
+
+      <section class="gtp-section" aria-label="目标列表">
+        <header class="gtp-section-head">
+          <strong>目标</strong>
+          <span>{{ filteredGoals.length }} 个</span>
+        </header>
+        <div v-if="!filteredGoals.length && !search.trim()" class="gtp-guide">
+          <div class="gtp-guide-text">
+            <div class="gtp-guide-title">把需要跨批次推进的事交给目标</div>
+            <div class="gtp-guide-desc">在聊天里开启「目标模式」并写下验收标准，任务会跨会话持续推进，直到验收通过。</div>
+          </div>
+          <el-button size="small" type="primary" plain @click="openGoalMode">去开启目标模式</el-button>
+        </div>
+        <div v-else class="gtp-list">
+          <article v-for="g in filteredGoals" :key="g.id" class="gtp-item">
+            <div class="gtp-item-main">
+              <div class="gtp-item-title">{{ g.objective }}</div>
+              <div class="gtp-item-meta">
+                <el-tag size="small" :type="goalStatusType(g.status)" effect="light">{{ goalStatusLabel(g.status) }}</el-tag>
+                <span>第 {{ g.currentBatch }} 批</span>
+                <span v-if="g.nextRunAt">下次 {{ formatTime(g.nextRunAt) }}</span>
+                <span>更新 {{ formatTime(g.updatedAt) }}</span>
+              </div>
+              <div v-if="g.lastError" class="gtp-error">{{ g.lastError }}</div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="gtp-section" aria-label="网页变化监控">
+        <header class="gtp-section-head">
+          <strong>网页变化监控</strong>
+          <span>{{ filteredWatches.length }} 个</span>
+        </header>
+        <div v-if="!filteredWatches.length && !search.trim()" class="gtp-guide">
+          <div class="gtp-guide-text">
+            <div class="gtp-guide-title">定时检查公开页面的变化</div>
+            <div class="gtp-guide-desc">首次记录基线，之后按设定间隔检查并在变化时提醒，适合价格、公告、库存更新跟踪。</div>
+          </div>
+          <el-button size="small" @click="openAddWatch">新增网页监控</el-button>
+        </div>
+        <div v-else class="gtp-list">
+          <article v-for="w in filteredWatches" :key="w.id" class="gtp-item">
+            <div class="gtp-item-main">
+              <div class="gtp-item-title">{{ w.name }}</div>
+              <div class="gtp-item-url">{{ w.url }}</div>
+              <div class="gtp-item-meta">
+                <el-tag size="small" :type="w.enabled ? 'success' : 'info'" effect="light">{{ w.enabled ? '启用' : '停用' }}</el-tag>
+                <span>每 {{ w.intervalMinutes }} 分钟</span>
+                <span v-if="w.lastCheckedAt">上次检查 {{ formatTime(w.lastCheckedAt) }}</span>
+                <span v-if="w.lastChangedAt">最近变化 {{ formatTime(w.lastChangedAt) }}</span>
+              </div>
+              <div v-if="w.lastError" class="gtp-error">{{ w.lastError }}</div>
+            </div>
+            <div class="gtp-item-actions">
+              <el-button size="small" :loading="checkingId === w.id" @click="checkNow(w)">立即检查</el-button>
+              <el-button size="small" type="danger" plain @click="removeWatch(w)">删除</el-button>
+            </div>
+          </article>
+        </div>
+      </section>
+    </template>
 
     <el-dialog v-model="dialog" title="新增网页变化监控" width="520px" class="el-dialog--sm" :close-on-click-modal="false" @close="dialog = false">
       <el-form label-width="90px">
@@ -77,9 +103,11 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { Plus, Search } from '@element-plus/icons-vue';
 import { api } from '../../api/client';
+import { useChatStore } from '../../stores/chat';
 
 interface GoalOverview {
   id: string;
@@ -101,14 +129,21 @@ interface WebWatchView {
   lastError: string | null;
 }
 
+const router = useRouter();
+const chatStore = useChatStore();
 const goals = ref<GoalOverview[]>([]);
 const watches = ref<WebWatchView[]>([]);
 const search = ref('');
 const loading = ref(false);
+const loadError = ref('');
 const dialog = ref(false);
 const saving = ref(false);
 const checkingId = ref('');
 const form = ref({ name: '', url: '', intervalMinutes: 60 });
+
+const isEmpty = computed(() =>
+  !loading.value && !loadError.value && !search.value.trim() && !goals.value.length && !watches.value.length,
+);
 
 const filteredGoals = computed(() => {
   const q = search.value.trim().toLowerCase();
@@ -142,16 +177,24 @@ function formatTime(ts: number): string {
   try { return new Date(ts).toLocaleString(); } catch { return String(ts); }
 }
 
+function openGoalMode(): void {
+  chatStore.goalMode = true;
+  void router.push('/chat');
+}
+
 async function load(): Promise<void> {
   loading.value = true;
+  loadError.value = '';
   try {
     const r = await api.get<any>('/llm/goals/overview');
-    const data = (r as any)?.data || {};
+    const payload = (r as any)?.data;
+    const data = payload && typeof payload === 'object' ? payload : {};
     goals.value = Array.isArray(data.goals) ? data.goals : [];
     watches.value = Array.isArray(data.watches) ? data.watches : [];
-  } catch {
+  } catch (e: any) {
     goals.value = [];
     watches.value = [];
+    loadError.value = e?.message || '请求未完成';
   } finally {
     loading.value = false;
   }
@@ -215,12 +258,44 @@ onMounted(() => { void load(); });
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+  height: 100%;
+  padding: 12px 14px 16px;
+  overflow-y: auto;
 }
 
 .gtp-toolbar {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  flex: none;
+}
+
+.gtp-toolbar :deep(.el-input) {
+  max-width: 420px;
+}
+
+.gtp-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.gtp-banner--error {
+  border-color: var(--el-color-danger-light-5);
+  color: var(--el-color-danger);
+}
+
+.gtp-loading {
+  padding: 24px 12px;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
 }
 
 .gtp-section {
@@ -229,12 +304,56 @@ onMounted(() => { void load(); });
   gap: var(--space-2);
 }
 
+/* 零数据时两块引导整体垂直居中，避免内容挤在顶部、下方留一大片空白 */
+.gtp.is-empty .gtp-section:first-of-type {
+  margin-top: auto;
+}
+
+.gtp.is-empty .gtp-section:last-of-type {
+  margin-bottom: auto;
+}
+
 .gtp-section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   font-size: var(--font-size-sm);
-  color: var(--el-text-color-secondary);
+  color: var(--color-text-secondary);
+}
+
+.gtp-section-head strong {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.gtp-guide {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: 14px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface);
+}
+
+.gtp-guide-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.gtp-guide-title {
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+.gtp-guide-desc {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
 }
 
 .gtp-list {
@@ -250,7 +369,7 @@ onMounted(() => { void load(); });
   gap: var(--space-3);
   padding: var(--space-3);
   border: 1px solid var(--el-border-color-lighter);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--el-bg-color);
 }
 
@@ -299,5 +418,13 @@ onMounted(() => { void load(); });
 .gtp-hint {
   font-size: var(--font-size-xs);
   color: var(--el-text-color-secondary);
+}
+
+@media (max-width: 700px) {
+  .gtp-guide {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+  }
 }
 </style>

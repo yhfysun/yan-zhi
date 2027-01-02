@@ -18,7 +18,7 @@
       <div v-if="error" class="cf-err">{{ error }}</div>
       <div v-else-if="loading" class="cf-empty">取数中…</div>
       <div v-else-if="dsl.kind === 'table'" class="cf-table">
-        <div v-if="!env || !env.rows.length" class="cf-empty">当前条件无数据</div>
+        <div v-if="!env || !env.rows.length" class="cf-empty">当前筛选下没有记录，试试调整条件或重新查询</div>
         <el-table v-else :data="rows" size="small" height="100%" stripe>
           <el-table-column
             v-for="c in env.columns"
@@ -30,7 +30,7 @@
           />
         </el-table>
       </div>
-      <div v-else-if="!chart || !chart.points.length" class="cf-empty">当前条件无数据</div>
+      <div v-else-if="!chart || !chart.points.length" class="cf-empty">当前筛选下没有图表数据，试试放宽条件或重新生成</div>
       <DataChart v-else :spec="spec" :data="chart" />
     </div>
   </div>

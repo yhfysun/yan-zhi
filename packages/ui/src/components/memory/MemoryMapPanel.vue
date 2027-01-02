@@ -30,7 +30,7 @@
     <div class="map-body">
       <div class="map-tree" role="list" aria-label="记忆主题目录">
         <div v-if="loading" class="map-loading" aria-busy="true">加载中…</div>
-        <el-empty v-else-if="!nodes.length" :image-size="56" description="暂无记忆主题" />
+        <el-empty v-else-if="!nodes.length" :image-size="56" description="还没有记忆主题，沉淀记忆后会自动归纳" />
         <button
           v-for="node in nodes"
           :key="node.id"

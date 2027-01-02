@@ -99,6 +99,7 @@
                             <span v-if="selectedDoc.createdAt"> · {{ new Date(selectedDoc.createdAt).toLocaleString() }}</span>
                           </div>
                         </div>
+                        <el-button size="small" @click="segmentDialogOpen = true">分段卡片</el-button>
                         <el-button size="small" type="danger" :icon="Delete" @click="removeDoc(selectedDoc.id)">删除</el-button>
                       </div>
                       <div class="doc-preview-body">
@@ -291,6 +292,9 @@
       :base-id="selected?.id || ''"
       :base-name="selected?.name || ''"
     />
+    <el-dialog v-model="segmentDialogOpen" title="分段卡片 · 字数与召回" width="760px" append-to-body>
+      <KbSegmentCardList :segments="selectedDocSegments" @update:segments="previewSegments = $event" />
+    </el-dialog>
 </PageFrame>
 </template>
 
@@ -307,6 +311,8 @@ import KbGraph from '../components/KbGraph.vue';
 import KbCaptureInbox from '../components/knowledge/workbench/KbCaptureInbox.vue';
 import KbPagesPanel from '../components/knowledge/workbench/KbPagesPanel.vue';
 import KbHealthPanel from '../components/knowledge/workbench/KbHealthPanel.vue';
+import KbSegmentCardList from '../components/knowledge/KbSegmentCardList.vue';
+import type { KbSegment } from '../utils/kb-segments';
 import KbSplitter from '../components/knowledge/workbench/KbSplitter.vue';
 import KbQaDialog from '../components/knowledge/workbench/KbQaDialog.vue';
 import FormDialog from '../components/FormDialog.vue';
@@ -553,6 +559,20 @@ const layoutListWidth = ref(230);
 const inboxWidth = ref(210);
 const docTreeWidth = ref(260);
 const selectedDoc = ref<any | null>(null);
+const segmentDialogOpen = ref(false);
+const previewSegments = ref<KbSegment[] | null>(null);
+const selectedDocSegments = computed<KbSegment[]>(() => {
+  if (previewSegments.value) return previewSegments.value;
+  const items = selectedDoc.value ? docChunksMap.value[selectedDoc.value.id]?.items || [] : [];
+  return items.map((c: any, i: number) => ({
+    id: c.id || `seg-${i + 1}`,
+    text: c.content || c.text || '',
+    chars: (c.content || c.text || '').length,
+    recallCount: c.recallCount,
+    lastRecallAt: c.lastRecallAt,
+  }));
+});
+watch(segmentDialogOpen, (open) => { if (open) previewSegments.value = null; });
 const selectedDocId = ref('');
 
 /** 点击左侧文档：懒加载该文档的分片内容用于预览（全库 chunks 拉一次后按 docId 过滤缓存） */

@@ -39,9 +39,12 @@
             </div>
             <span class="gs-count">{{ uniqueProjects.length }}</span>
           </div>
-          <div v-if="!uniqueProjects.length" class="gs-ai-side-empty">
-            还没有工程，直接在左侧描述你想做的游戏。
-          </div>
+          <EmptyState
+            v-if="!uniqueProjects.length"
+            class="gs-ai-side-empty"
+            title="还没有工程，直接在左侧描述你想做的游戏。"
+            compact
+          />
           <button
             v-for="p in uniqueProjects.slice(0, 18)"
             :key="p.id"
@@ -61,21 +64,34 @@
     </div>
 
     <div v-else-if="!editingProject" class="gs-human-shell">
-      <header class="gs-studio-head">
-        <div class="gs-studio-title">
+      <PageHeader hide-title
+        class="gs-studio-head gs-studio-title"
+        title="制作自己的游戏"
+        subtitle="先看作品，再进舞台。把模板、试玩、3D 预演和发布证据收进同一条创作路径。"
+      >
+        <template #meta>
           <span class="gs-eyebrow"><el-icon :size="14"><VideoPlay /></el-icon>GAME WORKBENCH</span>
-          <h2>制作自己的游戏</h2>
-          <p>先看作品，再进舞台。把模板、试玩、3D 预演和发布证据收进同一条创作路径。</p>
-        </div>
-        <div class="gs-studio-summary" aria-label="工作室概况">
-          <div><strong>{{ uniqueProjects.length }}</strong><span>作品</span></div>
-          <div><strong>{{ playableProjects }}</strong><span>已验证</span></div>
-          <div><strong>{{ templates.length }}</strong><span>模板</span></div>
-          <div><strong>{{ publications.length }}</strong><span>发布</span></div>
-        </div>
-      </header>
+        </template>
+        <template #actions>
+          <div class="gs-studio-summary" aria-label="工作室概况">
+            <div><strong>{{ uniqueProjects.length }}</strong><span>作品</span></div>
+            <div><strong>{{ playableProjects }}</strong><span>已验证</span></div>
+            <div><strong>{{ templates.length }}</strong><span>模板</span></div>
+            <div><strong>{{ publications.length }}</strong><span>发布</span></div>
+          </div>
+        </template>
+      </PageHeader>
 
-      <div class="gs-cockpit-grid">
+      <SplitPane
+        class="gs-cockpit-grid"
+        storage-key="game-studio-rail"
+        :default-size="318"
+        :min="260"
+        :max="480"
+        reverse
+        aria-label="调整新建工程栏宽度"
+      >
+        <template #first>
         <main class="gs-cockpit-main">
           <section v-if="featuredProject" class="gs-feature-stage" aria-label="当前作品">
             <GameStagePreview
@@ -339,6 +355,8 @@
           </section>
         </main>
 
+        </template>
+        <template #second>
         <aside class="gs-studio-rail">
           <section class="gs-rail-create">
             <div class="gs-rail-head">
@@ -453,7 +471,8 @@
             </el-button>
           </section>
         </aside>
-      </div>
+        </template>
+      </SplitPane>
     </div>
 
     <GameProjectEditor
@@ -490,6 +509,9 @@ import {
 } from '@element-plus/icons-vue';
 import { Gamepad2, Hammer, MessageCircle, Play, Radio } from 'lucide-vue-next';
 import { api } from '../api/client';
+import SplitPane from '../components/common/SplitPane.vue';
+import PageHeader from '../components/common/PageHeader.vue';
+import EmptyState from '../components/common/EmptyState.vue';
 import GameProjectEditor from './GameProjectEditor.vue';
 import GameStagePreview from '../components/game/GameStagePreview.vue';
 import GameTemplatePreviewDialog from '../components/game/GameTemplatePreviewDialog.vue';
@@ -994,36 +1016,11 @@ onMounted(() => void refresh());
   font-weight: 700;
   letter-spacing: 0.12em;
 }
+/* 页头改用统一 PageHeader 组件（批次 5）：只保留落位，标题/副题/发丝线由组件承接 */
 .gs-studio-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  padding: 0 2px 14px;
-  border-bottom: 1px solid var(--gs-line);
-}
-.gs-studio-title {
-  min-width: 0;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: baseline;
-  column-gap: 12px;
-}
-.gs-studio-title .gs-eyebrow { grid-column: 1 / -1; margin-bottom: 4px; }
-.gs-studio-title h2 {
-  margin: 0;
-  color: var(--gs-text);
-  font-size: 20px;
-  line-height: 1.25;
-  letter-spacing: 0;
-  white-space: nowrap;
-}
-.gs-studio-title p {
-  max-width: 680px;
-  margin: 0;
-  color: var(--gs-text-2);
-  font-size: 12px;
-  line-height: 1.55;
+  gap: 14px;
+  padding: 0 0 14px;
+  background: transparent;
 }
 .gs-studio-summary {
   display: grid;
@@ -1053,12 +1050,11 @@ onMounted(() => void refresh());
   font-size: 10px;
 }
 .gs-cockpit-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 318px;
-  gap: 22px;
+  display: flex;
   padding-top: 16px;
-  align-items: start;
+  align-items: stretch;
 }
+.gs-cockpit-grid > .yz-split-second { padding-left: 16px; }
 .gs-cockpit-main {
   display: flex;
   flex-direction: column;
@@ -2055,7 +2051,7 @@ onMounted(() => void refresh());
 .gs-ai-side-head strong { font-size: 11px; }
 .gs-ai-side-head span { color: var(--gs-text-3); font-size: 9px; }
 .gs-ai-side-empty {
-  padding: 18px 8px;
+  padding: 12px 6px;
   color: var(--gs-text-3);
   font-size: 11px;
   line-height: 1.7;
@@ -2105,19 +2101,19 @@ onMounted(() => void refresh());
 .gs-ai-proj-copy span { color: var(--gs-text-3); font-size: 9px; }
 @keyframes gs-spin { to { transform: rotate(360deg); } }
 @media (max-width: 1240px) {
-  .gs-cockpit-grid { grid-template-columns: minmax(0, 1fr) 288px; }
   .gs-project-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .gs-studio-summary { min-width: 280px; }
   .gs-live-template { grid-template-columns: minmax(0, 1.1fr) minmax(280px, 0.9fr); }
 }
 @media (max-width: 1020px) {
   .game-studio-page { padding: 20px; }
-  .gs-studio-head { align-items: flex-start; flex-direction: column; }
-  .gs-studio-title { display: block; }
-  .gs-studio-title .gs-eyebrow { margin-bottom: 5px; }
-  .gs-studio-title h2 { white-space: normal; }
+  .gs-studio-head :deep(.ph-row) { flex-wrap: wrap; align-items: flex-start; }
+  .gs-studio-head :deep(.ph-title-wrap) { flex-wrap: wrap; }
+  .gs-studio-head :deep(.ph-title) { white-space: normal; }
   .gs-studio-summary { width: 100%; min-width: 0; }
-  .gs-cockpit-grid { grid-template-columns: 1fr; }
+  .gs-cockpit-grid > .yz-split-handle { display: none; }
+  .gs-cockpit-grid { flex-direction: column; }
+  .gs-cockpit-grid > .yz-split-second { padding-left: 0; }
   .gs-studio-rail {
     position: static;
     display: grid;
@@ -2131,7 +2127,6 @@ onMounted(() => void refresh());
   .game-studio-page { padding: 10px 13px 28px; }
   .game-studio-page.is-editing { padding: 0; }
   .gs-studio-head { gap: 9px; padding-bottom: 9px; }
-  .gs-studio-title h2 { font-size: 18px; }
   .gs-studio-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .gs-studio-summary div { padding: 6px 7px; }
   .gs-studio-summary strong { font-size: 14px; }
@@ -2170,5 +2165,18 @@ onMounted(() => void refresh());
   .gs-ai-chat { min-height: 58vh; }
   .gs-ai-side { max-height: 52vh; }
   .gs-ai-commandbar span:last-child { display: none; }
+}
+</style>
+
+<style>
+/* PageHeader 标题沿用工作室紧凑字号档（桌面 20px / 窄屏 18px），覆盖组件默认 16px。
+   h2 在子组件内部，scoped 样式够不到，故这里用全局选择器 + 根类提高特异性。 */
+.gs-studio-head.gs-studio-title h2 {
+  font-size: 20px;
+  line-height: 1.25;
+  letter-spacing: 0;
+}
+@media (max-width: 760px) {
+  .gs-studio-head.gs-studio-title h2 { font-size: 18px; }
 }
 </style>

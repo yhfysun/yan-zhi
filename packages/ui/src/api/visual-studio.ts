@@ -43,6 +43,38 @@ function unwrap<T>(res: any): T {
   return res?.data as T;
 }
 
+export interface MediaProjectItem {
+  id: string;
+  category: string;
+  name: string;
+  status: string;
+  meta: string;
+  updatedAt: number;
+  conversationId: string;
+}
+
+/** 多媒体工作室统一分类项目台接口。 */
+export const mediaProjectsApi = {
+  async list(category: string, q = '') {
+    return unwrap<MediaProjectItem[]>(
+      await api.get(`/media-projects?category=${encodeURIComponent(category)}&q=${encodeURIComponent(q)}`),
+    );
+  },
+  async create(payload: { category: string; name: string; goal?: string; brief?: Record<string, unknown> }) {
+    return unwrap<MediaProjectItem>(await api.post('/media-projects', payload));
+  },
+  async detail(id: string) {
+    return unwrap<MediaProjectItem & { goal: string; brief: Record<string, unknown> }>(
+      await api.get(`/media-projects/${encodeURIComponent(id)}`),
+    );
+  },
+  async update(id: string, patch: { goal?: string; brief?: Record<string, unknown>; status?: string }) {
+    return unwrap<{ id: string; meta: Record<string, unknown> }>(
+      await api.patch(`/media-projects/${encodeURIComponent(id)}`, patch),
+    );
+  },
+};
+
 export const visualStudioApi = {
   async capabilities() {
     return unwrap<{ capabilities: VisualCapabilities; comfyui: { status: string; detail: string } }>(
@@ -51,6 +83,9 @@ export const visualStudioApi = {
   },
   async templates() {
     return unwrap<VisualTemplate[]>(await api.get('/visual/templates'));
+  },
+  async brandKits() {
+    return unwrap<Array<{ projectId: string; brandName: string; revision: number }>>(await api.get('/visual/brand-kits'));
   },
   async projects() {
     return unwrap<VisualProject[]>(await api.get('/visual/projects'));

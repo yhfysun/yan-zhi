@@ -29,7 +29,7 @@
           </SearchToolbar>
         </div>
 
-        <el-empty v-if="toolsStore.builtinTools.length === 0" description="暂无内置工具" :image-size="60" />
+        <el-empty v-if="toolsStore.builtinTools.length === 0" description="还没有内置工具，加载完成后会显示在这里" :image-size="60" />
         <el-empty v-else-if="builtinGroupsFiltered.length === 0" :description="emptyDesc(searchBuiltin, '内置工具')" :image-size="60" />
         <CollapsibleCategory
           v-for="g in builtinGroupsFiltered"
@@ -192,7 +192,7 @@
             </el-button>
           </div>
 
-          <el-empty v-if="visibleChannels.length === 0 && toolsStore.remoteSources.length === 0" description="暂无工具商城" :image-size="80" />
+          <el-empty v-if="visibleChannels.length === 0 && toolsStore.remoteSources.length === 0" description="还没有配置工具商城，添加一个远程来源即可浏览" :image-size="80" />
           <el-empty v-else-if="filteredRemoteSources.length === 0" :description="emptyDesc(searchRemoteSource, '远程源')" :image-size="80" />
           <CardGrid v-else-if="filteredRemoteSources.length" :min-card-width="260" :gap="14">
             <div
@@ -230,7 +230,7 @@
                 {{ showHiddenHubItems ? '收起已隐藏条目' : `显示已隐藏条目（${hiddenHubItems.length}）` }}
               </el-button>
             </div>
-            <el-empty v-if="!hubItemsLoading && !visibleHubItems.length" description="暂无已上架工具" :image-size="60" />
+            <el-empty v-if="!hubItemsLoading && !visibleHubItems.length" description="还没有已上架工具，可从远程来源安装" :image-size="60" />
             <CardGrid v-else>
               <GlassCard
                 v-for="item in visibleHubItems"
@@ -493,7 +493,7 @@
           </el-select>
         </el-form-item>
       </el-form>
-      <div v-if="!pushChannels.length" class="push-empty">当前企业还没有可用工具商城，请联系企业管理员创建。</div>
+      <EmptyState v-if="!pushChannels.length" compact title="当前企业还没有可用工具商城，请联系企业管理员创建。" />
       <template #footer>
         <el-button @click="showPushTool = false">取消</el-button>
         <el-button type="primary" :loading="pushBusy" :disabled="!pushChannelId" @click="submitPushTool">推送</el-button>
@@ -514,7 +514,7 @@
           <el-tag v-else size="small" type="success">当前版本</el-tag>
         </article>
       </div>
-      <el-empty v-else description="暂无版本记录" :image-size="56" />
+      <el-empty v-else description="还没有版本记录，发布新版本后在此查看" :image-size="56" />
     </el-dialog>
   </PageFrame>
 </template>
@@ -535,6 +535,7 @@ import { toolExecutionSideLabel, type ToolExecutionSide } from '@yan-zhi/shared'
 import McpPanel from '../components/McpPanel.vue';
 import ResearchConnectorPanel from '../components/research/ResearchConnectorPanel.vue';
 import SearchToolbar from '../components/common/SearchToolbar.vue';
+import EmptyState from '../components/common/EmptyState.vue';
 import GlassCard from '../components/common/GlassCard.vue';
 import CardGrid from '../components/common/CardGrid.vue';
 import CollapsibleCategory from '../components/common/CollapsibleCategory.vue';
@@ -1240,7 +1241,6 @@ async function installTool(item: any) {
 .hub-count { margin-left: auto; padding: 0 6px; border-radius: 8px; background: var(--color-surface-hover); color: var(--color-text-secondary); font-size: 11px; }
 .hub-hidden-toggle { margin: -6px 0 12px; }
 .hub-hidden-toggle .el-button { padding-left: 0; }
-.push-empty { margin-top: 8px; color: var(--color-text-secondary); font-size: 12px; }
 .hub-version-list { display: flex; flex-direction: column; gap: 8px; }
 .hub-version-row { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 1px solid var(--color-border-light); border-radius: 8px; }
 .hub-version-row > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }

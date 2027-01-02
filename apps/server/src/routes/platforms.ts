@@ -165,7 +165,15 @@ const userId = (req: Request) => req.user!.userId;
 router.get('/', (req: Request, res: Response) => {
   // 共享平台（is_public=1，管理员统一创建授权给大家用）对本机所有用户可见；
   // shared 标记区分"别人的共享平台"（前端据此收敛写入口，写路径后端也挡）。
-  const rows = db.prepare(`SELECT * FROM platform WHERE ${platformReadableCond('user_id', 'id')} AND id NOT LIKE 'local-model-%' ORDER BY created_at DESC`).all(userId(req), userId(req), userId(req), userId(req)) as any[];
+  // ★ 本机 8099 网关按 user 逐行 seed（各自模型解析依赖自己的 user_id），
+  //   但它们是同一台本机服务的重复副本：清单只展示当前用户那一条，
+  //   不把其他用户名下的「共享」副本平铺成 N 张无法删除的同名卡片。
+  const rows = db.prepare(
+    `SELECT * FROM platform WHERE ${platformReadableCond('user_id', 'id')}
+     AND id NOT LIKE 'local-model-%'
+     AND (id NOT LIKE 'local-openai-8099:%' OR user_id = ?)
+     ORDER BY created_at DESC`,
+  ).all(userId(req), userId(req), userId(req), userId(req), userId(req)) as any[];
   res.json({ data: rows.map((r) => ({ ...rowToP(r), shared: !!(r.is_public && r.user_id !== userId(req)) })) });
 });
 

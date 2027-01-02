@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../src/db.js';
-import { ensureGenericPlatform } from '../src/services/subscription-generic-adapter.js';
+import { ensureGenericPlatform, resolveChatBaseUrl } from '../src/services/subscription-generic-adapter.js';
 import { streamSubscriptionChat } from '../src/services/subscription-chat.js';
 
 const USER_ID = 'u_generic_sub_test';
@@ -48,6 +48,11 @@ beforeAll(async () => {
       if (parsed?.model === 'deny-model') {
         res.writeHead(401, { 'content-type': 'application/json' });
         res.end('{"error":{"code":"invalid_api_key","message":"denied"}}');
+        return;
+      }
+      if (parsed?.model === 'html-model') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.end('<!doctype html><html><body>not an SSE endpoint</body></html>');
         return;
       }
       sse(res, [
@@ -150,5 +155,30 @@ describe('通用 OpenAI 兼容订阅渠道（C 类）', () => {
         messages: [{ role: 'user', content: 'hi' }],
       })) chunks.push(chunk);
     }).rejects.toThrow(/未配置或已失效/);
+  });
+
+  it('腾讯系旧库 baseUrl 规范化到 /v2 聊天端点，其他渠道不变', () => {
+    expect(resolveChatBaseUrl('https://copilot.tencent.com', 'codebuddy-subscription'))
+      .toBe('https://copilot.tencent.com/v2');
+    expect(resolveChatBaseUrl('https://copilot.tencent.com/', 'workbuddy-subscription'))
+      .toBe('https://copilot.tencent.com/v2');
+    expect(resolveChatBaseUrl('https://copilot.tencent.com', 'qcode-subscription'))
+      .toBe('https://copilot.tencent.com');
+    expect(resolveChatBaseUrl(baseUrl, 'codebuddy-subscription')).toBe(baseUrl);
+  });
+
+  it('HTTP 200 但返回 HTML 非 SSE 时抛可行动错误，不伪装成「上游中断」', async () => {
+    const platformId = (await ensureGenericPlatform(USER_ID, 'codebuddy-subscription', {
+      baseUrl, apiKey: 'test-free-key', modelIds: ['html-model'],
+    })).platformId;
+    await expect(async () => {
+      const chunks = [];
+      for await (const chunk of streamSubscriptionChat({
+        userId: USER_ID,
+        platformId,
+        model: 'html-model',
+        messages: [{ role: 'user', content: 'hi' }],
+      })) chunks.push(chunk);
+    }).rejects.toThrow(/非 SSE 流/);
   });
 });

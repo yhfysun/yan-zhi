@@ -191,7 +191,8 @@ describe('推广页定制需求表单', () => {
     expect(session.agentName).toBe('');
     expect(visitorToken).toHaveLength(48);
     expect(createdBody.messages).toHaveLength(1);
-    expect(createdBody.messages[0].content).toContain('想了解什么');
+    expect(createdBody.messages[0].content).toContain('选版本');
+    expect(createdBody.messages[0].content).toContain('评估定制需求');
     expect(createdBody.messages[0].content).not.toContain('言智客服');
     expect(createdBody.messages[0].content).not.toContain('销售智能体');
 

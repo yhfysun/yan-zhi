@@ -23,7 +23,7 @@
       </button>
     </div>
 
-    <el-empty v-if="!loading && events.length === 0" description="暂无审计记录" :image-size="100" />
+    <el-empty v-if="!loading && events.length === 0" description="当前时间范围内没有审计事件，试试放宽筛选" :image-size="100" />
     <ol v-else class="audit-list">
       <li v-for="e in events" :key="e.id" class="audit-item">
         <span class="audit-dot" :class="`is-${e.category}`" aria-hidden="true"></span>

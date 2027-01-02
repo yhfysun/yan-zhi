@@ -266,7 +266,8 @@ describe('GameStudioWorkbench 挂载', () => {
   it('lead=human 是工程库布局；lead=ai 换成「对话主视觉 + 工程清单」', async () => {
     const el = await mountWorkbench();
     // 人工：大标题 + 新建工程表单 + 模板墙 + 能力说明栏
-    expect(el.textContent).toContain('制作自己的游戏');
+    // 页头按空间收敛口径隐藏大字标题，标题保留在 aria-label 上
+    expect(el.querySelector('.gs-studio-title')?.getAttribute('aria-label')).toBe('制作自己的游戏');
     expect(el.textContent).toContain('新建工程');
     expect(el.textContent).toContain('预览运行器');
     expect(el.querySelector('.gs-ai-layout')).toBeNull();

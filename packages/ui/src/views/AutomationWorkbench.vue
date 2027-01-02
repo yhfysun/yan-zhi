@@ -1,18 +1,14 @@
 <template>
   <div class="rpa-page">
-    <header class="rpa-topbar">
-      <div class="rpa-title-group">
-        <span class="rpa-mode-icon" aria-hidden="true"><el-icon :size="16"><MagicStick /></el-icon></span>
-        <div>
-          <h1>自动化</h1>
-          <p>把重复操作保存成可验证、可重放的固定脚本</p>
+    <!-- 页头改用统一 PageHeader（批次 5）：标题/副题/发丝线由组件承接 -->
+    <PageHeader hide-title class="rpa-topbar" title="自动化" subtitle="把重复操作保存成可验证、可重放的固定脚本">
+      <template #meta>
+        <div class="rpa-top-stats" aria-label="脚本统计">
+          <span><b>{{ store.publishedCount }}</b> 已发布</span>
+          <span><b>{{ store.draftCount }}</b> 草稿</span>
         </div>
-      </div>
-      <div class="rpa-top-stats" aria-label="脚本统计">
-        <span><b>{{ store.publishedCount }}</b> 已发布</span>
-        <span><b>{{ store.draftCount }}</b> 草稿</span>
-      </div>
-      <div class="rpa-top-actions">
+      </template>
+      <template #actions>
         <button v-if="isElectron" class="rpa-btn ghost" type="button" @click="openRecorder">
           <el-icon :size="14"><VideoCamera /></el-icon>
           录制浏览器
@@ -25,8 +21,8 @@
           <el-icon :size="14"><Plus /></el-icon>
           新建脚本
         </button>
-      </div>
-    </header>
+      </template>
+    </PageHeader>
 
     <div class="rpa-overview-strip" aria-label="自动化运行概览">
       <span><small>脚本库</small><b>{{ store.scripts?.length || 0 }}</b></span>
@@ -38,7 +34,17 @@
       </span>
     </div>
 
-    <div class="rpa-body" :class="{ 'is-builder-open': builderOpen }">
+    <SplitPane
+      class="rpa-body"
+      :class="{ 'is-builder-open': builderOpen }"
+      storage-key="rpa-library"
+      :default-size="270"
+      :min="200"
+      :max="420"
+      collapsible
+      aria-label="调整脚本库与工作台宽度"
+    >
+      <template #first>
       <aside class="rpa-library" aria-label="脚本库">
         <div class="rpa-search-wrap">
           <el-icon :size="14" class="rpa-search-icon"><Search /></el-icon>
@@ -84,12 +90,16 @@
             </span>
           </button>
 
-          <div v-if="!filteredScripts.length && !store.loading" class="rpa-library-empty">
-            <el-icon :size="24"><Document /></el-icon>
-            <b>{{ keyword || filter !== 'all' ? '没有匹配的脚本' : '还没有自动化脚本' }}</b>
-            <span>{{ keyword || filter !== 'all' ? '换个关键词或筛选条件' : '新建脚本，或在对话里让自动化脚本设计师帮你创建' }}</span>
-            <button v-if="!keyword && filter === 'all'" class="rpa-btn small" type="button" @click="openCreate">新建第一个脚本</button>
-          </div>
+          <!-- 统一空态（批次 5）：图标 + 标题 + 说明 + CTA 原样保留，走 EmptyState -->
+          <EmptyState
+            v-if="!filteredScripts.length && !store.loading"
+            class="rpa-library-empty"
+            :icon="Document"
+            :title="keyword || filter !== 'all' ? '没有匹配的脚本' : '还没有自动化脚本'"
+            :description="keyword || filter !== 'all' ? '换个关键词或筛选条件' : '新建脚本，或在对话里让自动化脚本设计师帮你创建'"
+            :action-text="!keyword && filter === 'all' ? '新建第一个脚本' : ''"
+            @action="openCreate"
+          />
         </div>
 
         <div class="rpa-library-note">
@@ -98,6 +108,18 @@
         </div>
       </aside>
 
+      </template>
+      <template #second>
+      <SplitPane
+        :disabled="!builderOpen"
+        storage-key="rpa-builder"
+        :default-size="352"
+        :min="260"
+        :max="560"
+        reverse
+        aria-label="调整设计对话宽度"
+      >
+      <template #first>
       <main class="rpa-workspace">
         <div v-if="store.scripts?.length" class="rpa-mobile-picker">
           <label for="rpa-mobile-script">当前脚本</label>
@@ -353,7 +375,7 @@
                     <span>桌面步骤使用窗口相对坐标，执行前会自动激活绑定窗口。UIA 和图像模板定位尚未接入。</span>
                   </div>
                 </template>
-                <div v-else class="rpa-inspector-empty">从时间线选择一个步骤</div>
+                <EmptyState v-else class="rpa-inspector-empty" compact title="从时间线选择一个步骤" />
               </div>
 
               <div v-else-if="inspectorTab === 'run'" class="rpa-inspector-body">
@@ -428,7 +450,8 @@
           </div>
         </template>
       </main>
-
+      </template>
+      <template #second>
       <!-- Builder 对话在右：与工作流 / 开发模式同款工作台内嵌栏，不换路由 -->
       <section v-if="builderOpen" class="rpa-chat" aria-label="自动化脚本设计师">
         <div class="rpa-chat-head">
@@ -450,7 +473,10 @@
              由 ChatDialogs 承载，不挂会「点了没反应」。 -->
         <ChatDialogs />
       </section>
-    </div>
+      </template>
+      </SplitPane>
+      </template>
+    </SplitPane>
 
     <el-dialog v-model="createOpen" title="新建自动化脚本" width="520px" append-to-body>
       <div class="rpa-dialog-form">
@@ -601,6 +627,9 @@ import { isElectron } from '../api/client';
 import ChatMessageList from '../components/chat/ChatMessageList.vue';
 import ChatInputArea from '../components/chat/ChatInputArea.vue';
 import ChatDialogs from '../components/chat/ChatDialogs.vue';
+import SplitPane from '../components/common/SplitPane.vue';
+import PageHeader from '../components/common/PageHeader.vue';
+import EmptyState from '../components/common/EmptyState.vue';
 import { useChat } from '../composables/chat/useChat';
 import { activeMode, leadOf, type LeadMode } from '../stores/mode';
 import { conversationVisibleInMode } from '../utils/task-mode-visibility';
@@ -1260,30 +1289,10 @@ onBeforeUnmount(() => {
     var(--color-bg);
 }
 
-.rpa-topbar {
-  flex: 0 0 auto;
-  min-height: 64px;
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  padding: 10px 18px;
-  border-bottom: 1px solid var(--color-border);
-  background: color-mix(in srgb, var(--color-bg) 88%, transparent);
-  backdrop-filter: blur(14px);
-}
-
-.rpa-title-group { display: flex; align-items: center; gap: 11px; min-width: 0; }
-.rpa-mode-icon {
-  width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center;
-  color: var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary) 11%, var(--color-bg));
-  border: 1px solid color-mix(in srgb, var(--color-primary) 20%, var(--color-border));
-}
-.rpa-title-group h1 { margin: 0; font-size: 16px; line-height: 1.2; font-weight: 650; letter-spacing: 0; }
-.rpa-title-group p { margin: 3px 0 0; font-size: 11px; color: var(--color-text-secondary); }
-.rpa-top-stats { display: flex; gap: 14px; margin-left: 10px; font-size: 11px; color: var(--color-text-secondary); }
+/* 页头改用统一 PageHeader 组件（批次 5）：只保留落位，标题/副题/发丝线由组件承接 */
+.rpa-topbar { flex: 0 0 auto; }
+.rpa-top-stats { display: inline-flex; align-items: baseline; gap: 14px; font-size: 11px; color: var(--color-text-secondary); }
 .rpa-top-stats b { color: var(--color-text); font-size: 13px; margin-right: 3px; }
-.rpa-top-actions { margin-left: auto; display: flex; gap: 8px; }
 
 .rpa-overview-strip {
   display: flex;
@@ -1306,8 +1315,7 @@ onBeforeUnmount(() => {
 .rpa-overview-strip b { color: var(--color-text); font-size: 12px; font-variant-numeric: tabular-nums; }
 .rpa-overview-note { margin-left: auto; gap: 5px !important; }
 
-.rpa-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 270px minmax(0, 1fr); }
-.rpa-body.is-builder-open { grid-template-columns: 270px minmax(0, 1fr) 352px; }
+.rpa-body { flex: 1; min-height: 0; display: flex; }
 
 /* Builder 对话栏：头固定、消息区独立滚动（与工作流模式同款窄栏） */
 .rpa-chat {
@@ -1375,9 +1383,8 @@ onBeforeUnmount(() => {
 }
 .rpa-script-state.published { color: var(--color-success, #15803d); background: color-mix(in srgb, var(--color-success, #15803d) 10%, transparent); }
 .rpa-script-state.draft { color: var(--color-warning, #b45309); background: color-mix(in srgb, var(--color-warning, #b45309) 10%, transparent); }
-.rpa-library-empty { padding: 30px 16px; display: flex; align-items: center; flex-direction: column; gap: 8px; text-align: center; color: var(--color-text-secondary); }
-.rpa-library-empty b { color: var(--color-text); font-size: 13px; }
-.rpa-library-empty span { font-size: 11px; line-height: 1.5; }
+/* 空态改用统一 EmptyState 组件（批次 5）：只保留侧栏内的留白 */
+.rpa-library-empty { padding: 28px 12px; }
 .rpa-library-note { border-top: 1px solid var(--color-border); padding: 10px 14px; display: flex; gap: 7px; color: var(--color-text-tertiary); font-size: 10px; line-height: 1.45; }
 
 .rpa-workspace { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
@@ -1488,7 +1495,7 @@ onBeforeUnmount(() => {
   background: transparent; color: inherit; padding: 2px 6px; cursor: pointer; font-size: 9px;
 }
 .rpa-muted-box { background: color-mix(in srgb, var(--color-text) 3%, transparent); border-color: var(--color-border); }
-.rpa-inspector-empty { height: 100%; display: grid; place-items: center; color: var(--color-text-secondary); font-size: 11px; }
+.rpa-inspector-empty { height: 100%; }
 .rpa-run-actions { display: flex; flex-direction: column; gap: 7px; margin-top: 14px; }
 .rpa-run-card { margin-top: 14px; border: 1px solid var(--color-border); border-radius: 8px; overflow: hidden; }
 .rpa-run-card-head { display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-bottom: 1px solid var(--color-border); }
@@ -1547,7 +1554,6 @@ onBeforeUnmount(() => {
   border-color: color-mix(in srgb, var(--color-success, #15803d) 48%, var(--color-border));
 }
 .rpa-btn.ghost { background: transparent; }
-.rpa-btn.small { height: 28px; margin-top: 4px; }
 .rpa-btn:disabled { opacity: .45; cursor: not-allowed; }
 .rpa-icon-btn { width: 30px; height: 30px; border-radius: 6px; border: 1px solid var(--glass-border); background: var(--glass-bg); color: var(--color-text-secondary); display: grid; place-items: center; cursor: pointer; }
 .rpa-icon-btn:hover { color: var(--color-text); background: var(--glass-bg-hover); }
@@ -1561,9 +1567,7 @@ onBeforeUnmount(() => {
 @keyframes rpa-spin { to { transform: rotate(360deg); } }
 
 @media (max-width: 1180px) {
-  .rpa-body { position: relative; grid-template-columns: 230px minmax(0, 1fr); }
-  /* 窄屏不挤占工作台（编辑器检查器本身就要 300px）：Builder 对话改为右侧覆盖抽屉 */
-  .rpa-body.is-builder-open { grid-template-columns: 230px minmax(0, 1fr); }
+  .rpa-body { position: relative; }
   .rpa-chat {
     position: absolute; top: 0; right: 0; bottom: 0; z-index: 6;
     width: min(360px, 62vw);
@@ -1597,8 +1601,6 @@ onBeforeUnmount(() => {
   .rpa-editor-shell { display: block; overflow: visible; }
   .rpa-timeline-panel { overflow: visible; }
   .rpa-inspector { border-left: 0; border-top: 1px solid var(--color-border); min-height: 330px; overflow: visible; }
-  .rpa-topbar { flex-wrap: wrap; }
-  .rpa-top-actions { width: 100%; margin-left: 0; }
   .rpa-script-head, .rpa-timeline-panel { padding-left: 14px; padding-right: 14px; }
   .rpa-run-strip { margin-left: 14px; margin-right: 14px; }
 }

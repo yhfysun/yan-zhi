@@ -200,3 +200,32 @@ describe('POST /custom-model：一步式（事务原子性）', () => {
     expect(p.protocol).toBe('openai-responses');
   });
 });
+
+describe('GET /api/platforms：本机 8099 per-user 副本不重复平铺', () => {
+  it('只暴露当前用户的 8099 网关，别人的同名共享副本隐藏，普通共享平台仍可见', async () => {
+    const foreignUser = 'u_gateway_dup_test';
+    const foreignGateway = `local-openai-8099:${foreignUser}`;
+    const normalShared = 'sh-normal-platform-test';
+    db.prepare('INSERT OR IGNORE INTO user (id, username, password_hash, created_at) VALUES (?, ?, ?, ?)')
+      .run(foreignUser, foreignUser, '!test', Date.now());
+    db.prepare(
+      `INSERT OR REPLACE INTO platform (id, user_id, name, protocol, api_url, status, is_public, created_at, llm_enabled)
+       VALUES (?, ?, '本机模型网关 (8099)', 'openai', 'http://127.0.0.1:8099/v1', 1, 1, ?, 1)`,
+    ).run(foreignGateway, foreignUser, Date.now());
+    db.prepare(
+      `INSERT OR REPLACE INTO platform (id, user_id, name, protocol, status, is_public, created_at)
+       VALUES (?, ?, '普通共享平台', 'openai', 1, 1, ?)`,
+    ).run(normalShared, foreignUser, Date.now());
+    try {
+      const r = await fetch(`${base}/`);
+      const rows = (await r.json()).data as any[];
+      const gateways = rows.filter((p) => String(p.id).startsWith('local-openai-8099:'));
+      expect(gateways.length).toBeLessThanOrEqual(1);
+      expect(gateways.every((p) => !p.shared)).toBe(true);
+      expect(rows.some((p) => p.id === normalShared && p.shared === true)).toBe(true);
+    } finally {
+      db.prepare('DELETE FROM platform WHERE id IN (?, ?)').run(foreignGateway, normalShared);
+      db.prepare('DELETE FROM user WHERE id = ?').run(foreignUser);
+    }
+  });
+});

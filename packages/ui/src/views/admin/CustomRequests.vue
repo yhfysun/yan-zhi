@@ -19,6 +19,14 @@
       </div>
     </div>
 
+    <div class="promo-funnel" data-yz-id="promo-funnel" aria-label="推广转化漏斗">
+      <div v-for="stage in funnelStages" :key="stage.key" class="promo-funnel-stage">
+        <div class="pf-count">{{ stage.count }}</div>
+        <div class="pf-label">{{ stage.label }}</div>
+        <div v-if="stage.conversion !== null" class="pf-cv">转化率 {{ stage.conversion }}%</div>
+      </div>
+    </div>
+
     <div class="scope-tabs" role="tablist" aria-label="推广线索类型">
       <button
         type="button"
@@ -359,6 +367,9 @@ import {
   type PromoSupportSession,
   type PromoSupportStatus,
 } from '../../api/promo-custom-requests';
+import { buildPromoFunnel } from '../../utils/promo-funnel';
+
+const funnelStages = computed(() => buildPromoFunnel({ chats: chatSessions.value, requests: items.value }));
 
 const PREFERRED_LABELS: Record<PromoCustomRequest['preferredContact'], string> = {
   email: '邮箱',
@@ -889,6 +900,12 @@ onMounted(reload);
 .process-box label { margin-top: 4px; color: var(--color-text-secondary); font-size: 12px; font-weight: 650; }
 .detail-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 
+.promo-funnel { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+.promo-funnel-stage { padding: 10px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); }
+.pf-count { font-size: 20px; font-weight: 700; line-height: 1.2; }
+.pf-label { font-size: 12px; color: var(--color-text-secondary); margin-top: 2px; }
+.pf-cv { font-size: 11px; color: var(--color-primary); margin-top: 4px; }
+
 @media (max-width: 900px) {
   .summary-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
@@ -904,5 +921,6 @@ onMounted(reload);
   .planning-grid { grid-template-columns: 1fr; }
   .analysis-facts { grid-template-columns: 1fr; }
   .chat-msg { max-width: 94%; }
+  .promo-funnel { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 </style>

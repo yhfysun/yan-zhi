@@ -355,6 +355,19 @@ const routes: RouteRecordRaw[] = [
     component: () => import('../views/office/OfficeWorkbench.vue'),
     meta: { title: '办公工作台', mobilePageShell: true },
   },
+  // 大厦办公 / 星系办公：各为独立模式，两个一键切换（不挂在办公模式侧栏内）
+  {
+    path: '/tower',
+    name: 'tower-office',
+    component: () => import('../views/WorkforceSpace.vue'),
+    meta: { title: '大厦办公', mobilePageShell: true },
+  },
+  {
+    path: '/nebula',
+    name: 'nebula-office',
+    component: () => import('../views/WorkforceSpace.vue'),
+    meta: { title: '星系办公', mobilePageShell: true },
+  },
   {
     path: '/chat-hub',
     name: 'chat-hub',

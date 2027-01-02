@@ -34,7 +34,7 @@
             <span class="fab-add-label">新增 Skill</span>
           </el-button>
           <el-tooltip content="Markdown 导入">
-            <el-button @click="importMd" class="yz-icon-btn"><el-icon :size="16"><UploadFilled /></el-icon></el-button>
+            <el-button @click="openImportDialog" class="yz-icon-btn"><el-icon :size="16"><UploadFilled /></el-icon></el-button>
           </el-tooltip>
           <el-tooltip content="文件夹导入">
             <el-button @click="importFolder" class="yz-icon-btn"><el-icon :size="16"><FolderOpened /></el-icon></el-button>
@@ -158,6 +158,22 @@
 
     <!-- 新建/编辑弹窗 -->
     <el-dialog v-model="showEditor" :title="editing ? '编辑 Skill' : '新建 Skill'" width="900px" :close-on-click-modal="false">
+      <!-- 四来源统一入口（2027-01-02）：对话蒸馏 / 模板 / 导入改造 / 空白，收敛进同一份编辑器 -->
+      <div v-if="!editing" class="skill-source-bar" data-yz-id="skill-source-bar">
+        <button type="button" class="skill-source-btn" @click="goDistill">① 从对话蒸馏 →</button>
+        <button v-for="(tpl, key) in SKILL_TEMPLATES" :key="key" type="button" class="skill-source-btn" :title="tpl.desc" @click="applySkillTemplate(key)">
+          ② {{ tpl.label }}
+        </button>
+        <button type="button" class="skill-source-btn" @click="importOpen = !importOpen">③ 导入并改造</button>
+        <button type="button" class="skill-source-btn" @click="applyBlankSkill">④ 空白开始</button>
+      </div>
+      <div v-if="!editing && importOpen" class="skill-import-box">
+        <el-input v-model="importMd" type="textarea" :rows="6" placeholder="粘贴 SKILL.md 内容（含 frontmatter 的 name / description / triggers）" />
+        <div class="skill-import-actions">
+          <el-button size="small" type="primary" :disabled="!importMd.trim()" @click="applyImportedSkill">解析并填入表单</el-button>
+          <el-button size="small" @click="importOpen = false">收起</el-button>
+        </div>
+      </div>
       <div class="editor-layout">
         <div class="editor-form">
           <el-form label-width="80px">
@@ -493,6 +509,7 @@ import GlassCard from '../../components/common/GlassCard.vue';
 import CardGrid from '../../components/common/CardGrid.vue';
 import CollapsibleCategory from '../../components/common/CollapsibleCategory.vue';
 import { marketplaceHubApi, type MarketChannel } from '../../api/marketplace-hub';
+import { SKILL_TEMPLATES, emptySkillFields, parseImportedSkillMd } from '../../utils/skill-creator';
 import {
   agentPluginIgnoredEntryKinds,
   parseAgentPluginManifest,
@@ -609,6 +626,8 @@ const previewContent = ref('');
 const editor = ref({ name: '', description: '', bodyMd: '' });
 const triggersText = ref('');
 const alwaysInject = ref(false);
+const importOpen = ref(false);
+const importMd = ref('');
 const importText = ref('');
 // 子目录文件（2026-10-06）：预览文件树 + 编辑器子文件管理
 interface SkillFile { path: string; content: string }
@@ -728,7 +747,33 @@ function openNew() {
   editingFile.value = null;
   triggersText.value = '';
   alwaysInject.value = false;
+  importOpen.value = false;
+  importMd.value = '';
   showEditor.value = true;
+}
+
+function applySkillFields(fields: { name: string; description: string; triggersText: string; bodyMd: string }) {
+  editor.value = { name: fields.name, description: fields.description, bodyMd: fields.bodyMd };
+  triggersText.value = fields.triggersText;
+}
+function applySkillTemplate(key: string) {
+  const tpl = SKILL_TEMPLATES[key];
+  if (tpl) applySkillFields(tpl.fields);
+  importOpen.value = false;
+}
+function applyImportedSkill() {
+  applySkillFields(parseImportedSkillMd(importMd.value));
+  importOpen.value = false;
+  ElMessage.success('已解析，可继续按需改造');
+}
+function applyBlankSkill() {
+  applySkillFields(emptySkillFields());
+  importOpen.value = false;
+}
+function goDistill() {
+  showEditor.value = false;
+  window.location.hash = '#/distill';
+  ElMessage.info('已打开 Skill 蒸馏工作台，蒸馏草稿与本页互通');
 }
 
 function openEdit(s: Skill) {
@@ -1022,7 +1067,7 @@ async function removeSkill(id: string) {
   } catch {}
 }
 
-function importMd() {
+function openImportDialog() {
   importText.value = '';
   showImport.value = true;
 }
@@ -1562,4 +1607,9 @@ function parseSkillMd(md: string): { frontmatter: any; bodyMd: string; body: str
   .model-eval-case-tags { justify-content: flex-start; }
 }
 .push-empty { margin-top: 8px; color: var(--color-text-secondary); font-size: 12px; }
+.skill-source-bar { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--color-border); }
+.skill-source-btn { border: 1px solid var(--color-border); border-radius: var(--radius-xs); background: var(--color-surface); color: var(--color-text-secondary); font-size: 12px; padding: 5px 10px; cursor: pointer; }
+.skill-source-btn:hover { background: var(--color-primary-soft); color: var(--color-primary); border-color: var(--color-primary-ring); }
+.skill-import-box { margin-bottom: 10px; }
+.skill-import-actions { display: flex; gap: 6px; margin-top: 6px; }
 </style>

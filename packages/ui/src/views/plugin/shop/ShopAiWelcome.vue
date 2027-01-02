@@ -49,14 +49,28 @@
         </span>
         <ArrowRight :size="14" class="shop-ai-welcome-action-arrow" />
       </button>
+      <button
+        type="button"
+        class="shop-ai-welcome-action"
+        @click="workflowOpen = !workflowOpen"
+      >
+        <span class="shop-ai-welcome-action-icon"><Sparkles :size="15" /></span>
+        <span class="shop-ai-welcome-action-copy">
+          <strong>出海 7 步工作流</strong>
+          <span>选品算账 → 套图 → 分镜视频 → 库存 → A/B 复盘</span>
+        </span>
+        <ArrowRight :size="14" class="shop-ai-welcome-action-arrow" />
+      </button>
     </div>
 
+    <CommerceWorkflowBoard v-if="workflowOpen" class="shop-ai-welcome-workflow" />
     <p class="shop-ai-welcome-foot">也可以直接在下方描述你要处理的店铺任务。</p>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
+import CommerceWorkflowBoard from '../../../components/shop/CommerceWorkflowBoard.vue';
 import { ArrowRight, Rocket, SearchCheck, Sparkles } from 'lucide-vue-next';
 import {
   SHOP_PLATFORM_OPTIONS,
@@ -77,6 +91,7 @@ const emit = defineEmits<{
   (e: 'quick-action', action: ShopQuickAction): void;
 }>();
 
+const workflowOpen = ref(false);
 const platformLabel = computed(() =>
   SHOP_PLATFORM_OPTIONS.find((item) => item.value === props.profile.platform)?.label
   || '平台待选择',

@@ -212,7 +212,7 @@ describe('BlockNoteEditor · Word 式文档编辑', () => {
     (menu.querySelector('[data-ctx-menu="chart"]') as HTMLElement).click();
     await nextTick();
     expect([...menu.querySelectorAll('button')].map((b) => b.dataset.ctxAction)).toEqual(
-      expect.arrayContaining(['timestamp', 'table', 'mind', 'line', 'bar', 'pie', 'image', 'draw']),
+      expect.arrayContaining(['timestamp', 'table', 'mind', 'line', 'bar', 'pie', 'donut', 'image', 'draw']),
     );
     (menu.querySelector('[data-ctx-action="table"]') as HTMLElement).click();
     await nextTick();
@@ -224,7 +224,7 @@ describe('BlockNoteEditor · Word 式文档编辑', () => {
     await vi.waitFor(() => expect(bar.querySelector('[data-fmt-pop="chart"]')).toBeTruthy());
     const sub = bar.querySelector('[data-fmt-pop="chart"]') as HTMLElement;
     expect([...sub.querySelectorAll('button')].map((b) => b.dataset.chartMenu)).toEqual(
-      expect.arrayContaining(['mind', 'line', 'bar', 'pie']),
+      expect.arrayContaining(['mind', 'line', 'bar', 'pie', 'donut']),
     );
     (sub.querySelector('[data-chart-menu="mind"]') as HTMLElement).click();
     await vi.waitFor(() => expect(host.querySelector('[data-block-type="mind"]')).toBeTruthy());
@@ -237,6 +237,23 @@ describe('BlockNoteEditor · Word 式文档编辑', () => {
       const charts = [...host.querySelectorAll('[data-block-type="chart"] .stub-note-chart')];
       expect(JSON.parse(charts[charts.length - 1]?.getAttribute('data-chart-json') || '{}').chart).toBe('pie');
     });
+  });
+
+  it('表格图表块右键「切换图表」改当前块类型，不新增块', async () => {
+    const host = await mountEditor('```chart\n{"chart":"table","columns":["列 1"],"rows":[["1"]]}\n```');
+    const chartBlock = host.querySelector('[data-block-type="chart"]') as HTMLElement;
+    chartBlock.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 120 }));
+    await nextTick();
+    const menu = document.querySelector('[data-note-ctx-menu]') as HTMLElement;
+    (menu.querySelector('[data-ctx-menu="chart"]') as HTMLElement).click();
+    await nextTick();
+    const pop = menu.querySelector('[data-ctx-pop="chart"]') as HTMLElement;
+    await vi.waitFor(() => expect([...pop.querySelectorAll('button')].map((b) => b.textContent?.trim())).toContain('环形图'));
+    [...pop.querySelectorAll('button')].find((b) => b.textContent?.trim() === '环形图')!.click();
+    await nextTick();
+    const charts = host.querySelectorAll('[data-block-type="chart"]');
+    expect(charts).toHaveLength(1);
+    expect(JSON.parse(charts[0].querySelector('.stub-note-chart')!.getAttribute('data-chart-json') || '{}').chart).toBe('donut');
   });
 
   it('块句柄可重排；手写画图上传后作为图片插入笔记', async () => {

@@ -118,7 +118,7 @@
           </el-select>
         </span>
       </div>
-      <div v-if="!alerts.length" class="omc-empty">暂无活动事件</div>
+      <div v-if="!alerts.length" class="omc-empty">目前没有活动事件，出现异常时这里会实时提示</div>
       <article v-for="alert in alerts" :key="alert.id" class="omc-alert" :data-severity="alert.severity">
         <span class="omc-dot" />
         <div class="omc-alert-body">

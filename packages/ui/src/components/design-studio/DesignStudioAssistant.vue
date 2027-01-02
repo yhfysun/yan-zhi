@@ -11,6 +11,15 @@
       <button
         type="button"
         class="assistant-refresh"
+        title="构图参考 · 按编号试排"
+        aria-label="构图参考"
+        @click="compositionOpen = true"
+      >
+        <Grid :size="14" />
+      </button>
+      <button
+        type="button"
+        class="assistant-refresh"
         title="把当前上下文放入输入框"
         aria-label="把当前上下文放入输入框"
         @click="insertContext"
@@ -18,6 +27,7 @@
         <Focus :size="14" />
       </button>
     </header>
+    <CompositionReferencePanel v-model:visible="compositionOpen" @apply="fillPrompt" />
 
     <div class="assistant-context" :class="{ 'is-empty': !selectedObject }">
       <span>当前上下文</span>
@@ -60,7 +70,8 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { Focus, Ruler, ScanSearch, Sparkles, SwatchBook } from 'lucide-vue-next';
+import { Focus, Grid, Ruler, ScanSearch, Sparkles, SwatchBook } from 'lucide-vue-next';
+import CompositionReferencePanel from './CompositionReferencePanel.vue';
 import { useChat } from '../../composables/chat/useChat';
 import { useChatStore } from '../../stores/chat';
 import { conversationVisibleInMode } from '../../utils/task-mode-visibility';
@@ -80,6 +91,7 @@ const props = withDefaults(defineProps<{
 
 const chat = useChat();
 const chatStore = useChatStore();
+const compositionOpen = ref(false);
 let staleConversationTimer: ReturnType<typeof setTimeout> | null = null;
 const preferredConnectorLabel = ref('');
 const ONE_SHOT_WEB_AGENT_ID = 'a_builtin_web_connector_agent';

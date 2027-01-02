@@ -15,6 +15,7 @@ export const gitExplorerManifest: PluginManifest = {
     tools: ['git_status', 'git_diff', 'git_log', 'git_commit', 'git_file_tree'],
     routes: [
       { path: '/git-explorer', name: 'git-explorer', component: 'views/plugin/GitExplorer.vue', meta: { desktopOnly: true } },
+      { path: '/git-explorer/settings', name: 'git-explorer-settings', component: 'views/plugin/GitSettings.vue', meta: { desktopOnly: true, title: 'Git 插件设置' } },
     ],
     // 不挂侧栏/「更多」入口：Git 统一走对话页 Git 面板与代码模式侧栏，避免导航里出现重复项
   },

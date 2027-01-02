@@ -11,7 +11,7 @@ withDefaults(
     imageSize?: number;
   }>(),
   {
-    description: '暂无数据',
+    description: '这里还没有内容',
     imageSize: 80,
   },
 );

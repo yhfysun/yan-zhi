@@ -1,74 +1,40 @@
 <template>
   <div class="csb">
-    <!-- ===== 最左侧竖条：两种形态统一（用户拍板 2026-09-16：AI 模式也要有全部菜单）=====
-         任务 + 资源管理器 + 搜索 + Git + 运行 + 控制台 + 插件 + 开发环境 -->
-    <div class="csb-bar">
-      <el-tooltip content="任务工作区" placement="right" :show-after="300">
-        <button class="csb-act" :class="{ on: leadTab === 'workcell' }" @click="leadTab = 'workcell'">
-          <el-icon :size="17"><Collection /></el-icon>
-        </button>
-      </el-tooltip>
-      <el-tooltip content="任务" placement="right" :show-after="300">
-        <button class="csb-act" :class="{ on: leadTab === 'task' }" @click="leadTab = 'task'">
-          <el-icon :size="17"><ChatDotRound /></el-icon>
-        </button>
-      </el-tooltip>
-      <el-tooltip content="资源管理器" placement="right" :show-after="300">
-        <button class="csb-act" :class="{ on: leadTab === 'file' && view === 'explorer' }" @click="openFileView('explorer')">
-          <el-icon :size="17"><Files /></el-icon>
-        </button>
-      </el-tooltip>
-      <el-tooltip content="搜索（文件内容）" placement="right" :show-after="300">
-        <button class="csb-act" :class="{ on: leadTab === 'file' && view === 'search' }" @click="openFileView('search')">
-          <el-icon :size="17"><Search /></el-icon>
-        </button>
-      </el-tooltip>
-      <el-tooltip content="源代码管理" placement="right" :show-after="300">
-        <button class="csb-act" :class="{ on: leadTab === 'file' && view === 'git' }" @click="openFileView('git')">
-          <el-icon :size="17"><Share /></el-icon>
-        </button>
-      </el-tooltip>
-      <el-tooltip content="运行与调试" placement="right" :show-after="300">
-        <button class="csb-act" :class="{ on: leadTab === 'file' && view === 'run' }" @click="openFileView('run')">
-          <el-icon :size="17"><Aim /></el-icon>
-        </button>
-      </el-tooltip>
-
-      <!-- 模型修改审查（多文件汇总 review，2026-10-03 P0） -->
-      <el-tooltip content="模型修改审查" placement="right" :show-after="300">
-        <button class="csb-act" :class="{ on: leadTab === 'file' && view === 'review' }" @click="openFileView('review')">
-          <el-icon :size="17"><View /></el-icon>
-        </button>
-      </el-tooltip>
-      <el-tooltip content="代码图谱（CodeGraph）" placement="right" :show-after="300">
-        <button class="csb-act" :class="{ on: leadTab === 'file' && view === 'graph' }" @click="openFileView('graph')">
-          <el-icon :size="17"><Connection /></el-icon>
-        </button>
-      </el-tooltip>
-      <el-tooltip content="控制台" placement="right" :show-after="300">
-        <button class="csb-act" :class="{ on: code.consoleOpen }" @click="code.toggleConsole()">
-          <el-icon :size="17"><Monitor /></el-icon>
-        </button>
-      </el-tooltip>
-
-      <!-- 插件入口（代码类型插件列表） -->
-      <el-tooltip content="插件" placement="right" :show-after="300">
-        <button class="csb-act" :class="{ on: leadTab === 'file' && view === 'plugins' }" @click="openFileView('plugins')">
-          <el-icon :size="17"><Box /></el-icon>
-        </button>
-      </el-tooltip>
-
-      <div class="csb-bar-spacer"></div>
-
-      <el-tooltip content="开发环境（Java / Maven / Python）" placement="right" :show-after="300">
-        <button class="csb-act" @click="openEnv">
-          <el-icon :size="17"><Setting /></el-icon>
-        </button>
-      </el-tooltip>
-    </div>
-
-    <!-- ===== 内容列：单面板，由竖条切换 ===== -->
+    <!-- ===== 面板列（左侧只有这一列：Rail + 面板列 = 两列，原竖排活动栏收进顶部视图下拉，2027-01-02）=====
+         视图入口：任务工作区 / 任务 / 资源管理器 / 搜索 / 源代码管理 / 运行与调试 /
+         模型修改审查 / 代码图谱 / 插件 / 控制台 / 开发环境 -->
     <div class="csb-col">
+      <div class="csb-top">
+        <el-dropdown trigger="click" placement="bottom-start" popper-class="csb-view-menu" @command="onViewCommand">
+          <button type="button" class="csb-view-btn" :aria-label="`切换侧栏视图：${currentLabel}`">
+            <el-icon :size="15"><component :is="currentIcon" /></el-icon>
+            <span class="csb-view-nm">{{ currentLabel }}</span>
+            <el-icon class="csb-view-arrow" :size="12"><ArrowDown /></el-icon>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item
+                v-for="it in VIEW_ITEMS"
+                :key="it.key"
+                :command="it.key"
+                :class="{ 'is-on': it.key === currentViewKey }"
+              >
+                <el-icon :size="15"><component :is="it.icon" /></el-icon>
+                <span>{{ it.label }}</span>
+              </el-dropdown-item>
+              <el-dropdown-item divided command="console">
+                <el-icon :size="15"><Monitor /></el-icon>
+                <span>控制台</span>
+                <span v-if="code.consoleOpen" class="csb-dd-dot" aria-hidden="true"></span>
+              </el-dropdown-item>
+              <el-dropdown-item divided command="env">
+                <el-icon :size="15"><Setting /></el-icon>
+                <span>开发环境</span>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+      </div>
       <div class="csb-panel">
         <AgentWorkcellsPanel v-show="leadTab === 'workcell'" :active="leadTab === 'workcell'" />
         <TaskListSection v-show="leadTab === 'task'" :space-id="code.projectSpaceId" />
@@ -147,7 +113,7 @@
 <script setup lang="ts">
 import { computed, ref, nextTick, onMounted, watch, defineAsyncComponent, type Component } from 'vue';
 import { ElMessage } from 'element-plus';
-import { Files, Search, Share, Aim, Setting, Monitor, Box, ChatDotRound, View, Connection, Collection } from '@element-plus/icons-vue';
+import { ArrowDown, Files, Search, Share, Aim, Setting, Monitor, Box, ChatDotRound, View, Connection, Collection } from '@element-plus/icons-vue';
 import { useCodeStore, type SidebarView } from '../../stores/code';
 import { usePluginStore } from '../../stores/plugin';
 import { useGitStore } from '../../stores/git';
@@ -170,9 +136,39 @@ const pluginStore = usePluginStore();
 
 /**
  * 左栏选中项：task = 任务列表；file = 文件类面板（由 view 决定具体哪个）。
- * 两种形态统一走这一条竖条（用户拍板 2026-09-16）。
+ * 原来由竖排活动栏切换（用户拍板 2026-09-16），2027-01-02 改收进面板列顶部的视图下拉，
+ * 左侧只留 Rail + 面板列两列（用户反馈「开发模式左侧栏太多了」）。
  */
 const leadTab = ref<'workcell' | 'task' | 'file'>('file');
+
+/** 视图下拉清单（顺序即菜单顺序；控制台/开发环境作为命令项在模板里追加） */
+const VIEW_ITEMS: Array<{ key: SidebarView | 'workcell' | 'task'; label: string; icon: Component }> = [
+  { key: 'workcell', label: '任务工作区', icon: Collection },
+  { key: 'task', label: '任务', icon: ChatDotRound },
+  { key: 'explorer', label: '资源管理器', icon: Files },
+  { key: 'search', label: '搜索', icon: Search },
+  { key: 'git', label: '源代码管理', icon: Share },
+  { key: 'run', label: '运行与调试', icon: Aim },
+  { key: 'review', label: '模型修改审查', icon: View },
+  { key: 'graph', label: '代码图谱', icon: Connection },
+  { key: 'plugins', label: '插件', icon: Box },
+];
+
+const currentViewKey = computed<string>(() => {
+  if (leadTab.value === 'workcell') return 'workcell';
+  if (leadTab.value === 'task') return 'task';
+  return view.value;
+});
+const currentItem = computed(() => VIEW_ITEMS.find((it) => it.key === currentViewKey.value) ?? VIEW_ITEMS[2]);
+const currentLabel = computed(() => currentItem.value.label);
+const currentIcon = computed<Component>(() => currentItem.value.icon);
+
+function onViewCommand(cmd: string) {
+  if (cmd === 'console') { code.toggleConsole(); return; }
+  if (cmd === 'env') { openEnv(); return; }
+  if (cmd === 'workcell' || cmd === 'task') { leadTab.value = cmd; return; }
+  openFileView(cmd as SidebarView);
+}
 
 /** 点文件类图标：切到文件面板并定位到对应视图 */
 function openFileView(v: SidebarView) {
@@ -283,32 +279,35 @@ onMounted(() => {
 <style scoped>
 .csb { display: flex; height: 100%; min-height: 0; overflow: hidden; }
 
-/* 内容列：竖条右侧的单面板 */
+/* 内容列：面板列（活动栏已收进顶部视图下拉） */
 .csb-col { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
-/* ===== 以下样式恢复自原文件（竖条/面板/插件列表）===== */
-.csb-bar {
-  flex: 0 0 42px; width: 42px;
-  display: flex; flex-direction: column; align-items: center; gap: 3px;
-  padding: 8px 0;
-  background: var(--glass-bg-hover, #f1efe9);
-  backdrop-filter: var(--glass-filter);
-  -webkit-backdrop-filter: var(--glass-filter);
-  border-right: 1px solid var(--glass-border, #e7e4dc);
-}
-.csb-bar-spacer { flex: 1; }
 
-.csb-act {
-  width: 30px; height: 30px;
-  display: inline-flex; align-items: center; justify-content: center;
-  border: none; border-radius: 8px; background: transparent;
-  color: var(--color-text-secondary, #6b6b66); cursor: pointer;
-  transition: all 0.15s ease; position: relative;
+/* 面板列顶部：视图切换下拉（替代原 42px 竖排活动栏） */
+.csb-top {
+  flex: 0 0 auto;
+  padding: 6px 8px;
+  border-bottom: var(--hairline) solid var(--color-border);
 }
-.csb-act:hover { background: var(--glass-bg-hover, #eeebe3); color: var(--color-text, #1a1a1a); }
-.csb-act.on { color: var(--color-primary, #c2410c); background: color-mix(in srgb, var(--color-primary, #c2410c) 12%, transparent); }
-.csb-act.on::before {
-  content: ''; position: absolute; left: -8px; top: 22%; height: 56%; width: 2px;
-  background: var(--color-primary, #c2410c); border-radius: 0 2px 2px 0;
+.csb-top :deep(.el-dropdown) { display: block; }
+.csb-view-btn {
+  display: flex; align-items: center; gap: 6px;
+  width: 100%; height: var(--ctl-h-md);
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--radius-card);
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  text-align: left;
+}
+.csb-view-btn:hover { background: var(--color-surface-hover); }
+.csb-view-btn:focus-visible { outline: var(--focus-ring); outline-offset: -1px; }
+.csb-view-nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.csb-view-arrow { color: var(--color-text-tertiary); flex-shrink: 0; }
+.csb-dd-dot {
+  margin-left: auto; width: 6px; height: 6px; border-radius: var(--radius-pill);
+  background: var(--color-primary);
 }
 
 .csb-panel { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
@@ -351,4 +350,7 @@ onMounted(() => {
 <style>
 /* 弹窗全局样式（非 scoped，el-dialog 渲染在 body 上） */
 .plugin-dialog .el-dialog__body { padding: 0; }
+/* 视图下拉菜单（popper 挂在 body，scoped 无效） */
+.csb-view-menu .el-dropdown-menu__item { display: flex; align-items: center; gap: 8px; font-size: var(--font-size-sm); }
+.csb-view-menu .el-dropdown-menu__item.is-on { color: var(--color-primary); font-weight: 600; }
 </style>

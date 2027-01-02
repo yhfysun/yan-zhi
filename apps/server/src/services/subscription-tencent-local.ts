@@ -19,9 +19,9 @@ import { promises as fs, readdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureGenericPlatform } from './subscription-generic-adapter.js';
+import { TENCENT_BACKEND, TENCENT_CONFIG_USER_AGENT } from './subscription-tencent-protocol.js';
 
-/** CodeBuddy 腾讯后端（CodeBuddy 与 WorkBuddy 国内版同源） */
-export const TENCENT_BACKEND = 'https://copilot.tencent.com';
+export { TENCENT_BACKEND, TENCENT_CONFIG_USER_AGENT };
 /** x-domain 兜底值（auth 记录无 domain 时） */
 export const TENCENT_DEFAULT_DOMAIN = 'www.codebuddy.cn';
 const AUTH_RELATIVE = path.join('CodeBuddyExtension', 'Data', 'Public', 'auth');
@@ -32,6 +32,13 @@ export const LOCAL_AUTH_ENCRYPTED_MESSAGE =
   '本机 WorkBuddy 登录态已加密，无法只读导入；请用「官方授权登录」在浏览器登录一次，即可自动同步模型与额度。';
 /** 官方设备码轮询「等待用户在浏览器完成登录」的状态码（实测 copilot.tencent.com） */
 export const TENCENT_LOGIN_PENDING_CODE = 11217;
+/**
+ * 官方插件/CLI 设备码通道标识。
+ * ★ 必须是 CLI：platform=workbuddy|codebuddy 打开的是桌面客户端自身登录页，
+ *   登录成功后只写本机加密登录态，不会把 state 绑定到 /v2/plugin/auth/token；
+ *   只有 platform=CLI 的 authUrl 完成登录后轮询才能换到 accessToken。
+ */
+export const TENCENT_DEVICE_PLATFORM = 'CLI';
 
 export function isEncryptedField(value: unknown): boolean {
   return !!value && typeof value === 'object' && !Array.isArray(value)
@@ -219,24 +226,49 @@ export async function refreshTencentToken(
   return refreshed;
 }
 
-/** 拉模型目录：GET /console/enterprises/{enterpriseId}/models；宽松解析，失败返回空（用户可手填 modelIds） */
+/** 拉模型目录：个人账号走 /v3/config（按账号身份下发），企业号追加企业目录；失败返回空 */
 export async function fetchTencentModelIds(
   auth: TencentLocalAuth,
   fetchImpl: typeof fetch = fetch,
 ): Promise<string[]> {
-  if (!auth.enterpriseId) return [];
-  const url = `${TENCENT_BACKEND}/console/enterprises/${encodeURIComponent(auth.enterpriseId)}/models`;
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  const push = (list: any[]): void => {
+    for (const row of list) {
+      const id = String(row?.id ?? row?.model_id ?? row?.modelId ?? '').trim();
+      if (id && !seen.has(id)) { seen.add(id); ids.push(id); }
+    }
+  };
+  // 个人账号 enterpriseId 为空，/console/enterprises/{eid}/models 不可用；
+  // 官方 /v3/config 按 Bearer + x-user-id 身份下发可用模型目录。
   try {
-    const response = await fetchImpl(url, { headers: { ...buildTencentHeaders(auth), accept: 'application/json' } });
-    if (!response.ok) return [];
-    const payload = await response.json().catch(() => null) as any;
-    const list = Array.isArray(payload) ? payload : (Array.isArray(payload?.data) ? payload.data : (Array.isArray(payload?.models) ? payload.models : []));
-    return list
-      .map((row: any) => String(row?.id ?? row?.model_id ?? row?.modelId ?? '').trim())
-      .filter(Boolean);
-  } catch {
-    return [];
+    const response = await fetchImpl(`${TENCENT_BACKEND}/v3/config`, {
+      headers: {
+        ...buildTencentHeaders(auth),
+        'user-agent': TENCENT_CONFIG_USER_AGENT,
+        accept: 'application/json',
+      },
+    });
+    if (response.ok) {
+      const payload = await response.json().catch(() => null) as any;
+      const data = payload?.data ?? payload ?? {};
+      if (Array.isArray(data?.models)) push(data.models);
+    }
+  } catch { /* 不影响企业目录兜底 */ }
+  if (auth.enterpriseId) {
+    const url = `${TENCENT_BACKEND}/console/enterprises/${encodeURIComponent(auth.enterpriseId)}/models`;
+    try {
+      const response = await fetchImpl(url, {
+        headers: { ...buildTencentHeaders(auth), 'user-agent': TENCENT_CONFIG_USER_AGENT, accept: 'application/json' },
+      });
+      if (response.ok) {
+        const payload = await response.json().catch(() => null) as any;
+        const list = Array.isArray(payload) ? payload : (Array.isArray(payload?.data) ? payload.data : (Array.isArray(payload?.models) ? payload.models : []));
+        push(list);
+      }
+    } catch { /* 目录拉取失败返回已拿到的模型 */ }
   }
+  return ids;
 }
 
 /** 官方设备码授权的无鉴权头（与 WorkBuddy 客户端登录流程一致） */
@@ -251,12 +283,26 @@ function tencentAuthStateHeaders(): Record<string, string> {
   };
 }
 
+/** 从 set-cookie 中提取上游路由粘滞 Cookie；state 与 token 轮询必须复用同一份（否则可能一直 11217） */
+export function extractAuthCookie(response: Response): string | undefined {
+  const raw = response.headers.get('set-cookie');
+  if (!raw) return undefined;
+  const match = raw.match(/tgw_l7_route=[^;,\s]+/);
+  return match?.[0];
+}
+
 /** 发起腾讯系官方设备码授权：返回 state + 浏览器登录链接（用户人工扫码/登录，不碰本机加密文件） */
 export async function startTencentDeviceLogin(
   platform: 'workbuddy' | 'codebuddy',
   fetchImpl: typeof fetch = fetch,
-): Promise<{ state: string; authUrl: string; platform: 'workbuddy' | 'codebuddy'; expiresAt: number }> {
-  const response = await fetchImpl(`${TENCENT_BACKEND}/v2/plugin/auth/state?platform=${platform}`, {
+): Promise<{
+  state: string;
+  authUrl: string;
+  platform: 'workbuddy' | 'codebuddy';
+  expiresAt: number;
+  cookie?: string;
+}> {
+  const response = await fetchImpl(`${TENCENT_BACKEND}/v2/plugin/auth/state?platform=${TENCENT_DEVICE_PLATFORM}`, {
     method: 'POST',
     headers: tencentAuthStateHeaders(),
     body: '{}',
@@ -269,16 +315,18 @@ export async function startTencentDeviceLogin(
   const state = typeof data.state === 'string' ? data.state : '';
   const authUrl = typeof data.authUrl === 'string' ? data.authUrl : '';
   if (!state || !authUrl) throw new Error('腾讯官方授权响应缺少 state 或登录链接，请稍后重试');
-  return { state, authUrl, platform, expiresAt: Date.now() + 10 * 60_000 };
+  return { state, authUrl, platform, expiresAt: Date.now() + 10 * 60_000, cookie: extractAuthCookie(response) };
 }
 
 /** 轮询官方设备码授权：未登录返回 pending:true；完成后返回可直接落库的登录态 */
 export async function pollTencentDeviceLogin(
   state: string,
   fetchImpl: typeof fetch = fetch,
+  cookie?: string,
 ): Promise<{ pending: true } | { pending: false; auth: TencentLocalAuth }> {
+  const headers = { ...tencentAuthStateHeaders(), ...(cookie ? { cookie } : {}) };
   const response = await fetchImpl(`${TENCENT_BACKEND}/v2/plugin/auth/token?state=${encodeURIComponent(state)}`, {
-    headers: tencentAuthStateHeaders(),
+    headers,
   }).catch((error: Error) => {
     throw new Error(`轮询腾讯官方授权失败：${error.message}`);
   });
@@ -298,14 +346,12 @@ export async function pollTencentDeviceLogin(
     domain: typeof data.domain === 'string' && data.domain ? data.domain : TENCENT_DEFAULT_DOMAIN,
     file: '',
   };
-  // 账号信息（uid / enterpriseId / nickname）：官方 /v2/plugin/account，拿不到不阻断模型接入
+  // 账号信息（uid / enterpriseId / nickname）：官方 CLI 端点 /v2/plugin/login/account，拿不到不阻断模型接入
   try {
-    const accRes = await fetchImpl(`${TENCENT_BACKEND}/v2/plugin/account`, {
-      headers: {
-        authorization: `Bearer ${token.accessToken}`,
-        'x-domain': token.domain,
-      },
-    });
+    const accRes = await fetchImpl(
+      `${TENCENT_BACKEND}/v2/plugin/login/account?state=${encodeURIComponent(state)}`,
+      { headers: { authorization: `Bearer ${token.accessToken}`, 'x-domain': token.domain, ...(cookie ? { cookie } : {}) } },
+    );
     if (accRes.ok) {
       const accPayload = await accRes.json().catch(() => null) as any;
       const acc = accPayload?.data?.data ?? accPayload?.data ?? accPayload ?? {};

@@ -208,8 +208,8 @@ onMounted(resolve);
   box-sizing: border-box;
   border-radius: 10px;
   overflow: hidden;
-  background: var(--color-bg, #ffffff);
-  color: var(--color-text, #1f2937);
+  background: var(--color-bg);
+  color: var(--color-text);
   border: 1px solid var(--el-border-color-lighter, color-mix(in srgb, var(--color-text) 10%, transparent));
 }
 .atp-head {
@@ -234,12 +234,12 @@ onMounted(resolve);
   padding: 1px 6px;
   border-radius: 999px;
   font-size: 10px;
-  color: var(--color-primary, #c2410c);
-  background: color-mix(in srgb, var(--color-primary, #c2410c) 12%, transparent);
+  color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
 }
 .atp-size {
   flex: none;
-  color: var(--color-text-tertiary, #8a8f98);
+  color: var(--color-text-tertiary);
 }
 /* 固定高度：内容不用全部显示，超出直接裁掉 */
 .atp-body {
@@ -268,7 +268,7 @@ onMounted(resolve);
 }
 .atp-tip {
   font-size: 12px;
-  color: var(--color-text-secondary, #6b7280);
+  color: var(--color-text-secondary);
 }
 .atp-none {
   flex-direction: column;
@@ -283,11 +283,11 @@ onMounted(resolve);
   border-collapse: collapse;
   width: 100%;
   font-size: 11px;
-  color: #1f2937;
+  color: var(--color-text);
   table-layout: fixed;
 }
 .atp-table td {
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--color-border);
   padding: 2px 5px;
   max-width: 84px;
   overflow: hidden;
@@ -295,7 +295,7 @@ onMounted(resolve);
   white-space: nowrap;
 }
 .atp-tr-head td {
-  background: #f3f4f6;
+  background: var(--color-surface-hover);
   font-weight: 600;
 }
 /* 文本片段 */
@@ -312,7 +312,7 @@ onMounted(resolve);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Courier New', monospace;
   font-size: 11px;
   line-height: 1.55;
-  color: #1f2937;
+  color: var(--color-text);
   white-space: pre-wrap;
   word-break: break-word;
 }

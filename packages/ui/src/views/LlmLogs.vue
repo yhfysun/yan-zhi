@@ -111,7 +111,7 @@
           </thead>
           <tbody>
             <tr v-if="statsLoading"><td colspan="8" class="stats-empty"><el-icon class="is-loading"><Loading /></el-icon> 加载中...</td></tr>
-            <tr v-else-if="stats.length === 0"><td colspan="8" class="stats-empty">暂无数据</td></tr>
+            <tr v-else-if="stats.length === 0"><td colspan="8" class="stats-empty">当前筛选下没有调用记录，试试清空筛选</td></tr>
             <tr v-for="(s, i) in stats" :key="s.key" :class="{ 'tr-clickable': statsBy === 'conversation' }"
               @click="statsBy === 'conversation' && s.key && openTrajectory(s.key)">
               <td class="t-index">{{ i + 1 }}</td>
@@ -136,7 +136,7 @@
       <div class="logs-list-head">
         <span class="ll-count">共 {{ total }} 条交互</span>
       </div>
-      <el-empty v-if="!loading && items.length === 0" description="暂无交互日志" :image-size="90" />
+      <el-empty v-if="!loading && items.length === 0" description="还没有交互日志，发起一次模型调用后这里会显示明细" :image-size="90" />
       <div v-for="it in items" :key="it.id" class="log-item">
         <div class="log-item-head" @click="toggle(it.id)">
           <span class="li-time">{{ fmtTime(it.created_at) }}</span>
@@ -370,7 +370,8 @@ onMounted(() => {
   background: transparent;
   color: var(--color-text-secondary);
   font-size: 13px;
-  padding: 5px 14px;
+  min-height: var(--ctl-h);
+  padding: 0 14px;
   border-radius: 7px;
   cursor: pointer;
 }

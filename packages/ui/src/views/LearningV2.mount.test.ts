@@ -12,6 +12,8 @@ import { SORTING_KNOWLEDGE_GAME } from '@yan-zhi/shared';
 const apiState = vi.hoisted(() => ({
   get: vi.fn(async (_url: string): Promise<any> => ({ data: { lessonIds: [] } })),
   post: vi.fn(async (_url: string, _body?: unknown): Promise<any> => ({ data: { ok: true } })),
+  put: vi.fn(async (_url: string, _body?: unknown): Promise<any> => ({ data: { ok: true } })),
+  delete: vi.fn(async (_url: string): Promise<any> => ({ data: { ok: true } })),
 }));
 const childWindowState = vi.hoisted(() => ({
   openChildWindow: vi.fn(async () => true),
@@ -21,6 +23,8 @@ vi.mock('../api/client', () => ({
   api: {
     get: apiState.get,
     post: apiState.post,
+    put: apiState.put,
+    delete: apiState.delete,
   },
   isElectron: false,
   isCapacitor: false,
@@ -1607,7 +1611,7 @@ describe('LearningV2', () => {
     expect(host.querySelector('.lv2-mobile-course-select')).toBeTruthy();
     expect(host.querySelector('.lv2-mobile-overview-head')).toBeNull();
     expect(host.querySelector('.lv2-mobile-primary')).toBeNull();
-    expect(host.querySelectorAll('.lv2-mobile-tools button')).toHaveLength(5);
+    expect(host.querySelectorAll('.lv2-mobile-tools button')).toHaveLength(6);
     expect(host.querySelector('.lv2-mobile-continue')?.textContent).toContain('开始本节');
     expect(host.querySelector('.lv2-mobile-continue')?.textContent).toContain('第 2 / 13 课');
     expect(host.querySelector('.lv2-mobile-course-strip .lv2-course-order')).toBeTruthy();
@@ -1779,7 +1783,7 @@ describe('LearningV2', () => {
     const host = await mountPage();
     const chips = [...host.querySelectorAll('.lv2-topbar-actions .lv2-tool-chip')]
       .map((button) => button.textContent?.trim());
-    expect(chips).toEqual(['实践', '练习', '陪练']);
+    expect(chips).toEqual(['实践', '练习', '陪练', '知识图谱']);
 
     (host.querySelector('.lv2-topbar-actions .lv2-tool-chip') as HTMLButtonElement).click();
     await nextTick();
@@ -1850,7 +1854,7 @@ describe('LearningV2', () => {
     expect(menu?.getAttribute('role')).toBe('menu');
     const labels = [...menu.querySelectorAll('[role="menuitem"]')]
       .map((item) => item.textContent?.trim());
-    expect(labels).toEqual(['实践', '练习', '陪练', '科目数据', '图书馆']);
+    expect(labels).toEqual(['实践', '练习', '陪练', '科目数据', '图书馆', '视频馆']);
     expect(document.activeElement).toBe(menu.querySelector('[role="menuitem"]'));
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));

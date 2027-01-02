@@ -52,7 +52,7 @@
         <div v-if="loading" class="panel-state">
           <el-skeleton :rows="5" animated />
         </div>
-        <el-empty v-else-if="otherPeers.length === 0" description="暂无其他在线节点" :image-size="64" />
+        <el-empty v-else-if="otherPeers.length === 0" description="暂时没有其他在线节点，节点上线后会自动出现" :image-size="64" />
         <button
           v-for="peer in otherPeers"
           :key="peer.nodeId"
@@ -84,7 +84,7 @@
           </div>
 
           <div ref="messageList" class="message-list">
-            <div v-if="peerMessages.length === 0" class="message-empty">还没有消息，发送一条吧</div>
+            <EmptyState v-if="peerMessages.length === 0" compact title="还没有消息，发送一条吧" class="message-empty" />
             <div
               v-for="m in peerMessages"
               :key="m.id"
@@ -121,7 +121,7 @@
     <div v-else class="im-layout">
       <aside class="im-list glass-card">
         <div class="panel-title">会话</div>
-        <el-empty v-if="conversations.length === 0" description="暂无消息" :image-size="48" />
+        <el-empty v-if="conversations.length === 0" description="还没有会话，连接节点后发起第一条消息" :image-size="48" />
         <button
           v-for="c in conversations"
           :key="c.key"
@@ -149,7 +149,7 @@
           </div>
 
           <div ref="imMessageList" class="message-list">
-            <div v-if="activeMessages.length === 0" class="message-empty">还没有消息，发送一条吧</div>
+            <EmptyState v-if="activeMessages.length === 0" compact title="还没有消息，发送一条吧" class="message-empty" />
             <div
               v-for="m in activeMessages"
               :key="m.id"
@@ -229,6 +229,7 @@ import { ElMessage } from 'element-plus';
 import { api, LOCAL_API_BASE } from '../api/client';
 import { startVisiblePolling } from '../utils/visible-polling';
 import NodeSettingsDialog from '../components/common/NodeSettingsDialog.vue';
+import EmptyState from '../components/common/EmptyState.vue';
 
 const router = useRouter();
 
@@ -822,7 +823,7 @@ function scrollImToBottom() {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 36px;
+  min-height: var(--ctl-h);
   padding: 0 12px;
   border: 1px solid var(--glass-border);
   border-radius: 10px;

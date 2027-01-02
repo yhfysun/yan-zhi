@@ -90,12 +90,37 @@
     return row;
   }
 
+  const QUICK_ACTIONS = [
+    '我想了解版本选择和下载',
+    '我有一条定制需求，想评估方案',
+    '帮我演示一个模式怎么用',
+  ];
+
+  function quickActionsNode() {
+    const row = document.createElement('div');
+    row.className = 'chat-quick-actions';
+    row.setAttribute('aria-label', '快捷咨询入口');
+    QUICK_ACTIONS.forEach(function (text) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chat-quick-action';
+      btn.textContent = text;
+      btn.addEventListener('click', function () { void sendMessage(text); });
+      row.append(btn);
+    });
+    return row;
+  }
+
   function render() {
     if (!messagesEl) return;
     const fragment = document.createDocumentFragment();
     state.messages.forEach(function (message) {
       fragment.append(messageNode(message));
     });
+    // 只有一条开场白时给三个结构化快捷入口，替代开放式「直接说」
+    if (state.messages.length === 1 && state.messages[0].role === 'assistant' && !state.loading && !state.sending) {
+      fragment.append(quickActionsNode());
+    }
     if (state.loading || state.sending) fragment.append(typingNode());
     messagesEl.replaceChildren(fragment);
     scrollToBottom();

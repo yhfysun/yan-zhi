@@ -27,6 +27,7 @@ import promoRoutes from './routes/promo.js';
 import desktopUpdateRoutes from './routes/desktop-updates.js';
 import dramaMediaRoutes from './routes/drama-media.js';
 import visualStudioRoutes from './routes/visual-studio.js';
+import mediaProjectsRoutes from './routes/media-projects.js';
 import { platformWorkspacesRouter, publicWorkspaceRouter, workspaceAdminRouter } from './routes/workspaces.js';
 import { ensureDefaultWorkspace } from './services/enterprise-workspace.js';
 import { ensureDemoAccounts } from './demo-accounts.js';
@@ -73,6 +74,7 @@ import { migrateModelPricingUnit } from './services/pricing-unit-migration.js';
 import { downloadMediaBinary } from './services/media-fetch.js';
 import platformRoutes, { migrateLegacyLocalPlatformRows } from './routes/platforms.js';
 import { seedBuiltinWorkflowAgents, ensureBuiltinWorkflowModel, cleanupLegacyDiagAgents } from './builtin-workflow-agents.js';
+import { ensureLocalModelPlatforms } from './services/local-model-platforms.js';
 import { markOrphanWorkflowRunsInterrupted } from './workflow-runner.js';
 import { markOrphanPlanItemsInterrupted } from './services/plan-runner.js';
 import { syncWorkflowTools } from './services/workflow-tool-registry.js';
@@ -617,6 +619,7 @@ app.use('/api/background-jobs', backgroundJobRoutes);
 app.use('/api/drama', authMiddleware, dramaMediaRoutes);
 // 视觉创作项目（商品详情页 / 主图 / 海报）：含共享 BrandKit 路由，不依赖 shop-ops 插件。
 app.use('/api/visual', visualStudioRoutes);
+app.use('/api/media-projects', mediaProjectsRoutes);
 // 剪辑接口已随 clip-mode 插件挂载：/api/plugin/clip-mode/*（mode-pluginization P4）
 app.use('/api/conversations', fileRoutes);
 // 语音操控录音可到 120 秒，base64 后需要高于全局 10MB；路由内仍按原始字节严格限 15MB。
@@ -1494,6 +1497,15 @@ try {
   if (r.capsFilled.length) logger.info(`[agens] 已按模型名补齐能力: ${[...new Set(r.capsFilled)].join(', ')}`);
   if (r.migrated.length) logger.info(`[agens] 默认模型已切到 agnes-3.0-flash: ${r.migrated.join(', ')}`);
 } catch (e) { logger.warn('[agens] 初始化平台失败:', e); }
+
+// 启动时幂等补齐本机 OpenAI 兼容模型网关（8099 生图/对话 + 8080 llama.cpp），
+// dev 与安装包环境共用同一套 seed，不覆盖用户已修改的配置。
+try {
+  const local = ensureLocalModelPlatforms();
+  if (local.platforms.length || local.models.length) {
+    logger.info(`[local-models] 已注册本机平台 ${local.platforms.length} 个、模型 ${local.models.length} 个`);
+  }
+} catch (e) { logger.warn('[local-models] 注册本机模型平台失败:', e); }
 
 // 启动时去重 model 表：同一 (platform_id, model_id) 多行 → 保留确定性 id，其余删并重指引用。
 // ★ 2026-10-14：修 2026-10-11 跨库合并留下的重复行（当时只按主键 id 去重，而同一平台模型存在

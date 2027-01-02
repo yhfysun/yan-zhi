@@ -50,7 +50,7 @@ withDefaults(
     loading: false,
     error: '',
     empty: false,
-    emptyDescription: '暂无数据',
+    emptyDescription: '这个分类下还没有内容，试试切换分类或搜索',
   },
 );
 </script>

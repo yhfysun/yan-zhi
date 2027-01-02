@@ -64,7 +64,7 @@ async function freshModule(
 
 describe('移动端模式白名单（isCapacitor）', () => {
   it('★ 白名单模式存在性卫兵：七个移动模式必须在构建期清单里（清单漂移即红）', () => {
-    expect(MOBILE_ALLOWED).toEqual(['office', 'qa', 'design-studio', 'novel', 'learning', 'visual-learning', 'career']);
+    expect(MOBILE_ALLOWED).toEqual(['office', 'design-studio', 'novel', 'learning', 'visual-learning', 'career', 'qa']);
   });
 
   it('原生壳下只显示七个移动模式，桌面重工作台不可见', async () => {

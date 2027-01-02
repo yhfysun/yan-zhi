@@ -694,7 +694,7 @@
 
     <!-- 浏览历史弹窗 -->
     <el-dialog v-model="showHistory" title="浏览历史" width="520px" class="el-dialog--sm" append-to-body>
-      <div v-if="recentList.length === 0" style="text-align:center;padding:30px;color:var(--el-text-color-secondary)">暂无浏览记录</div>
+      <div v-if="recentList.length === 0" style="text-align:center;padding:30px;color:var(--el-text-color-secondary)">还没有浏览记录，打开网页后这里会显示最近访问</div>
       <div v-for="r in recentList" :key="r.time + r.url" class="history-row" @click="openFromHistory(r.url)">
         <div class="site-avatar sm" :style="{ background: avatarColor(r.host) }">{{ siteInitial(r.title || r.host) }}</div>
         <div class="recent-meta">
@@ -757,7 +757,7 @@
         <el-button size="small" type="primary" @click="openPasswordEditor(null)">添加密码</el-button>
         <el-button size="small" @click="loadSavedPasswords">刷新</el-button>
       </div>
-      <div v-if="savedPasswords.length === 0" style="text-align:center;padding:30px;color:var(--el-text-color-secondary)">暂无已保存密码</div>
+      <div v-if="savedPasswords.length === 0" style="text-align:center;padding:30px;color:var(--el-text-color-secondary)">还没有已保存密码，在浏览器登录页保存后会出现在这里</div>
       <div v-for="p in savedPasswords" :key="p.id" class="pwd-row">
         <div class="pwd-main">
           <div class="pwd-host">{{ p.name || p.host }}</div>

@@ -1,0 +1,115 @@
+/* mobile-mode-shell.css — 移动端全模式统一骨架（2027-01-01）
+ *
+ * 目标：所有 22 个模式页（移动端白名单 7 模式为主）在 390×844 竖屏下共享同一套
+ * 移动端交互规范，避免逐页重复修补：
+ *   1. 页面根容器不横向溢出；
+ *   2. 筛选/工具条固定顶部，列表区独立滚动，禁止整页滚动遮挡筛选；
+ *   3. 触控目标 ≥44px，按钮单行不换行；
+ *   4. 宽表限制在卡片内滚动，不撑破视口；
+ *   5. 状态颜色 + 文案双编码，不靠颜色单独表达。
+ *
+ * 作用域严格限定 .platform-mobile，桌面/Web 零改动；不删除任何既有选择器。
+ * 学习模式沉浸层与已定稿的科目总览骨架按 docs/学习模式设计准则.md 保持原样。
+ */
+
+.platform-mobile .main-content > .page,
+.platform-mobile .main-content > section,
+.platform-mobile .main-content > div {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+/* 筛选/工具条固定顶部、横向可滚、不换行 */
+.platform-mobile .main-content .filter-bar,
+.platform-mobile .main-content .filters,
+.platform-mobile .main-content .mode-filter,
+.platform-mobile .main-content .toolbar,
+.platform-mobile .main-content .search-bar,
+.platform-mobile .main-content .tabs-bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  padding: 8px 10px;
+  background: var(--color-surface, #fff);
+  border-bottom: 1px solid var(--color-border, #e5e7eb);
+}
+.platform-mobile .main-content .filter-bar::-webkit-scrollbar,
+.platform-mobile .main-content .filters::-webkit-scrollbar,
+.platform-mobile .main-content .toolbar::-webkit-scrollbar,
+.platform-mobile .main-content .tabs-bar::-webkit-scrollbar { display: none; }
+
+.platform-mobile .main-content .filter-bar > button,
+.platform-mobile .main-content .filters > button,
+.platform-mobile .main-content .mode-filter > button,
+.platform-mobile .main-content .tabs-bar > button {
+  flex: none;
+  min-height: 36px;
+  padding: 0 12px;
+  white-space: nowrap;
+  border-radius: 999px;
+}
+
+/* 列表区独立滚动，不被筛选栏遮挡 */
+.platform-mobile .main-content .list-area,
+.platform-mobile .main-content .card-list,
+.platform-mobile .main-content .results-list,
+.platform-mobile .main-content .item-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 按钮单行、触控友好；不影响已定稿的沉浸学习台控制条 */
+.platform-mobile .main-content button,
+.platform-mobile .main-content .el-button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.platform-mobile .main-content .el-button,
+.platform-mobile .main-content .el-button--default {
+  min-height: 36px;
+}
+
+/* 宽表不撑破视口，容器内部横滚 */
+.platform-mobile .main-content table {
+  max-width: 100%;
+  table-layout: auto;
+}
+.platform-mobile .main-content .el-table,
+.platform-mobile .main-content .table-wrap,
+.platform-mobile .main-content .data-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* 卡片统一留白与圆角，避免窄屏内容贴边 */
+.platform-mobile .main-content .card,
+.platform-mobile .main-content .mode-card {
+  box-sizing: border-box;
+  max-width: 100%;
+  border-radius: 12px;
+}
+
+/* 弹层在竖屏不超出视口 */
+.platform-mobile .el-dialog,
+.platform-mobile .el-drawer {
+  max-width: 100vw !important;
+  max-height: 100dvh !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .platform-mobile .main-content .filter-bar,
+  .platform-mobile .main-content .filters,
+  .platform-mobile .main-content .toolbar { transition: none; }
+}

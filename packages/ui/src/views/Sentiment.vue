@@ -385,7 +385,7 @@
             <code v-if="company.stock_code">{{ company.stock_code }}</code>
           </el-checkbox>
         </el-checkbox-group>
-        <div v-if="!analyzableCompanies.length" class="sentiment-empty">暂无企业档案</div>
+        <div v-if="!analyzableCompanies.length" class="sentiment-empty">还没有企业档案，先添加要跟踪的企业</div>
       </div>
       <div v-if="batchRunning || batchCompleted || batchFailed" class="batch-analysis-progress">
         <el-progress :percentage="batchProgress" :stroke-width="8" />
@@ -500,6 +500,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Delete, MagicStick, Refresh } from '@element-plus/icons-vue';
 import { init, dispose, type Chart } from 'klinecharts';
@@ -883,10 +884,14 @@ watch([activeTab, trend, counts], renderCharts);
 watch(activeTab, (tab) => {
   if (tab === 'records') void loadAnalysisRecords();
 });
-onBeforeUnmount(() => { destroyCharts(); destroyChart(); });
+onBeforeUnmount(() => {
+  destroyCharts();
+  destroyChart();
+  document.removeEventListener('yz:mobile-back', onSentimentMobileBack);
+});
 
 const klineRangeText = computed(() =>
-  kline.value.length ? `${kline.value[0].date} ~ ${kline.value[kline.value.length - 1].date}（${kline.value.length} 根）` : '暂无数据');
+  kline.value.length ? `${kline.value[0].date} ~ ${kline.value[kline.value.length - 1].date}（${kline.value.length} 根）` : '尚未加载 K 线区间，选择标的后重试');
 
 /**
  * 文章点击：应用内正文阅读（复用资讯流同一条 /news/article 提取链路 + NewsArticleReader）。
@@ -902,7 +907,23 @@ const articleError = ref('');
 const articleCache = new Map<string, NewsArticle>();
 let articleRequestId = 0;
 
-function openArticle(item: NewsRecord) {
+const sentimentRoute = useRoute();
+const sentimentRouter = useRouter();
+
+/** 舆情正文点击对应独立 URL 参数 ?read=，一级一级返回而不是整页退回菜单 */
+function openArticle(item: NewsRecord): void {
+  const readId = String(item.id || item.url);
+  if (sentimentRoute.query.read === readId) {
+    applyReaderRecord(item);
+    return;
+  }
+  void sentimentRouter.push({
+    path: sentimentRoute.path,
+    query: { ...sentimentRoute.query, read: readId },
+  });
+}
+
+function applyReaderRecord(item: NewsRecord): void {
   const url = /^https?:\/\//i.test(item.url) ? item.url : `https://${item.url}`;
   readerRecord.value = item;
   readerItem.value = {
@@ -911,6 +932,34 @@ function openArticle(item: NewsRecord) {
     publishedAt: item.published_at, url,
   };
   void openReader(readerItem.value);
+}
+
+function resetReader(): void {
+  articleRequestId++;
+  readerItem.value = null;
+  readerRecord.value = null;
+  article.value = null;
+  articleError.value = '';
+  articleLoading.value = false;
+}
+
+watch(() => sentimentRoute.query.read, (readId) => {
+  if (!readId) {
+    resetReader();
+    return;
+  }
+  const target = records.value.find((r) => String(r.id || r.url) === String(readId));
+  if (!target) {
+    resetReader();
+    return;
+  }
+  applyReaderRecord(target);
+});
+
+function onSentimentMobileBack(event: Event): void {
+  if (!readerItem.value) return;
+  event.preventDefault();
+  closeReader();
 }
 
 async function openReader(item: NewsItem, force = false) {
@@ -941,12 +990,17 @@ async function openReader(item: NewsItem, force = false) {
 }
 
 function closeReader() {
-  articleRequestId++;
-  readerItem.value = null;
-  readerRecord.value = null;
-  article.value = null;
-  articleError.value = '';
-  articleLoading.value = false;
+  if (sentimentRoute.query.read) {
+    const st = window.history.state as { back?: string | null } | null;
+    if (st?.back) {
+      sentimentRouter.back();
+      return;
+    }
+    const { read: _read, ...query } = sentimentRoute.query;
+    void sentimentRouter.replace({ path: sentimentRoute.path, query });
+    return;
+  }
+  resetReader();
 }
 
 function sentimentLabel(s: string) {
@@ -1330,6 +1384,7 @@ async function submitAdd() {
 }
 
 onMounted(async () => {
+  document.addEventListener('yz:mobile-back', onSentimentMobileBack);
   await loadCompanies();
   await Promise.all([reloadRecords(), loadCountsAndTrend(), loadKline()]);
   if (!records.value.length && companies.value.length) void runIngest(false);

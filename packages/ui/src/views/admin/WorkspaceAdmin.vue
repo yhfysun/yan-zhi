@@ -714,7 +714,7 @@ watch(activeTab, (tab) => {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 36px;
+  height: var(--ctl-h);
   padding: 0 14px;
   border: 0;
   border-radius: 8px;
@@ -839,7 +839,7 @@ watch(activeTab, (tab) => {
 .lp-card h3 { margin: 0 0 5px; font-size: 16px; color: var(--color-text); }
 .lp-card p { min-height: 34px; margin: 0 0 14px; color: var(--color-text-secondary); font-size: 11px; line-height: 1.5; }
 .lp-field { height: 32px; margin: 8px 0; padding: 0 10px; display: flex; align-items: center; border: 1px solid var(--color-border); border-radius: 8px; color: var(--color-text-tertiary); font-size: 11px; }
-.lp-button { height: 34px; margin-top: 12px; display: grid; place-items: center; border-radius: 8px; background: var(--tenant-color); color: #fff; font-size: 12px; font-weight: 700; }
+.lp-button { height: var(--ctl-h); margin-top: 12px; display: grid; place-items: center; border-radius: 8px; background: var(--tenant-color); color: #fff; font-size: 12px; font-weight: 700; }
 .lp-card small { display: block; margin-top: 12px; color: var(--color-text-tertiary); font-size: 10px; }
 .ws-module-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .ws-feature-gate {

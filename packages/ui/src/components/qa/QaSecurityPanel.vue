@@ -10,6 +10,7 @@
           <el-icon><Refresh /></el-icon>
         </button>
         <button class="qa-feature-link" type="button" @click="openSecurityTemplate">报告模板</button>
+        <button class="qa-feature-link" type="button" @click="useAppScan">本机 AppScan</button>
         <button class="qa-feature-link" type="button" @click="openSecurityMode">
           <el-icon><Lock /></el-icon>
           <span>打开安全模式</span>
@@ -93,7 +94,15 @@
       </div>
     </div>
 
-    <div class="qa-sec-workspace">
+    <SplitPane
+      class="qa-sec-workspace"
+      storage-key="qa-security-jobs"
+      :default-size="286"
+      :min="220"
+      :max="460"
+      aria-label="调整扫描历史与详情宽度"
+    >
+      <template #first>
       <aside class="qa-sec-jobs">
         <div class="qa-sec-pane-head">
           <strong>扫描历史</strong>
@@ -124,6 +133,8 @@
         </div>
       </aside>
 
+      </template>
+      <template #second>
       <section class="qa-sec-detail">
         <div v-if="!selectedJob" class="qa-sec-detail-empty">
           <el-icon><Lock /></el-icon>
@@ -235,7 +246,8 @@
           </div>
         </template>
       </section>
-    </div>
+      </template>
+    </SplitPane>
 
     <QaReportPreview
       v-model:visible="formalPreviewVisible"
@@ -271,10 +283,12 @@ import type {
 } from '@yan-zhi/shared';
 import { api } from '../../api/client';
 import QaReportPreview from './QaReportPreview.vue';
+import SplitPane from '../common/SplitPane.vue';
 
 type TestType = 'security' | 'pentest';
 type SeverityFilter = 'all' | QaSecuritySeverity;
 
+const emit = defineEmits<{ (event: 'open-appscan', url: string): void }>();
 const router = useRouter();
 const available = ref(true);
 const scopes = ref<Array<Record<string, unknown>>>([]);
@@ -419,6 +433,11 @@ function formatDuration(ms: number): string {
 
 function openSecurityMode(): void {
   void router.push('/sec');
+}
+
+/** 直接用本机 AppScan：带入当前目标，授权确认仍由用户显式勾选 */
+function useAppScan(): void {
+  emit('open-appscan', target.value.trim());
 }
 
 function setType(value: TestType): void {
@@ -695,12 +714,24 @@ async function openFormalReport(): Promise<void> {
   }
 }
 
+function onHandoff(event: Event): void {
+  const detail = (event as CustomEvent<{ url?: string }>).detail;
+  if (!detail?.url) return;
+  kind.value = 'url';
+  target.value = detail.url;
+  ElMessage.success('已带入当前请求地址；请确认目标在授权范围内再扫描');
+}
+
 onMounted(async () => {
+  window.addEventListener('yz:qa-send-to-security', onHandoff);
   await Promise.all([loadScopes(), loadProfiles()]);
   await refreshJobs();
 });
 
-onBeforeUnmount(stopPolling);
+onBeforeUnmount(() => {
+  window.removeEventListener('yz:qa-send-to-security', onHandoff);
+  stopPolling();
+});
 </script>
 
 <style scoped>
@@ -732,7 +763,8 @@ onBeforeUnmount(stopPolling);
 .qa-sec-active-box p { margin: 0; color: #92400e; font-size: 10px; line-height: 1.55; }
 .qa-sec-rules { display: flex; justify-content: space-between; gap: 10px; margin-top: 10px; color: var(--color-text-secondary, #667085); font-size: 11px; }
 .qa-sec-rules button { flex: 0 0 auto; color: #0f766e; background: transparent; border: 0; cursor: pointer; }
-.qa-sec-workspace { display: grid; grid-template-columns: minmax(230px, 286px) minmax(0, 1fr); gap: 12px; max-width: 1200px; margin-top: 12px; align-items: start; }
+.qa-sec-workspace { display: flex; max-width: 1200px; margin-top: 12px; align-items: stretch; }
+.qa-sec-workspace > .yz-split-second { padding-left: 12px; }
 .qa-sec-jobs, .qa-sec-detail { min-width: 0; border: 1px solid var(--color-border, #d9dee5); border-radius: 8px; background: var(--color-surface, #fff); }
 .qa-sec-jobs { padding: 10px; }
 .qa-sec-pane-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 2px 2px 9px; color: var(--color-text-secondary, #667085); font-size: 11px; }
@@ -803,7 +835,9 @@ onBeforeUnmount(stopPolling);
 .qa-sec-field-label { display: block; margin-top: 9px; color: var(--color-text-secondary, #667085); font-size: 10px; font-weight: 600; }
 .qa-sec-finding-body pre { max-height: 240px; overflow: auto; margin: 5px 0 0; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--color-surface-sunken, #f8fafc); border-radius: 5px; font: 10px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
 @media (max-width: 980px) {
-  .qa-sec-workspace { grid-template-columns: 1fr; }
+  .qa-sec-workspace > .yz-split-handle,
+  .qa-sec-workspace > .yz-split-first { display: none; }
+  .qa-sec-workspace > .yz-split-second { padding-left: 0; }
   .qa-sec-job-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .qa-sec-advanced { grid-template-columns: 1fr; }
 }

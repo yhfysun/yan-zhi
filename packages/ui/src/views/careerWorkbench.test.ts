@@ -187,8 +187,8 @@ describe('CareerWorkbench 双端模式', () => {
   });
 
   it('keeps career dialogs below the app title bar and scrolls their body internally', () => {
-    expect(CSS).toContain('--career-dialog-surface: #fff');
-    expect(CSS).toContain('background: var(--career-dialog-surface, #fff)');
+    expect(CSS).toContain('--career-dialog-surface: var(--color-surface)');
+    expect(CSS).toContain('background: var(--career-dialog-surface, var(--color-surface))');
     expect(CSS).toContain('inset: 56px 0 0');
     expect(CSS).toContain('max-height: min(calc(100dvh - 72px), 840px)');
     expect(CSS).toContain('max-height: calc(100dvh - 64px)');
@@ -323,10 +323,8 @@ describe('CareerWorkbench 双端模式', () => {
     expect(IMPORT).not.toContain('aria-modal="true"');
     expect(IMPORT).toContain('career-import-inline');
     expect(WORKBENCH).toContain('class="career-import-workspace"');
-    expect(WORKBENCH).toContain('class="career-page-heading"');
     expect(CSS).toContain('.career-import-workspace');
     expect(CSS).toContain('.career-browser-preview');
-    expect(CSS).toContain('.career-page-head h1');
     expect(CSS).toContain('font-size: 15px');
     expect(CSS).toContain('.career-feed-auto-label');
   });

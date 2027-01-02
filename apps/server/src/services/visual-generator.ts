@@ -10,7 +10,7 @@
 import path from 'node:path';
 import { executeApiTool } from '../mcp/api-tool-executor.js';
 import type { VisualAsset, VisualGenerationCall, VisualPlan, VisualProject } from '@yan-zhi/shared';
-import { recordVisualAsset } from './visual-assets.js';
+import { buildVisualModuleImageMap, recordVisualAsset } from './visual-assets.js';
 import { renderVisualLongImage, renderVisualPages } from './visual-renderer.js';
 import { saveVisualPlan } from './visual-project-store.js';
 
@@ -83,7 +83,8 @@ export async function executeVisualGeneration(options: VisualGenerationOptions):
   const selectedCalls = only ? calls.filter((c) => only.has(c.moduleId)) : calls;
   const assets: VisualAsset[] = [];
   const errors: VisualGenerationOutcome['errors'] = [];
-  const moduleImages: Record<string, string> = {};
+  // 先采用模块已绑定的真实资产（如上传原图），本次成功新生成的图片再覆盖对应模块。
+  const moduleImages: Record<string, string> = buildVisualModuleImageMap(plan, project.selectedAssetIds);
 
   for (const call of selectedCalls) {
     const mod = plan.modules.find((m) => m.id === call.moduleId);

@@ -97,6 +97,9 @@
   --color-success: #2E7D5B;
   --color-warning: #B45309;
   --color-danger: #B91C1C;
+  /* 金融涨跌独立语义 token：中国惯例涨红跌绿，不随 success/danger 机械映射 */
+  --up: #d92f2f;
+  --down: #0a9c4c;
 
   /* Element Plus theme — 中性对齐，applyPalette/applySkin 会同步主色 */
   --el-color-primary: #4F46E5;
@@ -457,4 +460,110 @@
   --viz-vignette-ring: radial-gradient(ellipse at center, transparent 48%, rgb(0 0 0 / 50%) 100%);
   --viz-plate: rgb(12 14 17 / 78%);
   --viz-plate-line: rgb(255 255 255 / 12%);
+}
+
+/* ============================================================
+   全面重构 v2 增量段（2027-01-02，应用全面重构总方案 §二/§八）
+   —— 增量不推翻：沿用既有 --color-*、--font-*、--space-*、--radius-*、--motion-* 体系，
+   只补缺失维度。组件引用本段变量，禁止直接写十六进制色值（tokenHygiene 守门）。
+   ============================================================ */
+:root {
+  /* ===== 控件高度档：去 web 大控件（40px+），对齐 Fluent 2 / HIG ===== */
+  --ctl-h-sm: 24px;   /* 紧凑：工具条小按钮 / 徽标行 */
+  --ctl-h-md: 28px;   /* 标准紧凑：侧栏项 / 小输入框 */
+  --ctl-h: 32px;      /* 标准：按钮 / 输入框 / 下拉 */
+  --row-h: 36px;      /* 列表行标准高度 */
+
+  /* ===== 语义状态色：文字承载语义，颜色仅辅助；金融涨跌独立 token（涨红跌绿） ===== */
+  --up: #d92f2f;
+  --down: #0a9c4c;
+  --state-ok: #16a34a;
+  --state-warn: #d97706;
+  --state-err: #dc2626;
+  --state-info: var(--color-primary, #3b82f6);
+  --accent-secondary: rgb(124 92 240 / 100%);   /* 品牌渐变第二色（logo/强调渐变） */
+  --state-ok-soft: rgb(22 163 74 / 12%);
+  --state-warn-soft: rgb(217 119 6 / 12%);
+  --state-err-soft: rgb(220 38 38 / 12%);
+  --state-info-soft: rgb(59 130 246 / 12%);
+
+  /* ===== 键盘焦点环：仅 :focus-visible 显示（键盘导航可达性） ===== */
+  --focus-ring: 2px solid var(--color-primary, #3b82f6);
+  --focus-ring-offset: 2px;
+
+  /* ===== 滚动条：覆盖式不占布局，常态隐藏 hover 淡入（去 web 粗滚动条感） ===== */
+  --scrollbar-w: 8px;
+  --scrollbar-w-hover: 12px;
+  --scrollbar-thumb: var(--color-border-strong, #d5dae4);
+  --scrollbar-thumb-hover: var(--color-text-tertiary, #8b93a3);
+
+  /* ===== 大面积过渡补充档（窗口/页面级），既有 120/180/200/240 保留不动 ===== */
+  --motion-page: 359ms;
+
+  /* ===== 平台安全区注入（移动端 WebView / 桌面全屏） ===== */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+}
+
+/* ===== 密度档：用户可调（data-density 挂根元素），紧凑/标准/宽松 ===== */
+[data-density="compact"] {
+  --ctl-h-md: 26px;
+  --ctl-h: 28px;
+  --row-h: 32px;
+}
+[data-density="relaxed"] {
+  --ctl-h-md: 32px;
+  --ctl-h: 36px;
+  --row-h: 44px;
+}
+
+/* ===== 触屏守卫：coarse 指针下触控目标不低于 44px（iOS HIG）/ 行 48px（M3） ===== */
+@media (pointer: coarse) {
+  :root {
+    --ctl-h-sm: 40px;
+    --ctl-h-md: 44px;
+    --ctl-h: 44px;
+    --row-h: 48px;
+  }
+}
+
+/* ===== 滚动条统一：覆盖式 + hover 淡入（配合各滚动容器 class="yz-scroll"） ===== */
+.yz-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.yz-scroll:hover {
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+.yz-scroll::-webkit-scrollbar {
+  width: var(--scrollbar-w);
+  height: var(--scrollbar-w);
+  background: transparent;
+}
+.yz-scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: transparent;
+}
+.yz-scroll:hover::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  transition: background var(--motion-fast) var(--ease-standard);
+}
+
+/* ===== 键盘焦点环：只在键盘导航时可见（鼠标点击不打扰） ===== */
+:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* ===== 减弱动效：系统偏好下全部过渡归零（motion.css 已有兜底，此处补 token 级） ===== */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 1ms;
+    --motion-base: 1ms;
+    --motion-panel: 1ms;
+    --motion-slow: 1ms;
+    --motion-page: 1ms;
+  }
 }

@@ -9,8 +9,8 @@
         <el-button :icon="RefreshCw" @click="loadAll">刷新</el-button>
       </header>
 
-      <div class="history-filters">
-        <el-select v-model="actorFilter" aria-label="按操作来源筛选" @change="applyFilters">
+      <FilterBar class="history-filterbar" aria-label="记忆变更筛选">
+        <el-select v-model="actorFilter" class="history-filter-actor" aria-label="按操作来源筛选" @change="applyFilters">
           <el-option label="全部来源" value="all" />
           <el-option label="人工操作" value="human" />
           <el-option label="自动处理" value="automated" />
@@ -18,7 +18,7 @@
           <el-option label="拒绝建议" value="rejected" />
           <el-option label="撤销记录" value="undo" />
         </el-select>
-        <el-select v-model="timeFilter" aria-label="按时间筛选" @change="applyFilters">
+        <el-select v-model="timeFilter" class="history-filter-time" aria-label="按时间筛选" @change="applyFilters">
           <el-option label="全部时间" :value="0" />
           <el-option label="最近 7 天" :value="7" />
           <el-option label="最近 30 天" :value="30" />
@@ -26,20 +26,23 @@
         </el-select>
         <el-input
           v-model="keyword"
+          class="history-filter-keyword"
           clearable
           placeholder="搜索动作、执行者或记录内容"
           aria-label="搜索记忆变更"
           @keyup.enter="applyFilters"
           @clear="applyFilters"
         />
-        <el-button :icon="Search" aria-label="应用记忆变更筛选" @click="applyFilters" />
-      </div>
+        <template #actions>
+          <el-button class="history-filter-apply" :icon="Search" aria-label="应用记忆变更筛选" @click="applyFilters" />
+        </template>
+      </FilterBar>
 
       <div class="timeline">
         <div v-if="store.governanceLoading" class="timeline-loading" aria-busy="true">
           <el-skeleton v-for="n in 5" :key="n" :rows="2" animated />
         </div>
-        <el-empty v-else-if="!store.decisions.length" :image-size="72" description="暂无记忆变更记录" />
+        <el-empty v-else-if="!store.decisions.length" :image-size="72" description="还没有记忆变更记录，新增或更新记忆后会显示在这里" />
         <article v-for="decision in store.decisions" v-else :key="decision.id" class="timeline-item">
           <span class="timeline-icon" :class="decisionTone(decision)">
             <component :is="decisionIcon(decision)" :size="16" />
@@ -87,7 +90,7 @@
       </div>
       <div v-if="!store.tombstones.length" class="recovery-empty">
         <ArchiveRestore :size="24" />
-        <p>暂无待恢复记忆</p>
+        <p>没有待恢复的记忆，当前版本已是最新</p>
       </div>
       <div v-else class="recovery-list">
         <article v-for="tomb in store.tombstones" :key="tomb.id" class="recovery-card">
@@ -112,6 +115,7 @@ import {
   type MemoryTombstoneRow,
 } from '../../stores/memory';
 import { formatMemoryTime, parseMemoryJson } from './memory-utils';
+import FilterBar from '../common/FilterBar.vue';
 
 const emit = defineEmits<{ changed: [] }>();
 const store = useMemoryStore();
@@ -285,15 +289,25 @@ onMounted(loadAll);
   font-size: var(--font-size-xs);
 }
 
-.history-filters {
-  display: grid;
-  grid-template-columns: 132px 120px minmax(180px, 1fr) 34px;
-  gap: var(--space-2);
+.history-filterbar {
   margin-bottom: var(--space-3);
 }
 
-.history-filters :deep(.el-button) {
-  width: 34px;
+.history-filter-actor {
+  width: 132px;
+}
+
+.history-filter-time {
+  width: 120px;
+}
+
+.history-filter-keyword {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.history-filter-apply {
+  width: var(--ctl-h, 32px);
   padding: 0;
 }
 
@@ -494,12 +508,14 @@ onMounted(loadAll);
     flex-direction: column;
   }
 
-  .history-filters {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  .history-filter-actor,
+  .history-filter-time {
+    flex: 1 1 120px;
+    width: auto;
   }
 
-  .history-filters > :nth-child(3) {
-    grid-column: 1 / -1;
+  .history-filter-keyword {
+    flex: 1 1 100%;
   }
 
   .history-pagination {

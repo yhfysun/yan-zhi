@@ -192,7 +192,7 @@ watch(activeMode, () => {
   max-width: 180px;
   padding: 4px 9px;
   border-radius: 6px;
-  background: var(--el-popper-bg-color, var(--glass-bg-panel-sm, #fff));
+  background: var(--el-popper-bg-color, var(--glass-bg-panel-sm, var(--color-surface)));
   border: 1px solid var(--glass-border, var(--el-border-color-light));
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
   font-size: 12px; font-weight: 500; white-space: nowrap;

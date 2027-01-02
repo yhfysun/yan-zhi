@@ -258,7 +258,7 @@ onMounted(reload);
 .ent-tabs :deep(.el-tabs__nav-wrap::after) { display: none; }
 .ent-tabs :deep(.el-tabs__nav) { display: inline-flex; gap: 3px; padding: 4px; border: 1px solid var(--color-border); border-radius: 11px; background: var(--color-surface-hover); }
 .ent-tabs :deep(.el-tabs__active-bar) { display: none; }
-.ent-tabs :deep(.el-tabs__item) { height: 34px; line-height: 34px; padding: 0 15px; border-radius: 8px; font-size: var(--font-size-base); color: var(--color-text-secondary); transition: all .16s ease; }
+.ent-tabs :deep(.el-tabs__item) { height: var(--ctl-h); line-height: var(--ctl-h); padding: 0 15px; border-radius: 8px; font-size: var(--font-size-base); color: var(--color-text-secondary); transition: all .16s ease; }
 .ent-tabs :deep(.el-tabs__item:hover) { color: var(--color-primary); }
 .ent-tabs :deep(.el-tabs__item.is-active) { background: var(--color-surface); color: var(--color-primary); font-weight: 600; box-shadow: 0 1px 3px rgba(16, 24, 40, .1); }
 .ent-tab-label { display: inline-flex; align-items: center; gap: 6px; }

@@ -30,7 +30,7 @@
               <span class="steps">{{ p.steps.length }} 步</span>
             </div>
           </div>
-          <div v-if="!pipelines.length" class="empty-state">暂无流水线</div>
+          <div v-if="!pipelines.length" class="empty-state">还没有流水线，新建一条后在此触发构建</div>
         </div>
       </div>
 
@@ -120,7 +120,7 @@
                   </span>
                   <span class="run-time">{{ formatTime(run.startedAt) }}</span>
                 </div>
-                <div v-if="!pipelineRuns.length" class="empty-state">暂无执行记录</div>
+                <div v-if="!pipelineRuns.length" class="empty-state">还没有执行记录，运行流水线后在此查看结果</div>
               </div>
               <div v-if="latestRun?.snapshot" class="snapshot-panel">
                 <div class="section-title">最近发布快照</div>

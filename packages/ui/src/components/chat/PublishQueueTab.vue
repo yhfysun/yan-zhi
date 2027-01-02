@@ -34,8 +34,9 @@
 
     <div v-if="loading" class="pq-empty">加载中…</div>
     <div v-else-if="items.length === 0" class="pq-empty">
-      <p>队列为空</p>
-      <p class="pq-hint">准备好内容后提交到发布队列，在这里确认并选择平台账号。</p>
+      <p>还没有待发布内容</p>
+      <p class="pq-hint">在上方贴网页链接采集正文，或从内容与目标提交；发布前需确认内容并选择平台账号。</p>
+      <el-button size="small" @click="openAccountDialog()">连接平台账号</el-button>
     </div>
 
     <div v-for="it in items" :key="it.id" class="pq-item" :class="`is-${it.status}`">
@@ -923,6 +924,9 @@ onMounted(load);
   font-size: 11.5px;
   line-height: 1.6;
   opacity: 0.8;
+}
+.pq-empty .el-button {
+  margin-top: 12px;
 }
 .pq-item {
   display: flex;

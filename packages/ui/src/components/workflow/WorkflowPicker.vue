@@ -54,7 +54,7 @@
             </span>
             <span v-if="w.lastRun" class="wfp-dot" :class="`is-${w.lastRun.status}`"></span>
           </label>
-          <div v-if="!filtered.length" class="wfp-empty">暂无工作流</div>
+          <div v-if="!filtered.length" class="wfp-empty">还没有工作流，先在工作流工作台创建一个</div>
         </div>
         <div class="wfp-foot">
           勾选后助手就能调用它（工具名 wf_&lt;id&gt;）；取消勾选即收回。

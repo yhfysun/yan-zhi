@@ -900,6 +900,39 @@ function execFileText(cmd, args, timeoutMs = 15000) {
   });
 }
 
+/* ===== 原生右键菜单（2027-01-02，设计审查 §八-2）=====
+   renderer 只传受限菜单项；主进程用 Menu.buildFromTemplate + popup 弹系统菜单。
+   - role 仅白名单（cut/copy/paste/selectAll/undo/redo），其余一律忽略；
+   - 自定义项必须带 id，点击后通过 Promise 把 id 回给 renderer（未选返回 null）。 */
+const NATIVE_MENU_ROLES = new Set(['cut', 'copy', 'paste', 'selectAll', 'undo', 'redo']);
+ipcMain.handle('context-menu:show', (event, payload = {}) => new Promise((resolve) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win) { resolve(null); return; }
+  const raw = payload && Array.isArray(payload.items) ? payload.items.slice(0, 18) : [];
+  let settled = false;
+  const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+  const template = [];
+  for (const it of raw) {
+    if (!it || typeof it !== 'object') continue;
+    if (it.type === 'separator') { template.push({ type: 'separator' }); continue; }
+    if (typeof it.role === 'string' && NATIVE_MENU_ROLES.has(it.role)) {
+      const item = { role: it.role, enabled: it.enabled !== false };
+      if (typeof it.label === 'string' && it.label) item.label = it.label.slice(0, 40);
+      template.push(item);
+      continue;
+    }
+    if (typeof it.id === 'string' && it.id) {
+      template.push({
+        label: String(it.label || it.id).slice(0, 40),
+        enabled: it.enabled !== false,
+        click: () => done(it.id),
+      });
+    }
+  }
+  if (!template.length) { resolve(null); return; }
+  Menu.buildFromTemplate(template).popup({ window: win, callback: () => done(null) });
+}));
+
 ipcMain.handle('shared-server:info', async () => {
   return {
     ok: true,

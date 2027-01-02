@@ -304,10 +304,10 @@ const builtinNavItems: NavItem[] = [
   { path: '/browser', label: '浏览器', tabLabel: '浏览器', icon: Monitor, kind: 'route', group: '工作台', hideOnMobile: true },
   { path: '/chat-hub', label: '消息', tabLabel: '消息', icon: Promotion, kind: 'route', group: '工作台' },
   { path: '/diff', label: '对比', tabLabel: '对比', icon: Files, kind: 'route', group: '工作台', hideOnMobile: true },
-  { path: '/news', label: '资讯', tabLabel: '资讯', icon: Tickets, kind: 'route', group: '工作台' },
-  { path: '/sentiment', label: '舆情', tabLabel: '舆情', icon: TrendCharts, kind: 'route', group: '工作台' },
-  { path: '/models', label: '模型平台', tabLabel: '模型', icon: Cpu, kind: 'route', group: '工作台' },
-  { path: '/team', label: '团队工作台', tabLabel: '团队', icon: Cpu, kind: 'route', group: '工作台' },
+  { path: '/news', label: '资讯', tabLabel: '资讯', icon: Tickets, kind: 'route', group: '资讯' },
+  { path: '/sentiment', label: '舆情', tabLabel: '舆情', icon: TrendCharts, kind: 'route', group: '资讯' },
+  { path: '/models', label: '模型平台', tabLabel: '模型', icon: Cpu, kind: 'route', group: '平台配置' },
+  { path: '/team', label: '团队工作台', tabLabel: '团队', icon: UserFilled, kind: 'route', group: '平台配置' },
   { path: '/page-assets', label: '页面资产', tabLabel: '页面资产', icon: Files, kind: 'route', group: '系统' },
   { path: '', label: '设置', tabLabel: '设置', icon: Setting, kind: 'settings', group: '系统' },
 ];
@@ -411,7 +411,7 @@ const adminNavItems = computed<NavItem[]>(() => {
       { path: '/admin/users', label: '平台用户', tabLabel: '平台用户', icon: UserFilled, kind: 'route' as const, group: '平台' },
       { path: '/admin/orgs', label: '平台组织', tabLabel: '平台组织', icon: OfficeBuilding, kind: 'route' as const, group: '平台' },
       { path: '/admin/roles', label: '平台角色', tabLabel: '平台角色', icon: Key, kind: 'route' as const, group: '平台' },
-      { path: '/admin/enterprise', label: '平台工作台', tabLabel: '平台工作台', icon: Cpu, kind: 'route' as const, group: '平台' },
+      { path: '/admin/enterprise', label: '平台工作台', tabLabel: '平台工作台', icon: DataLine, kind: 'route' as const, group: '平台' },
       { path: '/admin/design-image-requests', label: '生图请求记录', tabLabel: '生图记录', icon: Picture, kind: 'route' as const, group: '平台' },
     ];
   }

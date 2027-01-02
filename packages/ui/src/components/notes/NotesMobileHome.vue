@@ -248,7 +248,7 @@ function chipsOf(note: NoteViewItem): string[] {
         <span class="nmh-empty-art" aria-hidden="true">
           <NotebookPen :size="36" />
         </span>
-        <strong>{{ query ? '暂无相关笔记' : '暂无笔记' }}</strong>
+        <strong>{{ query ? '没有匹配的笔记' : '还没有笔记' }}</strong>
         <span>{{ query ? '换个关键词试试' : '点击录音，说一句就留下一条笔记' }}</span>
       </div>
       <template v-else>

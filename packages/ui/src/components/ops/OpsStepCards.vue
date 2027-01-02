@@ -64,7 +64,7 @@
           <pre v-else class="osc-out">{{ s.output }}</pre>
         </template>
         <div v-else-if="s.status === 'running'" class="osc-out osc-out-pending">执行中，等待输出…</div>
-        <div v-else class="osc-out osc-out-pending">无输出</div>
+        <div v-else class="osc-out osc-out-pending">等待执行，完成后显示输出</div>
       </div>
     </div>
   </div>

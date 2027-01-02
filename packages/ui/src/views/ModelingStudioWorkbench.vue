@@ -723,7 +723,7 @@ onMounted(async () => {
 }
 
 .msw-appbar {
-  min-height: 54px;
+  min-height: var(--ctl-h);
   display: grid;
   grid-template-columns: minmax(260px, 1fr) auto minmax(310px, 1fr);
   align-items: center;
@@ -797,7 +797,7 @@ onMounted(async () => {
 }
 
 .msw-workflow button {
-  min-height: 29px;
+  min-height: var(--ctl-h);
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -839,7 +839,7 @@ onMounted(async () => {
 .msw-saved i { width: 6px; height: 6px; border-radius: 50%; background: #64bca8; }
 
 .msw-config-select {
-  min-height: 31px;
+  min-height: var(--ctl-h);
   max-width: 104px;
   padding: 0 6px;
   border: 1px solid rgba(159, 186, 186, 0.17);
@@ -851,7 +851,7 @@ onMounted(async () => {
 }
 
 .msw-actions button {
-  min-height: 31px;
+  min-height: var(--ctl-h);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -913,6 +913,6 @@ onMounted(async () => {
   .msw-project > div > span,
   .msw-revision,
   .msw-secondary { display: none; }
-  .msw-actions button { width: 31px; padding: 0; font-size: 0; }
+  .msw-actions button { width: var(--ctl-h); padding: 0; font-size: 0; }
 }
 </style>

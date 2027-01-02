@@ -204,7 +204,7 @@
       <!-- 表格视图 -->
       <template v-if="mode === 'table'">
         <div v-if="loading" class="dqw-empty">查询中…</div>
-        <div v-else-if="!result || !result.columns.length" class="dqw-empty">当前条件无数据</div>
+        <div v-else-if="!result || !result.columns.length" class="dqw-empty">当前查询没有返回记录，试试调整筛选条件或 SQL</div>
         <el-table
           v-else
           class="dqw-table"

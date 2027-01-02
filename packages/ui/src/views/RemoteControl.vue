@@ -275,7 +275,7 @@
                       <strong>接收文件</strong>
                       <button class="rc-mini-btn" @click="refreshHostFiles">刷新</button>
                     </div>
-                    <div v-if="!hostFiles.length" class="rc-hint">暂无接收文件；控制端发来的文件会出现在这里。</div>
+                    <EmptyState v-if="!hostFiles.length" compact title="暂无接收文件；控制端发来的文件会出现在这里。" />
                     <div v-for="f in hostFiles" :key="f.name" class="rc-file-item">
                       <span class="rc-file-name">{{ f.name }}</span>
                       <span class="rc-file-size">{{ fmtSize(f.size) }}</span>
@@ -669,7 +669,7 @@
         >拖文件到这里发送，或点击选择（≤{{ fileMaxLabel }}/个）</div>
         <input ref="fileInputRef" type="file" multiple style="display: none" @change="onFilePick" />
         <div class="rc-file-list">
-          <div v-if="files.length === 0 && !fileBusy" class="rc-file-empty">暂无可下载文件</div>
+          <EmptyState v-if="files.length === 0 && !fileBusy" compact title="当前没有可下载文件，设备产生文件后会列出" />
           <div v-for="f in files" :key="f.name" class="rc-file-item">
             <span class="rc-file-name" :title="f.name">{{ f.name }}</span>
             <span class="rc-file-size">{{ fmtSize(f.size) }}</span>
@@ -736,6 +736,7 @@ import { rcDeviceIdentity } from '../utils/rcDeviceIdentity';
 import { useSettingsStore } from '../stores/settings';
 import { useAuthStore } from '../stores/auth';
 import AndroidMirrorStage from '../components/AndroidMirrorStage.vue';
+import EmptyState from '../components/common/EmptyState.vue';
 import { getRcMobileHostBridge } from '../native/rc-host';
 import { getPhoneUseDriver } from '../native/phone-use';
 
@@ -4053,7 +4054,7 @@ onBeforeUnmount(() => {
 .rc-pattern-side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .rc-pattern-seq { font-size: 12.5px; color: var(--yz-text-secondary, #9aa3b5); word-break: break-all; text-align: center; }
 .rc-pattern-actions { display: flex; gap: 8px; }
-.rc-pattern-actions .rc-btn { flex: 1; min-height: 40px; }
+.rc-pattern-actions .rc-btn { flex: 1; min-height: var(--ctl-h); }
 .rc-tap-fx.right { border-color: rgba(255,196,120,0.95); box-shadow: 0 0 0 8px rgba(255,170,60,0.16); }
 @keyframes rc-fx { from { opacity: 1; transform: scale(0.55); } to { opacity: 0; transform: scale(1.35); } }
 

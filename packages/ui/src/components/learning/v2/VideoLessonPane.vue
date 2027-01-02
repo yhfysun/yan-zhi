@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { Clock3, ExternalLink, FileText, ImagePlus, Network, PenLine, Play, Pause, Plus, Share2, Sparkles, Table2, X, PictureInPicture2 } from 'lucide-vue-next';
-import { openChildWindow, putChildWindowPayload, isChildWindowContext } from '../../../utils/childWindow';
+import { Clock3, ExternalLink, FileText, ImagePlus, Network, PenLine, Play, Pause, Plus, Share2, Sparkles, Table2, X, PictureInPicture2, Maximize2, Minimize2 } from 'lucide-vue-next';
+import { openChildWindow, putChildWindowPayload, isChildWindowContext, setSelfFullScreen } from '../../../utils/childWindow';
 import type { LearningV2VideoRef } from '@yan-zhi/shared/learning/v2-types';
 import { formatVideoClock, parseVideoClock, videoPlatformLabel } from '@yan-zhi/shared/learning/video-source';
 import BlockNoteEditor from '../../notes/BlockNoteEditor.vue';
@@ -25,6 +25,8 @@ const props = defineProps<{
   defaultTitle?: string;
   /** 跑在独立 OS 窗口里：隐藏「独立窗口」按钮与内置关闭×（窗口控制由 ChildWindowFrame 管），并持续同步合并载荷 */
   standalone?: boolean;
+  /** 只渲染笔记栏（笔记独立 OS 窗口）：复用同一套文档读写/时间点/插入逻辑，视频仍留在主窗 */
+  notesOnly?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -35,6 +37,7 @@ const emit = defineEmits<{
 
 const PROGRESS_KEY = 'yz.learning.v2.video-progress.v1';
 const DOCS_KEY = 'yz.learning.v2.video-docs.v1';
+const SEEK_KEY = 'yz.learning.v2.video-seek.v1';
 const RATE_OPTIONS = [1, 1.25, 1.5, 2];
 const INK_COLORS = ['#ff5a5a', '#ffd84d', '#7ee2a8', '#8ec8ff', '#ffffff'];
 
@@ -64,9 +67,50 @@ const uploadingImg = ref(false);
 const fileInput = ref<HTMLInputElement | null>(null);
 const rneRef = ref<InstanceType<typeof BlockNoteEditor> | null>(null);
 
-// 独立 OS 窗口：主窗点「独立窗口」时收起面板，关窗时主进程发 learning-video:merge-back 自动合并回来。
-const isStandalone = computed(() => props.standalone || isChildWindowContext());
+// 独立 OS 窗口：主窗点「独立窗口」时把**笔记本**单独开成独立窗（视频仍在主窗继续播），
+// 笔记独立窗与工作台通过同源 localStorage(storage 事件) 双向同步文档、播放进度与时间点回跳。
+const isStandalone = computed(() => props.standalone || props.notesOnly || isChildWindowContext());
 let lastSyncedGuestUrl = '';
+type FocusMode = 'video' | 'notes' | null;
+const focusMode = ref<FocusMode>(null);
+
+function toggleFocus(mode: 'video' | 'notes') {
+  const next = focusMode.value === mode ? null : mode;
+  focusMode.value = next;
+  setSelfFullScreen(!!next);
+  if (next === 'video') void nextTick(fitWebviewWidth);
+}
+function exitFocus() {
+  if (!focusMode.value) return;
+  focusMode.value = null;
+  setSelfFullScreen(false);
+}
+
+/** 跨窗口同步：文档双向更新、独立笔记窗读主窗播放进度、点时间点回跳主窗视频 */
+function onStorage(ev: StorageEvent) {
+  if (ev.key === DOCS_KEY) {
+    const bucket = readJsonBucket(DOCS_KEY) as Record<string, VideoDoc[]>;
+    const stored = Array.isArray(bucket[props.storageKey]) ? bucket[props.storageKey] : [];
+    if (!stored.length) return;
+    docs.value = stored.filter((d) => d && typeof d.id === 'string');
+    if (!docs.value.some((d) => d.id === activeDocId.value)) {
+      activeDocId.value = docs.value[docs.value.length - 1].id;
+    }
+  } else if (ev.key === PROGRESS_KEY && props.notesOnly && ev.newValue) {
+    try {
+      const bucket = JSON.parse(ev.newValue) as Record<string, { lastSec?: number }>;
+      const sec = Number(bucket[props.storageKey]?.lastSec);
+      if (Number.isFinite(sec)) playerTime.value = sec;
+    } catch { /* ignore */ }
+  } else if (ev.key === SEEK_KEY && !props.notesOnly && ev.newValue) {
+    try {
+      const msg = JSON.parse(ev.newValue) as { storageKey?: string; sec?: number; ts?: number };
+      if (msg.storageKey === props.storageKey && msg.ts && Date.now() - msg.ts < 3000) {
+        void seekTo(Number(msg.sec) || 0);
+      }
+    } catch { /* ignore */ }
+  }
+}
 
 function currentVideoRef(): LearningV2VideoRef {
   // ★ webview 未 dom-ready 时 getURL() 会抛「The WebView must be attached...」，
@@ -82,7 +126,8 @@ function currentVideoRef(): LearningV2VideoRef {
 }
 
 function syncMergePayload(force = false) {
-  if (!isStandalone.value) return;
+  // 笔记独立窗不写视频工作台的合并载荷，避免覆盖 /standalone/video 关窗合并状态
+  if (!isStandalone.value || props.notesOnly) return;
   const video = currentVideoRef();
   if (!force && video.url === lastSyncedGuestUrl) return;
   lastSyncedGuestUrl = video.url;
@@ -93,20 +138,21 @@ function syncMergePayload(force = false) {
   });
 }
 
-async function detachToWindow() {
+async function detachNotesToWindow() {
   const opened = await openChildWindow({
-    key: 'learning-video',
-    route: '/standalone/video',
+    key: 'learning-video-notes',
+    route: '/standalone/video-notes',
     payload: {
       video: currentVideoRef(),
       storageKey: props.storageKey,
       defaultTitle: props.defaultTitle,
     },
-    width: 1280,
-    height: 840,
+    width: 560,
+    height: 820,
     rememberBounds: true,
   });
-  if (opened) emit('close');
+  // 主窗视频继续播放，不 emit('close')
+  void opened;
 }
 
 let wcId = 0;
@@ -306,8 +352,10 @@ function applyState(data: Record<string, unknown>) {
   if (data.title) pageTitle.value = String(data.title);
   playerDuration.value = Number(data.duration) || playerDuration.value;
   playerPaused.value = !!data.paused;
+  const prevTime = playerTime.value;
   if (!data.paused && playerTime.value != null && nextTime > playerTime.value) watchedSec += delta;
   playerTime.value = nextTime;
+  if (nextTime !== prevTime) persistProgress();
 }
 
 async function togglePlay() {
@@ -332,6 +380,17 @@ async function seekTo(sec: number) {
   if (!wcId) return;
   await evalVideo('seek', sec);
   playerTime.value = sec;
+}
+
+function onJumpToSec(sec: number) {
+  // 笔记独立窗没有播放器：把回跳请求交给主窗（同源 storage 事件）
+  if (props.notesOnly) {
+    try {
+      localStorage.setItem(SEEK_KEY, JSON.stringify({ storageKey: props.storageKey, sec, ts: Date.now() }));
+    } catch { /* ignore */ }
+    return;
+  }
+  void seekTo(sec);
 }
 
 function onJump() {
@@ -811,11 +870,16 @@ function openExternal() {
 }
 
 function onKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') close();
+  if (event.key === 'Escape') {
+    // 全屏态 Esc 先退出全屏，不直接关工作台/笔记窗
+    if (focusMode.value) { exitFocus(); event.preventDefault(); return; }
+    close();
+  }
 }
 
 function close() {
-  persistProgress();
+  if (!props.notesOnly) persistProgress();
+  setSelfFullScreen(false);
   emit('close');
 }
 
@@ -823,6 +887,7 @@ onMounted(() => {
   loadDocs();
   document.addEventListener('keydown', onKeydown);
   document.addEventListener('paste', onWindowPaste);
+  window.addEventListener('storage', onStorage);
   syncMergePayload(true);
   if (useWebview.value || useNativeVideo.value) {
     startPolling();
@@ -851,8 +916,9 @@ onBeforeUnmount(() => {
   subPoll = null;
   document.removeEventListener('keydown', onKeydown);
   document.removeEventListener('paste', onWindowPaste);
+  window.removeEventListener('storage', onStorage);
   syncMergePayload(true);
-  persistProgress();
+  if (!props.notesOnly) persistProgress();
 });
 
 const timeLabel = computed(() => (playerTime.value == null ? '--:--' : formatVideoClock(playerTime.value)));
@@ -860,17 +926,17 @@ const watchedLabel = computed(() => `已记录观看 ${formatVideoClock(watchedS
 </script>
 
 <template>
-  <div class="lv2-video-pane" role="dialog" aria-modal="true" :aria-label="`视频课工作台 · ${pageTitle}`">
+  <div class="lv2-video-pane" :class="{ 'is-focus-video': focusMode === 'video', 'is-focus-notes': focusMode === 'notes', 'is-notes-only': notesOnly }" role="dialog" aria-modal="true" :aria-label="`视频课工作台 · ${pageTitle}`">
     <header class="lvp-head">
       <span class="lvp-badge">{{ videoPlatformLabel(video.platform) }}</span>
       <b class="lvp-title">{{ pageTitle }}</b>
       <span class="lvp-clock"><Clock3 :size="13" />{{ timeLabel }}<template v-if="playerDuration"> / {{ formatVideoClock(playerDuration) }}</template></span>
-      <button v-if="!isStandalone" type="button" class="lvp-detach" title="独立窗口（关窗自动合并回主窗）" @click="detachToWindow"><PictureInPicture2 :size="14" />独立窗口</button>
+      <button v-if="!isStandalone" type="button" class="lvp-detach" title="笔记独立窗口（视频继续留在主窗）" data-notes-detach @click="detachNotesToWindow"><PictureInPicture2 :size="14" />独立窗口</button>
       <button v-if="!isStandalone" type="button" class="lvp-close" aria-label="关闭视频工作台（Esc）" @click="close"><X :size="16" /></button>
     </header>
 
     <div ref="bodyEl" class="lvp-body">
-      <section ref="stageEl" class="lvp-stage">
+      <section v-if="!notesOnly && focusMode !== 'notes'" ref="stageEl" class="lvp-stage">
         <div ref="mediaEl" class="lvp-media">
           <webview
             v-if="useWebview"
@@ -946,22 +1012,31 @@ const watchedLabel = computed(() => `已记录观看 ${formatVideoClock(watchedS
             <button type="button" :disabled="uploadingImg" @click="saveInk">{{ uploadingImg ? '保存中…' : '存为笔记图片' }}</button>
           </template>
           <span class="lvp-sep" />
+          <button type="button" :class="{ on: focusMode === 'video' }" :title="focusMode === 'video' ? '退出视频全屏（Esc）' : '视频全屏（Esc 退出）'" data-video-fullscreen @click="toggleFocus('video')">
+            <Minimize2 v-if="focusMode === 'video'" :size="14" />
+            <Maximize2 v-else :size="14" />{{ focusMode === 'video' ? '退出全屏' : '全屏' }}
+          </button>
           <button type="button" @click="openExternal"><ExternalLink :size="14" />原页</button>
           <span class="lvp-watched">{{ watchedLabel }}</span>
         </div>
         <p v-if="useWebview && !hasPlayer && !inkOn" class="lvp-tip">未检测到播放器——页面可能还在加载或需要登录/点开始学习；笔记仍可手动补时间点，或点「原页」在新窗口操作。</p>
       </section>
 
-      <div class="lvp-split" role="separator" aria-orientation="vertical" aria-label="拖动调整视频与笔记宽度" @pointerdown="startSplitDrag"></div>
+      <div v-if="!notesOnly && focusMode !== 'notes'" class="lvp-split" role="separator" aria-orientation="vertical" aria-label="拖动调整视频与笔记宽度" @pointerdown="startSplitDrag"></div>
 
-      <aside class="lvp-notes" :style="{ width: notesWidth + 'px' }">
+      <aside class="lvp-notes" :style="notesOnly || focusMode === 'notes' ? null : { width: notesWidth + 'px' }">
         <div class="lvp-rail-tabs" role="tablist" aria-label="工作台面板">
           <button type="button" role="tab" :class="{ on: railTab === 'notes' }" :aria-selected="railTab === 'notes'" @click="railTab = 'notes'">笔记</button>
-          <button v-if="useWebview || useNativeVideo" type="button" role="tab" :class="{ on: railTab === 'subs' }" :aria-selected="railTab === 'subs'" data-rail-subs @click="railTab = 'subs'">
+          <button v-if="!notesOnly && (useWebview || useNativeVideo)" type="button" role="tab" :class="{ on: railTab === 'subs' }" :aria-selected="railTab === 'subs'" data-rail-subs @click="railTab = 'subs'">
             字幕<template v-if="cues.length"> · {{ cues.length }}</template>
           </button>
-          <button v-if="useWebview || useNativeVideo" type="button" role="tab" :class="{ on: railTab === 'acct' }" :aria-selected="railTab === 'acct'" data-rail-acct @click="railTab = 'acct'">
+          <button v-if="!notesOnly && (useWebview || useNativeVideo)" type="button" role="tab" :class="{ on: railTab === 'acct' }" :aria-selected="railTab === 'acct'" data-rail-acct @click="railTab = 'acct'">
             账号<template v-if="acct.saved"> · 已存</template>
+          </button>
+          <span class="lvp-rail-spacer" />
+          <button type="button" class="lvp-notes-full" :class="{ on: focusMode === 'notes' }" :title="focusMode === 'notes' ? '退出笔记全屏（Esc）' : '笔记全屏（Esc 退出）'" data-notes-fullscreen @click="toggleFocus('notes')">
+            <Minimize2 v-if="focusMode === 'notes'" :size="13" />
+            <Maximize2 v-else :size="13" />
           </button>
         </div>
 
@@ -994,7 +1069,7 @@ const watchedLabel = computed(() => `已记录观看 ${formatVideoClock(watchedS
         </div>
 
         <div class="lvp-note-toolbar">
-          <button type="button" :disabled="!hasPlayer" title="在光标处插入当前视频时间点" @click="insertTimestamp"><Clock3 :size="13" />时间点</button>
+          <button type="button" :disabled="!hasPlayer && playerTime == null" title="在光标处插入当前视频时间点" @click="insertTimestamp"><Clock3 :size="13" />时间点</button>
           <button type="button" title="插入表格" @click="insertTable"><Table2 :size="13" />表格</button>
           <button type="button" :disabled="uploadingImg" title="插入图片（截图/照片）" @click="fileInput?.click()"><ImagePlus :size="13" />{{ uploadingImg ? '上传中…' : '图片' }}</button>
           <button type="button" title="把笔记大纲就地转成可编辑导图（与普通文字同一画布，无源码）" @click="openMindFromNotes"><Network :size="13" />思维导图</button>
@@ -1011,7 +1086,7 @@ const watchedLabel = computed(() => `已记录观看 ${formatVideoClock(watchedS
             :timestamp="timestampLink"
             placeholder="直接写笔记：回车自动续编号；点「时间点」或右键插入 ⏱ 回跳标记；截图 Ctrl+V 直接贴…"
             @update:model-value="updateContent"
-            @jump="seekTo"
+            @jump="onJumpToSec"
           />
         </div>
 
@@ -1129,6 +1204,16 @@ const watchedLabel = computed(() => `已记录观看 ${formatVideoClock(watchedS
   min-height: 0;
   flex: 1;
 }
+
+/* 视频全屏 / 笔记全屏 / 笔记独立窗：只显示对应区域，OS 全屏由 setSelfFullScreen 同步 */
+.lv2-video-pane.is-focus-video .lvp-split,
+.lv2-video-pane.is-focus-video .lvp-notes,
+.lv2-video-pane.is-focus-notes .lvp-split,
+.lv2-video-pane.is-focus-notes .lvp-stage,
+.lv2-video-pane.is-notes-only .lvp-split,
+.lv2-video-pane.is-notes-only .lvp-stage { display: none; }
+.lv2-video-pane.is-focus-notes .lvp-notes,
+.lv2-video-pane.is-notes-only .lvp-notes { display: flex; width: 100% !important; flex: 1 1 auto; }
 
 .lvp-stage {
   display: flex;
@@ -1522,6 +1607,14 @@ const watchedLabel = computed(() => `已记录观看 ${formatVideoClock(watchedS
   background: color-mix(in srgb, var(--lv2-accent, #3f8a67) 10%, transparent);
   color: var(--lv2-accent, #3f8a67);
   font-weight: 650;
+}
+.lvp-rail-spacer { flex: 1; }
+.lvp-rail-tabs button.lvp-notes-full {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  padding: 4px 8px;
+  border-radius: 6px;
 }
 
 /* ── 帧识别结果卡 ── */

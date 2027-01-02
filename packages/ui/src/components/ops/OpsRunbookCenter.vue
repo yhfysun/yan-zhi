@@ -86,7 +86,7 @@
             <span>版本历史</span>
             <el-button size="small" text @click="loadVersions">刷新</el-button>
           </div>
-          <div v-if="!versions.length" class="orbc-empty">暂无版本记录</div>
+          <div v-if="!versions.length" class="orbc-empty">还没有版本记录，发布第一个版本后在此查看</div>
           <div v-for="version in versions" :key="version.version" class="orbc-version-row">
             <button type="button" class="orbc-version-main" @click="openVersion(version)">
               <span>v{{ version.version }} · {{ version.name }}</span>
@@ -100,7 +100,7 @@
 
         <div class="orbc-history">
           <div class="orbc-head"><span>运行历史</span><el-button size="small" text @click="loadRuns">刷新</el-button></div>
-          <div v-if="!runs.length" class="orbc-empty">暂无运行记录</div>
+          <div v-if="!runs.length" class="orbc-empty">还没有运行记录，执行一次预案后会出现在这里</div>
           <button
             v-for="run in runs"
             :key="run.id"

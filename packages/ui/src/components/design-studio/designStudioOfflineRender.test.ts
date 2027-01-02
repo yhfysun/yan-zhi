@@ -65,7 +65,7 @@ describe('离线渲染 · 场景与工作台接线（源码锚点）', () => {
     expect(source).toContain('camera.setViewOffset(');
     expect(source).toContain('camera.clearViewOffset()');
     expect(source).toContain('renderPreview');
-    expect(source).toContain('defineExpose({ capturePng, renderOffline, renderPreview, resetView, focusSelected })');
+    expect(source).toContain('defineExpose({ capturePng, renderOffline, renderPreview, exportGlb, resetView, focusSelected })');
     // 边界声明：实时管线增强，不冒充全局光照
     expect(source).toContain('非全局光照 path tracing');
     // 渲染完必须恢复主视口

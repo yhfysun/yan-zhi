@@ -309,18 +309,15 @@ const running = computed(() => project.value?.status === 'queued' || project.val
 </script>
 
 <template>
-  <PageFrame title="带货视频工作台" subtitle="商品图 → 脚本闸门 → 逐镜生产 → 成片 + 文案" compact>
-    <template #actions>
-      <span class="vc-badge">
-        {{ composeTier === 'free' ? '免费快剪 · 0 元' : (motionMode === 'i2v' ? 'AI 成片 · 尝试图生视频' : 'AI 成片 · 静帧动效') }}
-      </span>
-    </template>
-
+  <PageFrame>
     <div class="vc-wrap">
       <div class="vc-steps">
         <div :class="{ on: step >= 1 }">① 商品输入</div>
         <div :class="{ on: step >= 2 }">② 脚本闸门</div>
         <div :class="{ on: step >= 3 }">③ 逐镜生产 &amp; 成片</div>
+        <span class="vc-badge vc-steps-badge">
+          {{ composeTier === 'free' ? '免费快剪 · 0 元' : (motionMode === 'i2v' ? 'AI 成片 · 尝试图生视频' : 'AI 成片 · 静帧动效') }}
+        </span>
       </div>
 
       <!-- ① 商品输入 -->
@@ -576,7 +573,8 @@ const running = computed(() => project.value?.status === 'queued' || project.val
   font-size: 12px; color: var(--color-text-secondary); background: var(--color-bg-secondary);
   border: 1px solid var(--color-border);
 }
-.vc-steps { display: flex; flex-wrap: wrap; gap: 8px; font-size: 13px; color: var(--color-text-secondary); }
+.vc-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--color-text-secondary); }
+.vc-steps-badge { margin-left: auto; }
 .vc-steps div { padding: 4px 10px; border-radius: 8px; background: var(--color-bg-secondary); opacity: .55; }
 .vc-steps div.on { opacity: 1; color: var(--color-text); background: var(--color-primary-soft, rgba(90,120,255,.12)); }
 .vc-card {
@@ -599,7 +597,7 @@ const running = computed(() => project.value?.status === 'queued' || project.val
 .vc-lb { font-size: 12px; color: var(--color-text-secondary); }
 .vc-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .vc-chips button {
-  padding: 6px 12px; border-radius: 8px; border: 1px solid var(--color-border);
+  min-height: var(--ctl-h); padding: 0 10px; border-radius: 8px; border: 1px solid var(--color-border);
   background: var(--color-bg); color: var(--color-text); font-size: 13px; cursor: pointer;
 }
 .vc-chips button.on { border-color: var(--color-primary); color: var(--color-primary); background: var(--color-primary-soft, rgba(90,120,255,.10)); }
@@ -609,20 +607,20 @@ const running = computed(() => project.value?.status === 'queued' || project.val
 .vc-inline-select select { padding: 6px 8px; font-size: 13px; }
 .vc-primary {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: fit-content;
-  padding: 8px 16px; border-radius: 8px; border: 1px solid var(--color-primary);
+  min-height: var(--ctl-h); padding: 0 14px; border-radius: 8px; border: 1px solid var(--color-primary);
   background: var(--color-primary); color: #fff; font-size: 14px; font-weight: 600; cursor: pointer;
   text-decoration: none;
 }
 .vc-primary:disabled { opacity: .55; cursor: not-allowed; }
 .vc-ghost {
-  display: inline-flex; align-items: center; gap: 5px; padding: 8px 12px; border-radius: 8px;
+  display: inline-flex; align-items: center; gap: 5px; min-height: var(--ctl-h); padding: 0 10px; border-radius: 8px;
   border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text);
   font-size: 13px; cursor: pointer; text-decoration: none;
 }
 .vc-ghost:disabled { opacity: .5; cursor: not-allowed; }
-.vc-small { padding: 6px 10px; font-size: 12px; }
+.vc-small { min-height: var(--ctl-h); padding: 0 8px; font-size: 12px; }
 .vc-icon-btn {
-  display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px;
+  display: inline-flex; align-items: center; justify-content: center; width: var(--ctl-h); height: var(--ctl-h);
   border-radius: 8px; border: 1px solid var(--color-border); background: var(--color-bg);
   color: var(--color-text-secondary); cursor: pointer; flex: none;
 }
@@ -695,7 +693,7 @@ const running = computed(() => project.value?.status === 'queued' || project.val
 .vc-final-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .vc-copy { display: flex; flex-direction: column; gap: 5px; padding-top: 6px; border-top: 1px solid var(--color-border); }
 .vc-h2 { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 600; }
-.vc-mini { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text-secondary); font-size: 12px; cursor: pointer; }
+.vc-mini { display: inline-flex; align-items: center; gap: 4px; min-height: var(--ctl-h); padding: 0 8px; border-radius: 6px; border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text-secondary); font-size: 12px; cursor: pointer; }
 .vc-title { font-size: 14px; font-weight: 600; word-break: break-word; }
 .vc-desc { font-size: 13px; line-height: 1.55; color: var(--color-text-secondary); word-break: break-word; }
 .vc-tags { font-size: 12px; color: var(--color-primary); word-break: break-word; }

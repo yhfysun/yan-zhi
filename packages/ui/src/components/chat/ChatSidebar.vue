@@ -5,29 +5,10 @@
         <el-icon><ChatDotRound /></el-icon> <span class="sb-label">任务</span><span class="sb-label-short">任务</span>
       </div>
       <button
-        class="sb-tab"
-        type="button"
-        title="在中间工作区打开定时任务"
-        @click="openScheduledTasks"
-      >
-        <el-icon><Timer /></el-icon> <span class="sb-label">定时任务</span><span class="sb-label-short">定时</span>
-      </button>
-      <div class="sb-tab" :class="{ active: sideTab === 'file' }" title="文件" @click="sideTab = 'file'">
-        <el-icon><FolderOpened /></el-icon> <span class="sb-label">文件</span><span class="sb-label-short">文件</span>
-      </div>
-      <button class="sb-tab" type="button" title="在中间工作区打开发布中心" @click="openPublishQueue">
-        <el-icon><Promotion /></el-icon> <span class="sb-label">发布</span><span class="sb-label-short">发布</span>
-      </button>
-      <button class="sb-tab" type="button" title="打开任务看板（议题层）" @click="openTaskBoard">
-        <el-icon><FolderChecked /></el-icon> <span class="sb-label">看板</span><span class="sb-label-short">看板</span>
-      </button>
-      <button class="sb-tab" type="button" title="在中间工作区打开审计时间线" @click="openAuditTimeline">
-        <el-icon><DocumentChecked /></el-icon> <span class="sb-label">审计</span><span class="sb-label-short">审计</span>
-      </button>
-      <button
+        v-if="isTouchShell"
         class="sidebar-collapse-btn"
         type="button"
-        title="收起任务侧栏（Ctrl+B）"
+        title="收起任务侧栏"
         aria-label="收起任务侧栏"
         @click="collapseTaskSidebar"
       >
@@ -666,7 +647,7 @@
         本空间下所有会话、任意智能体共享的长期记忆（每行一条，格式建议 <code>- [日期] 内容</code>）。
         对话中会随系统提示词注入。
       </p>
-      <el-input v-model="spaceMemoryForm.content" type="textarea" :rows="14" placeholder="暂无内容，可在此沉淀空间级约定、关键决策与重要事实" />
+      <el-input v-model="spaceMemoryForm.content" type="textarea" :rows="14" placeholder="在此沉淀空间级约定、关键决策与重要事实" />
       <p v-if="spaceMemoryForm.path" class="space-memory-path">文件：{{ spaceMemoryForm.path }}</p>
     </template>
     <template #footer>
@@ -731,7 +712,7 @@
 import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
-  Plus, ChatDotRound, Star, StarFilled, EditPen, Delete, FolderOpened, Rank, ArrowRight, Close, Search, CaretRight, Timer, Memo, Tools, FolderChecked, DocumentChecked, Box, RefreshLeft, Monitor, Refresh, Promotion, Fold,
+  Plus, ChatDotRound, Star, StarFilled, EditPen, Delete, FolderOpened, Rank, ArrowRight, Close, Search, CaretRight, Memo, Tools, FolderChecked, Box, RefreshLeft, Monitor, Refresh, Fold,
 } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { getTaskType, isParentTaskType, getChildTaskTypes } from '@yan-zhi/shared';
@@ -767,26 +748,6 @@ const BROWSER_PAGE_SOURCE = CONV_SOURCE_BROWSER_PAGE;
 
 const router = useRouter();
 const route = useRoute();
-
-function openScheduledTasks(): void {
-  sideTab.value = 'chat';
-  void router.push('/scheduled-tasks');
-}
-
-function openPublishQueue(): void {
-  sideTab.value = 'chat';
-  void router.push('/publish-queue');
-}
-
-function openTaskBoard(): void {
-  sideTab.value = 'chat';
-  void router.push('/task-board');
-}
-
-function openAuditTimeline(): void {
-  sideTab.value = 'chat';
-  void router.push('/audit');
-}
 
 /**
  * 移动端抽屉与桌面折叠态是两套状态，同一个入口必须按当前外壳分派（2026-12-31 用户实报

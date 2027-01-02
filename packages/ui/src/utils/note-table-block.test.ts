@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { parseSyntax } from '@antv/infographic';
 import {
   addNoteColumn,
   addNoteRow,
-  buildNoteInfographicSyntax,
   deleteNoteColumn,
   deleteNoteRow,
   makeNoteTableData,
@@ -14,9 +12,11 @@ import {
   setNoteCell,
   setNoteChartKind,
   setNoteColumn,
+  setNotePieSeries,
   extractNoteChartBlocks,
   stripNoteChartBlocks,
 } from './note-table-block';
+import { buildNoteChartModel, buildNoteChartSvg } from './note-chart-svg';
 
 describe('note-table-block 可编辑表格与信息图数据', () => {
   it('默认表格 3 列 2 空行，序列化/反序列化可逆', () => {
@@ -56,28 +56,23 @@ describe('note-table-block 可编辑表格与信息图数据', () => {
     expect(parseNoteCellNumber('  ')).toBeNull();
   });
 
-  it('折线 / 柱状 / 饼图语法可被 AntV Infographic 真实解析器零错误解析', () => {
-    const base = makeNoteTableData('table');
-    const d = setNoteCell(setNoteCell(setNoteCell(base, 0, 0, '甲'), 0, 1, '12'), 0, 2, '8');
-    const d2 = setNoteCell(setNoteCell(setNoteCell(d, 1, 0, '乙'), 1, 1, '19'), 1, 2, '14');
-    for (const kind of ['line', 'bar', 'pie'] as const) {
-      const syntaxes = buildNoteInfographicSyntax(setNoteChartKind(d2, kind));
-      expect(syntaxes.length).toBe(kind === 'pie' ? 1 : 2);
-      for (const s of syntaxes) {
-        const parsed = parseSyntax(s);
-        expect(parsed.errors).toEqual([]);
-        expect(parsed.options.data?.items).toHaveLength(2);
-        expect(parsed.options.template).toContain('chart-');
-      }
-    }
-    expect(buildNoteInfographicSyntax(setNoteChartKind(d2, 'line')).some((s) => s.startsWith('infographic chart-line'))).toBe(true);
-    expect(buildNoteInfographicSyntax(setNoteChartKind(d2, 'bar')).some((s) => s.startsWith('infographic chart-column'))).toBe(true);
-    expect(buildNoteInfographicSyntax(setNoteChartKind(d2, 'pie'))[0]).toContain('chart-pie-donut');
+  it('饼图 / 环形图可切换系列并持久化，折线柱状识别全部数值列', () => {
+    const d = setNoteChartKind(makeNoteTableData('line'), 'pie');
+    const model = buildNoteChartModel(d);
+    expect(model.series.map((s) => s.col)).toEqual([1, 2]);
+    expect(model.pieIndex).toBe(1);
+    expect(model.pieValues.map((v) => v.value)).toEqual([12, 19, 15]);
+    const switched = setNotePieSeries(d, 2);
+    expect(buildNoteChartModel(switched).pieValues.map((v) => v.value)).toEqual([8, 14, 22]);
+    expect(parseNoteTableData(serializeNoteTableData(switched)).pieSeries).toBe(2);
+    expect(parseNoteTableData(serializeNoteTableData(setNoteChartKind(d, 'donut'))).chart).toBe('donut');
   });
 
-  it('空数值表不产出垃圾图表语法', () => {
-    expect(buildNoteInfographicSyntax(makeNoteTableData('table'))).toEqual([]);
-    expect(buildNoteInfographicSyntax(setNoteChartKind(makeNoteTableData('table'), 'pie'))).toEqual([]);
+  it('空数值表不产出垃圾图表', () => {
+    const empty = makeNoteTableData('table');
+    for (const kind of ['line', 'bar', 'pie', 'donut'] as const) {
+      expect(buildNoteChartSvg(setNoteChartKind(empty, kind))).toBe('');
+    }
   });
 
   it('插入围栏片段能被笔记块切分还原成 chart 块', () => {

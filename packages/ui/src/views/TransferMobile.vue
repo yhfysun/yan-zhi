@@ -30,7 +30,7 @@
             刷新
           </el-button>
         </div>
-        <div v-if="!sessions.length" class="tfm-empty">暂无传输</div>
+        <div v-if="!sessions.length" class="tfm-empty">还没有传输记录，从电脑发送文件后会显示在这里</div>
         <ul v-else class="tfm-list">
           <li v-for="s in sessions" :key="s.id">
             <div class="tfm-file-row">
@@ -166,7 +166,7 @@ onMounted(() => { void refresh(); });
   border: 1px solid var(--glass-border, var(--el-border-color-lighter));
   border-radius: 16px;
   background: var(--glass-bg, var(--el-bg-color));
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  box-shadow: var(--shadow-sm);
 }
 .tfm-card-head,
 .tfm-head {

@@ -755,6 +755,15 @@ export function getBrandKit(userId: string, projectId: string): BrandKit | null 
   return row ? mapKit(row) : null;
 }
 
+/** 列出当前用户的品牌包摘要，供视觉创作 BrandKit 下拉选择（只读）。 */
+export function listBrandKits(userId: string): Array<{ projectId: string; brandName: string; revision: number }> {
+  ensureBrandKitSchema();
+  const rows = db.prepare(
+    'SELECT project_id, brand_name, revision FROM brand_kit WHERE user_id = ? ORDER BY updated_at DESC',
+  ).all(userId) as Array<{ project_id: string; brand_name: string; revision: number }>;
+  return rows.map((r) => ({ projectId: r.project_id, brandName: r.brand_name, revision: r.revision }));
+}
+
 export function getBrandKitByWorkspace(userId: string, workspaceDir: string): BrandKit | null {
   const workspace = normalizeWorkspaceDir(workspaceDir);
   if (!workspace) return null;

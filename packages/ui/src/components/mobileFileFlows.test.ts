@@ -38,7 +38,7 @@ describe('移动端工作目录选择', () => {
   });
 
   it('+ 菜单点击工作目录会打开弹窗', () => {
-    expect(INPUT).toMatch(/showWorkspaceDir\s*=\s*true/);
+    expect(INPUT).toMatch(/showWorkspaceDir\.value\s*=\s*true/);
   });
 
   it('移动端选完目录不自动弹 Git 宽屏面板遮挡页面', () => {

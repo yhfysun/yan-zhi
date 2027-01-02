@@ -28,13 +28,13 @@
 
       <template v-else-if="widget.kind === 'chart'">
         <div v-if="loading" class="dwc-empty">取数中…</div>
-        <div v-else-if="!chartData || !chartData.points.length" class="dwc-empty">当前条件无数据</div>
+        <div v-else-if="!chartData || !chartData.points.length" class="dwc-empty">当前时间范围没有图表数据，试试扩大范围</div>
         <DataChart v-else :spec="chartSpec" :data="chartData" />
       </template>
 
       <template v-else-if="widget.kind === 'table'">
         <div v-if="loading" class="dwc-empty">取数中…</div>
-        <div v-else-if="!tableRows?.rows.length" class="dwc-empty">当前条件无数据</div>
+        <div v-else-if="!tableRows?.rows.length" class="dwc-empty">当前时间范围没有记录，试试扩大范围</div>
         <el-table v-else :data="tableRows.rows" size="small" height="100%" stripe>
           <el-table-column
             v-for="c in tableRows.columns"

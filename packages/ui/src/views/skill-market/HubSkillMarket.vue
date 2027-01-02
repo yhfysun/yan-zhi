@@ -58,7 +58,7 @@
           <el-tag v-else size="small" type="success">当前版本</el-tag>
         </article>
       </div>
-      <el-empty v-else description="暂无版本记录" :image-size="56" />
+      <el-empty v-else description="还没有版本记录，发布新版本后在此查看" :image-size="56" />
     </el-dialog>
   </PageFrame>
 </template>

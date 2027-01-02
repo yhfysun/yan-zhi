@@ -604,17 +604,35 @@ export function splitImportedQuestions(text: string): QuestionInput[] {
     const options = lines.slice(1).filter((l) => /^[A-Da-d][.、)]/.test(l)).map((l) => l.replace(/^[A-Da-d][.、)]\s*/, '').trim());
     const answerLine = lines.find((l) => /^答案[:：]/.test(l));
     const explanationLine = lines.find((l) => /^解析[:：]/.test(l));
+    const rubricLine = lines.find((l) => /^评分标准[:：]/.test(l));
+    const typeLine = lines.find((l) => /^题型[:：]/.test(l));
     const answerRaw = answerLine?.replace(/^答案[:：]\s*/, '').trim() ?? '';
+    const rawType = typeLine?.replace(/^题型[:：]\s*/, '').trim() ?? '';
     const letter = /^[A-Da-d]$/.exec(answerRaw)?.[0]?.toUpperCase();
-    const answer = options.length && letter ? String(letter.charCodeAt(0) - 65) : answerRaw || null;
+    const indexList = answerRaw.match(/\d+/g);
+    let kind: QuestionKind = 'fill';
+    let answer: unknown = answerRaw || null;
+    if (rawType.includes('主观') || rubricLine) {
+      kind = 'subjective';
+    } else if (options.length && (letter || (/^\d+([,，、\s]+\d+)*$/.test(answerRaw) && indexList))) {
+      const indexes = letter ? [letter.charCodeAt(0) - 65] : indexList!.map(Number);
+      const valid = indexes.every((n) => n >= 0 && n < options.length);
+      if (valid) {
+        kind = indexes.length > 1 ? 'multi' : 'single';
+        answer = kind === 'multi' ? indexes : indexes[0];
+      }
+    } else if (answerRaw === '对' || answerRaw === '错' || rawType.includes('判断')) {
+      kind = 'judge';
+      answer = answerRaw === '对' || answerRaw === '错' ? answerRaw : null;
+    }
     return {
       id: `imp_${index + 1}`,
-      kind: explanationLine ? 'subjective' : (options.length ? 'single' : 'fill'),
+      kind,
       stem,
       options,
       answer,
       explanation: explanationLine?.replace(/^解析[:：]\s*/, '').trim() ?? '',
-      rubric: '',
+      rubric: rubricLine?.replace(/^评分标准[:：]\s*/, '').trim() ?? '',
       knowledgeTags: [],
       difficulty: '基础',
     };

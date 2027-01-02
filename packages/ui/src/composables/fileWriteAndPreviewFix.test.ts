@@ -78,7 +78,8 @@ describe('① file_write 的路径必须由代码决定，不能靠模型传', (
     //   断言随即误报。搜完整分支头，语义正确且不再受无关插入影响。
     const i = code.indexOf('if (registry.has(toolName)) {');
     expect(i, '未找到内置工具执行分支').toBeGreaterThan(0);
-    const block = code.slice(i, i + 3000);
+    // 远程工作区分支插入后，artifactDirs 块距分支头超过 3000 字符，窗口放宽到 6500
+    const block = code.slice(i, i + 6500);
     // ★ 断言不能只看"出现过 artifactDirs 这个词"（注释/类型里都可能出现）——
     //  变异测试证明：删掉赋值 `const toolCtx = {... artifactDirs }` 后仍会 PASS。
     //  ⇒ 改成：① 确实调用了 resolveArtifactDirFor；② 确实把这个对象交给了 execute。

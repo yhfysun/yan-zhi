@@ -46,6 +46,7 @@ import { ElMessage } from 'element-plus';
 import { api, apiFetch } from '../api/client';
 import MarkdownPreview from '../components/code/MarkdownPreview.vue';
 import BlockNoteEditor from '../components/notes/BlockNoteEditor.vue';
+import EmptyState from '../components/common/EmptyState.vue';
 import NoteQuickCreate from '../components/notes/NoteQuickCreate.vue';
 import NoteTemplateStudio from '../components/notes/NoteTemplateStudio.vue';
 import NoteTemplateForm from '../components/notes/NoteTemplateForm.vue';
@@ -1628,7 +1629,7 @@ const isGuest = computed(() => !auth.isLoggedIn);
       </div>
       <div class="np-list">
         <template v-if="trashMode">
-          <div v-if="!trashNotes.length" class="np-empty">回收站为空</div>
+          <EmptyState v-if="!trashNotes.length" compact title="回收站为空" />
           <div v-for="n in trashNotes" :key="n.id" class="np-row is-trash">
             <div class="np-row-main">
               <div class="np-row-title">
@@ -1647,7 +1648,7 @@ const isGuest = computed(() => !auth.isLoggedIn);
         </template>
         <template v-else>
         <div v-if="loading" class="np-empty">加载中…</div>
-        <div v-else-if="!notes.length" class="np-empty">暂无笔记</div>
+        <EmptyState v-else-if="!notes.length" compact title="还没有笔记，点「新建笔记」开始记录" />
         <div
           v-for="n in notes"
           :key="n.id"
@@ -2234,7 +2235,7 @@ const isGuest = computed(() => !auth.isLoggedIn);
 }
 
 .np-primary {
-  min-height: 34px;
+  min-height: var(--ctl-h);
   padding: 0 12px;
   border: 1px solid var(--np-accent);
   border-radius: 7px;
@@ -2340,7 +2341,7 @@ const isGuest = computed(() => !auth.isLoggedIn);
 .np-quick-nav button {
   display: flex;
   min-width: 0;
-  min-height: 34px;
+  min-height: var(--ctl-h);
   align-items: center;
   justify-content: center;
   gap: 5px;
@@ -3163,7 +3164,7 @@ const isGuest = computed(() => !auth.isLoggedIn);
 
 .nr-actions button {
   display: inline-flex;
-  min-height: 38px;
+  min-height: var(--ctl-h);
   align-items: center;
   justify-content: center;
   gap: 5px;

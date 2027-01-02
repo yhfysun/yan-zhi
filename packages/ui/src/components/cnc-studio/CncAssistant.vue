@@ -21,7 +21,7 @@
 
     <div class="cnc-assistant__context">
       <span>当前对象</span>
-      <strong>{{ templateName }}</strong>
+      <strong :data-context="contextLine">{{ templateName }}</strong>
       <small>{{ contextLine }}</small>
     </div>
 
@@ -341,13 +341,69 @@ function insertContext(): void {
   min-width: 0;
 }
 
+/* 窄栏不堆大卡：上下文压成一行、建议卡 2×2 全可见、欢迎语压成一行，避免聊天区被裁只剩图标 */
 .cnc-assistant.is-compact .cnc-assistant__context {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px var(--space-3) 0;
+  padding: 5px 8px;
+}
+
+.cnc-assistant.is-compact .cnc-assistant__context span,
+.cnc-assistant.is-compact .cnc-assistant__context small {
   display: none;
 }
 
+.cnc-assistant.is-compact .cnc-assistant__context strong {
+  margin: 0;
+  font-size: 10px;
+}
+
+.cnc-assistant.is-compact .cnc-assistant__context strong::after {
+  content: ' · ' attr(data-context);
+  color: var(--color-text-tertiary);
+  font-weight: 400;
+}
+
 .cnc-assistant.is-compact .cnc-assistant__suggestions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   padding-top: 6px;
   padding-bottom: 6px;
+  overflow: visible;
+}
+
+.cnc-assistant.is-compact .cnc-assistant__suggestions button {
+  flex: initial;
+  min-width: 0;
+  min-height: 34px;
+  padding: 5px 7px;
+}
+
+.cnc-assistant.is-compact .cnc-assistant__suggestions small {
+  display: none;
+}
+
+.cnc-assistant.is-compact .cnc-assistant__welcome {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 10px;
+  text-align: left;
+}
+
+.cnc-assistant.is-compact .cnc-assistant__welcome svg {
+  display: none;
+}
+
+.cnc-assistant.is-compact .cnc-assistant__welcome strong {
+  font-size: 11px;
+}
+
+.cnc-assistant.is-compact .cnc-assistant__welcome span {
+  display: none;
 }
 
 .cnc-assistant__suggestions button:hover,

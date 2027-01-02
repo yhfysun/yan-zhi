@@ -60,7 +60,7 @@ function returnToLearning(): void {
 
 .visual-learning-context {
   display: flex;
-  min-height: 36px;
+  min-height: var(--ctl-h);
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -73,7 +73,7 @@ function returnToLearning(): void {
 }
 
 .visual-learning-context button {
-  min-height: 28px;
+  min-height: var(--ctl-h);
   padding: 0 10px;
   border: 1px solid color-mix(in srgb, var(--color-primary, #2f6d54) 28%, transparent);
   border-radius: 6px;

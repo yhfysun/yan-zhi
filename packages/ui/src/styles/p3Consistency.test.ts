@@ -38,6 +38,10 @@ describe('P3-① 暗色硬编码', () => {
       '/components/FilePreview.vue',  // HTML 预览 iframe 必须白底
       '/views/RemoteControl.vue',     // 主机二维码留白
       '/views/Settings.vue',          // 连接二维码留白
+      // 内容层白底（画布/纸张/iframe 视口，2027-01-02 重构收编）
+      '/components/notes/NoteDrawPad.vue',           // 手绘画板：纸面必须白底
+      '/components/office/OfficeTemplateDialog.vue', // 模板纸张预览缩略图（模拟 A4 纸面）
+      '/views/plugin/UiDesignWorkbench.vue',         // 设计稿 iframe 视口必须白底
       // 学习模式沉浸台（docs/学习模式设计准则.md §4：深色外层 + 独立浅色阅读纸面，学习页 light-first）
       '/components/learning/culture/AnnotationDrawer.vue',
       '/components/learning/culture/CoupletBoard.vue',

@@ -204,7 +204,7 @@
             </div>
           </div>
         </div>
-        <el-empty v-else description="暂无历史版本" :image-size="64" />
+        <el-empty v-else description="还没有历史版本，保存修改后会记录在这里" :image-size="64" />
       </el-tab-pane>
     </el-tabs>
   </article>

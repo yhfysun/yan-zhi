@@ -374,7 +374,7 @@ const activeProjectTitle = computed(() =>
   || (activeProjectId.value ? '未命名项目' : '未归属资源'));
 
 watch([activeProjectId, activeProjectTitle], ([id, title]) => {
-  setWorkbenchContext('shop', id ? { label: '项目', value: title } : null);
+  setWorkbenchContext('shop', id ? { label: '项目', value: title } : null, chatStore.currentConvId);
 }, { immediate: true });
 
 function armShopProjectContext(projectId: string): void {

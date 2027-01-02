@@ -146,4 +146,42 @@ describe('成长守护 · 完整闭环与隔离', () => {
     const miss = (await api('/knowledge/不存在的恐龙知识点/v2-course')).data.data;
     expect(miss).toBeNull();
   });
+
+  it('一次性配对码可绑定设备且兑换后立即失效', async () => {
+    const child = (await api('/children', 'POST', { name: '小亮' })).data.data;
+    const pair = (await api(`/children/${child.id}/pair-code`, 'POST', {})).data.data;
+    expect(pair.uri).toContain(`code=${pair.code}`);
+    const redeem = await api('/pair/redeem', 'POST', {
+      code: pair.code.toLowerCase(), deviceId: 'dev-guardian-1', name: '客厅平板', platform: 'android', capabilityLevel: 2,
+    });
+    expect(redeem.status).toBe(200);
+    expect(redeem.data.data.childId).toBe(child.id);
+    expect(redeem.data.data.device.deviceId).toBe('dev-guardian-1');
+    const reuse = await api('/pair/redeem', 'POST', { code: pair.code, deviceId: 'dev-other' });
+    expect(reuse.status).toBe(400);
+    expect(reuse.data.error).toContain('过期');
+  });
+
+  it('文件直传解析题目、格式白名单与特殊日程规则生效', async () => {
+    const child = (await api('/children', 'POST', { name: '小文' })).data.data;
+    const csv = '1. 3+4=?\nA. 6\nB. 7\n答案：1\n解析：三加四等于七\n';
+    const parsed = await api(`/children/${child.id}/questions/parse-file`, 'POST', {
+      fileName: 'math.txt', base64: Buffer.from(csv, 'utf8').toString('base64'),
+    });
+    expect(parsed.status).toBe(200);
+    expect(parsed.data.data.questions.length).toBe(1);
+    expect(parsed.data.data.issues).toEqual([]);
+    const badExt = await api(`/children/${child.id}/questions/parse-file`, 'POST', {
+      fileName: 'evil.exe', base64: Buffer.from('x').toString('base64'),
+    });
+    expect(badExt.status).toBe(400);
+    expect(badExt.data.error).toContain('不支持');
+
+    const today = new Date();
+    const key = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    await api(`/children/${child.id}/rule`, 'PUT', { calendar: { examDays: [key] }, pin: PIN });
+    const state = (await api(`/children/${child.id}/state`)).data.data;
+    expect(state.entitlement.status).toBe('locked');
+    expect(state.entitlement.reason).toContain('考试日');
+  });
 });

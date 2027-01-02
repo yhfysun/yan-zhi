@@ -64,6 +64,12 @@
       "modes": ["office", "learning", "visual-learning"],
       "plugins": ["office-core", "learning-mode", "visual-learning-mode", "remote-control", "skins"]
     },
+    "guardian": {
+      "label": "成长守护专版（手机 / 平板 / 电视）",
+      "desc": "只带办公基座 + 学习 + 视觉学习，含成长守护单步答题台、离线 TTS 与原生守护插件；用于孩子端分发",
+      "modes": ["office", "learning", "visual-learning"],
+      "plugins": ["office-core", "learning-mode", "visual-learning-mode", "remote-control", "skins"]
+    },
     "dev": {
       "label": "开发专版（手机）",
       "desc": "只带办公基座 + 开发模式（Git 资源管理器是桌面能力，不进手机包）",

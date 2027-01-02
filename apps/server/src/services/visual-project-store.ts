@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS visual_project (
   brief_json TEXT NOT NULL DEFAULT '{}',
   selected_asset_ids_json TEXT NOT NULL DEFAULT '[]',
   current_plan_id TEXT,
+  category TEXT NOT NULL DEFAULT 'image',
+  status TEXT NOT NULL DEFAULT 'draft',
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -82,6 +84,12 @@ export function ensureVisualProjectSchema(): void {
     if (!projectCols.some((c) => c.name === 'current_plan_id')) {
       db.exec(`ALTER TABLE visual_project ADD COLUMN current_plan_id TEXT`);
     }
+    if (!projectCols.some((c) => c.name === 'category')) {
+      db.exec(`ALTER TABLE visual_project ADD COLUMN category TEXT NOT NULL DEFAULT 'image'`);
+    }
+    if (!projectCols.some((c) => c.name === 'status')) {
+      db.exec(`ALTER TABLE visual_project ADD COLUMN status TEXT NOT NULL DEFAULT 'draft'`);
+    }
   } catch { /* 表刚建好时列已存在 */ }
   schemaReady = true;
 }
@@ -112,6 +120,8 @@ interface ProjectRow {
   brief_json: string;
   selected_asset_ids_json: string;
   current_plan_id: string | null;
+  category: string;
+  status: string;
   created_at: number;
   updated_at: number;
 }
@@ -156,6 +166,8 @@ function toProject(row: ProjectRow): VisualProject {
     brief: parseJson(row.brief_json, { sellingPoints: [] }),
     selectedAssetIds: parseJson<string[]>(row.selected_asset_ids_json, []),
     ...(row.current_plan_id ? { currentPlanId: row.current_plan_id } : {}),
+    category: row.category || 'image',
+    status: row.status || 'draft',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -197,6 +209,8 @@ export function createVisualProject(input: {
   brandRevision?: number;
   brief: VisualProject['brief'];
   existingConversationId?: string;
+  category?: string;
+  status?: string;
 }): VisualProject {
   ensureVisualProjectSchema();
   const now = Date.now();
@@ -211,12 +225,14 @@ export function createVisualProject(input: {
   db.prepare(
     `INSERT INTO visual_project (
       id, user_id, project_conversation_id, name, workspace_dir, brand_kit_project_id,
-      brand_revision, brief_json, selected_asset_ids_json, current_plan_id, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      brand_revision, brief_json, selected_asset_ids_json, current_plan_id,
+      category, status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id, input.userId, conversationId, input.name,
     input.workspaceDir || null, input.brandKitProjectId || null,
-    input.brandRevision ?? null, JSON.stringify(input.brief || { sellingPoints: [] }), '[]', null, now, now,
+    input.brandRevision ?? null, JSON.stringify(input.brief || { sellingPoints: [] }), '[]', null,
+    input.category || 'image', input.status || 'draft', now, now,
   );
   return getVisualProject(id, input.userId)!;
 }

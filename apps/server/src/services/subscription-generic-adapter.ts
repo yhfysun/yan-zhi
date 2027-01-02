@@ -16,6 +16,25 @@ import { db } from '../db.js';
 import { encrypt, decrypt } from '../utils/crypto.js';
 import { syncCodexModels } from './subscription-store.js';
 import type { SubscriptionStreamInput } from './subscription-adapters.js';
+import {
+  TENCENT_BACKEND,
+  TENCENT_CHAT_BASE_URL,
+  TENCENT_CONFIG_USER_AGENT,
+  isTencentSubscriptionPresetKey,
+} from './subscription-tencent-protocol.js';
+
+/**
+ * 腾讯系聊天基址规范化：历史落库的 baseUrl 是 https://copilot.tencent.com，
+ * 但官方聊天端点是 /v2/chat/completions（直接拼 /chat/completions 会返回 HTML 首页 200，
+ * 被 SSE 解析器当成"空流/上游中断"）。新接入与旧库都经此唯一出口收口。
+ */
+export function resolveChatBaseUrl(baseUrl: string, presetKey?: string | null): string {
+  const clean = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (isTencentSubscriptionPresetKey(presetKey) && clean === TENCENT_BACKEND) {
+    return TENCENT_CHAT_BASE_URL;
+  }
+  return clean;
+}
 
 export interface GenericSubscriptionProviderMeta {
   presetKey: string;
@@ -175,13 +194,15 @@ function loadGenericCredential(userId: string, platformId: string, presetKey: st
 /** OpenAI Chat Completions SSE → ChatChunk（单凭据，无账号池） */
 export async function* streamGenericSubscriptionChat(input: SubscriptionStreamInput): AsyncIterable<ChatChunk> {
   const cred = loadGenericCredential(input.userId, input.platformId, input.presetKey);
-  const response = await fetch(`${cred.baseUrl}/chat/completions`, {
+  const isTencent = isTencentSubscriptionPresetKey(input.presetKey);
+  const response = await fetch(`${resolveChatBaseUrl(cred.baseUrl, input.presetKey)}/chat/completions`, {
     method: 'POST',
     headers: {
       authorization: `Bearer ${cred.apiKey}`,
       accept: 'text/event-stream',
       'content-type': 'application/json',
       ...(cred.headers || {}),
+      ...(isTencent ? { 'user-agent': TENCENT_CONFIG_USER_AGENT } : {}),
     },
     body: JSON.stringify({
       model: input.model,
@@ -195,7 +216,11 @@ export async function* streamGenericSubscriptionChat(input: SubscriptionStreamIn
     }),
     signal: input.options?.signal,
   });
-  if (!response.ok || !response.body) {
+  const contentType = String(response.headers?.get?.('content-type') || '');
+  // ★ 上游可能以 HTTP 200 返回 HTML 首页而非 SSE（例如端点拼错），
+  //   旧逻辑只判 response.ok → 静默产出空流、被上层误报为"上游输出被提前中断"。
+  const notSse = !!contentType && !/text\/event-stream/i.test(contentType);
+  if (!response.ok || !response.body || notSse) {
     const text = await response.text().catch(() => '');
     let code = '';
     try {
@@ -204,7 +229,9 @@ export async function* streamGenericSubscriptionChat(input: SubscriptionStreamIn
     } catch { /* 非 JSON 错误体 */ }
     const error = new LlmUpstreamError(
       response.status,
-      `${input.presetKey} 请求失败：HTTP ${response.status} ${response.statusText}${text ? ` ${text.slice(0, 300)}` : ''}`,
+      `${input.presetKey} 请求失败：HTTP ${response.status} ${response.statusText}`
+        + (notSse ? `（返回 ${contentType}，非 SSE 流）` : '')
+        + (text ? ` ${text.slice(0, 300)}` : ''),
       code,
     );
     const retryAfter = Number(response.headers?.get?.('retry-after') || 0);

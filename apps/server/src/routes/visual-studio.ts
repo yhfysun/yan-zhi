@@ -6,6 +6,7 @@
  */
 import { Router, type Request, type Response } from 'express';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { authMiddleware } from '../auth.js';
 import { db } from '../db.js';
@@ -13,7 +14,7 @@ import { executeApiTool } from '../mcp/api-tool-executor.js';
 import { resolveArtifactDirFor } from '../services/artifact-dir.js';
 import { streamAdapterFile } from '../services/platform-files.js';
 import { guessMime } from '../utils/mime.js';
-import { getBrandKit, getBrandKitByWorkspace, upsertBrandKit } from '../services/brand-kit.js';
+import { getBrandKit, getBrandKitByWorkspace, listBrandKits, upsertBrandKit } from '../services/brand-kit.js';
 import { probeComfyui } from '../services/comfyui-client.js';
 import { buildVisualModuleImageMap, recordVisualAsset, rejectVisualAsset, selectVisualAsset } from '../services/visual-assets.js';
 import { buildVisualVideoHandoff, exportVisualPresentationToPptx } from '../services/visual-delivery.js';
@@ -41,9 +42,13 @@ function err(res: Response, code: number, message: string) {
 
 /** 当前账号真实可用媒体能力（只读，不假定任何模型可用）。 */
 async function resolveMediaCapabilities(userId: string): Promise<VisualMediaCapabilities> {
+  // 与 executeApiTool#resolveMediaPlatform 同一可见性闸门：平台 llm_enabled=0 时
+  // 不能报「生图可用」，否则能力探测与真实执行口径漂移。
   const rows = db.prepare(
     `SELECT m.id, m.model_id, m.alias, m.platform_id, m.type, m.enabled
-     FROM model m WHERE m.user_id = ? AND m.enabled = 1 AND m.visible = 1 ORDER BY m.priority DESC`,
+     FROM model m JOIN platform p ON p.id = m.platform_id
+     WHERE m.user_id = ? AND m.enabled = 1 AND m.visible = 1 AND p.llm_enabled = 1
+     ORDER BY m.priority DESC`,
   ).all(userId) as Array<{ id: string; model_id: string; alias: string | null; platform_id: string; type: string }>;
   const image = rows.find((r) => r.type === 'image');
   const probe = await probeComfyui().catch(() => ({ status: 'not_connected' as const }));
@@ -67,6 +72,10 @@ router.get('/templates', (_req: Request, res: Response) => {
 });
 
 // ── BrandKit 共享出口（不依赖 shop-ops 插件） ──────────────────────────────
+router.get('/brand-kits', (req: Request, res: Response) => {
+  return res.json({ data: listBrandKits(uid(req)) });
+});
+
 router.get('/brand-kits/by-workspace', (req: Request, res: Response) => {
   const workspaceDir = String(req.query.workspaceDir || '').trim();
   if (!workspaceDir) return err(res, 400, '缺少 workspaceDir');
@@ -187,6 +196,19 @@ router.post('/projects/:id/plan', async (req: Request, res: Response) => {
     capabilities,
   });
   if (result.errors.length) return err(res, 400, result.errors.join('；'));
+  // 项目级选中资产继承到新方案的未绑定模块，避免重编译后原图绑定丢失。
+  const selectedIds = project.selectedAssetIds.length
+    ? project.selectedAssetIds
+    : listVisualAssets(project.id).filter((a) => a.status === 'selected').map((a) => a.id);
+  if (selectedIds.length) {
+    let cursor = 0;
+    for (const mod of result.plan.modules) {
+      if (mod.assetSlots.some((s) => s.selectedAssetId) || cursor >= selectedIds.length) continue;
+      const slot = mod.assetSlots[0];
+      if (slot) slot.selectedAssetId = selectedIds[cursor++];
+      else mod.assetSlots.push({ id: `${mod.id}-image`, role: 'module-image', selectedAssetId: selectedIds[cursor++] });
+    }
+  }
   saveVisualPlan(project.id, result.plan, 'draft');
   saveVisualPlanCalls(result.plan.id, result.calls);
   updateVisualProject(project.id, uid(req), {
@@ -252,7 +274,21 @@ router.post('/projects/:id/assets', async (req: Request, res: Response) => {
   const body = req.body || {};
   if (body.action === 'select') {
     const asset = selectVisualAsset(String(body.assetId || ''), project.id);
-    return asset ? res.json({ data: asset }) : err(res, 404, '资产不存在');
+    if (!asset) return err(res, 404, '资产不存在');
+    // 绑定选中资产到当前计划的首个未绑定模块，使确定性渲染直接使用真实原图/交付图。
+    const plan = project.currentPlanId ? getVisualPlan(project.currentPlanId, project.id) : null;
+    if (plan && plan.modules.length) {
+      const mod = plan.modules.find((m) => !m.assetSlots.some((s) => s.selectedAssetId)) || plan.modules[0];
+      const slot = mod.assetSlots[0];
+      if (slot) slot.selectedAssetId = asset.id;
+      else mod.assetSlots.push({ id: `${mod.id}-image`, role: 'module-image', selectedAssetId: asset.id });
+      saveVisualPlan(project.id, plan, getVisualPlanStatus(plan.id) || 'draft');
+    }
+    // 同步项目级选中资产，保证重编译方案后绑定不丢。
+    updateVisualProject(project.id, userId, {
+      selectedAssetIds: [...new Set([...project.selectedAssetIds, asset.id])],
+    });
+    return res.json({ data: asset });
   }
   if (body.action === 'reject') {
     const asset = rejectVisualAsset(String(body.assetId || ''), project.id, body.reason ? String(body.reason) : undefined);
@@ -262,20 +298,31 @@ router.post('/projects/:id/assets', async (req: Request, res: Response) => {
   if (!filePath || !path.isAbsolute(filePath) || !fs.existsSync(filePath)) {
     return err(res, 400, '请传入存在且为本机绝对路径的图片');
   }
+  // 外部图片复制到项目 uploads 目录再登记，保证预览放行且不依赖用户原路径长期存在。
+  const allowedRoots = (['upload', 'intermediate', 'deliverable'] as const)
+    .map((category) => path.resolve(resolveArtifactDirFor({ conversationId: project.projectConversationId, category }).dir));
+  let finalPath = path.resolve(filePath);
+  if (!allowedRoots.some((root) => finalPath !== root && finalPath.startsWith(`${root}${path.sep}`))) {
+    const uploads = resolveArtifactDirFor({ conversationId: project.projectConversationId, category: 'upload' }).dir;
+    await fsp.mkdir(uploads, { recursive: true });
+    const safe = path.basename(filePath).replace(/[^A-Za-z0-9._\u4e00-\u9fa5-]/g, '_').slice(0, 80);
+    finalPath = path.join(uploads, `${Date.now()}-${safe}`);
+    await fsp.copyFile(filePath, finalPath);
+  }
   const asset = await recordVisualAsset({
     projectId: project.id,
     userId,
     kind: 'source',
     role: body.role === 'reference' ? 'reference' : 'product',
     operation: 'upload',
-    filePath,
-    name: body.name ? String(body.name) : path.basename(filePath),
+    filePath: finalPath,
+    name: body.name ? String(body.name) : path.basename(finalPath),
     sourceLicense: body.sourceLicense ? String(body.sourceLicense) : undefined,
     sourceUrl: body.sourceUrl ? String(body.sourceUrl) : undefined,
   });
   if (project.brief && !project.brief.sourceImagePath) {
     updateVisualProject(project.id, userId, {
-      brief: { ...project.brief, sourceImagePath: filePath },
+      brief: { ...project.brief, sourceImagePath: finalPath },
     });
   }
   return res.status(201).json({ data: asset });
@@ -397,7 +444,9 @@ router.get('/projects/:id/assets/:assetId/file', async (req: Request, res: Respo
   if (!asset?.filePath || asset.status === 'failed') return err(res, 404, '资产文件不存在');
   const resolved = path.resolve(asset.filePath);
   const roots = [
-    resolveArtifactDirFor({ conversationId: project.projectConversationId, category: 'deliverable' }).dir,
+    ...(['upload', 'intermediate', 'deliverable'] as const).map((category) =>
+      resolveArtifactDirFor({ conversationId: project.projectConversationId, category }).dir),
+    // 局部重绘输出落在全局中间目录（drama-image-derivations），与短剧共用预览白名单。
     resolveArtifactDirFor({ category: 'intermediate' }).dir,
   ].map((r) => path.resolve(r));
   if (!roots.some((root) => resolved !== root && resolved.startsWith(`${root}${path.sep}`))) {

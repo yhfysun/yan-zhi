@@ -53,7 +53,12 @@
       </article>
 
       <!-- C 类通用 OpenAI 兼容渠道：端点/凭据显式提供 -->
-      <article v-for="p in providers" :key="p.presetKey" class="provider-card">
+      <article
+        v-for="p in providers"
+        :key="p.presetKey"
+        :ref="(el) => setCardRef(p.presetKey, el)"
+        :class="['provider-card', { 'is-focused': props.focusPresetKey === p.presetKey }]"
+      >
         <div class="provider-head">
           <div class="provider-name">
             <strong>{{ p.displayName }}</strong>
@@ -89,6 +94,14 @@
             </el-button>
           </div>
         </div>
+        <div
+          v-if="isTencent(p.presetKey) && tencentPolling && tencentAuthPlatform === p.presetKey"
+          class="polling-line"
+          role="status"
+        >
+          <span class="polling-dot"></span>
+          等待官方授权页完成登录，成功后自动同步模型与额度
+        </div>
         <div v-if="formFor === p.presetKey" class="provider-form">
           <el-input v-model="formBaseUrl" placeholder="OpenAI 兼容基础地址（如 https://... ，/chat/completions 自动拼接）" />
           <el-input v-model="formApiKey" type="password" show-password placeholder="订阅凭据 / API Key（加密保存）" />
@@ -116,13 +129,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { nextTick, onUnmounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api/client';
 import { usePlatformStore } from '../stores';
 
 const props = defineProps<{
   modelValue: boolean;
+  focusPresetKey?: string;
 }>();
 
 const emit = defineEmits<{
@@ -132,6 +146,12 @@ const emit = defineEmits<{
 }>();
 
 const store = usePlatformStore();
+const cardRefs = new Map<string, HTMLElement>();
+
+function setCardRef(key: string, el: any): void {
+  if (el) cardRefs.set(key, el);
+  else cardRefs.delete(key);
+}
 
 interface GenericProviderState {
   presetKey: string;
@@ -155,7 +175,19 @@ const tencentLocal = ref<TencentLocalStatus | null>(null);
 const importing = ref('');
 const tencentAuthStarting = ref('');
 const tencentAuthAttempt = ref('');
+const tencentAuthPlatform = ref('');
+const tencentPolling = ref(false);
 let tencentAuthTimer: ReturnType<typeof setTimeout> | null = null;
+
+function stopTencentPolling(): void {
+  if (tencentAuthTimer) clearTimeout(tencentAuthTimer);
+  tencentAuthTimer = null;
+  tencentAuthAttempt.value = '';
+  tencentAuthPlatform.value = '';
+  tencentPolling.value = false;
+}
+
+onUnmounted(stopTencentPolling);
 
 // ── C 类通用渠道：接入表单 ──
 const formFor = ref('');
@@ -315,6 +347,7 @@ async function startTraeAuth(): Promise<void> {
 async function startTencentDeviceAuth(presetKey: string): Promise<void> {
   const platform = presetKey === 'codebuddy-subscription' ? 'codebuddy' : 'workbuddy';
   tencentAuthStarting.value = presetKey;
+  stopTencentPolling();
   try {
     const result = await api.post<{ attemptId: string; authUrl: string }>(
       '/subscriptions/generic/tencent/auth/start',
@@ -324,6 +357,8 @@ async function startTencentDeviceAuth(presetKey: string): Promise<void> {
     const popup = window.open(result.data.authUrl, '_blank', 'noopener,noreferrer');
     if (!popup) ElMessage.warning('浏览器阻止了授权窗口，请允许弹窗后重试');
     tencentAuthAttempt.value = result.data.attemptId;
+    tencentAuthPlatform.value = presetKey;
+    tencentPolling.value = true;
     void pollTencentDeviceAuth();
   } finally {
     tencentAuthStarting.value = '';
@@ -337,15 +372,17 @@ async function pollTencentDeviceAuth(): Promise<void> {
     `/subscriptions/generic/tencent/auth/${attempt}`,
   );
   if ('error' in result) {
-    tencentAuthAttempt.value = '';
+    stopTencentPolling();
     ElMessage.error(result.error);
     return;
   }
   if (result.data.status === 'pending') {
-    if (tencentAuthAttempt.value === attempt) tencentAuthTimer = setTimeout(pollTencentDeviceAuth, 1500);
+    if (tencentAuthAttempt.value === attempt && tencentPolling.value) {
+      tencentAuthTimer = setTimeout(pollTencentDeviceAuth, 1500);
+    }
     return;
   }
-  tencentAuthAttempt.value = '';
+  stopTencentPolling();
   if (result.data.status === 'success') {
     ElMessage.success('腾讯官方授权成功，模型目录已同步');
     await loadProviders();
@@ -400,9 +437,6 @@ function close(): void {
   }
   stopTraePolling();
   traeAttemptId.value = '';
-  if (tencentAuthTimer) clearTimeout(tencentAuthTimer);
-  tencentAuthTimer = null;
-  tencentAuthAttempt.value = '';
   formFor.value = '';
   formApiKey.value = '';
 }
@@ -411,13 +445,17 @@ function formatTime(value?: number): string {
   return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '';
 }
 
-watch(() => props.modelValue, (open) => {
+watch(() => props.modelValue, async (open) => {
   if (!open) {
     close();
     return;
   }
-  void loadProviders();
+  await loadProviders();
   void loadTencentLocal();
+  if (open && props.focusPresetKey) {
+    await nextTick();
+    cardRefs.get(props.focusPresetKey || '')?.scrollIntoView({ block: 'nearest' });
+  }
 }, { immediate: true });
 </script>
 
@@ -428,6 +466,7 @@ watch(() => props.modelValue, (open) => {
   background: var(--glass-bg); padding: 12px 14px;
   display: flex; flex-direction: column; gap: 10px;
 }
+.provider-card.is-focused { border-color: var(--color-primary); }
 .provider-head {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
 }

@@ -52,6 +52,11 @@
             <el-icon><Refresh /></el-icon>
           </el-button>
         </el-tooltip>
+        <el-tooltip content="Git 插件设置" placement="bottom">
+          <el-button size="small" text @click="router.push('/git-explorer/settings')">
+            <el-icon><Setting /></el-icon>
+          </el-button>
+        </el-tooltip>
       </div>
 
       <div v-if="!repo" class="gx-empty">
@@ -291,7 +296,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   Refresh, RefreshLeft, RefreshRight, Sort, ArrowDown, Connection, Document,
-  CaretRight, CaretBottom, WarningFilled, Delete, FolderOpened, FolderAdd,
+  CaretRight, CaretBottom, WarningFilled, Delete, FolderOpened, FolderAdd, Setting,
 } from '@element-plus/icons-vue';
 import { useGitStore, probeGitRepo, shouldSkipGitRead, type GitNumstatEntry, type GitAheadBehind } from '../../stores/git';
 import GitDiffViewer from '../../components/chat/GitDiffViewer.vue';

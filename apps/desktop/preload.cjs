@@ -66,6 +66,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 运行形态（共享服务页门控）：壳模式 / 有本机后端（完整版与 dev）
   isShellMode: IS_SHELL_MODE,
   hasLocalBackend: HAS_LOCAL_BACKEND,
+  // 原生右键菜单（2027-01-02）：renderer 传受限 items，主进程弹系统菜单并回传选中 id
+  contextMenu: {
+    show: (payload) => ipcRenderer.invoke('context-menu:show', payload || {}),
+  },
   // 共享服务（2026-11-08）：multi 模式切换 + 导出壳安装包
   sharedServer: {
     info: () => ipcRenderer.invoke('shared-server:info'),

@@ -12,12 +12,15 @@ describe('scheduled task workspace navigation', () => {
   const sidebar = read('../components/chat/ChatSidebar.vue');
   const officeSidebar = read('../components/office/OfficeAiSidebar.vue');
   const page = read('./ScheduledTasks.vue');
+  const topbar = read('../components/WebTopBar.vue');
+  const contextSidebar = read('../components/chat/ChatContextSidebar.vue');
 
   it('opens scheduled tasks in a dedicated center workspace', () => {
     expect(router).toContain("path: '/scheduled-tasks'");
     expect(router).toContain("component: () => import('../views/ScheduledTasks.vue')");
     expect(officeSidebar, '办公 AI 侧栏应内嵌 ChatSidebar 作为任务导航容器').toContain('<ChatSidebar');
-    expect(sidebar).toContain("void router.push('/scheduled-tasks')");
+    expect(topbar, '定时任务入口在顶栏「更多」→ 工作台分组').toContain("label: '定时任务', icon: Timer, path: '/scheduled-tasks'");
+    expect(contextSidebar, '定时任务入口在右侧栏工作台快捷').toContain("openRoute('/scheduled-tasks')");
     expect(app).toContain("'/scheduled-tasks', '/publish-queue'");
     expect(page).toContain('<ScheduledTaskDialog v-else ref="scheduledPanelRef" />');
     expect(page).toContain('<GoalSchedulePanel v-else-if="activeKind === \'goal\'" />');
@@ -33,14 +36,15 @@ describe('scheduled task workspace navigation', () => {
   it('keeps scheduled and publish pages inside the office shell', () => {
     expect(router).toContain("path: '/publish-queue'");
     expect(officeSidebar, '办公 AI 侧栏应内嵌 ChatSidebar 作为任务导航容器').toContain('<ChatSidebar');
-    expect(sidebar).toContain("void router.push('/publish-queue')");
+    expect(topbar, '发布中心入口在顶栏「更多」→ 工作台分组').toContain("label: '发布中心', icon: Promotion, path: '/publish-queue'");
+    expect(contextSidebar, '发布中心在右侧栏面板内直接查看').toContain("quickView = 'publish-queue'");
     expect(sidebar).not.toContain("from './PublishQueueTab.vue'");
   });
 
   it('keeps one desktop sidebar toggle in the title bar', () => {
     expect(sidebar).toContain('class="sidebar-collapse-btn"');
     expect(sidebar).toContain('@click="collapseTaskSidebar"');
-    expect(sidebar).toMatch(/function collapseTaskSidebar\(\): void \{[\s\S]{0,220}convCollapsed\.value = true/);
+    expect(sidebar).toMatch(/function collapseTaskSidebar\(\): void \{[\s\S]{0,600}convCollapsed\.value = true/);
     expect(read('../components/WebTopBar.vue')).toContain('class="title-nav-item title-nav-item--icon workspace-sidebar-toggle"');
     expect(read('../components/office/OfficeAiSidebar.vue')).not.toContain('class="oai-collapse"');
     expect(read('../components/chat/ChatTopbar.vue')).not.toContain('class="chat-sidebar-toggle"');

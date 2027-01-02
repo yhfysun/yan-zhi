@@ -57,7 +57,16 @@
     <!-- =========================================================
          ▍ 03 · MAIN GRID 两栏：左 = AUTHORIZE / PULSE，右 = 工作区
          ========================================================= -->
-    <div class="sec-grid">
+    <SplitPane
+      class="sec-grid"
+      storage-key="sec-left-rail"
+      :default-size="280"
+      :min="200"
+      :max="480"
+      collapsible
+      aria-label="调整授权区与工作区宽度"
+    >
+      <template #first>
       <!-- ============ 左栏 ============ -->
       <aside class="sec-col-left">
         <!-- 任务段（决策 13 / 5f.5）：多模式共享会话列表，授权/资产之上 -->
@@ -65,6 +74,7 @@
           <TaskListSection
             :space-id="null"
             :active-conv-id="secConvId"
+            :compact-empty="true"
             :on-open="openSecConversation"
             :on-new="newSecConversation"
           />
@@ -94,7 +104,7 @@
               </div>
             </div>
             <div v-if="!scopes.length" class="sec-empty sec-empty-sm">
-              未登记授权目标。扫描前必须先登记——本模块仅用于自有资产或已授权目标。
+              <EmptyState compact title="未登记授权目标。扫描前必须先登记——本模块仅用于自有资产或已授权目标。" />
             </div>
           </div>
         </section>
@@ -113,12 +123,37 @@
               <span class="sec-pulse-tool">{{ a.tool }}</span>
               <span class="sec-pulse-msg">{{ a.message }}</span>
             </div>
-            <div v-if="!audit.length" class="sec-empty sec-empty-sm">暂无审计记录</div>
+            <div v-if="!audit.length" class="sec-empty sec-empty-sm"><EmptyState compact title="暂无审计记录，执行授权范围内的操作后会落在这里" /></div>
           </div>
           <button class="sec-pulse-more" @click="tab = 'review'">查看全部审计 →</button>
         </section>
+
+        <!-- 快捷引导：把常用动作收口到一屏，避免空态留白 -->
+        <section class="sec-frame sec-frame-guide">
+          <header class="sec-frame-head">
+            <span class="sec-num">04</span>
+            <span class="sec-frame-title">START</span>
+            <span class="sec-frame-hint">快速开始</span>
+          </header>
+          <div class="sec-guide-list">
+            <button type="button" class="sec-guide-row" @click="showAdd = true">
+              <b>登记授权目标</b><span>扫描前先登记自有资产</span>
+            </button>
+            <button type="button" class="sec-guide-row" @click="newSecConversation">
+              <b>新建安全任务</b><span>开启独立会话与审计</span>
+            </button>
+            <button type="button" class="sec-guide-row" @click="openPlaybookMarket">
+              <b>浏览剧本市场</b><span>复用标准核查流程</span>
+            </button>
+            <button type="button" class="sec-guide-row" @click="tab = 'review'">
+              <b>查看审计记录</b><span>追溯每次工具调用</span>
+            </button>
+          </div>
+        </section>
       </aside>
 
+      </template>
+      <template #second>
       <!-- ============ 右栏 ============ -->
       <section class="sec-col-right">
         <!-- 命令模式（lead=human）：现有扫描控制台原样保留（任务 8.2），v-show 保活不卸载 -->
@@ -485,7 +520,7 @@
                   <div v-if="f.remediation" class="sec-finding-fix">↳ {{ f.remediation }}</div>
                 </div>
               </div>
-              <div v-if="!findings.length" class="sec-empty">暂无发现项。</div>
+              <div v-if="!findings.length" class="sec-empty"><EmptyState compact title="当前范围内没有发现项，可调整扫描范围后重试" /></div>
             </div>
           </article>
         </div>
@@ -506,7 +541,7 @@
                 <code class="sec-audit-target">{{ a.target || '-' }}</code>
                 <span class="sec-audit-msg">{{ a.message }}</span>
               </div>
-              <div v-if="!audit.length" class="sec-empty">暂无审计记录。</div>
+              <div v-if="!audit.length" class="sec-empty"><EmptyState compact title="暂无审计记录，执行授权范围内的操作后会落在这里" /></div>
             </div>
           </article>
         </div>
@@ -551,7 +586,9 @@
                   <span class="sec-exp-note">批准后才会进入后续任务的系统提示词。</span>
                 </div>
               </div>
-              <div v-if="!expPending.length" class="sec-empty sec-empty-sm">没有待审经验。安全助手在任务收尾时可以用 /experience propose 提交。</div>
+              <div v-if="!expPending.length" class="sec-empty sec-empty-sm">
+                <EmptyState compact title="没有待审经验。安全助手在任务收尾时可以用 /experience propose 提交。" />
+              </div>
             </div>
           </article>
 
@@ -570,7 +607,7 @@
                 <div class="sec-exp-meta">来源：{{ e.source }} · 审批人 {{ e.decidedBy || 'operator' }} · {{ fmtTime(e.decidedAt) }}</div>
                 <div class="sec-exp-body">{{ e.body }}</div>
               </div>
-              <div v-if="!expApproved.length" class="sec-empty sec-empty-sm">暂无已批准经验。</div>
+              <div v-if="!expApproved.length" class="sec-empty sec-empty-sm"><EmptyState compact title="还没有已批准经验，审核通过的建议会沉淀到这里" /></div>
             </div>
           </article>
 
@@ -619,7 +656,7 @@
                 </div>
               </div>
               <div v-if="!approvals.length" class="sec-empty sec-empty-sm">
-                没有待批准的高危动作。逐条审批只拦 AI 发起的外部工具执行 / 侵入验证 / 靶场 shell。
+                <EmptyState compact title="没有待批准的高危动作。逐条审批只拦 AI 发起的外部工具执行 / 侵入验证 / 靶场 shell。" />
               </div>
             </div>
             <details v-if="decidedApprovals.length" class="sec-adv">
@@ -685,7 +722,7 @@
               </div>
             </article>
           </div>
-          <div v-else class="sec-empty">尚未探测。点击「重新探测」检查宿主机 Docker 与 Android 环境。</div>
+          <div v-else class="sec-empty"><EmptyState compact title="尚未探测。点击「重新探测」检查宿主机 Docker 与 Android 环境。" /></div>
 
           <article class="sec-frame sec-frame-out">
             <header class="sec-frame-head sec-frame-head-sm">
@@ -715,7 +752,7 @@
                 <el-button size="small" type="danger" plain @click="stopRangeInst(ri.name)">停止</el-button>
               </div>
             </div>
-            <div v-else class="sec-empty sec-empty-sm">当前没有运行中的靶场容器。</div>
+            <div v-else class="sec-empty sec-empty-sm"><EmptyState compact title="当前没有运行中的靶场容器" /></div>
           </article>
 
           <article class="sec-frame sec-frame-out">
@@ -743,7 +780,7 @@
             </header>
             <div class="sec-out-wrap" :class="{ scanning: running }">
               <div v-if="result" class="sec-out">{{ result }}</div>
-              <div v-else class="sec-empty">靶场部署与模拟器启动的执行输出会显示在这里。</div>
+              <div v-else class="sec-empty"><EmptyState compact title="靶场部署与模拟器启动的执行输出会显示在这里。" /></div>
             </div>
           </article>
 
@@ -900,6 +937,9 @@
                 描述安全任务，我来执行：目标画像、端口/Web 探测、检测规则、日志狩猎、报告……<br />
                 仅限已登记授权的目标；危险动作需人工确认，全程留痕。
               </p>
+              <div class="sec-ai-starters">
+                <button v-for="s in SEC_STARTERS" :key="s" type="button" class="sec-ai-starter" @click="secChatInput = s">{{ s }}</button>
+              </div>
             </div>
             <div v-for="m in secMessages" :key="m.id" :class="['sec-ai-msg', m.role === 'user' ? 'msg-user' : 'msg-assistant']">
               <div class="sec-ai-avatar" :class="m.role === 'user' ? 'avatar-user' : 'avatar-assistant'">
@@ -1016,7 +1056,8 @@
           </div>
         </div><!-- /.sec-ai AI 模式 -->
       </section>
-    </div>
+      </template>
+    </SplitPane>
 
     <!-- 主导方悬浮胶囊（任务 8.4：命令模式 ↔ AI 模式，右下角，不占布局行） -->
     <LeadToggle :model-value="lead" mode="sec" @update:model-value="onLeadChange" />
@@ -1121,6 +1162,8 @@ import { useSettingsStore } from '../../stores/settings';
 import { usePlatformStore } from '../../stores/platform';
 import { useChatStore } from '../../stores/chat';
 import TaskListSection from '../../components/workbench/TaskListSection.vue';
+import SplitPane from '../../components/common/SplitPane.vue';
+import EmptyState from '../../components/common/EmptyState.vue';
 import LeadToggle from '../../components/workbench/LeadToggle.vue';
 import FormDialog from '../../components/FormDialog.vue';
 import { activeMode, leadOf, setLead, type LeadMode } from '../../stores/mode';
@@ -1154,6 +1197,12 @@ const SEC_AGENT_ID = 'a_builtin_sec_agent';
 interface SecMsg { id: string; role: string; content: string; subAgentName?: string | null; createdAt?: number; streaming?: boolean }
 const secMessages = ref<SecMsg[]>([]);
 const secChatInput = ref('');
+const SEC_STARTERS = [
+  '帮我梳理已登记授权目标的资产画像',
+  '列出可用的只读探测命令与剧本',
+  '检查最近审计记录里的风险动作',
+  '生成一份安全核查报告模板',
+];
 const secChatStreaming = ref(false);
 /** 输入框动作语义：agent=交给安全助手；exec=把 /命令 或 @剧本 直接交给安全命令总线（不过模型） */
 const secAiAction = ref<'agent' | 'exec'>('agent');
@@ -1576,7 +1625,7 @@ const scopes = ref<ScopeRow[]>([]);
 
 /** 底部状态栏：授权目标（安全模式的「上下文」= 这批授权目标，没登记就是不能扫） */
 watch(() => scopes.value.length, (n) => {
-  setWorkbenchContext('sec', { label: '目标', value: n ? `共 ${n} 个授权` : '未登记' });
+  setWorkbenchContext('sec', { label: '目标', value: n ? `共 ${n} 个授权` : '未登记' }, secChatStore.currentConvId);
 }, { immediate: true });
 const findings = ref<Array<{ id: string; title: string; severity: string; detail: string; target: string; tool?: string; at?: number; remediation?: string }>>([]);
 const audit = ref<Array<{ at: number; tool: string; target?: string; ok: boolean; message: string }>>([]);
@@ -2628,31 +2677,22 @@ onUnmounted(() => {
 /* ---------- 03 · 主网格 ---------- */
 .sec-grid {
   flex: 1; min-height: 0;
-  display: grid; gap: 12px;
-  grid-template-columns: 280px 1fr;
+  display: flex; gap: 0;
 }
-@media (max-width: 1180px) { .sec-grid { grid-template-columns: 240px 1fr; } }
 
-.sec-col-left, .sec-col-right { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; }
+/* SplitPane 的 pane 是纵向 flex 容器，子列必须 flex:1 撑满，否则按内容高度收缩、下半屏留白 */
+.sec-col-left, .sec-col-right { flex: 1 1 auto; height: 100%; display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; }
+.sec-col-right { padding-left: 12px; }
 
-/* ---------- frame（所有面板的共有"操作台"边框 + 角标）---------- */
+/* ---------- frame（所有面板的共有"操作台"边框）----------
+   收敛四角 L 形装饰：与 1px 边框叠加会形成双层描边和圆角重影，
+   统一为单线边框 + 4px 圆角，保留等宽/编号/琥珀强调的控制台语义。 */
 .sec-frame {
   background: var(--sc-bg);
   border: 1px solid var(--sc-line);
   border-radius: 4px; display: flex; flex-direction: column; min-height: 0;
   position: relative;
 }
-/* 四角 L 形装饰——操作台/仪表面板的语义 */
-.sec-frame::before, .sec-frame::after,
-.sec-frame .sec-frame-head::before, .sec-frame .sec-frame-head::after {
-  content: ''; position: absolute; width: 8px; height: 8px;
-  border: 1px solid var(--sc-fg-3); pointer-events: none;
-}
-.sec-frame::before { top: -1px; left: -1px; border-right: 0; border-bottom: 0; border-top-left-radius: 3px; }
-.sec-frame::after { top: -1px; right: -1px; border-left: 0; border-bottom: 0; border-top-right-radius: 3px; }
-/* 底部两角 */
-.sec-frame .sec-frame-head::before { bottom: -1px; left: -1px; border-right: 0; border-top: 0; border-bottom-left-radius: 3px; }
-.sec-frame .sec-frame-head::after  { bottom: -1px; right: -1px; border-left: 0; border-top: 0; border-bottom-right-radius: 3px; }
 
 .sec-frame-head {
   display: flex; align-items: center; gap: 10px;
@@ -3115,6 +3155,9 @@ onUnmounted(() => {
 }
 .sec-empty-sm { padding: 18px 14px; font-size: 11px; }
 .sec-empty b { color: var(--sc-amber); font-weight: 600; }
+/* 统一空态组件：复用控制台虚线框，紧凑模式下不再额外占高 */
+.sec-empty :deep(.es-wrap.is-compact) { padding: 0; gap: 0; }
+.sec-empty :deep(.es-title) { font: inherit; color: inherit; line-height: inherit; }
 
 /* ---------- 二次确认 ---------- */
 .sec-confirm { display: flex; flex-direction: column; gap: 8px; }
@@ -3124,11 +3167,9 @@ onUnmounted(() => {
 
 /* ---------- 响应式 ---------- */
 @media (max-width: 1080px) {
-  .sec-grid { grid-template-columns: 220px 1fr; }
   .sec-meta-item:nth-child(2), .sec-meta-item:nth-child(3) { display: none; }
 }
 @media (max-width: 880px) {
-  .sec-grid { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .sec-col-left { max-height: 200px; }
   .sec-tabs { overflow-x: auto; }
   .sec-tab { min-width: 130px; }
@@ -3332,16 +3373,30 @@ onUnmounted(() => {
   display: flex; flex-direction: column; gap: 12px;
 }
 
-/* 左栏任务段：限高约 40%，超出滚动 */
+/* 左栏各段按内容收缩，避免空态时撑出大片空白；列表区独立滚动 */
 .sec-frame-tasks {
   flex: 0 0 auto;
-  height: 34%;
-  min-height: 120px;
-  max-height: 40%;
+  height: auto;
+  min-height: 0;
+  max-height: 34%;
   display: flex; flex-direction: column;
   overflow: hidden;
 }
-.sec-frame-tasks :deep(.tls) { height: 100%; }
+.sec-frame-tasks :deep(.tls) { height: auto; max-height: 210px; }
+.sec-scope-list { flex: 0 0 auto; max-height: 180px; }
+.sec-frame-pulse { flex: 0 0 auto; max-height: 230px; }
+.sec-pulse { flex: 0 0 auto; max-height: 150px; }
+.sec-frame-guide { flex: 1 1 auto; min-height: 0; }
+.sec-guide-list { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; overflow: auto; }
+.sec-guide-row {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  width: 100%; text-align: left; cursor: pointer;
+  border: 1px solid var(--sc-line); background: var(--sc-bg-2); border-radius: 4px;
+  padding: 8px 10px; transition: border-color var(--motion-fast, 120ms), background var(--motion-fast, 120ms);
+}
+.sec-guide-row:hover { border-color: var(--sc-primary); background: var(--sc-bg); }
+.sec-guide-row b { font-size: 12px; color: var(--sc-fg); }
+.sec-guide-row span { font-size: 11px; color: var(--sc-fg-3); }
 
 /* AI 模式对话区（与运维控制台 chat 视图同构） */
 .sec-ai {
@@ -3358,7 +3413,14 @@ onUnmounted(() => {
 }
 .sec-ai-welcome-icon { color: var(--color-primary); }
 .sec-ai-welcome-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--sc-fg); }
-.sec-ai-welcome-sub { margin: 0; font-size: 12px; line-height: 1.8; max-width: 380px; }
+.sec-ai-welcome-sub { margin: 0; font-size: 12px; line-height: 1.8; max-width: 420px; }
+.sec-ai-starters { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; max-width: 560px; }
+.sec-ai-starter {
+  border: 1px solid var(--sc-line); background: var(--sc-bg); color: var(--sc-fg-2);
+  border-radius: 999px; padding: 6px 12px; font-size: 11.5px; cursor: pointer;
+  transition: border-color var(--motion-fast, 120ms), color var(--motion-fast, 120ms);
+}
+.sec-ai-starter:hover { border-color: var(--sc-primary); color: var(--sc-fg); }
 
 .sec-ai-msg { display: flex; gap: 10px; animation: secMsgIn 0.28s cubic-bezier(0.16, 1, 0.3, 1); }
 @keyframes secMsgIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }

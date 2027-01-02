@@ -19,7 +19,13 @@ import NoteContextMenu from './NoteContextMenu.vue';
 import { api } from '../../api/client';
 import { fileToBase64 } from '../../utils/editor-behavior';
 import { createMarkdownIt, renderMarkdownDoc } from '../../utils/markdown';
-import { makeNoteTableFence, type NoteChartKind } from '../../utils/note-table-block';
+import {
+  makeNoteTableFence,
+  parseNoteTableData,
+  serializeNoteTableData,
+  setNoteChartKind,
+  type NoteChartKind,
+} from '../../utils/note-table-block';
 import {
   detectNoteContext,
   placeNoteFloating,
@@ -107,6 +113,7 @@ const SLASH_ITEMS = [
   { key: 'line', label: '折线图', hint: '信息图', run: () => ctxInsertChart('line') },
   { key: 'bar', label: '柱状图', hint: '信息图', run: () => ctxInsertChart('bar') },
   { key: 'pie', label: '饼图', hint: '信息图', run: () => ctxInsertChart('pie') },
+  { key: 'donut', label: '环形图', hint: '信息图', run: () => ctxInsertChart('donut') },
   { key: 'mind', label: '思维导图', hint: '导图', run: () => ctxInsertMind() },
   { key: 'image', label: '图片', hint: '上传', run: () => ctxInsertImage() },
   { key: 'draw', label: '手写 / 画图', hint: '画板', run: () => ctxDraw() },
@@ -401,9 +408,17 @@ function onContext(ev: MouseEvent) {
   if (ev.defaultPrevented) return; // 宿主已自绘右键菜单时不重复弹
   ev.preventDefault();
   const ctx = detectNoteContext(renderedEl.value);
+  // 右键分支优先按实际点击的元素判定，避免无选区时点图表/导图块被误判成空白
+  const hit = (ev.target as Element | null)?.closest?.('[data-block-id]') as HTMLElement | null;
+  const kind = ctx.kind === 'selection' ? 'selection'
+    : hit?.closest?.('.bne-img-sel, img') ? 'image'
+    : hit?.dataset.blockType === 'chart' ? 'table'
+    : hit?.dataset.blockType === 'mind' ? 'mind'
+    : ctx.kind;
+  const blockId = hit?.dataset.blockId || ctx.blockId;
   const x = Math.min(ev.clientX, window.innerWidth - 190);
   const y = Math.min(ev.clientY, window.innerHeight - 280);
-  ctxMenu.value = { x: Math.max(8, x), y: Math.max(8, y), kind: ctx.kind, blockId: ctx.blockId };
+  ctxMenu.value = { x: Math.max(8, x), y: Math.max(8, y), kind, blockId };
   selBar.value = null;
 }
 
@@ -558,10 +573,24 @@ function onImageAct(act: 'left' | 'center' | 'right' | 'front' | 'behind' | 'del
   }
 }
 
-function onTableAct(act: 'addRow' | 'addCol' | 'delRow' | 'delCol') {
+async function onTableAct(act: 'addRow' | 'addCol' | 'delRow' | 'delCol') {
   const targetId = ctxMenu.value?.blockId || detectNoteContext(renderedEl.value).blockId;
-  const el = targetId ? renderedEl.value?.querySelector(`[data-block-id="${targetId}"] [data-table-act="${act}"]`) : null;
-  el?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  const block = targetId ? renderedEl.value?.querySelector(`[data-block-id="${targetId}"]`) : null;
+  if (!block) return;
+  // 阅读态不露编辑控件：右键行列操作时先进入编辑态，再执行动作
+  if (block.getAttribute('data-editing') !== 'true') {
+    block.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    await nextTick();
+  }
+  block.querySelector(`[data-table-act="${act}"]`)?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+}
+
+/** 右键「切换图表」改当前块类型，而不是新插一张图 */
+function onCtxChartKind(kind: NoteChartKind) {
+  const targetId = ctxMenu.value?.blockId || detectNoteContext(renderedEl.value).blockId;
+  const block = blocks.value.find((b) => b.id === targetId && b.type === 'chart');
+  if (!block) return;
+  commit(updateNoteBlock(blocks.value, block.id, serializeNoteTableData(setNoteChartKind(parseNoteTableData(block.md), kind))));
 }
 
 function deleteBlockById(id: string | undefined) {
@@ -889,6 +918,7 @@ defineExpose({ focus, insert, ready, exec: execFormat });
       @para="updateParagraphLayout"
       @insert="onBarInsert"
       @chart="ctxInsertChart"
+      @chart-kind="onCtxChartKind"
       @image-act="onImageAct"
       @table-act="onTableAct"
       @delete-block="deleteBlockById(ctxMenu?.blockId)"

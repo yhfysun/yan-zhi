@@ -173,5 +173,5 @@ async function save() {
 </script>
 
 <style scoped>
-.cm-tip { font-size: 11px; color: var(--el-text-color-secondary, #909399); line-height: 1.5; }
+.cm-tip { font-size: 11px; color: var(--el-text-color-secondary); line-height: 1.5; }
 </style>

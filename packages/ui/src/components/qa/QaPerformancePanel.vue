@@ -39,6 +39,15 @@
       </div>
     </div>
 
+    <SplitPane
+      class="qa-perf-workspace"
+      storage-key="qa-perf-layout"
+      :default-size="640"
+      :min="420"
+      :max="1100"
+      aria-label="调整压测配置与结果宽度"
+    >
+      <template #first>
     <div v-if="cases.length" class="qa-perf-cases">
       <div class="qa-perf-history-head"><strong>性能用例库</strong><span>{{ cases.length }} 条</span></div>
       <div class="qa-perf-case-list">
@@ -98,6 +107,8 @@
       </div>
     </div>
 
+      </template>
+      <template #second>
     <div v-if="history.length" class="qa-perf-history">
       <div class="qa-perf-history-head">
         <strong>最近压测</strong>
@@ -136,6 +147,12 @@
         </div>
       </div>
     </div>
+    <div v-if="!history.length" class="qa-perf-empty-result">
+      <strong>还没有压测记录</strong>
+      <span>左侧填写目标 URL、并发与持续时间，勾选授权确认后开始压测；结果 KPI 与错误分布会显示在这里。</span>
+    </div>
+      </template>
+    </SplitPane>
 
     <QaReportPreview
       v-model:visible="previewVisible"
@@ -147,12 +164,13 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { Timer, VideoPlay as Play } from '@element-plus/icons-vue';
 import type { QaPerformanceImportResult, QaPerformanceResult, QaPerformanceTestCase } from '@yan-zhi/shared';
 import { api } from '../../api/client';
 import QaReportPreview from './QaReportPreview.vue';
+import SplitPane from '../common/SplitPane.vue';
 
 const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 const form = reactive({
@@ -352,18 +370,41 @@ async function loadHistory(): Promise<void> {
   if (!reportRunIds.value.length && history.value.length) reportRunIds.value = [history.value[0].id];
 }
 
+function onHandoff(event: Event): void {
+  const detail = (event as CustomEvent<{
+    method?: string; url?: string; headers?: Record<string, string>; body?: string;
+  }>).detail;
+  if (!detail?.url) return;
+  form.url = detail.url;
+  if (detail.method && methods.includes(detail.method)) form.method = detail.method;
+  headersText.value = Object.entries(detail.headers || {}).map(([k, v]) => `${k}: ${v}`).join('\n');
+  form.body = detail.body || '';
+  // 压测会产生真实负载，授权确认绝不随上下文流转自动勾选
+  form.confirmed = false;
+  ElMessage.success('已带入当前请求；开始压测前请重新确认目标授权');
+}
+
 onMounted(() => {
+  window.addEventListener('yz:qa-send-to-performance', onHandoff);
   void Promise.all([loadHistory(), loadCases()]);
 });
+
+onBeforeUnmount(() => window.removeEventListener('yz:qa-send-to-performance', onHandoff));
 </script>
 
 <style scoped>
-.qa-feature-panel { height: 100%; min-height: 0; overflow-y: auto; padding: 18px 20px 28px; background: var(--color-bg, #f6f7f9); color: var(--color-text, #1f2933); }
-.qa-feature-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.qa-feature-panel { height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 18px 20px 28px; background: var(--color-bg, #f6f7f9); color: var(--color-text, #1f2933); }
+.qa-perf-workspace { flex: 1 1 auto; min-height: 0; display: flex; margin-top: 10px; }
+.qa-perf-workspace > .yz-split-first { padding-right: 12px; overflow-y: auto; }
+.qa-perf-workspace > .yz-split-second { padding-left: 12px; overflow-y: auto; }
+.qa-perf-empty-result { margin-top: 14px; padding: 28px 20px; border: 1px dashed var(--color-border, #d9dee5); border-radius: 10px; text-align: center; color: var(--color-text-secondary, #667085); background: var(--color-surface, #fff); }
+.qa-perf-empty-result strong { display: block; margin-bottom: 6px; color: var(--color-text, #1f2933); }
+.qa-perf-empty-result span { display: block; max-width: 420px; margin: 0 auto; font-size: 12px; line-height: 1.6; }
+.qa-feature-head { flex: 0 0 auto; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .qa-feature-eyebrow { display: block; margin-bottom: 3px; color: var(--color-text-secondary, #667085); font-size: 11px; }
 .qa-feature-head h2 { margin: 0; font-size: 18px; }
 .qa-feature-chip { display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border-radius: 6px; color: #0f766e; background: color-mix(in srgb, #0f766e 10%, transparent); font-size: 12px; }
-.qa-perf-form { max-width: 960px; padding: 14px; border: 1px solid var(--color-border, #d9dee5); border-radius: 8px; background: var(--color-surface, #fff); }
+.qa-perf-form { flex: 0 0 auto; margin-top: 12px; padding: 14px; border: 1px solid var(--color-border, #d9dee5); border-radius: 8px; background: var(--color-surface, #fff); }
 .qa-perf-row { display: flex; gap: 8px; margin-bottom: 12px; }
 .qa-perf-method { width: 100px; }
 .qa-perf-grid { display: grid; grid-template-columns: repeat(4, minmax(110px, 1fr)); gap: 10px; margin-bottom: 12px; }
@@ -371,7 +412,7 @@ onMounted(() => {
 .qa-perf-grid input { padding: 7px 8px; color: var(--color-text, #1f2933); background: var(--color-surface-sunken, #f8fafc); border: 1px solid var(--color-border, #d9dee5); border-radius: 6px; }
 .qa-perf-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
 .qa-perf-confirm { display: flex; align-items: center; gap: 7px; color: var(--color-text-secondary, #667085); font-size: 12px; }
-.qa-perf-history { max-width: 960px; margin-top: 14px; }
+.qa-perf-history { margin-top: 14px; }
 .qa-perf-history-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 7px; font-size: 12px; color: var(--color-text-secondary, #667085); }
 .qa-perf-history-head strong { color: var(--color-text, #1f2933); font-size: 13px; }
 .qa-perf-history-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
@@ -380,7 +421,7 @@ onMounted(() => {
 .qa-perf-history-method { color: #0f766e; font-size: 10px; font-weight: 700; }
 .qa-perf-history-url { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .qa-perf-history-meta { grid-column: 1 / -1; color: var(--color-text-secondary, #667085); font-size: 10px; }
-.qa-perf-result { max-width: 960px; margin-top: 14px; }
+.qa-perf-result { margin-top: 14px; }
 .qa-perf-kpis { display: grid; grid-template-columns: repeat(4, minmax(120px, 1fr)); gap: 8px; }
 .qa-perf-kpis > div { padding: 10px 12px; border: 1px solid var(--color-border, #d9dee5); border-radius: 7px; background: var(--color-surface, #fff); }
 .qa-perf-kpis span { display: block; margin-bottom: 4px; color: var(--color-text-secondary, #667085); font-size: 11px; }
@@ -391,7 +432,7 @@ onMounted(() => {
 .qa-perf-head-actions button { padding: 6px 10px; border: 1px solid var(--color-border, #d9dee5); border-radius: 6px; background: var(--color-surface, #fff); color: var(--color-text, #1f2933); font-size: 12px; cursor: pointer; }
 .qa-perf-head-actions button.active { border-color: #0f766e; color: #0f766e; }
 .qa-perf-head-actions button.qa-perf-primary { border-color: #0f766e; background: #0f766e; color: #fff; }
-.qa-perf-import, .qa-perf-cases, .qa-perf-thresholds { max-width: 960px; margin-top: 12px; padding: 12px 14px; border: 1px solid var(--color-border, #d9dee5); border-radius: 8px; background: var(--color-surface, #fff); }
+.qa-perf-import, .qa-perf-cases, .qa-perf-thresholds { flex: 0 0 auto; max-width: none; margin-top: 12px; padding: 12px 14px; border: 1px solid var(--color-border, #d9dee5); border-radius: 8px; background: var(--color-surface, #fff); }
 .qa-perf-import-head { display: flex; flex-direction: column; gap: 3px; margin-bottom: 10px; font-size: 12px; }
 .qa-perf-import-head span { color: var(--color-text-secondary, #667085); }
 .qa-perf-import-row { display: flex; gap: 8px; margin-bottom: 8px; }

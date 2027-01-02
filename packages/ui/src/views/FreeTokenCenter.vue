@@ -22,7 +22,7 @@
         <div class="ftc-main">
           <div class="ftc-section-head">
             <span>官方免费 API 渠道</span>
-            <small>以官网额度为准 · 一键写入模型池</small>
+            <small>以官网额度为准 · 填入密钥后写入模型池</small>
           </div>
           <div class="ftc-channels">
             <article v-for="p in freePresets" :key="p.key" class="ftc-channel">
@@ -37,7 +37,7 @@
               <div class="ftc-channel-note">{{ p.freeTier?.note || p.note }}</div>
               <div class="ftc-channel-foot">
                 <a v-if="p.keyUrl" :href="p.keyUrl" target="_blank" rel="noopener noreferrer" class="ftc-link">去官网领额度 ↗</a>
-                <button type="button" class="ftc-btn primary sm" @click="startOnboarding('free', p.key)">一键接入</button>
+                <button type="button" class="ftc-btn primary sm" @click="startOnboarding('free', p.key)">填入密钥接入</button>
               </div>
             </article>
           </div>
@@ -60,6 +60,7 @@
           <ModelOnboardingWizard
             :key="wizardKey"
             initial-channel="free"
+            :preset-key="wizardPresetKey"
             @saved="onSaved"
             @open-free-center="loadSavings"
           />
@@ -101,6 +102,7 @@ const showSubscriptionProviders = ref(false);
 const showWebDialog = ref(false);
 const checkinBusy = ref(false);
 const wizardKey = ref(0);
+const wizardPresetKey = ref('');
 
 async function loadSavings() {
   const r = await api.get<Savings>('/cost-budget/free-tier-savings').catch(() => null) as any;
@@ -121,8 +123,9 @@ async function traeCheckin() {
   }
 }
 
-function startOnboarding(_channel: string, _presetKey: string) {
-  // 右侧向导常驻，滚动到它并让用户填 Key；避免多套一键接入实现漂移
+function startOnboarding(_channel: string, presetKey: string) {
+  // 右侧向导常驻：预选对应渠道并滚动到表单，用户填 Key 后真实写入平台池
+  wizardPresetKey.value = presetKey;
   wizardKey.value += 1;
   document.querySelector('.ftc-side')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }

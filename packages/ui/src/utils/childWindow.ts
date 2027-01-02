@@ -130,6 +130,13 @@ export function minimizeSelf(): void {
   } catch { /* 非桌面端忽略 */ }
 }
 
+/** 当前窗口进入 / 退出 OS 全屏（视频全屏 / 笔记全屏；主进程按 winOf(event) 作用于当前窗口） */
+export function setSelfFullScreen(fullscreen: boolean): void {
+  try {
+    (window as unknown as { electronAPI?: { setFullScreen?: (fs: boolean) => void } }).electronAPI?.setFullScreen?.(!!fullscreen);
+  } catch { /* 非桌面端忽略 */ }
+}
+
 /** 是否运行在独立子窗口里（路由 query 标记 szwin=1） */
 export function isChildWindowContext(): boolean {
   if (typeof window === 'undefined') return false;

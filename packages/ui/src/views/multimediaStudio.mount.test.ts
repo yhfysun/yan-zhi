@@ -66,6 +66,21 @@ vi.mock('../components/chat/ChatMessageList.vue', () => ({
 vi.mock('../components/chat/ChatInputArea.vue', () => ({
   default: { props: ['hideAgentBar'], template: '<div data-test="quick-input"></div>' },
 }));
+const mediaApiMock = vi.hoisted(() => ({
+  create: vi.fn(async (payload: any) => ({ id: 'mc_new', category: payload.category, name: payload.name, status: 'draft', meta: '', updatedAt: 1, conversationId: 'mc_new' })),
+  detail: vi.fn(async (id: string) => ({ id, category: 'script', name: '口播项目', status: 'draft', meta: '', goal: '', brief: {}, updatedAt: 1, conversationId: id })),
+  list: vi.fn(async () => []),
+}));
+vi.mock('../api/visual-studio', () => ({
+  mediaProjectsApi: mediaApiMock,
+  visualStudioApi: {
+    capabilities: vi.fn(async () => ({ capabilities: { hasImageModel: false, supportsImageToImage: false }, comfyui: { status: 'not_connected', detail: '未连接' } })),
+    templates: vi.fn(async () => []),
+    projects: vi.fn(async () => []),
+    brandKits: vi.fn(async () => []),
+    getProject: vi.fn(async () => ({ project: null, plan: null, planStatus: null, assets: [], brandKit: null })),
+  },
+}));
 
 let app: App | null = null;
 let host: HTMLElement | null = null;
@@ -113,9 +128,10 @@ afterEach(() => {
 describe('多媒体工作室挂载', () => {
   it('默认展示短剧/漫剧制片台与多种创作类型，主智能体是多媒体制作人', async () => {
     const el = await mountStudio();
-    expect(el.querySelector('.ms-topbar')?.textContent).toContain('多媒体工作室');
+    // 页头按空间收敛口径隐藏大字标题，标题保留在 aria-label 上
+    expect(el.querySelector('.ms-topbar')?.getAttribute('aria-label')).toBe('多媒体工作室');
     expect(el.querySelector('.ms-topbar')?.textContent).toContain('多媒体制作人');
-    for (const label of ['短剧 / 漫剧', '口播 / 解说', '图片 / 海报', '音频 / 配音', '视频 / 混剪']) {
+    for (const label of ['短剧 / 漫剧', '口播 / 解说', '视觉创作', '音频 / 配音', '视频 / 混剪']) {
       expect(el.textContent).toContain(label);
     }
     expect(el.querySelector('[data-test="drama-studio"]')).toBeTruthy();
@@ -130,46 +146,39 @@ describe('多媒体工作室挂载', () => {
     expect(el.querySelector('[data-test="media-team"]')).toBeTruthy();
   });
 
-  it('口播类型交给多媒体制作人创建真实会话，并切换到工作形态', async () => {
+  it('口播类型展示分类项目台与新建向导，创建后进入分类工作区', async () => {
     const el = await mountStudio();
     const tab = Array.from(el.querySelectorAll('.ms-types button'))
       .find((button) => button.textContent?.includes('口播 / 解说')) as HTMLButtonElement;
     expect(tab).toBeTruthy();
     tab.click();
     await nextTick();
+    await settle(3);
 
-    expect(el.querySelector('.ms-quick')?.textContent).toContain('口播 / 解说');
-    const textarea = el.querySelector('#ms-quick-goal') as HTMLTextAreaElement;
-    textarea.value = '写一条 60 秒口播，讲清产品三个卖点';
-    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(el.querySelector('.mpr')?.textContent).toContain('口播 / 解说');
+    expect(el.querySelector('.mpr-new')?.textContent).toContain('新建项目');
+    (el.querySelector('.mpr-new') as HTMLButtonElement).click();
     await nextTick();
-
-    const start = Array.from(el.querySelectorAll('button'))
-      .find((button) => button.textContent?.includes('交给制作人开始')) as HTMLButtonElement;
-    expect(start).toBeTruthy();
-    start.click();
+    const nameInput = el.querySelector('.mpw input') as HTMLInputElement;
+    nameInput.value = '60 秒咖啡口播';
+    nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    const create = Array.from(el.querySelectorAll('.mpw-foot button'))
+      .find((button) => button.textContent?.includes('创建项目')) as HTMLButtonElement;
+    create.click();
     await settle(8);
 
-    expect(chatMock.store.createConversation).toHaveBeenCalledWith(
-      expect.stringContaining('多媒体工作室｜口播 / 解说'),
-      expect.objectContaining({
-        agentId: 'a_builtin_media_producer',
-        source: 'media-studio',
-        sourceMeta: expect.objectContaining({ scope: 'multimedia-quick', creationType: 'script' }),
-      }),
-    );
-    expect(chatMock.selectConv).toHaveBeenCalledWith('conv_quick');
-    expect(chatMock.input.value).toContain('【多媒体工作室｜口播 / 解说】');
-    expect(chatMock.send).toHaveBeenCalledTimes(1);
-    expect(el.querySelector('.ms-quick-run')?.textContent).toContain('回到配置');
+    expect(mediaApiMock.create).toHaveBeenCalledWith(expect.objectContaining({ category: 'script', name: '60 秒咖啡口播' }));
+    expect(chatMock.selectConv).toHaveBeenCalledWith('mc_new');
   });
 
-  it('视频类型保留进入独立剪辑模式的出口', async () => {
+  it('视频类型在分类工作区保留进入独立剪辑模式的出口', async () => {
     const el = await mountStudio();
     const tab = Array.from(el.querySelectorAll('.ms-types button'))
       .find((button) => button.textContent?.includes('视频 / 混剪')) as HTMLButtonElement;
     tab.click();
     await nextTick();
+    expect(el.querySelector('.mcw')?.textContent).toContain('进入剪辑模式');
     const clip = Array.from(el.querySelectorAll('button'))
       .find((button) => button.textContent?.includes('进入剪辑模式')) as HTMLButtonElement;
     expect(clip).toBeTruthy();

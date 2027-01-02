@@ -137,7 +137,7 @@
     <!-- 步骤流 + 右侧详情栏（对标 DSH：点步骤不就地展开，改为右侧固定详情，流保持可扫） -->
     <div class="tv-main">
     <div class="steps" ref="stepsRef" @scroll="onScroll">
-        <el-empty v-if="!loading && !loadError && steps.length === 0" description="该会话暂无可展示的轨迹" :image-size="80" />
+        <EmptyState v-if="!loading && !loadError && steps.length === 0" compact title="该会话暂无可展示的轨迹" />
         <div v-else-if="!loading && loadError" class="tv-error">
           <div class="te-title">轨迹加载失败</div>
           <div class="te-msg">{{ loadError }}</div>
@@ -285,6 +285,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { Back, Search, Download, Clock } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { api } from '../api/client';
+import EmptyState from '../components/common/EmptyState.vue';
 import { computeTrajGaps } from '../utils/traj-timeline';
 
 const props = defineProps<{
@@ -1048,7 +1049,7 @@ onMounted(load);
 .view-switch button { border: none; background: transparent; padding: 5px 16px; font-size: 13px; font-weight: 600; cursor: pointer; color: var(--color-text-secondary); border-radius: 8px; transition: all .16s ease; }
 .view-switch button.on { background: var(--color-primary); color: #fff; box-shadow: 0 1px 4px rgba(124,58,237,.35); }
 
-.th-search { display: flex; align-items: center; gap: 7px; padding: 0 12px; height: 34px; border: 1px solid var(--glass-border); border-radius: 10px; background: var(--el-bg-color, #fff); transition: border-color .16s ease, box-shadow .16s ease; }
+.th-search { display: flex; align-items: center; gap: 7px; padding: 0 12px; height: var(--ctl-h); border: 1px solid var(--glass-border); border-radius: 10px; background: var(--el-bg-color, #fff); transition: border-color .16s ease, box-shadow .16s ease; }
 .th-search:focus-within { border-color: var(--color-primary); box-shadow: 0 0 0 3px rgba(124,58,237,.12); }
 .th-search .el-icon { color: var(--color-text-secondary); }
 .th-search input { border: none; outline: none; background: transparent; width: 170px; font-size: 13px; color: var(--color-text); }

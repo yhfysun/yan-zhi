@@ -282,7 +282,7 @@ function table(headers: string[], rows: string[][]): string {
     .join('');
   return rows.length > 0
     ? `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`
-    : `<p class="warn">无数据</p>`;
+    : `<p class="warn">暂无可展示的图纸数据，先生成或导入图纸</p>`;
 }
 
 interface MergedOpeningRow {

@@ -10,7 +10,8 @@ describe('设置 · 桌面在线更新', () => {
   it('关于页可配置升级地址、恢复默认并检查/下载/安装', () => {
     expect(SETTINGS).toContain('软件更新');
     expect(SETTINGS).toContain('https://vigorduovex.xyz 或 http://192.168.1.10:8080/update');
-    expect(SETTINGS).toContain('保存并检查');
+    // 升级地址改为失焦/回车自动保存，不再保留「保存并检查」按钮
+    expect(SETTINGS).toContain('@change="saveUpdaterServer"');
     expect(SETTINGS).toContain('恢复默认');
     expect(SETTINGS).toContain('检查更新');
     expect(SETTINGS).toContain('下载更新');

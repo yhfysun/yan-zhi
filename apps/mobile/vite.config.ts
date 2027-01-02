@@ -1,6 +1,6 @@
 import { defineConfig, type Plugin } from 'vite';
 import vue from '@vitejs/plugin-vue';
-import { cpSync, existsSync } from 'fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync } from 'fs';
 import { dirname, resolve } from 'path';
 import { createRequire } from 'module';
 
@@ -25,6 +25,32 @@ function phonicsAudioSync(): Plugin {
     name: 'yz-sync-phonics-audio',
     buildStart() {
       if (existsSync(src)) cpSync(src, dest, { recursive: true });
+    },
+  };
+}
+
+/**
+ * 同步「模式星云」移动端白名单 7 模式所需的 7 张真实天体贴图。
+ * 唯一清单在 packages/ui/src/utils/workforce-modes.data.json，与组件共享，避免双源漂移；
+ * 只拷 7 张而不是全部 22 张，避免 APK 体积膨胀。
+ */
+function nebulaTexturesSync(): Plugin {
+  const src = resolve(__dirname, '../web/public/textures/extra');
+  const dest = resolve(__dirname, 'public/textures/extra');
+  const data = JSON.parse(
+    require('fs').readFileSync(resolve(__dirname, '../../packages/ui/src/utils/workforce-modes.data.json'), 'utf8'),
+  ) as { mobileModeKeys: string[]; modes: Record<string, { texture: string }> };
+  return {
+    name: 'yz-sync-nebula-textures',
+    buildStart() {
+      if (!existsSync(src)) return;
+      mkdirSync(dest, { recursive: true });
+      for (const key of data.mobileModeKeys) {
+        const tex = data.modes[key]?.texture;
+        if (!tex) continue;
+        const from = resolve(src, `${tex}.jpg`);
+        if (existsSync(from)) copyFileSync(from, resolve(dest, `${tex}.jpg`));
+      }
     },
   };
 }
@@ -119,6 +145,7 @@ export default defineConfig({
     mobileDesktopCapabilityStub(),
     vue(),
     phonicsAudioSync(),
+    nebulaTexturesSync(),
     mobilePetAssetStub(),
   ],
   resolve: {

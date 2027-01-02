@@ -21,6 +21,7 @@ vi.mock('../../composables/chat/useChat', () => ({
 }));
 vi.mock('../../stores', () => ({
   useChatStore: () => ({ isToolCallRunning: () => state.running }),
+  usePlatformStore: () => ({ platforms: [] }),
 }));
 
 import SubAgentRoundView from './SubAgentRoundView.vue';

@@ -475,18 +475,18 @@ function goWeather() {
 .st-clock { display: inline-flex; align-items: center; gap: 4px; line-height: 1; vertical-align: middle; }
 .st-clock :deep(.el-icon) { display: inline-flex; align-items: center; }
 .st-clock b { font-variant-numeric: tabular-nums; font-weight: 500; line-height: 1; }
-.cal { position: relative; font-size: 11.5px; color: var(--color-text, #1f2328); }
+.cal { position: relative; font-size: 11.5px; color: var(--color-text); }
 .cal-head { padding-bottom: 5px; border-bottom: 1px solid var(--color-border, rgba(0, 0, 0, 0.06)); }
 .cal-date-line { display: flex; align-items: baseline; gap: 6px; }
 .cal-solar { font-size: 14px; font-weight: 650; line-height: 1.25; }
-.cal-week { color: var(--color-text-secondary, #8a8f98); font-size: 11px; }
-.cal-lunar-line { display: flex; justify-content: space-between; margin-top: 1px; color: var(--color-text-secondary, #6b7280); font-size: 11px; line-height: 1.35; }
+.cal-week { color: var(--color-text-secondary); font-size: 11px; }
+.cal-lunar-line { display: flex; justify-content: space-between; margin-top: 1px; color: var(--color-text-secondary); font-size: 11px; line-height: 1.35; }
 .cal-meta { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; }
 .cal-chip { padding: 0 5px; border-radius: 999px; background: var(--color-fill-2, rgba(0, 0, 0, 0.05)); font-size: 10px; line-height: 16px; }
-.cal-chip.is-jieqi { background: rgba(16, 185, 129, 0.12); color: #0f7b5f; }
-.cal-chip.is-fest { background: rgba(244, 63, 94, 0.12); color: #c02a4a; }
-.cal-chip.is-rest { background: rgba(225, 29, 72, 0.14); color: #be123c; font-weight: 600; }
-.cal-chip.is-work { background: rgba(37, 99, 235, 0.13); color: #1d4ed8; font-weight: 600; }
+.cal-chip.is-jieqi { background: rgba(16, 185, 129, 0.12); color: var(--state-ok); }
+.cal-chip.is-fest { background: rgba(244, 63, 94, 0.12); color: var(--state-err); }
+.cal-chip.is-rest { background: rgba(225, 29, 72, 0.14); color: var(--state-err); font-weight: 600; }
+.cal-chip.is-work { background: rgba(37, 99, 235, 0.13); color: var(--state-info); font-weight: 600; }
 .cal :deep(.weather-card.is-compact) { margin-bottom: 6px; border-radius: var(--radius-sm); box-shadow: none; }
 .cal :deep(.weather-card.is-compact .weather-compact-line) { min-height: 34px; padding: 0 8px; gap: 5px; }
 .cal :deep(.weather-card.is-compact .weather-compact-city) { font-size: 12px; }
@@ -495,26 +495,26 @@ function goWeather() {
 .cal-yiji { display: flex; gap: 8px; padding: 5px 0; }
 .cal-yi, .cal-ji { flex: 1; display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
 .cal-yj-tag { flex: 0 0 auto; width: 15px; height: 15px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: 10px; }
-.cal-yj-tag.is-yi { background: #10b981; }
-.cal-yj-tag.is-ji { background: #ef4444; }
-.cal-yj-list { overflow: hidden; line-height: 1.35; color: var(--color-text-secondary, #57606a); text-overflow: ellipsis; white-space: nowrap; }
+.cal-yj-tag.is-yi { background: var(--state-ok); }
+.cal-yj-tag.is-ji { background: var(--state-err); }
+.cal-yj-list { overflow: hidden; line-height: 1.35; color: var(--color-text-secondary); text-overflow: ellipsis; white-space: nowrap; }
 .cal-grid-head { display: flex; align-items: center; justify-content: space-between; padding: 1px 0 3px; }
 .cal-grid-title { font-weight: 600; }
-.cal-nav { border: none; background: transparent; cursor: pointer; font-size: 15px; line-height: 1; color: var(--color-text-secondary, #8a8f98); padding: 0 6px; border-radius: 4px; }
-.cal-nav:hover { background: var(--color-fill-2, rgba(0, 0, 0, 0.05)); color: var(--color-text, #1f2328); }
+.cal-nav { border: none; background: transparent; cursor: pointer; font-size: 15px; line-height: 1; color: var(--color-text-secondary); padding: 0 6px; border-radius: 4px; }
+.cal-nav:hover { background: var(--color-fill-2, rgba(0, 0, 0, 0.05)); color: var(--color-text); }
 .cal-weekdays, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px 2px; }
-.cal-weekdays span { text-align: center; font-size: 9.5px; color: var(--color-text-secondary, #8a8f98); padding-bottom: 1px; }
-.cal-cell { position: relative; height: 29px; border: none; background: transparent; cursor: pointer; border-radius: 5px; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; color: var(--color-text, #1f2328); }
+.cal-weekdays span { text-align: center; font-size: 9.5px; color: var(--color-text-secondary); padding-bottom: 1px; }
+.cal-cell { position: relative; height: 29px; border: none; background: transparent; cursor: pointer; border-radius: 5px; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; color: var(--color-text); }
 .cal-cell:hover:not(:disabled) { background: var(--color-fill-2, rgba(0, 0, 0, 0.05)); }
 .cal-cell.is-out { opacity: 0.25; cursor: default; }
 .cal-cell.is-rest-day .cal-cell-top { padding-right: 10px; }
 .cal-cell.is-work-day .cal-cell-top { padding-right: 10px; }
 .cal-cell-day { font-size: 12px; line-height: 1.1; }
-.cal-cell-top { font-size: 8.5px; height: 8px; line-height: 1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary, #a8adb5); }
-.cal-cell-top.is-lunar { color: var(--color-text-secondary, #a8adb5); }
-.cal-cell-top.is-jieqi { color: #0f7b5f; }
-.cal-cell-top.is-fest { color: #c02a4a; font-weight: 600; }
-.cal-cell.is-today .cal-cell-day { background: var(--el-color-primary, #409eff); color: #fff; border-radius: 50%; width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; }
+.cal-cell-top { font-size: 8.5px; height: 8px; line-height: 1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); }
+.cal-cell-top.is-lunar { color: var(--color-text-secondary); }
+.cal-cell-top.is-jieqi { color: var(--state-ok); }
+.cal-cell-top.is-fest { color: var(--state-err); font-weight: 600; }
+.cal-cell.is-today .cal-cell-day { background: var(--el-color-primary); color: #fff; border-radius: 50%; width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; }
 /* 有活动的日子加彩色描边圈（多类双圈），与事件日历一致 */
 .cal-cell.has-activity .cal-cell-day { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; }
 .cal-cell.has-activity .cal-cell-day::after {
@@ -528,12 +528,12 @@ function goWeather() {
 .cal-cell.has-activity.ring-double .cal-cell-day::after {
   box-shadow: 0 0 0 1.5px var(--surface-modal, var(--color-bg)), 0 0 0 3px var(--cad-ring-2, var(--color-primary));
 }
-.cal-cell.is-sel { box-shadow: inset 0 0 0 1.5px var(--el-color-primary, #409eff); }
+.cal-cell.is-sel { box-shadow: inset 0 0 0 1.5px var(--el-color-primary); }
 .cal-cell.is-hover { background: var(--color-fill-2, rgba(0, 0, 0, 0.05)); }
 .cal-dots { display: inline-flex; gap: 2px; height: 4px; margin-top: 1px; }
 .cal-dots .dot { width: 3px; height: 3px; border-radius: 50%; }
-.cal-dots .dot-plan { background: var(--el-color-primary, #409eff); }
-.cal-dots .dot-task { background: #f59e0b; }
+.cal-dots .dot-plan { background: var(--el-color-primary); }
+.cal-dots .dot-task { background: var(--state-warn); }
 .cal-holiday-badge {
   position: absolute;
   top: 1px;
@@ -549,33 +549,33 @@ function goWeather() {
   font-weight: 700;
   line-height: 12px;
 }
-.cal-holiday-badge.is-rest { background: rgba(225, 29, 72, 0.15); color: #be123c; }
-.cal-holiday-badge.is-work { background: rgba(37, 99, 235, 0.14); color: #1d4ed8; }
+.cal-holiday-badge.is-rest { background: rgba(225, 29, 72, 0.15); color: var(--state-err); }
+.cal-holiday-badge.is-work { background: rgba(37, 99, 235, 0.14); color: var(--state-info); }
 .cal-tasks { margin-top: 5px; padding-top: 5px; border-top: 1px dashed var(--color-border, rgba(0, 0, 0, 0.08)); }
-.cal-tasks-head { display: flex; align-items: center; gap: 6px; color: var(--color-text-secondary, #8a8f98); font-size: 11px; }
+.cal-tasks-head { display: flex; align-items: center; gap: 6px; color: var(--color-text-secondary); font-size: 11px; }
 .cal-tasks-head > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cal-rel { color: var(--el-color-primary, #409eff); font-weight: 500; }
-.cal-link { border: none; background: transparent; cursor: pointer; color: var(--el-color-primary, #409eff); font-size: 11px; padding: 0; }
+.cal-rel { color: var(--el-color-primary); font-weight: 500; }
+.cal-link { border: none; background: transparent; cursor: pointer; color: var(--el-color-primary); font-size: 11px; padding: 0; }
 .cal-task-row { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 11px; }
 .cal-task-dot { width: 5px; height: 5px; border-radius: 50%; flex: 0 0 auto; }
-.cal-task-dot.is-plan { background: var(--el-color-primary, #409eff); }
-.cal-task-dot.is-task { background: #f59e0b; }
+.cal-task-dot.is-plan { background: var(--el-color-primary); }
+.cal-task-dot.is-task { background: var(--state-warn); }
 .cal-task-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cal-task-time { color: var(--color-text-secondary, #8a8f98); font-variant-numeric: tabular-nums; }
-.cal-task-more { margin-top: 2px; color: var(--color-text-secondary, #8a8f98); font-size: 10.5px; }
+.cal-task-time { color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
+.cal-task-more { margin-top: 2px; color: var(--color-text-secondary); font-size: 10.5px; }
 .cal-fortune { margin-top: 5px; padding-top: 5px; border-top: 1px dashed var(--color-border, rgba(0, 0, 0, 0.08)); }
-.cal-fortune-hint { display: block; color: var(--color-text-secondary, #8a8f98); margin-bottom: 3px; font-size: 10.5px; line-height: 1.35; }
-.cal-birthday { width: 100%; height: 26px; padding: 2px 6px; border: 1px solid var(--color-border, rgba(0, 0, 0, 0.12)); border-radius: 6px; background: var(--color-bg-1, #fff); color: inherit; font-size: 11px; }
+.cal-fortune-hint { display: block; color: var(--color-text-secondary); margin-bottom: 3px; font-size: 10.5px; line-height: 1.35; }
+.cal-birthday { width: 100%; height: 26px; padding: 2px 6px; border: 1px solid var(--color-border, rgba(0, 0, 0, 0.12)); border-radius: 6px; background: var(--color-bg-1, var(--color-surface)); color: inherit; font-size: 11px; }
 .cal-fortune-head { display: flex; align-items: center; justify-content: space-between; }
 .cal-bazi { font-weight: 600; }
-.cal-fortune-row { display: flex; justify-content: space-between; margin-top: 2px; color: var(--color-text-secondary, #57606a); font-size: 11px; }
-.cal-luck { color: #0f7b5f; }
+.cal-fortune-row { display: flex; justify-content: space-between; margin-top: 2px; color: var(--color-text-secondary); font-size: 11px; }
+.cal-luck { color: var(--state-ok); }
 .cal-fortune-tip { margin-top: 3px; font-size: 11px; line-height: 1.4; }
-.cal-fortune-disc { margin-top: 2px; font-size: 10px; color: var(--color-text-secondary, #a8adb5); }
-.cal-ctx { position: absolute; z-index: 10; min-width: 140px; padding: 4px; border-radius: 8px; background: var(--color-bg-1, #fff); border: 1px solid var(--color-border, rgba(0, 0, 0, 0.1)); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16); }
-.cal-ctx-title { padding: 4px 8px 2px; font-size: 10.5px; color: var(--color-text-secondary, #8a8f98); }
-.cal-ctx-item { display: block; width: 100%; text-align: left; border: none; background: transparent; cursor: pointer; padding: 6px 8px; border-radius: 6px; font-size: 12px; color: var(--color-text, #1f2328); }
-.cal-ctx-item:hover { background: var(--color-fill-2, rgba(0, 0, 0, 0.05)); color: var(--el-color-primary, #409eff); }
+.cal-fortune-disc { margin-top: 2px; font-size: 10px; color: var(--color-text-secondary); }
+.cal-ctx { position: absolute; z-index: 10; min-width: 140px; padding: 4px; border-radius: 8px; background: var(--color-bg-1, var(--color-surface)); border: 1px solid var(--color-border, rgba(0, 0, 0, 0.1)); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16); }
+.cal-ctx-title { padding: 4px 8px 2px; font-size: 10.5px; color: var(--color-text-secondary); }
+.cal-ctx-item { display: block; width: 100%; text-align: left; border: none; background: transparent; cursor: pointer; padding: 6px 8px; border-radius: 6px; font-size: 12px; color: var(--color-text); }
+.cal-ctx-item:hover { background: var(--color-fill-2, rgba(0, 0, 0, 0.05)); color: var(--el-color-primary); }
 </style>
 
 <style>

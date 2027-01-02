@@ -9,7 +9,7 @@
 import { ref, watch } from 'vue';
 import type { NoteContextKind } from '../../utils/note-editor-selection';
 import type { ParaAlign, ParagraphLayout } from '../../utils/note-paragraph-layout';
-import { NOTE_CHART_LABELS, type NoteChartKind } from '../../utils/note-table-block';
+import { NOTE_CHART_KINDS, NOTE_CHART_LABELS, noteChartMenuLabel, type NoteChartKind } from '../../utils/note-table-block';
 
 const props = defineProps<{
   visible: boolean;
@@ -23,6 +23,7 @@ const emit = defineEmits<{
   para: [patch: Partial<ParagraphLayout>];
   insert: [action: 'table' | 'image' | 'mind' | 'draw' | 'timestamp'];
   chart: [kind: NoteChartKind];
+  chartKind: [kind: NoteChartKind];
   imageAct: [act: 'left' | 'center' | 'right' | 'front' | 'behind' | 'del'];
   tableAct: [act: 'addRow' | 'addCol' | 'delRow' | 'delCol'];
   deleteBlock: [];
@@ -100,7 +101,7 @@ function act(fn: () => void) { sub.value = ''; fn(); emit('close'); }
           <span class="ncm-sub" @mouseenter="sub = 'chart'" @mouseleave="sub = ''">
             <button type="button" data-ctx-menu="chart" @click="sub = sub === 'chart' ? '' : 'chart'">切换图表 <span class="ncm-arrow">›</span></button>
             <div v-if="sub === 'chart'" class="ncm-pop" data-ctx-pop="chart">
-              <button v-for="k in (['table', 'line', 'bar', 'pie'] as NoteChartKind[])" :key="k" type="button" @click="act(() => emit('chart', k))">{{ NOTE_CHART_LABELS[k] }}</button>
+              <button v-for="k in NOTE_CHART_KINDS" :key="k" type="button" @click="act(() => emit('chartKind', k))">{{ NOTE_CHART_LABELS[k] }}</button>
             </div>
           </span>
           <button type="button" data-ctx-action="del-block" @click="act(() => emit('deleteBlock'))">删除表格/图表</button>
@@ -120,7 +121,7 @@ function act(fn: () => void) { sub.value = ''; fn(); emit('close'); }
             <button type="button" data-ctx-menu="chart" @click="sub = sub === 'chart' ? '' : 'chart'">插入图表 <span class="ncm-arrow">›</span></button>
             <div v-if="sub === 'chart'" class="ncm-pop" data-ctx-pop="chart">
               <button type="button" data-ctx-action="mind" @click="act(() => emit('insert', 'mind'))">思维导图</button>
-              <button v-for="k in (['line', 'bar', 'pie'] as NoteChartKind[])" :key="k" type="button" :data-ctx-action="k" @click="act(() => emit('chart', k))">{{ NOTE_CHART_LABELS[k] }}图</button>
+              <button v-for="k in (['line', 'bar', 'pie', 'donut'] as NoteChartKind[])" :key="k" type="button" :data-ctx-action="k" @click="act(() => emit('chart', k))">{{ noteChartMenuLabel(k) }}</button>
             </div>
           </span>
           <button type="button" data-ctx-action="draw" @click="act(() => emit('insert', 'draw'))">手写 / 画图</button>

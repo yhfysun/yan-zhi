@@ -612,7 +612,7 @@
               <el-icon :size="14" class="mobile-feature-arrow"><ArrowRight /></el-icon>
             </button>
           </div>
-          <div v-else class="mobile-feature-empty">暂无可用的扩展工作台</div>
+          <EmptyState v-else compact title="当前没有可用的扩展工作台，可在设置中启用" class="mobile-feature-empty" />
           <button type="button" class="mobile-feature-manage" @click="router.push('/plugins')">
             <span class="mobile-feature-icon is-manage">
               <el-icon :size="18"><Grid /></el-icon>
@@ -738,7 +738,7 @@
               <el-button size="small" :disabled="!hasManualLanIp" @click="defaultLanIp = ''">恢复自动</el-button>
             </span>
           </div>
-          <div v-if="lanIps.length === 0 && !lanLoading" class="lan-empty">未检测到局域网 IP（可能未连接网络）</div>
+          <EmptyState v-if="lanIps.length === 0 && !lanLoading" compact title="未检测到局域网 IP（可能未连接网络）" class="lan-empty" />
           <el-radio-group v-else v-model="defaultLanIp" class="lan-ip-radio-group">
             <div v-for="ip in lanIps" :key="ip.address" class="lan-ip-row" :class="{ virtual: isVirtualNic(ip.name) }">
               <el-radio :value="ip.address">
@@ -803,7 +803,7 @@
           <p v-if="webServed === false" class="lan-web-warn">
             当前运行模式未托管 Web 前端：上面的「打开浏览器」会显示 Cannot GET /（API 类地址不受影响，商城服务端 / 短信验证码照常可用）。局域网访问 Web 界面请使用打包版。
           </p>
-          <div v-if="lanIps.length === 0 && !lanLoading" class="lan-empty">未检测到局域网 IP（可能未连接网络）</div>
+          <EmptyState v-if="lanIps.length === 0 && !lanLoading" compact title="未检测到局域网 IP（可能未连接网络）" class="lan-empty" />
           <div v-else class="lan-list">
             <div v-for="ip in lanIps" :key="ip.address" class="lan-item">
               <div class="lan-url-box">
@@ -837,9 +837,12 @@
               </div>
             </div>
           </div>
-          <div v-else-if="!nodeScanning && nodeScanDone" class="lan-empty">
-            未发现其他言智节点（确认对方已启动、与本机同网段且端口为 {{ lanPort }}）
-          </div>
+          <EmptyState
+            v-else-if="!nodeScanning && nodeScanDone"
+            compact
+            :title="`未发现其他言智节点（确认对方已启动、与本机同网段且端口为 ${lanPort}）`"
+            class="lan-empty"
+          />
         </div>
         <!-- 远程控制（remote-control 插件）：授权码展示/换码/自定义。
              授权码只回给带 host key 的请求（见插件 /status 实现），控制端页面拿不到。 -->
@@ -874,7 +877,7 @@
               </div>
             </div>
           </template>
-          <div v-else class="lan-empty">remote-control 插件未启用：在「插件管理」页开启后可使用远程控制</div>
+          <EmptyState v-else compact title="remote-control 插件未启用：在「插件管理」页开启后可使用远程控制" class="lan-empty" />
         </div>
       </el-tab-pane>
       <!-- 共享服务（2026-11-08）：仅 Electron 完整版（有本机后端）可见 —— 壳/Web/移动端不显示 -->
@@ -957,7 +960,7 @@
               </div>
             </template>
             <template v-else>
-              <div class="sms-code muted">暂无验证码</div>
+              <div class="sms-code muted">点击「获取验证码」后在此显示状态</div>
               <div class="sms-meta">等待手机端转发…（未收到短信 / 已过期 / 移动端未开启转发）</div>
             </template>
           </div>
@@ -1136,6 +1139,10 @@
             </div>
           </div>
           <p class="about-desc">语言可控的跨端智能体平台 · 桌面 / Web / 移动三端统一</p>
+          <div class="about-meta-row" style="margin-top: 8px">
+            <span>新手引导</span>
+            <button type="button" class="onb-replay" data-yz-id="replay-onboarding" @click="replayOnboarding">重看引导</button>
+          </div>
           <div class="about-meta">
             <div class="about-meta-row"><span>开发者</span><strong>yhfysun</strong></div>
             <div class="about-meta-row">
@@ -1381,6 +1388,7 @@ async function pickPetVrm() {
 }
 import { Download, Delete, Upload, Sunny, Moon, ArrowRight, Setting, Brush, DataLine, MagicStick, Link, InfoFilled, Monitor, Cpu, Iphone, Grid } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
+import { resetOnboarding } from '../utils/onboarding';
 import { useAuthStore } from '../stores/auth';
 import { getEffectiveServerBase, getBakedServerBase, getServerBase, setServerBase, isShellMode } from '../api/client';
 import {
@@ -1393,6 +1401,7 @@ import { useLicenseStore, EDITION_LABELS } from '../stores/license';
 import { usePetStore, PET_SLOT_DEFS, PET_SLOT_DEFAULTS, setPetSlot } from '../stores/pet';
 import { useWellbeingStore } from '../stores/wellbeing';
 import { loadUserPacks, packAspectOf } from '../components/pet/user-packs';
+import EmptyState from '../components/common/EmptyState.vue';
 import PetPackPicker from '../components/pet/PetPackPicker.vue';
 import PetImportDialog from '../components/pet/PetImportDialog.vue';
 import { PET_PACKS, PET_VRM_MODELS, HAS_PET_ASSETS } from '../components/pet/pet-assets';
@@ -3354,6 +3363,12 @@ function copyNodeUrl(n: { ip: string; port: number }) {
   navigator.clipboard.writeText(`http://${n.ip}:${n.port}`).then(() => ElMessage.success('已复制地址'));
 }
 
+/** 「重看引导」（总方案 §八-15）：清除完成标记，下次启动重新出现三步引导 */
+function replayOnboarding() {
+  resetOnboarding();
+  ElMessage.success('已重置新手引导，下次启动将重新显示');
+}
+
 // ===== 当前数据目录（「关于」页，2026-10-09）=====
 // 解决双库 issue 的真痛点：「跑在哪套数据上」不可见 → 用户误判「数据丢了」。
 // ★ 单一真相源：路径由服务端 db.ts 的 dataDir 给出，前端不自己拼（拼必然漂移）。
@@ -3550,7 +3565,7 @@ onMounted(async () => {
 .settings-sub-tab {
   border: none;
   background: transparent;
-  color: var(--color-text, #1c1f20);
+  color: var(--color-text);
   font-size: 13px;
   font-weight: 500;
   line-height: 1.2;
@@ -3561,9 +3576,9 @@ onMounted(async () => {
   transition: background .15s, color .15s;
 }
 .settings-group-tab:hover,
-.settings-sub-tab:hover { color: var(--color-primary, #4f6bff); background: rgba(128,128,128,.10); }
-.settings-group-tab.active { color: #fff; background: var(--color-primary, #4f6bff); }
-.settings-sub-tab.active { color: var(--color-primary, #4f6bff); background: var(--glass-bg); font-weight: 600; }
+.settings-sub-tab:hover { color: var(--color-primary); background: rgba(128,128,128,.10); }
+.settings-group-tab.active { color: #fff; background: var(--color-primary); }
+.settings-sub-tab.active { color: var(--color-primary); background: var(--glass-bg); font-weight: 600; }
 .glass-tabs.is-grouped {
   background: transparent;
   backdrop-filter: none;
@@ -3577,9 +3592,9 @@ onMounted(async () => {
 .glass-tabs > :deep(.el-tabs__header .el-tabs__nav) { border: none; background: rgba(128,128,128,.10); border-radius: 12px; padding: 4px; gap: 2px; }
 .glass-tabs > :deep(.el-tabs__header .el-tabs__nav-wrap::after) { display: none; }
 .glass-tabs > :deep(.el-tabs__header .el-tabs__active-bar) { display: none; }
-.glass-tabs > :deep(.el-tabs__header .el-tabs__item) { border: none; height: auto; line-height: 1.2; padding: 7px 14px; border-radius: 9px; color: var(--color-text, #1c1f20); font-weight: 500; transition: background .15s, color .15s; }
-.glass-tabs > :deep(.el-tabs__header .el-tabs__item:hover) { color: var(--color-primary, #4f6bff); background: rgba(128,128,128,.10); }
-.glass-tabs > :deep(.el-tabs__header .el-tabs__item.is-active) { color: #fff; background: var(--color-primary, #4f6bff); }
+.glass-tabs > :deep(.el-tabs__header .el-tabs__item) { border: none; height: auto; line-height: 1.2; padding: 7px 14px; border-radius: 9px; color: var(--color-text); font-weight: 500; transition: background .15s, color .15s; }
+.glass-tabs > :deep(.el-tabs__header .el-tabs__item:hover) { color: var(--color-primary); background: rgba(128,128,128,.10); }
+.glass-tabs > :deep(.el-tabs__header .el-tabs__item.is-active) { color: #fff; background: var(--color-primary); }
 /* pane 模式（独立设置子页内嵌）：tab 头由子页导航承担，隐藏自身 tab 条 */
 .glass-tabs.is-pane > :deep(.el-tabs__header) { display: none; }
 .settings-feature-pane {
@@ -3977,7 +3992,7 @@ onMounted(async () => {
   font-weight: 600;
   letter-spacing: 0.05em;
   white-space: nowrap;
-  color: var(--color-text-secondary, var(--el-text-color-secondary, #909399));
+  color: var(--color-text-secondary, var(--el-text-color-secondary));
 }
 .settings-subhead:first-child { margin-top: 2px; }
 /* 分区主开关紧贴标题（不甩到整行最右，眼睛不用横跨一屏去对准）；点标题也能切 */
@@ -3997,7 +4012,7 @@ onMounted(async () => {
 }
 .cost-saved-hint {
   font-size: 12px;
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
 }
 
 /* ===== 剪贴板分区（2026-10-29）：卡片式，与面板视觉统一 ===== */
@@ -4043,7 +4058,7 @@ onMounted(async () => {
   gap: 6px 10px;
   margin: 0 0 8px calc(var(--setting-row-label-width, 160px));
 }
-.clip-hint { font-size: 12px; color: var(--el-text-color-secondary, #909399); }
+.clip-hint { font-size: 12px; color: var(--el-text-color-secondary); }
 /* 宽桌面：剪贴板卡片内部也走双列，把跨整行后右半边的空白用起来 */
 @media (min-width: 1280px) {
   .clip-cols {
@@ -4065,7 +4080,7 @@ onMounted(async () => {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 0;
-  border-bottom: 1px solid var(--glass-border, #e7e4dc);
+  border-bottom: 1px solid var(--glass-border);
 }
 .shared-row:last-child { border-bottom: none; }
 .shared-row-main { min-width: 0; }
@@ -4073,7 +4088,7 @@ onMounted(async () => {
 .shared-code { font-size: 12px; word-break: break-all; }
 .lan-empty { color: var(--color-text-secondary); font-size: 13px; padding: 16px 0; }
 /* 远程控制卡片：码值用等宽放大展示（向日葵式「报码」的可读性优先） */
-.rc-card-box { border: 1px solid var(--color-border, #dcdfe6); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.rc-card-box { border: 1px solid var(--color-border); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
 .rc-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .rc-qr-line { align-items: flex-start; }
 .rc-qr { width: 104px; height: 104px; border-radius: 8px; background: #fff; padding: 5px; box-sizing: border-box; } /* 白底保证扫码对比度 */
@@ -4083,13 +4098,13 @@ onMounted(async () => {
 .rc-muted { color: var(--color-text-secondary); font-size: 13px; }
 /* dev 模式未托管前端时的说明条：琥珀色系（警示但不阻断），与 tab 内其他 tip 同节奏 */
 .lan-web-warn {
-  color: var(--el-color-warning, #E6A23C);
+  color: var(--el-color-warning);
   font-size: 12.5px;
   line-height: 1.6;
   margin-bottom: 16px;
   padding: 8px 12px;
-  background: color-mix(in srgb, var(--el-color-warning, #E6A23C) 10%, transparent);
-  border-left: 3px solid var(--el-color-warning, #E6A23C);
+  background: color-mix(in srgb, var(--el-color-warning) 10%, transparent);
+  border-left: 3px solid var(--el-color-warning);
   border-radius: 4px;
 }
 .lan-list { display: flex; flex-direction: column; gap: 12px; }
@@ -4103,7 +4118,7 @@ onMounted(async () => {
 /* 虚拟网卡行弱化：不是禁用它（有用户就是要把服务绑在 VPN 网卡上），只是视觉降权 */
 .lan-ip-row.virtual { opacity: 0.72; }
 .lan-ip-addr { font-family: "JetBrains Mono", monospace; font-size: 13px; color: var(--color-text); }
-.lan-ip-preview { margin-top: 16px; padding: 12px 14px; background: var(--glass-bg-hover, #f7f5f0); border: 1px solid var(--glass-border); border-radius: 10px; display: flex; flex-direction: column; gap: 8px; }
+.lan-ip-preview { margin-top: 16px; padding: 12px 14px; background: var(--glass-bg-hover); border: 1px solid var(--glass-border); border-radius: 10px; display: flex; flex-direction: column; gap: 8px; }
 .lan-ip-preview-row { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .lan-ip-preview-label { flex-shrink: 0; font-size: 12px; color: var(--color-text-secondary); min-width: 130px; }
 .lan-ip-preview-row code { font-family: "JetBrains Mono", monospace; font-size: 12px; color: var(--color-text); word-break: break-all; }
@@ -4358,7 +4373,7 @@ onMounted(async () => {
   border-radius: 18px;
   background-color: var(--glass-bg);
   background-image: linear-gradient(135deg, color-mix(in srgb, var(--color-primary) 15%, var(--glass-bg)) 0%, var(--glass-bg) 68%);
-  box-shadow: 0 10px 24px -14px var(--rc-glow-strong), 0 1px 2px rgba(15, 23, 42, 0.04);
+  box-shadow: 0 10px 24px -14px var(--rc-glow-strong), 0 1px 2px rgba(26, 26, 26, 0.04);
 }
 .platform-mobile .mps .rc-quick-glow {
   position: absolute;
@@ -4417,7 +4432,7 @@ onMounted(async () => {
   border-radius: 18px;
   background-color: var(--glass-bg);
   overflow: hidden;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  box-shadow: var(--shadow-sm);
 }
 .platform-mobile .mps .settings-group-row {
   min-height: 64px;
@@ -4470,7 +4485,7 @@ onMounted(async () => {
 .platform-mobile .mps .mobile-sub-tab.active {
   background-color: var(--color-surface);
   color: var(--color-primary);
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
+  box-shadow: var(--shadow-md);
 }
 
 /* ---- 二级页：设置行卡片 ---- */
@@ -4490,7 +4505,7 @@ onMounted(async () => {
   border: 1px solid var(--glass-border);
   border-radius: 14px;
   background-color: var(--glass-bg);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  box-shadow: var(--shadow-sm);
 }
 .platform-mobile .mps .settings-form .setting-row.is-label-less { padding: 12px; }
 .platform-mobile .mps .settings-form .setting-row-label {
@@ -4628,7 +4643,7 @@ onMounted(async () => {
   border: 1px solid var(--glass-border);
   border-radius: 16px;
   background-color: var(--glass-bg);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  box-shadow: var(--shadow-sm);
 }
 .platform-mobile .mps .data-section .el-button {
   width: 100%;
@@ -4645,7 +4660,7 @@ onMounted(async () => {
   min-height: 64px;
   padding: 10px 12px;
   border-radius: 14px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  box-shadow: var(--shadow-sm);
 }
 .platform-mobile .mps .mobile-feature-manage { border-style: solid; }
 .platform-mobile .mps .mobile-feature-empty {
@@ -4670,13 +4685,28 @@ onMounted(async () => {
 .platform-mobile .mps .skin-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 
 /* ---- 关于页：品牌卡 + 信息卡 ---- */
+.onb-replay {
+  height: var(--ctl-h);
+  padding: 0 10px;
+  border-radius: var(--radius-card, 8px);
+  border: var(--hairline, 1px) solid var(--color-border-strong);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm, 12px);
+  cursor: pointer;
+}
+.onb-replay:hover {
+  color: var(--color-primary, rgb(59 130 246 / 100%));
+  border-color: var(--color-primary, rgb(59 130 246 / 100%));
+}
+
 .platform-mobile .mps .about-section {
   margin: 0 0 12px;
   padding: 16px;
   border: 1px solid var(--glass-border);
   border-radius: 16px;
   background-color: var(--glass-bg);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  box-shadow: var(--shadow-sm);
 }
 .platform-mobile .mps .about-section[style*="margin-top"] { margin-top: 12px !important; }
 .platform-mobile .mps .about-hero {

@@ -318,7 +318,7 @@
         <div class="run-output-title">最终输出</div>
         <pre>{{ typeof runOutput === 'string' ? runOutput : JSON.stringify(runOutput, null, 2) }}</pre>
       </div>
-      <el-empty v-else description="无输出" />
+      <el-empty v-else description="等待节点执行，完成后显示输出" />
     </el-dialog>
 
     <!-- 运行入参对话框：工作流含 input 节点时，运行前先收集必填入参 -->

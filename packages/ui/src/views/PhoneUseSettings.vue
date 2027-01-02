@@ -531,7 +531,7 @@ onBeforeUnmount(() => {
   background: var(--glass-bg, rgba(255, 255, 255, 0.74));
   border-radius: 16px;
   padding: 14px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  box-shadow: var(--shadow-sm);
 }
 .phone-use-status {
   display: flex;

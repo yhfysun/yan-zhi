@@ -6,10 +6,12 @@ import type { LearningV2VideoRef } from '@yan-zhi/shared/learning/v2-types';
 const childWindowState = vi.hoisted(() => ({
   putPayload: vi.fn(),
   openChildWindow: vi.fn(async () => true),
+  setFullScreen: vi.fn(),
 }));
 vi.mock('../../../utils/childWindow', () => ({
   putChildWindowPayload: childWindowState.putPayload,
   openChildWindow: childWindowState.openChildWindow,
+  setSelfFullScreen: childWindowState.setFullScreen,
   isChildWindowContext: () => false,
 }));
 
@@ -93,7 +95,13 @@ function setNativeValue(el: HTMLTextAreaElement | HTMLInputElement, value: strin
   el.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
-function mountPane(video: LearningV2VideoRef, storageKey = 'test:course', defaultTitle = '第 1 课', standalone = false) {
+function mountPane(
+  video: LearningV2VideoRef,
+  storageKey = 'test:course',
+  defaultTitle = '第 1 课',
+  standalone = false,
+  notesOnly = false,
+) {
   const container = document.createElement('div');
   document.body.appendChild(container);
   const exported = ref<{ md: string; title: string } | null>(null);
@@ -104,6 +112,7 @@ function mountPane(video: LearningV2VideoRef, storageKey = 'test:course', defaul
       storageKey,
       defaultTitle,
       standalone,
+      notesOnly,
       onExportNotes: (md: string, title: string) => { exported.value = { md, title }; },
       onClose: () => { closed.value += 1; },
     }),
@@ -115,6 +124,8 @@ function mountPane(video: LearningV2VideoRef, storageKey = 'test:course', defaul
 
 beforeEach(() => {
   childWindowState.putPayload.mockClear();
+  childWindowState.openChildWindow.mockClear();
+  childWindowState.setFullScreen.mockClear();
 });
 
 afterEach(() => {
@@ -342,5 +353,77 @@ describe('VideoLessonPane', () => {
     expect(container.querySelector('[data-acct-save]')).toBeTruthy();
     expect((container.querySelector('[data-acct-fill]') as HTMLButtonElement).disabled).toBe(true);
     expect(container.querySelectorAll('.lvp-acct input').length).toBe(2);
+  });
+
+  it('★「独立窗口」= 笔记本独立，视频仍留在主窗继续播', async () => {
+    const video: LearningV2VideoRef = { channel: 'local', platform: 'local', url: 'https://cdn.example.com/n.mp4' };
+    const { container, closed } = mountPane(video, 'test:notes-detach', '第 1 课');
+    await nextTick();
+    (container.querySelector('[data-notes-detach]') as HTMLElement).click();
+    await vi.waitFor(() => expect(childWindowState.openChildWindow).toHaveBeenCalled());
+    expect(childWindowState.openChildWindow).toHaveBeenCalledWith(expect.objectContaining({
+      key: 'learning-video-notes',
+      route: '/standalone/video-notes',
+      width: 560,
+      height: 820,
+      payload: expect.objectContaining({ storageKey: 'test:notes-detach' }),
+    }));
+    expect(closed.value).toBe(0);
+    expect(container.querySelector('.lvp-stage')).toBeTruthy();
+  });
+
+  it('★ 视频全屏 / 笔记全屏：切换单区占满并同步 OS 全屏，Esc 先退全屏不关窗', async () => {
+    const video: LearningV2VideoRef = { channel: 'local', platform: 'local', url: 'https://cdn.example.com/f.mp4' };
+    const { container, closed } = mountPane(video, 'test:focus');
+    await nextTick();
+    (container.querySelector('[data-video-fullscreen]') as HTMLElement).click();
+    await nextTick();
+    expect(container.querySelector('.is-focus-video')).toBeTruthy();
+    expect(childWindowState.setFullScreen).toHaveBeenCalledWith(true);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await nextTick();
+    expect(container.querySelector('.is-focus-video')).toBeNull();
+    expect(childWindowState.setFullScreen).toHaveBeenLastCalledWith(false);
+    expect(closed.value).toBe(0);
+
+    (container.querySelector('[data-notes-fullscreen]') as HTMLElement).click();
+    await nextTick();
+    expect(container.querySelector('.is-focus-notes')).toBeTruthy();
+    expect(childWindowState.setFullScreen).toHaveBeenCalledWith(true);
+    (container.querySelector('[data-notes-fullscreen]') as HTMLElement).click();
+    await nextTick();
+    expect(container.querySelector('.is-focus-notes')).toBeNull();
+  });
+
+  it('★ 笔记独立窗：只渲染笔记区，同步主窗播放进度并可回跳主窗视频', async () => {
+    const video: LearningV2VideoRef = { channel: 'local', platform: 'local', url: 'https://cdn.example.com/s.mp4' };
+    const { container } = mountPane(video, 'test:sync', '第 1 课', false, true);
+    await nextTick();
+    expect(container.querySelector('.is-notes-only')).toBeTruthy();
+    expect(container.querySelector('.lvp-stage')).toBeNull();
+    expect(container.querySelector('.lvp-split')).toBeNull();
+    expect(container.querySelector('[data-notes-detach]')).toBeNull();
+    expect(container.querySelector('.lvp-notes')).toBeTruthy();
+
+    // 主窗播放进度写入 → 独立笔记窗读到真实时间点
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: 'yz.learning.v2.video-progress.v1',
+      newValue: JSON.stringify({ 'test:sync': { lastSec: 125, watchedSec: 10 } }),
+    }));
+    await nextTick();
+    expect(container.querySelector('.lvp-clock')?.textContent).toContain('2:05');
+
+    // 独立笔记窗插时间点并点 pill → 通过 storage 请求主窗回跳
+    (container.querySelector('.lvp-note-toolbar button') as HTMLElement).click();
+    await nextTick();
+    expect((container.querySelector('.lvp-editor') as HTMLTextAreaElement)?.value).toContain('⏱2:05');
+    (container.querySelector('.lvp-editor') as HTMLElement).dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    await nextTick();
+    const pill = container.querySelector('.yz-ts-pill') as HTMLElement;
+    expect(pill).toBeTruthy();
+    pill.click();
+    await nextTick();
+    const seek = JSON.parse(localStorage.getItem('yz.learning.v2.video-seek.v1') || '{}');
+    expect(seek).toMatchObject({ storageKey: 'test:sync', sec: 125 });
   });
 });

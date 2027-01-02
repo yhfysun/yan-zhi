@@ -37,12 +37,19 @@
               <h2>全部作品</h2>
               <span>按最近更新排序</span>
             </div>
-            <span class="ds-section-count">{{ sortedProjects.length }}</span>
+            <input v-model="libraryQuery" class="ds-filter" type="search" placeholder="搜索作品" aria-label="搜索作品" />
+            <select v-model="libraryStage" class="ds-filter" aria-label="按阶段筛选">
+              <option value="">全部阶段</option>
+              <option v-for="(label, key) in DRAMA_STAGE_LABEL" :key="key" :value="key">{{ label }}</option>
+            </select>
+            <span class="ds-section-count">{{ filteredProjects.length }}</span>
           </div>
 
-          <div class="ds-works">
+          <div class="ds-works-wrap">
+            <p v-if="!filteredProjects.length" class="ds-filter-empty">没有匹配的作品</p>
+            <div v-else class="ds-works">
             <article
-              v-for="project in sortedProjects"
+              v-for="project in filteredProjects"
               :key="project.id"
               class="ds-work"
               @click="openProject(project.id)"
@@ -95,6 +102,7 @@
                 <X :size="13" />
               </button>
             </article>
+            </div>
           </div>
 
           <section v-if="latestProject && latestEpisodes.length" class="ds-episode-strip" aria-label="最近分集">
@@ -355,6 +363,10 @@
           <span>作品名称</span>
           <input v-model="newProject.title" autofocus placeholder="例如：雾隐镇的来客" @keydown.enter="createProject" />
         </label>
+        <label class="ds-field">
+          <span>作品简介</span>
+          <input v-model="newProject.logline" placeholder="一句话梗概（可选）" />
+        </label>
         <div class="ds-dialog-grid">
           <label class="ds-field">
             <span>题材</span>
@@ -576,12 +588,22 @@ let productionPollTimer: ReturnType<typeof setInterval> | null = null;
 
 const newProject = reactive({
   title: '',
+  logline: '',
   genre: '都市悬疑',
   artStyle: '电影感写实，低饱和青灰与暖黄点光',
   aspect: '9:16' as DramaProject['aspect'],
 });
+const libraryQuery = ref('');
+const libraryStage = ref('');
 
 const sortedProjects = computed(() => [...projects.value].sort((a, b) => b.updatedAt - a.updatedAt));
+const filteredProjects = computed(() => {
+  const q = libraryQuery.value.trim().toLowerCase();
+  return sortedProjects.value.filter((p) => {
+    if (libraryStage.value && p.activeStage !== libraryStage.value) return false;
+    return !q || `${p.title} ${p.genre} ${p.logline || ''}`.toLowerCase().includes(q);
+  });
+});
 const latestProject = computed(() => sortedProjects.value[0] || null);
 const latestEpisodes = computed(() => latestProject.value?.episodes || []);
 const libraryStats = computed(() => {
@@ -1145,9 +1167,11 @@ function createProject(): void {
     artStyle: newProject.artStyle.trim() || '电影感写实',
     aspect: newProject.aspect,
   });
+  if (newProject.logline.trim()) project.logline = newProject.logline.trim();
   projects.value = [project, ...projects.value];
   persist();
   newProjectOpen.value = false;
+  newProject.logline = '';
   openProject(project.id);
   notify(`已创建《${project.title}》`);
 }
@@ -2187,7 +2211,9 @@ function timeAgo(ts: number): string {
 .ds-library {
   flex: 1 1 auto;
   min-height: 0;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   padding: var(--space-3) clamp(var(--space-4), 2.4vw, var(--space-6));
 }
 
@@ -2289,18 +2315,33 @@ function timeAgo(ts: number): string {
   line-height: 1.2;
 }
 
+.ds-library-head { flex: 0 0 auto; }
 .ds-library-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 264px;
   align-items: start;
   gap: var(--space-4);
   margin-top: var(--space-4);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .ds-library-main {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
 }
+
+.ds-works-wrap { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 4px; }
+.ds-library-aside { min-height: 0; overflow-y: auto; }
+.ds-filter {
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  background: var(--color-bg); color: var(--color-text); padding: 5px 8px; font-size: var(--font-size-xs);
+}
+.ds-filter-empty { font-size: var(--font-size-xs); color: var(--color-text-tertiary); padding: var(--space-4) 0; text-align: center; }
 
 .ds-section-head {
   display: flex;
@@ -2308,6 +2349,7 @@ function timeAgo(ts: number): string {
   justify-content: space-between;
   gap: var(--space-2);
   margin-bottom: var(--space-2);
+  flex: 0 0 auto;
 }
 
 .ds-section-head > div {

@@ -304,7 +304,7 @@
             <el-button size="small" text @click="consoleLines = []">清空</el-button>
           </div>
           <div class="gs-console-list" role="log" aria-live="polite">
-            <div v-if="!consoleLines.length" class="gs-console-empty">暂无运行时输出</div>
+            <div v-if="!consoleLines.length" class="gs-console-empty">等待运行，游戏启动后会显示控制台输出</div>
             <div
               v-for="(line, i) in consoleLines"
               :key="i"

@@ -19,14 +19,15 @@ describe('任务看板（议题层）接线', () => {
     expect(router).toContain("component: () => import('../views/TaskBoard.vue')");
   });
 
-  it('侧栏有入口', () => {
-    expect(sidebar).toContain("void router.push('/task-board')");
-    expect(sidebar).toContain('@click="openTaskBoard"');
+  it('入口收敛在顶栏「更多」而非重复塞进任务侧栏', () => {
+    expect(topbar).toContain("path: '/task-board'");
+    expect(sidebar).not.toContain("router.push('/task-board')");
   });
 
   it('作为独立整页路由登记，只在手机壳按标题页处理', () => {
     expect(app).toContain("'/task-board'");
-    expect(topbar).not.toContain('/task-board');
+    // 顶栏保留任务看板入口（v2 壳还原横排导航）
+    expect(topbar).toContain("path: '/task-board'");
   });
 
   it('store 带乐观锁版本参数并把冲突错误透传给页面', () => {

@@ -29,3 +29,10 @@ declare module 'lunar-javascript' {
     fromYmd(year: number, month: number, day: number): Solar;
   };
 }
+
+// simple-mind-map 插件子路径无随包类型声明；桌面端 tsconfig 不扫 packages/ui/src/*.d.ts，
+// 与 packages/ui/src/simple-mind-map-shims.d.ts 同口径补 shim，消除 MindEditor 4 条 TS7016。
+declare module 'simple-mind-map/src/plugins/*.js' {
+  const plugin: unknown;
+  export default plugin;
+}

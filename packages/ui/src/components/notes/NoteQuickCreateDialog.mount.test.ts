@@ -66,7 +66,14 @@ describe('NoteQuickCreateDialog', () => {
     const el = await mountDialog({ inline: true }, { title: '新的标题', content: '新的内容', categoryName: '工作' });
     expect((el.querySelector('.nqc-title') as HTMLInputElement)?.value).toBe('新的标题');
     expect((el.querySelector('.nqc-content') as HTMLTextAreaElement)?.value).toBe('新的内容');
-    expect((el.querySelector('.nqc-cat') as HTMLInputElement)?.value).toBe('工作');
+    // inline + 预置分类时分类输入框隐藏，预置值随保存载荷透传
+    expect(el.querySelector('.nqc-cat')).toBeNull();
+    (el.querySelector('.nqc-primary') as HTMLButtonElement).click();
+    await nextTick();
+    await Promise.resolve();
+    expect(apiState.post).toHaveBeenCalledWith('/notes/notes', {
+      title: '新的标题', content: '新的内容', categoryName: '工作', kind: 'note', source: 'learning',
+    });
   });
 
   it('saves with source=learning and closes on success', async () => {

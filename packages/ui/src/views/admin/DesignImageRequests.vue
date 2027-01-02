@@ -77,7 +77,7 @@
             </template>
           </el-table-column>
         </el-table>
-        <div v-if="!loading && !items.length" class="dir-empty">暂无生图请求记录</div>
+        <div v-if="!loading && !items.length" class="dir-empty">还没有生图请求，发起一次生图后这里会显示记录</div>
       </div>
 
       <footer class="dir-pager">

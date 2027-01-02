@@ -35,4 +35,11 @@ describe('固定角色工作台的聊天交互保护', () => {
     expect(useChatSource).toContain('if (showAgentEdit.value)');
     expect(useChatSource).toContain('editingAgent.value = null');
   });
+
+  it('程序化场景/默认助手归位不弹「已绑定固定助手」（2027-01-02 安全模式误报修复）', () => {
+    // setScene / clearScene 属模式内程序化归位，不是用户手动换人：
+    // 必须传 syncConv=false, fromModePreset=true，否则 isFixedAgentMode() 恒 true 会误弹提示。
+    expect(useChatSource).toContain('onAgentSwitch(scene.agentId, false, true)');
+    expect(useChatSource).toContain('onAgentSwitch(defAgent.id, false, true)');
+  });
 });

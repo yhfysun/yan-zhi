@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { PencilRuler, TriangleAlert } from 'lucide-vue-next';
+import { PencilRuler } from 'lucide-vue-next';
+import EmptyState from '../components/common/EmptyState.vue';
 import VisualLearningMode from '../components/learning/visual/VisualLearningMode.vue';
 import { getCustomVisualMode } from '../components/learning/visual/custom-visual-modes';
 
@@ -41,8 +42,7 @@ function openAuthor(): void {
   </section>
 
   <section v-else class="custom-visual-missing" role="alert">
-    <TriangleAlert :size="28" />
-    <h1>自定义模式不存在</h1>
+    <EmptyState compact title="自定义模式不存在" />
     <p>模式可能已被删除，或当前配置包尚未导入。</p>
     <button type="button" @click="openAuthor">打开模式作者台</button>
   </section>
@@ -65,7 +65,7 @@ function openAuthor(): void {
 
 .custom-visual-context {
   display: flex;
-  min-height: 38px;
+  min-height: var(--ctl-h);
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -86,7 +86,7 @@ function openAuthor(): void {
 .custom-visual-context button,
 .custom-visual-missing button {
   display: inline-flex;
-  min-height: 30px;
+  min-height: var(--ctl-h);
   flex: none;
   align-items: center;
   justify-content: center;
@@ -114,12 +114,6 @@ function openAuthor(): void {
   padding: 24px;
   color: var(--color-text-secondary, #52615c);
   text-align: center;
-}
-
-.custom-visual-missing h1 {
-  margin: 0;
-  color: var(--color-text, #17211e);
-  font-size: 22px;
 }
 
 .custom-visual-missing p {

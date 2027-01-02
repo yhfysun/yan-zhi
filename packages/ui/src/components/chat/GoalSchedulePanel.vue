@@ -96,7 +96,8 @@
         <EmptyState
           v-if="!scheduleStore.loading && filteredSchedules.length === 0"
           icon="◎"
-          title="暂无目标计划"
+          title="还没有目标计划"
+          description="把目标拆成可定时推进的计划，按周期自动执行并等待验收。"
           action-text="新建计划"
           @action="openCreate"
         />

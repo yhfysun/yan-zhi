@@ -31,7 +31,9 @@ describe('电子工坊独立 Pro 模式接线', () => {
     const robot = read('../components/electronics/ElectronicsRobotLab.vue');
     const smart = read('../components/electronics/ElectronicsSmartSwitch.vue');
     const model = read('../components/electronics/electronicsStudioModel.ts');
-    expect(workbench).toContain('<ElectronicsBoardStudio');
+    const circuit = read('../components/electronics/ElectronicsCircuitStudio.vue');
+    expect(workbench).toContain('<ElectronicsCircuitStudio');
+    expect(circuit).toContain('<ElectronicsBoardStudio');
     expect(workbench).toContain('<ElectronicsRobotLab');
     expect(workbench).toContain('<ElectronicsSmartSwitch');
     expect(workbench).toContain('去 CNC 做外壳');

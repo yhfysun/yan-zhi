@@ -903,7 +903,7 @@ function createChat() {  const router = useRouter();
     if (!scene) return;
     // 场景联动切换智能体（onAgentSwitch 会同步更新当前会话 agent_id；草稿态只改选中）
     if (scene.agentId && agentStore.visibleAgents.some((a) => a.id === scene.agentId) && agentStore.selectedId !== scene.agentId) {
-      onAgentSwitch(scene.agentId);
+      onAgentSwitch(scene.agentId, false, true);
     }
     const matched = skillStore.skills
       .filter((s) => {
@@ -924,7 +924,7 @@ function createChat() {  const router = useRouter();
     // 不选场景 = 回到默认日常办公助手（日常办公），挂载还原为默认智能体自带 Skill
     if (!store.currentConvId) {
       const defAgent = agentStore.visibleAgents.find((a) => a.isDefault);
-      if (defAgent && agentStore.selectedId !== defAgent.id) onAgentSwitch(defAgent.id);
+      if (defAgent && agentStore.selectedId !== defAgent.id) onAgentSwitch(defAgent.id, false, true);
       mountedSkillIds.value = defAgent?.skillIds ? [...defAgent.skillIds] : [];
     }
   }

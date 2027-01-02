@@ -18,7 +18,7 @@ import {
   type ParaAlign,
   type ParagraphLayout,
 } from '../../utils/note-paragraph-layout';
-import { NOTE_CHART_LABELS, type NoteChartKind } from '../../utils/note-table-block';
+import { noteChartMenuLabel, type NoteChartKind } from '../../utils/note-table-block';
 import type { NoteActiveFormats } from '../../utils/note-editor-selection';
 
 const props = withDefaults(defineProps<{
@@ -185,7 +185,7 @@ function insert(action: 'table' | 'image' | 'mind' | 'draw' | 'timestamp') {
         <button type="button" class="nfb-btn" title="插入图表" data-fmt="chart" @mousedown.prevent @click.stop="chartMenu = !chartMenu"><Network :size="13" /><ChevronDown :size="9" /></button>
         <div v-if="chartMenu" class="nfb-pop nfb-pop-chart" data-fmt-pop="chart">
           <button type="button" data-chart-menu="mind" @mousedown.prevent @click.stop="insert('mind')">思维导图</button>
-          <button v-for="k in (['line', 'bar', 'pie'] as NoteChartKind[])" :key="k" type="button" :data-chart-menu="k" @mousedown.prevent @click.stop="insertChart(k)">{{ NOTE_CHART_LABELS[k] }}图</button>
+          <button v-for="k in (['line', 'bar', 'pie', 'donut'] as NoteChartKind[])" :key="k" type="button" :data-chart-menu="k" @mousedown.prevent @click.stop="insertChart(k)">{{ noteChartMenuLabel(k) }}</button>
         </div>
       </span>
       <button v-if="!compact" type="button" class="nfb-btn" title="手写 / 画图" data-fmt="draw" @mousedown.prevent @click.stop="insert('draw')"><PenLine :size="13" /></button>

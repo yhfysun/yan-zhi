@@ -55,7 +55,17 @@
       </div>
     </div>
 
-    <div v-if="lead === 'human'" class="elab-workspace">
+    <SplitPane
+      v-if="lead === 'human'"
+      class="elab-workspace"
+      storage-key="electronics-right-rail"
+      :default-size="342"
+      :min="260"
+      :max="520"
+      reverse
+      aria-label="调整摘要与助手栏宽度"
+    >
+      <template #first>
       <main class="elab-main" @dragover.prevent>
         <ElectronicsCircuitStudio
           v-show="activeTab === 'board'"
@@ -75,6 +85,8 @@
         />
       </main>
 
+      </template>
+      <template #second>
       <aside class="elab-right" aria-label="当前工作面摘要与 AI 硬件工程师">
         <div class="elab-panel-head">
           <div><strong>当前工作面</strong><span>{{ currentTabMeta.label }} · 不把不同验证边界混在一起</span></div>
@@ -102,7 +114,8 @@
           :context="activeTab === 'board' ? boardAiContext : ''"
         />
       </aside>
-    </div>
+      </template>
+    </SplitPane>
 
     <div v-else class="elab-ai-workspace">
       <ElectronicsAssistant
@@ -154,6 +167,7 @@ import {
   ToggleRight,
   Usb,
 } from 'lucide-vue-next';
+import SplitPane from '../components/common/SplitPane.vue';
 import ElectronicsAssistant from '../components/electronics/ElectronicsAssistant.vue';
 import ElectronicsCircuitStudio from '../components/electronics/ElectronicsCircuitStudio.vue';
 import ElectronicsRobotLab from '../components/electronics/ElectronicsRobotLab.vue';
@@ -329,7 +343,7 @@ onBeforeUnmount(() => {
 
 .elab-appbar {
   flex: none;
-  min-height: 54px;
+  min-height: var(--ctl-h);
   display: grid;
   grid-template-columns: minmax(270px, 1fr) auto minmax(330px, 1fr);
   align-items: center;
@@ -408,7 +422,7 @@ onBeforeUnmount(() => {
 }
 
 .elab-tabs button {
-  min-height: 29px;
+  min-height: var(--ctl-h);
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -452,7 +466,7 @@ onBeforeUnmount(() => {
 
 .elab-secondary,
 .elab-primary {
-  min-height: 31px;
+  min-height: var(--ctl-h);
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -474,12 +488,12 @@ onBeforeUnmount(() => {
 
 .elab-commandbar {
   flex: none;
-  min-height: 45px;
+  min-height: var(--ctl-h);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 5px 12px;
+  padding: 2px 12px;
   border-bottom: 1px solid var(--color-border);
   background: var(--color-surface);
 }
@@ -502,10 +516,8 @@ onBeforeUnmount(() => {
   background: var(--color-primary-soft);
 }
 
-.elab-command-title strong,
-.elab-command-title span { display: block; }
-.elab-command-title strong { font-size: 10px; }
-.elab-command-title span { margin-top: 1px; overflow: hidden; color: var(--color-text-tertiary); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+.elab-command-title strong { font-size: 10px; white-space: nowrap; }
+.elab-command-title > div > span { display: inline-block; max-width: 260px; margin-left: 6px; overflow: hidden; color: var(--color-text-tertiary); font-size: 8px; text-overflow: ellipsis; vertical-align: baseline; white-space: nowrap; }
 
 .elab-command-status {
   display: flex;
@@ -538,15 +550,12 @@ onBeforeUnmount(() => {
 .elab-ai-workspace {
   flex: 1;
   min-height: 0;
-  display: grid;
+  display: flex;
   overflow: hidden;
 }
 
-.elab-workspace {
-  grid-template-columns: minmax(0, 1fr) 342px;
-}
-
 .elab-ai-workspace {
+  display: grid;
   grid-template-columns: minmax(0, 1fr) 360px;
 }
 
@@ -573,10 +582,10 @@ onBeforeUnmount(() => {
 
 .elab-panel-head {
   flex: none;
-  min-height: 46px;
+  min-height: var(--ctl-h);
   display: flex;
   align-items: center;
-  padding: 6px 12px;
+  padding: 3px 12px;
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -629,7 +638,7 @@ onBeforeUnmount(() => {
 
 .elab-project-links button {
   min-width: 0;
-  min-height: 51px;
+  min-height: var(--ctl-h);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -715,7 +724,7 @@ onBeforeUnmount(() => {
 }
 
 .elab-ai-actions button {
-  min-height: 34px;
+  min-height: var(--ctl-h);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -753,7 +762,6 @@ onBeforeUnmount(() => {
 .elab-notice-leave-to { opacity: 0; transform: translate(-50%, 8px); }
 
 @media (max-width: 1260px) {
-  .elab-workspace { grid-template-columns: minmax(0, 1fr) 316px; }
   .elab-actions .elab-secondary { width: 31px; padding: 0; font-size: 0; }
   .elab-save { display: none; }
   .elab-command-status a { display: none; }
@@ -763,13 +771,14 @@ onBeforeUnmount(() => {
   .elab-appbar { grid-template-columns: minmax(230px, 1fr) auto; }
   .elab-tabs { grid-column: 1 / -1; grid-row: 2; justify-self: center; }
   .elab-appbar { padding-bottom: 6px; }
-  .elab-actions .elab-primary { width: 32px; padding: 0; font-size: 0; }
+  .elab-actions .elab-primary { width: var(--ctl-h); padding: 0; font-size: 0; }
   .elab-workspace { grid-template-columns: minmax(0, 1fr) 290px; }
   .elab-command-status > span:not(.elab-status-dot) { display: none; }
 }
 
 @media (max-width: 820px) {
-  .elab-workspace { grid-template-columns: 1fr; }
+  .elab-workspace > .yz-split-handle,
+  .elab-workspace > .yz-split-second { display: none; }
   .elab-right { display: none; }
 }
 </style>

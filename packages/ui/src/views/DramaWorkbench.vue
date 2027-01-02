@@ -24,6 +24,12 @@ import DirectorRunCanvas from '../components/drama/DirectorRunCanvas.vue';
 import ChatMessageList from '../components/chat/ChatMessageList.vue';
 import ChatInputArea from '../components/chat/ChatInputArea.vue';
 import type { DirectorWorkbenchContext } from '../components/drama/directorMode';
+import SplitPane from '../components/common/SplitPane.vue';
+import PageHeader from '../components/common/PageHeader.vue';
+import MediaProjectRail from '../components/visual/MediaProjectRail.vue';
+import MediaProjectWizard from '../components/visual/MediaProjectWizard.vue';
+import MediaCategoryWorkspace from '../components/visual/MediaCategoryWorkspace.vue';
+import type { MediaProjectItem } from '../api/visual-studio';
 
 // 视觉创作工作台按需加载：仅在多媒体工作室「视觉创作」页签使用，不进短剧首屏包。
 const VisualCreationWorkbench = defineAsyncComponent(
@@ -135,13 +141,31 @@ const creationTypes: CreationTypeDef[] = [
 const activeCreationType = ref<CreationTypeKey>('drama');
 /** 视觉创作默认进入项目式工作台，同时保留自由生成兜底；key 仍为 image，兼容历史会话。 */
 const imageSubMode = ref<'project' | 'free'>('project');
+const mediaCategoryId = ref('');
+const wizardOpen = ref(false);
+const railRef = ref<InstanceType<typeof MediaProjectRail> | null>(null);
+
+function onSelectMediaProject(item: MediaProjectItem) {
+  mediaCategoryId.value = item.id;
+  if (activeCreationType.value !== 'image') void chat.selectConv(item.conversationId);
+}
+
+function onCreatedMediaProject(id: string, category: string) {
+  mediaCategoryId.value = id;
+  void railRef.value?.reload();
+  if (category !== 'image') void chat.selectConv(id);
+}
+
+function dispatchCategoryPrompt(prompt: string) {
+  chat.input.value = prompt;
+  setLead('director', 'ai');
+}
 const currentCreationType = computed<CreationTypeDef>(() =>
   creationTypes.find((item) => item.key === activeCreationType.value) || creationTypes[0],
 );
 const quickDrafts = reactive<Record<string, string>>({});
 const quickStarting = ref(false);
 const quickConversationTitle = ref('');
-const mediaTeamRoles = ['多媒体制作人', 'AI 导演', '编剧 / 分镜', '视觉设计', '配音', '剪辑师', '发布'];
 
 // 多媒体工作室形态（review 默认）；内部模式 key 保留 director 兼容历史会话与路由
 const lead = computed<LeadMode>(() => leadOf('director'));
@@ -372,32 +396,36 @@ function openDirectorLibrary(): void {
 
 <template>
   <div class="dw-page" :class="`is-lead-${lead}`">
-    <header v-if="lead === 'human'" class="ms-topbar">
-      <div class="ms-brand">
-        <span class="ms-brand-mark"><Sparkles :size="14" /></span>
-        <strong>多媒体工作室</strong>
-        <span class="ms-brand-sub">短剧 · 口播 · 图片 · 音频 · 视频</span>
-      </div>
-      <nav class="ms-types" role="tablist" aria-label="创作类型">
-        <button
-          v-for="type in creationTypes"
-          :key="type.key"
-          type="button"
-          role="tab"
-          :aria-selected="activeCreationType === type.key"
-          :class="{ 'is-active': activeCreationType === type.key }"
-          @click="activeCreationType = type.key"
-        >
-          <component :is="type.icon" :size="14" />
-          <span>{{ type.label }}</span>
-        </button>
-      </nav>
-      <span class="ms-primary">
-        <Users :size="13" />
-        <span>主智能体</span>
-        <strong>多媒体制作人</strong>
-      </span>
-    </header>
+    <PageHeader hide-title
+      v-if="lead === 'human'"
+      class="ms-topbar"
+      title="多媒体工作室"
+      subtitle="短剧 · 口播 · 图片 · 音频 · 视频"
+    >
+      <template #actions>
+        <span class="ms-primary">
+          <Users :size="13" />
+          <span>主智能体</span>
+          <strong>多媒体制作人</strong>
+        </span>
+      </template>
+      <template #toolbar>
+        <nav class="ms-types" role="tablist" aria-label="创作类型">
+          <button
+            v-for="type in creationTypes"
+            :key="type.key"
+            type="button"
+            role="tab"
+            :aria-selected="activeCreationType === type.key"
+            :class="{ 'is-active': activeCreationType === type.key }"
+            @click="activeCreationType = type.key"
+          >
+            <component :is="type.icon" :size="14" />
+            <span>{{ type.label }}</span>
+          </button>
+        </nav>
+      </template>
+    </PageHeader>
 
     <div class="dw-body">
       <!-- 形态切换只在应用顶栏；此处只负责当前创作类型的工作区。 -->
@@ -416,7 +444,7 @@ function openDirectorLibrary(): void {
           <section
             v-if="activeCreationType !== 'drama'"
             class="ms-quick"
-            :class="{ 'is-visual-workbench': activeCreationType === 'image' && imageSubMode === 'project' }"
+            :class="{ 'is-category-workspace': activeCreationType !== 'image' || imageSubMode === 'project' }"
             :aria-label="`${currentCreationType.label}创作`"
           >
             <div v-if="activeCreationType === 'image'" class="ms-subtabs" role="tablist" aria-label="视觉创作模式">
@@ -435,18 +463,12 @@ function openDirectorLibrary(): void {
                 @click="imageSubMode = 'free'"
               >自由生成</button>
             </div>
-            <VisualCreationWorkbench
-              v-if="activeCreationType === 'image' && imageSubMode === 'project'"
-            />
-            <template v-else>
-              <header class="ms-quick-head">
-                <span class="ms-kicker">MULTIMEDIA STUDIO</span>
-                <h1>{{ currentCreationType.label }}</h1>
-                <p>{{ currentCreationType.summary }}</p>
-                <div class="ms-team-chips" aria-label="协作团队">
-                  <span v-for="role in mediaTeamRoles" :key="role">{{ role }}</span>
-                </div>
-              </header>
+            <div v-if="activeCreationType === 'image' && imageSubMode === 'free'" class="ms-quick-free">
+              <PageHeader hide-title
+                class="ms-quick-head"
+                title="自由生成"
+                subtitle="不建项目，直接描述一次图片 / 海报需求。"
+              />
               <div class="ms-quick-compose">
                 <label class="ms-quick-label" for="ms-quick-goal">描述这次要做的内容</label>
                 <textarea
@@ -456,33 +478,54 @@ function openDirectorLibrary(): void {
                   rows="4"
                   :placeholder="currentCreationType.placeholder"
                 />
-                <div class="ms-quick-suggestions">
-                  <button
-                    v-for="suggestion in currentCreationType.suggestions"
-                    :key="suggestion"
-                    type="button"
-                    @click="quickDrafts[activeCreationType] = suggestion"
-                  >
-                    {{ suggestion }}
-                  </button>
-                </div>
                 <div class="ms-quick-actions">
                   <button type="button" class="ms-primary-btn" :disabled="quickStarting" @click="startQuickCreation">
                     <Sparkles :size="14" />
                     {{ quickStarting ? '正在启动…' : '交给制作人开始' }}
                   </button>
-                  <button
-                    v-if="activeCreationType === 'video'"
-                    type="button"
-                    class="ms-secondary-btn"
-                    @click="router.push('/clip')"
-                  >
-                    <Clapperboard :size="14" />
-                    进入剪辑模式
-                  </button>
                 </div>
               </div>
-            </template>
+            </div>
+            <SplitPane
+              v-else
+              class="ms-category-shell"
+              storage-key="director-category-rail"
+              :default-size="268"
+              :min="200"
+              :max="460"
+              collapsible
+              aria-label="调整项目列表与工作区宽度"
+            >
+              <template #first>
+                <MediaProjectRail
+                  ref="railRef"
+                  :category="activeCreationType"
+                  :label="currentCreationType.label"
+                  :active-id="mediaCategoryId"
+                  @select="onSelectMediaProject"
+                  @create="wizardOpen = true"
+                />
+              </template>
+              <template #second>
+                <VisualCreationWorkbench
+                  v-if="activeCreationType === 'image'"
+                  :project-id="mediaCategoryId"
+                />
+                <MediaCategoryWorkspace
+                  v-else
+                  :category="activeCreationType"
+                  :project-id="mediaCategoryId"
+                  @dispatch="dispatchCategoryPrompt"
+                  @open-clip="router.push('/clip')"
+                />
+              </template>
+            </SplitPane>
+            <MediaProjectWizard
+              :category="activeCreationType"
+              :open="wizardOpen"
+              @close="wizardOpen = false"
+              @created="onCreatedMediaProject"
+            />
           </section>
         </div>
         <DirectorRunCanvas
@@ -499,29 +542,37 @@ function openDirectorLibrary(): void {
           class="ms-quick-run"
           :aria-label="`${currentCreationType.label}创作会话`"
         >
-          <header class="ms-quick-run-head">
-            <div>
-              <span class="ms-kicker">MULTIMEDIA STUDIO</span>
-              <strong>{{ currentCreationType.label }}</strong>
-              <small>{{ quickConversationTitle || '多媒体制作人正在推进' }}</small>
-            </div>
-            <div class="ms-quick-run-actions">
-              <button
-                v-if="activeCreationType === 'video'"
-                type="button"
-                class="ms-secondary-btn"
-                @click="router.push('/clip')"
-              >
-                <Clapperboard :size="13" />
-                剪辑模式
-              </button>
-              <button type="button" class="ms-secondary-btn" @click="setLead('director', 'human')">
-                回到配置
-              </button>
-            </div>
-          </header>
+          <PageHeader hide-title
+            class="ms-quick-run-head"
+            :title="currentCreationType.label"
+            :subtitle="quickConversationTitle || '多媒体制作人正在推进'"
+          >
+            <template #actions>
+              <div class="ms-quick-run-actions">
+                <button
+                  v-if="activeCreationType === 'video'"
+                  type="button"
+                  class="ms-secondary-btn"
+                  @click="router.push('/clip')"
+                >
+                  <Clapperboard :size="13" />
+                  剪辑模式
+                </button>
+                <button type="button" class="ms-secondary-btn" @click="setLead('director', 'human')">
+                  回到配置
+                </button>
+              </div>
+            </template>
+          </PageHeader>
           <div class="ms-quick-chat">
-            <ChatMessageList />
+            <ChatMessageList>
+              <template #welcome>
+                <div class="ms-quick-welcome">
+                  <strong>{{ currentCreationType.label }}</strong>
+                  <p>直接下达本次创作指令，产物会归档到当前项目。</p>
+                </div>
+              </template>
+            </ChatMessageList>
             <ChatInputArea hide-agent-bar />
           </div>
         </section>
@@ -580,44 +631,16 @@ function openDirectorLibrary(): void {
   overflow: hidden;
 }
 
+/* 页头改用统一 PageHeader 组件（批次 5）：只保留落位，标题/副题/发丝线由组件承接 */
 .ms-topbar {
   flex: none;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 46px;
   padding: 6px 14px;
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-surface);
-}
-.ms-brand { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 0 1 auto; }
-.ms-brand-mark {
-  width: 26px;
-  height: 26px;
-  display: grid;
-  place-items: center;
-  flex: none;
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
-  color: var(--color-primary);
-}
-.ms-brand strong { flex: none; color: var(--color-text); font-size: var(--font-size-base); font-weight: 650; white-space: nowrap; }
-.ms-brand-sub {
-  min-width: 0;
-  padding-left: 8px;
-  overflow: hidden;
-  border-left: 1px solid var(--color-border);
-  color: var(--color-text-tertiary);
-  font-size: var(--font-size-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .ms-types {
   display: flex;
   align-items: center;
   gap: 2px;
   min-width: 0;
-  margin-left: 8px;
   padding: 3px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
@@ -650,7 +673,6 @@ function openDirectorLibrary(): void {
   box-shadow: var(--shadow-1);
 }
 .ms-primary {
-  margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -679,8 +701,12 @@ function openDirectorLibrary(): void {
   padding: 28px clamp(18px, 4vw, 48px);
   background: var(--surface-canvas);
 }
-.ms-quick.is-visual-workbench { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
-.ms-quick.is-visual-workbench > *:last-child { flex: 1 1 auto; min-height: 0; }
+.ms-quick.is-category-workspace { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.ms-category-shell { flex: 1 1 auto; min-height: 0; display: flex; overflow: hidden; }
+.ms-quick-free { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 28px clamp(18px, 4vw, 48px); }
+.ms-quick-welcome { max-width: 520px; margin: 0 auto; padding: 24px 0; text-align: center; color: var(--color-text-secondary); }
+.ms-quick-welcome strong { display: block; color: var(--color-text); font-size: var(--font-size-md, 15px); }
+.ms-quick-welcome p { margin: 6px 0 0; font-size: var(--font-size-sm); }
 .ms-subtabs {
   display: flex; gap: 6px; flex: 0 0 auto; padding: 8px 16px;
   border-bottom: 1px solid var(--color-border); background: var(--color-surface);
@@ -691,17 +717,13 @@ function openDirectorLibrary(): void {
   padding: 4px 12px; font-size: var(--font-size-sm); cursor: pointer;
 }
 .ms-subtabs button.is-active { border-color: var(--color-primary); color: var(--color-primary); }
-.ms-quick-head { max-width: 860px; margin: 0 auto; }
-.ms-quick-head h1 { margin: 6px 0 4px; color: var(--color-text); font-size: 22px; font-weight: 650; }
-.ms-quick-head p { margin: 0; color: var(--color-text-secondary); font-size: var(--font-size-sm); }
-.ms-team-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
-.ms-team-chips span {
-  padding: 3px 8px;
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
-  background: var(--color-surface);
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-xs);
+/* 页头改用统一 PageHeader（批次 5）：只保留落位，标题/副题由组件承接 */
+.ms-quick-head {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 0 0 8px;
+  border-bottom: 0;
+  background: transparent;
 }
 .ms-quick-compose {
   max-width: 860px;
@@ -765,18 +787,10 @@ function openDirectorLibrary(): void {
   flex-direction: column;
   background: var(--surface-canvas);
 }
+/* 页头改用统一 PageHeader（批次 5）：只保留落位与动作区布局 */
 .ms-quick-run-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   padding: 12px 18px;
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-surface);
 }
-.ms-quick-run-head > div:first-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.ms-quick-run-head strong { color: var(--color-text); font-size: var(--font-size-sm); }
-.ms-quick-run-head small { overflow: hidden; color: var(--color-text-secondary); font-size: var(--font-size-xs); text-overflow: ellipsis; white-space: nowrap; }
 .ms-quick-run-actions { display: flex; align-items: center; gap: 6px; flex: none; }
 .ms-quick-chat {
   flex: 1 1 auto;
@@ -808,17 +822,12 @@ function openDirectorLibrary(): void {
 
 @media (max-width: 1100px) {
   .dw-page { --dw-chat-w: 304px; }
-  .ms-topbar { flex-wrap: wrap; gap: 8px 12px; }
-  .ms-primary { margin-left: 0; }
-}
-
-@media (max-width: 980px) {
-  .ms-brand-sub { display: none; }
+  .ms-topbar :deep(.ph-row) { flex-wrap: wrap; gap: 8px 12px; }
 }
 
 @media (max-width: 760px) {
   .ms-topbar { padding: 6px 12px; }
-  .ms-types { order: 3; flex-basis: 100%; margin-left: 0; }
+  .ms-types { margin-left: 0; }
   .ms-quick { padding: 18px 14px; }
   .ms-quick-compose { padding: 12px; }
 }

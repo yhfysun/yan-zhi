@@ -42,7 +42,7 @@
             </template>
             <div v-if="!flatResults.length" class="cmdk-empty">无匹配结果</div>
           </div>
-          <div class="cmdk-foot"><span>↑↓ 选择</span><span>Enter 打开</span><span>Esc 关闭</span></div>
+          <div class="cmdk-foot"><span>↑↓ 选择</span><span>Enter 打开</span><span>Esc 关闭</span><span class="cmdk-kbd-hint">{{ modKey }} + K 唤起</span></div>
         </div>
       </div>
     </transition>
@@ -63,6 +63,8 @@ const props = defineProps<{ visible: boolean }>();
 const emit = defineEmits<{ (e: 'update:visible', v: boolean): void }>();
 
 const route = useRoute();
+/** 快捷键徽标平台化：macOS 显示 ⌘，Windows/Linux 显示 Ctrl（总方案 §八-12） */
+const modKey = /mac/i.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl';
 const router = useRouter();
 const chatStore = useChatStore();
 const spaceStore = useSpaceStore();
@@ -456,6 +458,14 @@ watch(
   border-top: 1px solid var(--color-border);
   font-size: 11px;
   color: var(--color-text-tertiary);
+}
+.cmdk-kbd-hint {
+  margin-left: auto;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-xs);
+  border: var(--hairline) solid var(--color-border);
+  border-radius: var(--radius-control, 4px);
+  padding: 1px 6px;
 }
 
 /* 进出场：轻淡入 + 轻微上移（token 化缓动） */

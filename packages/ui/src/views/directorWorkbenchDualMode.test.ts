@@ -22,12 +22,11 @@ describe('DramaWorkbench dual-mode contract', () => {
   it('hides the generic agent picker and edit bar in fixed director modes', () => {
     expect(INPUT).toContain('hideAgentBar');
     expect(INPUT).toContain('v-if="!agentBarHidden"');
-    expect(INPUT).toContain('agentSwitchBlocked');
+    expect(INPUT).toContain('agentSwitchLocked');
     expect(RUN).toContain('hide-agent-bar');
     expect(ASSISTANT).toContain('hide-agent-bar');
     expect(CLIP).toContain('hide-agent-bar');
-    expect(INPUT).toMatch(/if \(def\.run === 'agent'\) \{\s*if \(agentSwitchBlocked\.value\)/);
-    expect(INPUT).toMatch(/function pickSlashAgent[\s\S]{0,120}agentSwitchBlocked\.value/);
+    expect(INPUT).toMatch(/if \(def\.run === 'agent'\) \{\s*ElMessage\.info\('主智能体跟随当前模式自动选择/);
     expect(MODE).toContain('function isFixedAgentMode');
     for (const mode of ['dev', 'wf', 'rpa', 'clip', 'director', 'design-studio', 'cnc-studio', 'electronics-studio', 'shop', 'learning', 'game-studio']) {
       expect(MODE).toContain(`'${mode}'`);
@@ -52,5 +51,36 @@ describe('DramaWorkbench dual-mode contract', () => {
     expect(SOURCE).toContain("VisualCreationWorkbench.vue");
     expect(SOURCE).toContain("imageSubMode = ref<'project' | 'free'>('project')");
     expect(SOURCE).toContain('自由生成');
+  });
+
+  it('uses a unified category project rail + wizard for every non-drama creation type', () => {
+    expect(SOURCE).toContain('MediaProjectRail');
+    expect(SOURCE).toContain('MediaProjectWizard');
+    expect(SOURCE).toContain('MediaCategoryWorkspace');
+    expect(SOURCE).toContain('ms-category-shell');
+    expect(SOURCE).not.toContain('ms-team-chips');
+    expect(SOURCE).not.toContain('MULTIMEDIA STUDIO</span>');
+  });
+
+  it('replaces the office welcome page in the multimedia AI lead with a project-aware welcome slot', () => {
+    expect(SOURCE).toContain('<template #welcome>');
+    expect(SOURCE).toContain('ms-quick-welcome');
+    expect(SOURCE).toContain('直接下达本次创作指令');
+  });
+
+  it('opens the AI clip-project start card by default and keeps it mutually exclusive with the empty state', () => {
+    expect(CLIP).toContain('const aiStartOpen = ref(true)');
+    expect(CLIP).toContain("v-if=\"lead === 'ai' && aiStartOpen\"");
+    expect(CLIP).toContain('v-if="!(lead === \'ai\' && aiStartOpen)"');
+    expect(CLIP).toContain('aiStartOpen.value = false;');
+  });
+
+  it('adds search and stage filter to the drama production studio library with a logline field', () => {
+    const STUDIO = readFileSync(resolve(__dirname, '../components/drama/DramaProductionStudio.vue'), 'utf8');
+    expect(STUDIO).toContain('libraryQuery');
+    expect(STUDIO).toContain('libraryStage');
+    expect(STUDIO).toContain('filteredProjects');
+    expect(STUDIO).toContain('ds-works-wrap');
+    expect(STUDIO).toContain('newProject.logline');
   });
 });

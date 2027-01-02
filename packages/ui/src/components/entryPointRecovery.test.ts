@@ -26,20 +26,45 @@ describe('工作台功能入口回显', () => {
     expect(OFFICE_WORKBENCH).not.toContain(':show-tabs="false"');
   });
 
-  it('ChatSidebar 标签栏包含定时任务等快捷入口', () => {
-    expect(CHAT_SIDEBAR).toContain("openScheduledTasks");
-    expect(CHAT_SIDEBAR).toContain("router.push('/scheduled-tasks')");
-    expect(CHAT_SIDEBAR).toContain("router.push('/publish-queue')");
-    expect(CHAT_SIDEBAR).toContain("router.push('/task-board')");
-    expect(CHAT_SIDEBAR).toContain("router.push('/audit')");
+  it('ChatSidebar 标签栏只保留任务与文件，工作区跳转入口不塞进任务侧栏', () => {
+    expect(CHAT_SIDEBAR).not.toContain("openScheduledTasks");
+    expect(CHAT_SIDEBAR).not.toContain("router.push('/scheduled-tasks')");
+    expect(CHAT_SIDEBAR).not.toContain("router.push('/publish-queue')");
+    expect(CHAT_SIDEBAR).not.toContain("router.push('/task-board')");
+    expect(CHAT_SIDEBAR).not.toContain("router.push('/audit')");
+    expect(CHAT_SIDEBAR).toContain("sideTab === 'chat'");
+    expect(CHAT_SIDEBAR).not.toContain("sideTab === 'file'");
+    // 收起按钮仅移动端抽屉需要，桌面侧栏顶栏不渲染
+    expect(CHAT_SIDEBAR).toMatch(/v-if="isTouchShell"[\s\S]{0,160}@click="collapseTaskSidebar"/);
   });
 
-  it('顶栏「更多」提供定时任务/发布/看板/审计直达入口', () => {
-    expect(TOPBAR).toContain("label: '工作台'");
+  it('工作台快捷入口在聊天右侧栏内直接查看，保留独立页出口', () => {
+    const ctx = repo('packages/ui/src/components/chat/ChatContextSidebar.vue');
+    expect(ctx).toContain('useScheduledTaskStore');
+    expect(ctx).toContain('void scheduledStore.loadTasks()');
+    expect(ctx).toContain("openRoute('/scheduled-tasks')");
+    expect(ctx).toContain("quickView = 'task-board'");
+    expect(ctx).toContain("quickView = 'publish-queue'");
+    expect(ctx).toContain("quickView = 'audit'");
+    expect(ctx).toContain("quickView = 'scheduled'");
+    expect(ctx).toContain('<span>工作台快捷</span>');
+    const qv = repo('packages/ui/src/components/chat/ChatContextQuickView.vue');
+    expect(qv).toContain("route: '/task-board'");
+    expect(qv).toContain("route: '/publish-queue'");
+    expect(qv).toContain("route: '/audit'");
+    expect(qv).toContain("route: '/scheduled-tasks'");
+  });
+
+  it('顶栏「更多」按分类收口：工作台分组含四项，不裸铺重复一级项', () => {
+    expect(TOPBAR).toContain("key: 'group-workbench'");
     expect(TOPBAR).toContain("label: '定时任务', icon: Timer, path: '/scheduled-tasks'");
     expect(TOPBAR).toContain("label: '发布中心', icon: Promotion, path: '/publish-queue'");
     expect(TOPBAR).toContain("label: '任务看板', icon: Notebook, path: '/task-board'");
     expect(TOPBAR).toContain("label: '审计时间线', icon: CircleCheck, path: '/audit'");
+    expect(TOPBAR).not.toContain('quick-scheduled-tasks');
+    expect(TOPBAR).not.toContain('quick-publish-queue');
+    expect(TOPBAR).not.toContain('quick-task-board');
+    expect(TOPBAR).not.toContain('quick-audit');
   });
 
   it('顶栏「更多」提供宠物显隐开关与宠物设置直达，且开关有真实处理分支', () => {

@@ -1,6 +1,6 @@
 <template>
   <section class="library-panel">
-    <div class="library-toolbar">
+    <FilterBar class="library-toolbar" aria-label="记忆筛选" compact :sticky="false">
       <div class="dimension-tabs" role="tablist" aria-label="记忆维度">
         <button
           v-for="item in dimensions"
@@ -13,30 +13,30 @@
           {{ item.label }}
         </button>
       </div>
-      <div class="toolbar-actions">
-        <el-select
-          v-if="dimension === 'agent'"
-          v-model="agentFilter"
-          class="agent-filter"
-          clearable
-          placeholder="全部智能体"
-          aria-label="筛选智能体"
-          @change="reload(1)"
-        >
-          <el-option v-for="agent in agents" :key="agent.id" :label="agent.name" :value="agent.id" />
-        </el-select>
-        <el-input
-          v-model="keyword"
-          class="library-search"
-          clearable
-          placeholder="搜索生效记忆"
-          :prefix-icon="Search"
-          aria-label="搜索生效记忆"
-          @keyup.enter="reload(1)"
-        />
+      <el-select
+        v-if="dimension === 'agent'"
+        v-model="agentFilter"
+        class="agent-filter"
+        clearable
+        placeholder="全部智能体"
+        aria-label="筛选智能体"
+        @change="reload(1)"
+      >
+        <el-option v-for="agent in agents" :key="agent.id" :label="agent.name" :value="agent.id" />
+      </el-select>
+      <el-input
+        v-model="keyword"
+        class="library-search"
+        clearable
+        placeholder="搜索生效记忆"
+        :prefix-icon="Search"
+        aria-label="搜索生效记忆"
+        @keyup.enter="reload(1)"
+      />
+      <template #actions>
         <el-button type="primary" :icon="Plus" @click="$emit('create', dimension)">手动添加</el-button>
-      </div>
-    </div>
+      </template>
+    </FilterBar>
 
     <div ref="tableBodyRef" class="library-table">
       <div v-if="store.loading" class="table-loading" aria-busy="true">
@@ -135,6 +135,7 @@ import {
 import { useMemoryStore, type MemoryDimension, type MemoryRow } from '../../stores/memory';
 import { useIsMobile } from '../../composables/useIsMobile';
 import { formatMemoryTime, memoryKindLabel, memorySourceLabel, parseMemoryJson } from './memory-utils';
+import FilterBar from '../common/FilterBar.vue';
 
 function nodePathOf(row: MemoryRow): string {
   return parseMemoryJson<Record<string, any>>(row.source_json, {}).nodePath || '未分类';
@@ -224,10 +225,6 @@ defineExpose({ reload, dimension });
 
 <style scoped>
 .library-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
   margin-bottom: var(--space-3);
 }
 
@@ -257,12 +254,6 @@ defineExpose({ reload, dimension });
   background: var(--color-primary-soft);
   color: var(--color-primary);
   font-weight: 650;
-}
-
-.toolbar-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
 }
 
 .agent-filter {
@@ -493,13 +484,9 @@ defineExpose({ reload, dimension });
 }
 
 @media (max-width: 1050px) {
-  .library-toolbar {
-    align-items: stretch;
+  .library-toolbar :deep(.fb-main) {
     flex-direction: column;
-  }
-
-  .toolbar-actions {
-    flex-wrap: wrap;
+    align-items: stretch;
   }
 }
 
@@ -517,15 +504,9 @@ defineExpose({ reload, dimension });
     position: static;
   }
 
-  .toolbar-actions {
-    display: grid;
-    grid-template-columns: 1fr auto;
-  }
-
   .agent-filter,
   .library-search {
     width: 100%;
-    grid-column: 1 / -1;
   }
 }
 </style>

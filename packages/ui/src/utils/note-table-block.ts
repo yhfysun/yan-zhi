@@ -2,29 +2,38 @@
  * 笔记可编辑表格 / 统计图表块（2027-01-01）。
  *
  * ` ```chart ` 围栏只是存储格式，永不暴露给用户编辑：
- * - 编辑器把围栏切成独立的「表格/图表」块，单元格直接改字改数值；
- * - 切换折线 / 柱状 / 饼图时直接复用同一张表的数据，改数值即刷新图表；
- * - 图表用仓库已有的 AntV Infographic（SVG 信息图，不引 ECharts）渲染；
+ * - 阅读态只呈现干净的表格或单张多系列图表，双击块才进入编辑模式；
+ * - 编辑态单元格直接改字改数值，切换折线 / 柱状 / 饼图 / 环形图复用同一张表；
+ * - 图表走同风格轻量 SVG（见 note-chart-svg.ts），一张图支持多条线 / 多组柱；
  * - 序列化回同一份 markdown，刷新 / 切文档不丢数据。
  *
  * 纯函数、零 DOM / 零图表库依赖，供组件与单测共用。
  */
-export type NoteChartKind = 'table' | 'line' | 'bar' | 'pie';
+export type NoteChartKind = 'table' | 'line' | 'bar' | 'pie' | 'donut';
 
 export type NoteTableData = {
   chart: NoteChartKind;
   columns: string[];
   rows: string[][];
+  /** 饼图 / 环形图当前展示的数值列索引（>=1），多列可切换 */
+  pieSeries?: number;
 };
 
-export const NOTE_CHART_KINDS: NoteChartKind[] = ['table', 'line', 'bar', 'pie'];
+export const NOTE_CHART_KINDS: NoteChartKind[] = ['table', 'line', 'bar', 'pie', 'donut'];
 
 export const NOTE_CHART_LABELS: Record<NoteChartKind, string> = {
   table: '表格',
   line: '折线',
   bar: '柱状',
   pie: '饼图',
+  donut: '环形图',
 };
+
+/** 插入菜单用完整名称（折线图 / 柱状图 / 饼图 / 环形图），避免「饼图图」 */
+export function noteChartMenuLabel(kind: NoteChartKind): string {
+  const label = NOTE_CHART_LABELS[kind];
+  return label.endsWith('图') ? label : `${label}图`;
+}
 
 /** 统计图表默认用中性演示数值，方便用户直接改数字，不使用真实业务数据 */
 const DEMO_COLUMNS = ['类别', '系列 1', '系列 2'];
@@ -55,6 +64,7 @@ export function serializeNoteTableData(data: NoteTableData): string {
     chart: NOTE_CHART_KINDS.includes(data.chart) ? data.chart : 'table',
     columns: data.columns,
     rows: data.rows,
+    ...(data.pieSeries ? { pieSeries: data.pieSeries } : {}),
   });
 }
 
@@ -70,10 +80,20 @@ export function parseNoteTableData(raw: string): NoteTableData {
       Array.isArray(r) ? columns.map((_: unknown, i: number) => String(r[i] ?? '')) : columns.map(() => ''),
     );
     const chart: NoteChartKind = NOTE_CHART_KINDS.includes(obj.chart) ? obj.chart : 'table';
-    return { chart, columns: columns.length ? columns : ['列 1'], rows: rows.length ? rows : [columns.map(() => '')] };
+    const pieSeries = Number.isInteger(obj.pieSeries) && obj.pieSeries >= 1 ? obj.pieSeries : undefined;
+    return {
+      chart,
+      columns: columns.length ? columns : ['列 1'],
+      rows: rows.length ? rows : [columns.map(() => '')],
+      ...(pieSeries ? { pieSeries } : {}),
+    };
   } catch {
     return makeNoteTableData('table');
   }
+}
+
+export function setNotePieSeries(data: NoteTableData, col: number): NoteTableData {
+  return { ...data, pieSeries: col };
 }
 
 export function addNoteRow(data: NoteTableData): NoteTableData {
@@ -126,44 +146,6 @@ export function parseNoteCellNumber(value: string): number | null {
   if (!s || !/^-?\d+(\.\d+)?$/.test(s)) return null;
   const n = Number(s);
   return Number.isFinite(n) ? n : null;
-}
-
-export const NOTE_INFOGRAPHIC_PALETTE = '#3f8a67 #4e88c7 #d69a3a #9d6bb5 #d16b6b #4aa8a0';
-
-const NOTE_INFOGRAPHIC_TEMPLATES: Record<'line' | 'bar' | 'pie', string> = {
-  line: 'chart-line-plain-text',
-  bar: 'chart-column-simple',
-  pie: 'chart-pie-donut-plain-text',
-};
-
-/** 净化信息图语法里的单行文本，避免换行/制表破坏缩进结构 */
-function cleanLabel(value: string, fallback: string): string {
-  return String(value ?? '').replace(/[\r\n\t]+/g, ' ').trim() || fallback;
-}
-
-/**
- * 把表格数据转成 AntV Infographic 语法（数组：每个数值列一张图，遵循「一图一主题」）。
- * 首列为类别标签，其余数值列为系列；饼图只取首个数值列。
- */
-export function buildNoteInfographicSyntax(data: NoteTableData): string[] {
-  if (data.chart === 'table' || data.columns.length < 2 || !data.rows.length) return [];
-  const template = NOTE_INFOGRAPHIC_TEMPLATES[data.chart];
-  if (!template) return [];
-  const numericCols = data.columns
-    .map((_, ci) => ci)
-    .filter((ci) => ci > 0 && data.rows.some((r) => parseNoteCellNumber(r[ci] ?? '') !== null));
-  const targetCols = data.chart === 'pie' ? numericCols.slice(0, 1) : numericCols.slice(0, 4);
-  return targetCols.map((ci) => {
-    const items = data.rows
-      .map((r, ri) => {
-        const value = parseNoteCellNumber(r[ci] ?? '');
-        return value === null ? null : `    - label ${cleanLabel(r[0], `项 ${ri + 1}`)}\n      value ${value}`;
-      })
-      .filter(Boolean);
-    if (!items.length) return '';
-    const title = cleanLabel(data.columns[ci], `系列 ${ci}`);
-    return `infographic ${template}\ndata\n  title ${title}\n  items\n${items.join('\n')}\ntheme\n  palette ${NOTE_INFOGRAPHIC_PALETTE}`;
-  }).filter(Boolean);
 }
 
 const CHART_FENCE_RE = /```chart[ \t]*\r?\n([\s\S]*?)```/g;

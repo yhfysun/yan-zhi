@@ -17,10 +17,10 @@ describe('DramaWorkbench · 多媒体工作室独立模式', () => {
     expect(SRC).toContain("agentId: 'a_builtin_media_producer'");
     expect(SRC).toContain('短剧 / 漫剧');
     expect(SRC).toContain('口播 / 解说');
-    expect(SRC).toContain('图片 / 海报');
+    expect(SRC).toContain('视觉创作');
     expect(SRC).toContain('音频 / 配音');
     expect(SRC).toContain('视频 / 混剪');
-    expect(SRC).toContain('进入剪辑模式');
+    expect(SRC).toContain('MediaProjectRail');
   });
 
   it('独立视图直接承载制片台，不经剪辑浮层', () => {

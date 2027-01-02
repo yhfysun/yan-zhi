@@ -1730,9 +1730,7 @@
     <section v-if="lead === 'human' && stage === 'deliver'" class="ds-delivery-center" aria-label="设计交付中心">
       <header class="ds-delivery-head">
         <div>
-          <span>DELIVERY · rev {{ project.revision }}</span>
           <h1>{{ project.title }} · 交付中心</h1>
-          <p>图纸、提示词 JSON 与项目交换文件均绑定当前模型版本。</p>
         </div>
         <button type="button" @click="openStage('plan')">
           <Box :size="14" />返回方案
@@ -2004,7 +2002,7 @@
               <Sparkles :size="18" />
               <span><strong>{{ proposal.title }}</strong><small>AI 提案 · 尚未写入模型</small></span>
             </button>
-            <div v-else class="ds-overview-empty">暂无待审阅变更</div>
+            <EmptyState v-else class="ds-overview-empty" compact title="当前没有待审阅变更，有改动时会在这里列出" />
           </section>
           <section>
             <header><span>渲染队列</span><small>异步任务</small></header>
@@ -2330,6 +2328,7 @@ import DesignStudioExpressionCenter from '../components/design-studio/DesignStud
 import PromptJsonStudio from '../components/design-studio/PromptJsonStudio.vue';
 import DesignStudioSimpleFengShui from '../components/design-studio/DesignStudioSimpleFengShui.vue';
 import DesignStudioRasterLineArt from '../components/design-studio/DesignStudioRasterLineArt.vue';
+import EmptyState from '../components/common/EmptyState.vue';
 import { rasterizeLineArtSvg } from '../components/design-studio/designStudioLineArtExport';
 import {
   DESIGN_LINEART_EXTENSION,
@@ -6749,7 +6748,7 @@ window.addEventListener('keydown', onWorkspaceKeydown);
 
 .ds-picker-scroll :deep(.qs-load-more) {
   width: 100%;
-  min-height: 34px;
+  min-height: var(--ctl-h);
   border: 1px solid var(--color-border);
   border-radius: 8px;
   color: var(--color-text-secondary);
@@ -6857,7 +6856,7 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 40px;
+  min-height: var(--ctl-h);
   padding: 0 12px;
   border: 1px solid var(--color-border);
   border-radius: 8px;
@@ -7172,7 +7171,7 @@ window.addEventListener('keydown', onWorkspaceKeydown);
 
 .ds-mobile-planbar button {
   min-width: 0;
-  height: 38px;
+  height: var(--ctl-h);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -7260,7 +7259,7 @@ window.addEventListener('keydown', onWorkspaceKeydown);
 
 .ds-simple-quick-actions button {
   min-width: 0;
-  min-height: 36px;
+  min-height: var(--ctl-h);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -7687,7 +7686,7 @@ window.addEventListener('keydown', onWorkspaceKeydown);
 }
 
 .ds-simple-next {
-  min-height: 42px;
+  min-height: var(--ctl-h);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -7793,7 +7792,7 @@ window.addEventListener('keydown', onWorkspaceKeydown);
 
 .ds-simple-upload {
   width: 100%;
-  min-height: 38px;
+  min-height: var(--ctl-h);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -8164,7 +8163,7 @@ window.addEventListener('keydown', onWorkspaceKeydown);
 
 .ds-tree-section-head {
   width: 100%;
-  min-height: 34px;
+  min-height: var(--ctl-h);
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr) auto;
   align-items: center;
@@ -8530,7 +8529,7 @@ window.addEventListener('keydown', onWorkspaceKeydown);
 .ds-right-tabs button {
   position: relative;
   flex: 1;
-  min-height: 44px;
+  min-height: var(--ctl-h);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -8872,7 +8871,7 @@ window.addEventListener('keydown', onWorkspaceKeydown);
 }
 
 .ds-furniture-grid button {
-  min-height: 46px;
+  min-height: var(--ctl-h);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -9123,7 +9122,7 @@ window.addEventListener('keydown', onWorkspaceKeydown);
 
 .ds-proposal-actions button,
 .ds-reopen-proposal {
-  min-height: 34px;
+  min-height: var(--ctl-h);
   border-radius: var(--radius-sm);
   font-size: 10px;
   cursor: pointer;
@@ -9352,8 +9351,8 @@ window.addEventListener('keydown', onWorkspaceKeydown);
 }
 
 .ds-lightbox header button {
-  width: 34px;
-  height: 34px;
+  width: var(--ctl-h);
+  height: var(--ctl-h);
   display: grid;
   place-items: center;
   border: 1px solid var(--color-border);
@@ -9566,8 +9565,8 @@ window.addEventListener('keydown', onWorkspaceKeydown);
 }
 
 .ds-render-result header button {
-  width: 34px;
-  height: 34px;
+  width: var(--ctl-h);
+  height: var(--ctl-h);
   display: grid;
   place-items: center;
   border: 1px solid var(--color-border);
@@ -9849,13 +9848,6 @@ window.addEventListener('keydown', onWorkspaceKeydown);
   margin-top: 2px;
   color: var(--color-text-tertiary);
   font-size: 10px;
-}
-
-.ds-overview-empty {
-  padding: var(--space-4);
-  color: var(--color-text-tertiary);
-  font-size: 10px;
-  text-align: center;
 }
 
 .ds-render-row {
@@ -10154,27 +10146,15 @@ window.addEventListener('keydown', onWorkspaceKeydown);
 
 .ds-delivery-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 18px;
-  margin-bottom: 18px;
-}
-
-.ds-delivery-head span {
-  color: var(--color-text-tertiary);
-  font: 10px/1.2 var(--font-mono);
-  letter-spacing: 0.08em;
+  margin-bottom: 12px;
 }
 
 .ds-delivery-head h1 {
-  margin: 5px 0 0;
-  font-size: 21px;
-}
-
-.ds-delivery-head p {
-  margin: 6px 0 0;
-  color: var(--color-text-secondary);
-  font-size: 12px;
+  margin: 0;
+  font-size: var(--font-size-lg);
 }
 
 .ds-delivery-head > button {

@@ -34,7 +34,7 @@ const WECHAT_RE = /^[a-zA-Z][a-zA-Z0-9_-]{5,19}$/;
 const RATE_WINDOW_MS = 10 * 60 * 1000;
 const RATE_MAX_SUBMISSIONS = 5;
 const rateBuckets = new Map<string, number[]>();
-const PROMO_SUPPORT_GREETING = '你好，想了解什么？直接说就行。';
+const PROMO_SUPPORT_GREETING = '我可以帮你：① 选版本 ② 评估定制需求 ③ 演示某个模式——直接说，或点一个。';
 
 router.get('/demo-accounts', (_req: Request, res: Response) => {
   const enabled = demoAccountsEnabled()

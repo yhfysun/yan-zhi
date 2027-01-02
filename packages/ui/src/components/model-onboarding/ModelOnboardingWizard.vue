@@ -92,7 +92,7 @@
         <!-- ② 免费 Token：6 家官方免费 API + 主线省钱账 -->
         <template v-else-if="active === 'free'">
           <div class="mow-pane-title">先薅官方免费 Token，零成本开始</div>
-          <div class="mow-pane-sub">官方免费渠道 · 一键写入模型池并计入省钱账 · 额度以官网为准</div>
+          <div class="mow-pane-sub">官方免费渠道 · 填密钥后写入模型池并计入省钱账 · 额度以官网为准</div>
           <div class="mow-content">
             <div class="mow-savings">
               <div>
@@ -346,6 +346,8 @@ const props = withDefaults(defineProps<{
   platform?: Platform;
   reason?: string;
   initialChannel?: Channel;
+  /** 从免费 Token 中心某张渠道卡片进入时预选对应预设 */
+  presetKey?: string;
 }>(), { mode: 'create', initialChannel: 'quick' });
 
 const emit = defineEmits<{
@@ -632,6 +634,10 @@ function onSubSaved(platformId: string) {
 
 onMounted(() => {
   active.value = props.initialChannel;
+  if (props.presetKey) {
+    const preset = MODEL_PROVIDER_PRESETS.find((p) => p.key === props.presetKey && !!p.freeTier);
+    if (preset) pickPreset(preset);
+  }
   void loadPreflight();
 });
 </script>

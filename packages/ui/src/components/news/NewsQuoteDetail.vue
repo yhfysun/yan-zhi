@@ -115,7 +115,7 @@
 
           <p v-if="listLoading && !listItems.length" class="news-quote-empty">正在加载列表…</p>
           <p v-else-if="listError && !listItems.length" class="news-quote-empty">{{ listError }}</p>
-          <p v-else-if="!listItems.length" class="news-quote-empty">暂无数据</p>
+          <p v-else-if="!listItems.length" class="news-quote-empty">当前市场暂无行情列表，试试切换市场</p>
 
           <button
             v-if="listHasMore"

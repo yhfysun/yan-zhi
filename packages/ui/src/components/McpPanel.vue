@@ -492,7 +492,7 @@
     <el-dialog v-model="toolsDialog" :title="`工具列表（${currentTools.length}）`" width="760px" class="tools-dialog">
       <div class="tools-dialog-body">
         <div v-if="currentTools.length === 0" class="tools-empty">
-          <el-empty description="暂无工具" :image-size="80" />
+          <el-empty description="还没有注册工具，连接 MCP 服务后可在此查看" :image-size="80" />
         </div>
         <div v-for="t in currentTools" :key="t.name">
           <ToggleListRow
@@ -597,7 +597,7 @@
           </div>
         </div>
       </div>
-      <el-empty v-if="currentPrompts.length === 0" description="暂无提示词" :image-size="80" />
+      <el-empty v-if="currentPrompts.length === 0" description="还没有提示词，添加提示词后可在此管理" :image-size="80" />
     </el-dialog>
 
     <el-dialog v-model="contentDialog" :title="contentTitle" width="640px">
@@ -627,7 +627,7 @@
           <div v-if="row.msg" class="mcp-card-meta">{{ row.msg }}</div>
         </div>
       </div>
-      <el-empty v-if="currentLogs.length === 0" description="暂无日志" :image-size="80" />
+      <el-empty v-if="currentLogs.length === 0" description="还没有调用日志，触发一次工具调用后在此查看" :image-size="80" />
     </el-dialog>
   </div>
 </template>

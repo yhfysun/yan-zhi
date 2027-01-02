@@ -1,0 +1,27 @@
+{
+  "mobileModeKeys": ["office", "qa", "design-studio", "novel", "learning", "visual-learning", "career"],
+  "modes": {
+    "office": { "short": "办公模式", "tier": 1, "texture": "2k_earth_daymap" },
+    "dev": { "short": "开发模式", "tier": 1, "texture": "2k_mars" },
+    "learning": { "short": "学习模式", "tier": 1, "texture": "io-1k" },
+    "qa": { "short": "测试模式", "tier": 1, "texture": "2k_jupiter" },
+    "wf": { "short": "工作流", "tier": 1, "texture": "2k_uranus" },
+    "design-studio": { "short": "智造设计", "tier": 1, "texture": "2k_venus_surface" },
+    "ops": { "short": "运维模式", "tier": 1, "texture": "2k_saturn" },
+    "clip": { "short": "剪辑模式", "tier": 2, "texture": "2k_mercury" },
+    "rpa": { "short": "自动化", "tier": 2, "texture": "ganymede-1k" },
+    "live": { "short": "直播模式", "tier": 2, "texture": "2k_venus_atmosphere" },
+    "sec": { "short": "安全模式", "tier": 2, "texture": "2k_neptune" },
+    "director": { "short": "多媒体", "tier": 2, "texture": "callisto-1k" },
+    "novel": { "short": "小说创作", "tier": 2, "texture": "2k_earth_nightmap" },
+    "shop": { "short": "店铺运营", "tier": 2, "texture": "enceladus-1k" },
+    "visual-learning": { "short": "视觉学习", "tier": 2, "texture": "2k_earth_clouds" },
+    "video-commerce": { "short": "带货视频", "tier": 2, "texture": "triton-1k" },
+    "embedded": { "short": "嵌入式", "tier": 3, "texture": "2k_moon" },
+    "modeling-studio": { "short": "三维建模", "tier": 3, "texture": "2k_ceres_fictional" },
+    "cnc-studio": { "short": "数控加工", "tier": 3, "texture": "2k_haumea_fictional" },
+    "electronics-studio": { "short": "电子工坊", "tier": 3, "texture": "2k_makemake_fictional" },
+    "career": { "short": "求职台", "tier": 3, "texture": "2k_eris_fictional" },
+    "game-studio": { "short": "游戏开发", "tier": 3, "texture": "2k_sun" }
+  }
+}

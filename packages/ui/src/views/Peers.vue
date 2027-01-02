@@ -18,7 +18,7 @@
         <div v-if="loading" class="panel-state">
           <el-skeleton :rows="5" animated />
         </div>
-        <el-empty v-else-if="otherPeers.length === 0" description="暂无其他在线节点" :image-size="64" />
+        <el-empty v-else-if="otherPeers.length === 0" description="暂时没有其他在线节点，节点上线后会自动出现" :image-size="64" />
         <button
           v-for="peer in otherPeers"
           :key="peer.nodeId"

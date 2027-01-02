@@ -195,6 +195,10 @@ export interface VisualProject {
   brief: VisualProjectBrief;
   currentPlanId?: string;
   selectedAssetIds: string[];
+  /** 多媒体工作室分类 key（默认 image），供统一分类项目台聚合。 */
+  category?: string;
+  /** 项目状态：draft / in-progress / delivered。 */
+  status?: string;
   createdAt: number;
   updatedAt: number;
 }
