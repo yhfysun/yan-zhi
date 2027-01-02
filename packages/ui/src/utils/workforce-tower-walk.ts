@@ -9,8 +9,8 @@ export interface TowerWalkState {
 }
 
 const WALK_OMEGA = 0.55;
-/** 步态相位增速：按真实位移换算约 1.5 秒一个完整步幅周期，肉眼可见双腿交替 */
-const STRIDE_PER_UNIT = 9.0;
+/** 步态相位增速：按真实位移换算约 1.2~1.5 步/秒的自然步频（旧值 9 偏快会显得腿在空转） */
+const STRIDE_PER_UNIT = 7.0;
 const TURN_RATE = 6;
 
 export function towerWalkState(

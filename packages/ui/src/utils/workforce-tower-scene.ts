@@ -1055,10 +1055,12 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
     const head = bones?.J_Bip_C_Head;
     if (hip && hip.userData.baseY === undefined) hip.userData.baseY = hip.position.y;
     const walking = root.userData.mode === 'walk' && speed > 0.02;
-    const amp = walking ? 0.55 + 0.45 * Math.min(1, speed / 0.45) : 0;
+    const amp = walking ? 0.72 + 0.28 * Math.min(1, speed / 0.45) : 0;
     const s = walking ? Math.sin(stride) * amp : 0;
-    const bob = walking ? Math.abs(Math.sin(stride)) * 0.06 * amp : 0;
-    const sway = walking ? Math.sin(stride) * 0.06 * amp : 0;
+    const c = walking ? Math.cos(stride) : 0;
+    // 自然步行：只做小幅摆腿/摆臂 + 轻微起伏，不再大劈叉（旧版 ±0.85rad ≈ 左右各 49°）
+    const bob = walking ? Math.abs(Math.sin(stride)) * 0.028 * amp : 0;
+    const sway = walking ? Math.sin(stride) * 0.03 * amp : 0;
     if (root.userData.mode === 'sit') {
       const waitRaise = status === 'amber';
       if (hip) { hip.rotation.x = -1.25; hip.position.y = hip.userData.baseY; }
@@ -1079,22 +1081,22 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
         parts.rArm.rotation.x = waitRaise ? -1.7 + Math.sin(t * 3.2 + phase) * 0.1 : -0.85 + Math.cos(t * 9 + phase) * 0.12;
       }
     } else if (walking) {
-      if (hip) { hip.rotation.x = 0.08 * amp; hip.position.y = hip.userData.baseY + bob; }
-      if (lLeg) lLeg.rotation.x = s * 0.85;
-      if (rLeg) rLeg.rotation.x = -s * 0.85;
-      if (lKnee) lKnee.rotation.x = Math.max(0, -s) * 1.0;
-      if (rKnee) rKnee.rotation.x = Math.max(0, s) * 1.0;
-      if (lArm) lArm.rotation.x = -s * 0.7;
-      if (rArm) rArm.rotation.x = s * 0.7;
-      if (spine) spine.rotation.x = 0.08 * amp;
+      if (hip) { hip.rotation.x = 0.035 * amp; hip.position.y = hip.userData.baseY + bob; }
+      if (lLeg) lLeg.rotation.x = s * 0.34;
+      if (rLeg) rLeg.rotation.x = -s * 0.34;
+      if (lKnee) lKnee.rotation.x = Math.max(0, -s) * 0.55;
+      if (rKnee) rKnee.rotation.x = Math.max(0, s) * 0.55;
+      if (lArm) lArm.rotation.x = -s * 0.3 + 0.06 * c;
+      if (rArm) rArm.rotation.x = s * 0.3 - 0.06 * c;
+      if (spine) { spine.rotation.x = 0.035 * amp; spine.rotation.y = s * 0.06; }
       if (parts) {
         parts.body.position.y = bob * 0.9;
-        parts.body.rotation.x = 0.08 * amp;
+        parts.body.rotation.x = 0.035 * amp;
         parts.body.rotation.z = sway;
-        parts.lLeg.rotation.x = s * 0.85;
-        parts.rLeg.rotation.x = -s * 0.85;
-        parts.lArm.rotation.x = -s * 0.7;
-        parts.rArm.rotation.x = s * 0.7;
+        parts.lLeg.rotation.x = s * 0.34;
+        parts.rLeg.rotation.x = -s * 0.34;
+        parts.lArm.rotation.x = -s * 0.26 + 0.05;
+        parts.rArm.rotation.x = s * 0.26 + 0.05;
       }
     } else if (status === 'gray') {
       // 摸鱼喝茶：无任务时在休憩区放松（后仰慢晃 + 端杯抿一口 + 偶尔伸懒腰），不是机械待机
@@ -1137,7 +1139,7 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
         parts.rArm.rotation.x = Math.cos(t * 1.4 + phase) * 0.06;
       }
     }
-    if (head) head.rotation.y = Math.sin(t * 0.9 + phase) * 0.16;
+    if (head) head.rotation.y = Math.sin(t * 0.55 + phase) * 0.09;
   }
 
   function workerSpots() {

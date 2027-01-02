@@ -66,6 +66,14 @@ describe('办公模式 7 Tab · 大楼与星系为独立模式', () => {
     expect(scene).toContain('chibiParts: copy.userData.chibiParts');
   });
 
+  it('行走姿态为自然小步，步幅不再 ±0.85rad 大劈叉', () => {
+    const scene = read('packages/ui/src/utils/workforce-tower-scene.ts');
+    expect(scene).toContain('自然步行');
+    expect(scene).not.toContain('s * 0.85');
+    expect(scene).toContain('lLeg.rotation.x = s * 0.34');
+    expect(scene).toContain('rLeg.rotation.x = -s * 0.34');
+  });
+
   it('移动端全局骨架样式仅作用于 .platform-mobile，桌面零回归', () => {
     const css = read('packages/ui/src/styles/mobile-mode-shell.css');
     expect(css).toContain('.platform-mobile');
