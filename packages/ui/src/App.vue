@@ -196,6 +196,7 @@ import { ElMessage } from 'element-plus';
 import OnboardingGuide from './components/common/OnboardingGuide.vue';
 import LayoutControl from './components/shell/LayoutControl.vue';
 import { isOnboardingDone } from './utils/onboarding';
+import { installOverlayScrollbar } from './utils/overlayScrollbar';
 import { useRoute, useRouter } from 'vue-router';
 import { ArrowLeft } from '@element-plus/icons-vue';
 import AppStatusBar from './components/AppStatusBar.vue';
@@ -1102,6 +1103,14 @@ authStore.loadUser();
     { immediate: true },
   );
 }
+
+// 覆盖式滚动条：只亮当前鼠标所在的可滚动容器，滚动时短暂显示，结束后淡出
+let uninstallOverlayScrollbar: (() => void) | null = null;
+onMounted(() => { uninstallOverlayScrollbar = installOverlayScrollbar(); });
+onUnmounted(() => {
+  uninstallOverlayScrollbar?.();
+  uninstallOverlayScrollbar = null;
+});
 </script>
 
 <style>
@@ -1121,8 +1130,12 @@ html body * {
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
 }
-html body *:hover {
-  scrollbar-color: var(--scrollbar-thumb) transparent;
+/* 只有 JS 标记的「当前鼠标所在滚动容器 / 正在滚动」才显示 thumb（父级容器不跟着亮） */
+html body .yz-scroll-hover,
+html body .yz-scroll-active,
+html body .yz-scroll-hover:hover,
+html body .yz-scroll-active:hover {
+  scrollbar-color: var(--scrollbar-thumb) transparent !important;
 }
 html body *::-webkit-scrollbar {
   width: 8px;
@@ -1150,20 +1163,26 @@ html body *::-webkit-scrollbar-thumb {
   border: 2px solid transparent !important;
   background-clip: padding-box !important;
   box-shadow: none !important;
+  transition: background-color 180ms ease;
 }
-html body *:hover::-webkit-scrollbar-thumb {
+html body .yz-scroll-hover::-webkit-scrollbar-thumb,
+html body .yz-scroll-active::-webkit-scrollbar-thumb {
   background-color: var(--scrollbar-thumb) !important;
   background-clip: padding-box !important;
 }
-html body *::-webkit-scrollbar-thumb:hover,
-html body *::-webkit-scrollbar-thumb:active {
+html body .yz-scroll-hover::-webkit-scrollbar-thumb:hover,
+html body .yz-scroll-active::-webkit-scrollbar-thumb:hover,
+html body .yz-scroll-hover::-webkit-scrollbar-thumb:active,
+html body .yz-scroll-active::-webkit-scrollbar-thumb:active {
   background-color: var(--scrollbar-thumb-hover) !important;
   background-clip: padding-box !important;
 }
-/* 皮肤模式原本强制常显滚动条，这里统一为悬停才显示 */
+/* 皮肤模式原本强制常显滚动条，这里统一为 hover / 滚动时才显示 */
 html[data-skin="on"] body *::-webkit-scrollbar-thumb { background-color: transparent !important; }
-html[data-skin="on"] body *:hover::-webkit-scrollbar-thumb { background-color: var(--scrollbar-thumb) !important; }
-html[data-skin="on"] body *::-webkit-scrollbar-thumb:hover { background-color: var(--scrollbar-thumb-hover) !important; }
+html[data-skin="on"] body .yz-scroll-hover::-webkit-scrollbar-thumb,
+html[data-skin="on"] body .yz-scroll-active::-webkit-scrollbar-thumb { background-color: var(--scrollbar-thumb) !important; }
+html[data-skin="on"] body .yz-scroll-hover::-webkit-scrollbar-thumb:hover,
+html[data-skin="on"] body .yz-scroll-active::-webkit-scrollbar-thumb:hover { background-color: var(--scrollbar-thumb-hover) !important; }
 html[data-skin="on"] body *::-webkit-scrollbar-track { background: transparent !important; background-image: none !important; }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }

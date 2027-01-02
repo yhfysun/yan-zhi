@@ -3265,3 +3265,15 @@
 .conv-meta .conv-dot:not(.run) { display: none; }
 .task-row-actions { gap: 2px; }
 .task-row-act { width: 22px; height: 22px; border-radius: 5px; }
+
+/* hover 逻辑：困惑度更低 —— 行 hover 时右侧时间淡出、操作按钮接管；侧栏折叠钮悬停才完全显现 */
+.conv-item .conv-meta { transition: opacity .12s ease; }
+.conv-item:hover .conv-meta,
+.conv-item:focus-within .conv-meta { opacity: 0; }
+.sidebar-collapse-btn.sidebar-collapse-desktop {
+  opacity: .55;
+  transition: opacity .15s ease, background .15s ease, color .15s ease;
+}
+.sidebar-tabs:hover .sidebar-collapse-btn.sidebar-collapse-desktop,
+.sidebar-collapse-btn.sidebar-collapse-desktop:focus-visible { opacity: 1; }
+.tree-node-head .tree-add-icon { transition: opacity .12s ease, color .15s ease, background .15s ease; }
