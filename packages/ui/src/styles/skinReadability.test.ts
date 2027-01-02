@@ -7,6 +7,7 @@ const read = (path: string) => readFileSync(resolve(ROOT, path), 'utf8');
 
 const SKIN_CSS = read('packages/ui/src/styles/skin.css');
 const LEARNING_THEME = read('packages/ui/src/styles/learning-theme.css');
+const LEARNING_V2_CSS = read('packages/ui/src/views/learning-v2.css');
 
 describe('skin readability surfaces', () => {
   it('derives glass and chrome from the skin surface instead of neutral white', () => {
@@ -98,5 +99,12 @@ describe('skin readability surfaces', () => {
       expect(SKIN_CSS, `missing skin rule for ${selector}`).toContain(selector);
     }
     expect(SKIN_CSS).toMatch(/html\[data-skin="on"\] \.yz-pack-panel \{[\s\S]*?var\(--skin-dropdown-bg/);
+  });
+
+  it('学习区原生按钮文字兜底不得压过组件显式 color（图书馆深色按钮白字不可被冲掉）', () => {
+    expect(LEARNING_V2_CSS).toContain(':where(html[data-skin="on"] .lv2) button { color: inherit; }');
+    expect(LEARNING_V2_CSS, '旧的 (0,2,1) 高特异性兜底规则会覆盖 .ll-import/#fff 等按钮配色').not.toContain(
+      'html[data-skin="on"] .lv2 :where(button) { color: inherit; }',
+    );
   });
 });
