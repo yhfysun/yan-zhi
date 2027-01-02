@@ -164,6 +164,32 @@
             <path :d="currentSidebarCollapsed ? 'M6 4v16' : 'M9 3v18'" />
           </svg>
         </button>
+        <!-- 右侧栏展开/收起：与左侧栏切换同一套图标按钮，统一放到顶栏，不再在面板内放圆形收起钮 -->
+        <button
+          v-if="rightSidebarAvailable"
+          class="title-nav-item title-nav-item--icon right-sidebar-toggle"
+          type="button"
+          :title="chatStore.rightPanelOpen ? '收起右侧栏' : '展开右侧栏'"
+          :aria-label="chatStore.rightPanelOpen ? '收起右侧栏' : '展开右侧栏'"
+          :aria-pressed="chatStore.rightPanelOpen"
+          @click="chatStore.rightPanelOpen = !chatStore.rightPanelOpen"
+        >
+          <svg
+            class="workspace-sidebar-icon"
+            viewBox="0 0 24 24"
+            width="15"
+            height="15"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="3" y="3" width="18" height="18" rx="3" />
+            <path :d="chatStore.rightPanelOpen ? 'M15 3v18' : 'M18 4v16'" />
+          </svg>
+        </button>
       </nav>
 
       <!-- 中部：可拖拽留白（flex:1） -->
@@ -521,6 +547,11 @@ const officeSidebarAvailable = computed(() => (
 const currentSidebarAvailable = computed(() =>
   officeSidebarAvailable.value || workspaceSidebarAvailable.value,
 );
+/** 右侧栏只在渲染 ChatPreviewPane 的页面提供顶栏开关（对话页 / 店铺控制台） */
+const rightSidebarAvailable = computed(() => {
+  const p = route.path;
+  return p === '/chat' || p.startsWith('/chat/') || p === '/shop';
+});
 const currentSidebarCollapsed = computed(() =>
   officeSidebarAvailable.value ? officeAiSidebarCollapsed.value : workspaceSidebarCollapsed.value,
 );

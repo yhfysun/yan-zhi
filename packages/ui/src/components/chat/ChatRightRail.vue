@@ -58,24 +58,13 @@
     >
       <el-icon :size="16"><Platform /></el-icon>
     </button>
-    <span class="rail-sep" aria-hidden="true"></span>
-    <button
-      type="button"
-      class="rail-btn"
-      :class="{ on: store.rightPanelOpen }"
-      :title="store.rightPanelOpen ? '收起右侧栏' : '展开右侧栏'"
-      :aria-label="store.rightPanelOpen ? '收起右侧栏' : '展开右侧栏'"
-      :aria-pressed="store.rightPanelOpen"
-      @click="store.rightPanelOpen = !store.rightPanelOpen"
-    >
-      <el-icon :size="16"><Fold v-if="store.rightPanelOpen" /><Expand v-else /></el-icon>
-    </button>
+    <!-- 右侧栏展开/收起按钮统一在顶栏（WebTopBar），这里只保留工具入口 -->
   </nav>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Expand, Fold, DataLine, Monitor, Search, FolderOpened, Platform } from '@element-plus/icons-vue';
+import { DataLine, Monitor, Search, FolderOpened, Platform } from '@element-plus/icons-vue';
 import { useChat } from '../../composables/chat/useChat';
 import { usePlatform } from '../../composables/usePlatform';
 import { useSettingsStore } from '../../stores/settings';
@@ -156,12 +145,6 @@ function openConsole(): void {
 .rail-btn:disabled:hover {
   background: transparent;
   color: var(--color-text-secondary);
-}
-.rail-sep {
-  width: 18px;
-  height: 1px;
-  margin: 2px 0;
-  background: var(--color-border-light, var(--color-border));
 }
 @media (max-width: 900px) {
   .chat-right-rail { display: none; }

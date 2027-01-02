@@ -33,6 +33,7 @@ const CHAT_INPUT = read('components/chat/ChatInputArea.vue');
 const AGENT_PICKER = read('components/chat/AgentPicker.vue');
 const CHAT_MESSAGE_LIST = read('components/chat/ChatMessageList.vue');
 const CHAT_PREVIEW = read('components/chat/ChatPreviewPane.vue');
+const WEB_TOPBAR = read('components/WebTopBar.vue');
 const CHAT_CTX_SIDEBAR = read('components/chat/ChatContextSidebar.vue');
 const HOME = read('views/Home.vue');
 const AGENT_ICON = read('utils/agentIcon.ts');
@@ -143,21 +144,15 @@ describe('★ 图标唯一性：常驻可见的 TabBar 图标不得与对话页�
     expect(used, '「蒸馏为 Skill」不应再用 MagicStick').not.toContain('MagicStick');
   });
 
-  it('ChatPreviewPane「收起面板」不得用 Close（与本组件关闭 tab 的 × 同形不同义）', () => {
+  it('右侧栏收起/展开统一到顶栏侧栏图标按钮（面板内不再放圆形 Minus 按钮）', () => {
     const used = new Set([...inlineIconsOf(CHAT_PREVIEW), ...importedIconsOf(CHAT_PREVIEW)]);
-    expect(used).toContain('Minus');
+    expect(used, '右侧栏面板内不再用 Minus 收起钮').not.toContain('Minus');
     // Close 仍要保留（关闭单个 tab 用）
     expect(used).toContain('Close');
-    // ★★ 只断言"存在 Minus"是**不够严**的（变异测试证明：把按钮改回 Close 仍会 PASS，
-    //    因为 Minus 在 import 里还在）。必须**精确截取"收起面板"那个按钮块**再断言。
-    //    同一文件里 `title="收起面板"` 只出现一次，用它当锚点，向前截到 `<el-button`。
-    const anchor = CHAT_PREVIEW.indexOf('title="收起面板"');
-    expect(anchor, '未找到「收起面板」按钮').toBeGreaterThan(0);
-    const btnStart = CHAT_PREVIEW.lastIndexOf('<el-button', anchor);
-    expect(btnStart, '未截到 el-button 起点').toBeGreaterThan(0);
-    const btnBlock = CHAT_PREVIEW.slice(btnStart, CHAT_PREVIEW.indexOf('</el-button>', anchor));
-    expect(btnBlock, '★「收起面板」按钮内必须是 Minus').toMatch(/<Minus\s*\/>/);
-    expect(btnBlock, '★「收起面板」按钮内不得出现 Close').not.toMatch(/<Close\s*\/>/);
+    expect(CHAT_PREVIEW, '面板内旧「收起面板」按钮应已删除').not.toContain('title="收起面板"');
+    expect(WEB_TOPBAR, '顶栏需提供统一的右侧栏开关').toContain('class="title-nav-item title-nav-item--icon right-sidebar-toggle"');
+    expect(WEB_TOPBAR).toContain("chatStore.rightPanelOpen ? 'M15 3v18' : 'M18 4v16'");
+    expect(WEB_TOPBAR).toContain('chatStore.rightPanelOpen = !chatStore.rightPanelOpen');
   });
 
   // 2026-10-23：智能体头像改为「用户所选 → 内置预设 → 名称首字」，

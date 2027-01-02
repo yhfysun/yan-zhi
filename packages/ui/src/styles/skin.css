@@ -449,9 +449,6 @@ html[data-skin="on"] .title-bar {
 [data-skin="on"] .right-panel-tab.active {
   background: var(--glass-bg-hover);
 }
-[data-skin="on"] .right-panel-tab-actions {
-  background: transparent;
-}
 
 /* ===== SettingsDrawer 自定义抽屉（非 el-drawer，需单独补皮肤背景 + 模糊） =====
    ★ 2026-10-17：用户实报「还有设置弹窗的皮肤背景」—— 组件 scoped 里写的是

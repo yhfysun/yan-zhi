@@ -1908,11 +1908,6 @@
 .right-panel-tab:hover .right-panel-tab-close,
 .right-panel-tab.active .right-panel-tab-close { opacity: 1; }
 .right-panel-tab-close:hover { color: var(--color-danger); background: color-mix(in srgb, var(--color-danger) 12%, transparent); }
-.right-panel-tab-actions {
-  margin-left: auto; display: flex; gap: 4px; align-items: center;
-  padding: 0 8px; flex-shrink: 0; position: sticky; right: 0;
-  background: var(--glass-bg);
-}
 /* 空态：三个入口 */
 .right-panel-empty {
   flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;

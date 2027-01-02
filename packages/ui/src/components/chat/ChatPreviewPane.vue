@@ -19,16 +19,8 @@
           @click.stop="store.closePreviewTab(tab.id)"
         ><Close /></el-icon>
       </div>
-      <div class="right-panel-tab-actions">
-        <!-- 样式微调入口已收拢（2026-12-16 对齐 Codex）：不再放独立 ⚙ 按钮，
-             调样式统一走浏览器批注 → 选中元素后评论框的「⚙ 调样式」齿轮。 -->
-        <!-- ★ 用 Minus 而非 Close：Close 在本组件里已经是"关闭单个 tab"的语义，
-             同一行再放一个 Close 当"收起面板"，图标同形、语义不同 →
-             用户按 svg 指纹看到的是"两个一样的 ×"（2026-09-21 实测 2 处重复）。 -->
-        <el-button size="small" circle @click="closeRightPanel" title="收起面板">
-          <el-icon><Minus /></el-icon>
-        </el-button>
-      </div>
+      <!-- 右侧栏收起/展开统一由顶栏 .right-sidebar-toggle 承担（与左侧栏切换同款图标按钮），
+           面板内不再放圆形收起按钮。 -->
     </div>
 
     <!-- 内容区：
@@ -133,7 +125,7 @@
 import { computed, ref, nextTick, onMounted, onBeforeUnmount, watch, type Component } from 'vue';
 import { clampMenuPos } from '../../utils/menuPosition';
 import { useRouter } from 'vue-router';
-import { Close, Minus, Document, Link, Folder, Grid, Monitor, DataBoard, Collection, Back, Right, CircleClose, Search } from '@element-plus/icons-vue';
+import { Close, Document, Link, Folder, Grid, Monitor, DataBoard, Collection, Back, Right, CircleClose, Search } from '@element-plus/icons-vue';
 import { useChat } from '../../composables/chat/useChat';
 import { usePlatform } from '../../composables/usePlatform';
 import { useSettingsStore } from '../../stores/settings';
@@ -150,7 +142,7 @@ import DashboardPanel from '../dashboard/DashboardPanel.vue';
 import ResearchSourcesPanel from '../research/ResearchSourcesPanel.vue';
 
 const {
-  store, closeRightPanel, researchSources, researchGroups, researchFailures, researchBudget, openResearchTab,
+  store, researchSources, researchGroups, researchFailures, researchBudget, openResearchTab,
 } = useChat();
 // E12: 移动端不支持内置浏览器——隐藏「浏览器预览」入口
 const { supportsBrowser } = usePlatform();
