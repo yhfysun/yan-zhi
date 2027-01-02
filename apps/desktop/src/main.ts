@@ -40,6 +40,8 @@ async function mountApp(): Promise<void> {
     { initSchema, seedBuiltinSkills, seedBuiltinPageCommands },
     { registerDesktopM1NfcDriver },
     { desktopAdapter },
+    transportCrypto,
+    clientApi,
     appModule,
   ] = await Promise.all([
     import('element-plus'),
@@ -50,6 +52,8 @@ async function mountApp(): Promise<void> {
     import('@yan-zhi/core/db/schema'),
     import('./m1-nfc-desktop'),
     import('./platform'),
+    import('@yan-zhi/ui/api/transport-crypto'),
+    import('@yan-zhi/ui/api/client'),
     import('./App.vue'),
     import('element-plus/dist/index.css'),
   ]);
@@ -58,6 +62,8 @@ async function mountApp(): Promise<void> {
 
   setPlatformAdapter({ ...desktopAdapter, llmProxyBase: `${effectiveApiBase()}/llm` });
   console.log('[desktop] 平台适配器已注入');
+  transportCrypto.installTransportEncryption({ apiBase: clientApi.API_BASE });
+  console.log('[desktop] 接口参数传输加密层已安装');
 
   // M1 NFC 真机驱动：桌面无内置射频，只有主进程接了读卡器（electronAPI.m1Nfc）才会注册。
   registerDesktopM1NfcDriver();

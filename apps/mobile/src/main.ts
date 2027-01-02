@@ -7,6 +7,8 @@ import * as Icons from '@element-plus/icons-vue';
 import App from '@yan-zhi/ui/App.vue';
 import router from '@yan-zhi/ui/router';
 import { initPluginHostBridge } from '@yan-zhi/ui/plugin-host-bridge';
+import { API_BASE } from '@yan-zhi/ui/api/client';
+import { installTransportEncryption } from '@yan-zhi/ui/api/transport-crypto';
 import { useShareInboxStore } from '@yan-zhi/ui/stores/shareInbox';
 import { setPlatformAdapter } from '@yan-zhi/core/platform/types';
 import { initSchema, seedBuiltinSkills, seedBuiltinPageCommands } from '@yan-zhi/core/db/schema';
@@ -27,6 +29,7 @@ import { registerRcMobileHost } from './rc-host-native';
 import { registerDeviceSignalBridge } from './device-signal';
 
 setPlatformAdapter(mobileAdapter);
+installTransportEncryption({ apiBase: API_BASE });
 // 插件前端 bundle 依赖宿主桥提供共享依赖；必须在挂载/同步插件路由前就绪。
 initPluginHostBridge();
 // M1 NFC 真机驱动：只有 Android 原生壳会注册，其余平台保持无驱动 → 课程自动走模拟器

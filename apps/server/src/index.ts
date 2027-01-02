@@ -244,6 +244,7 @@ import { syncDingtalkStreamClients } from './services/dingtalk-stream.js';
 import { syncFeishuStreamClients } from './services/feishu-stream.js';
 import { nodeAdapter } from './node-adapter.js';
 import { db, dataDir, dbFilePath } from './db.js';
+import { transportDecryptMiddleware, transportKeyHandler } from './services/transport-crypto.js';
 import { serverState } from './state.js';
 import { dedupeDuplicateModelRows, ensureModelDedupeIndex } from './services/model-dedupe.js';
 // 智造设计后端：地理编码代理、户型资源库、AI 房间关系图（2026-12-08）
@@ -550,11 +551,17 @@ app.use('/api/feedback', authMiddleware, express.json({ limit: '28mb' }));
 app.use(/^\/api\/conversations\/[^/]+\/files\/upload$/, authMiddleware, express.json({ limit: '160mb' }));
 app.use('/api/modeling/projects', express.json({ limit: '20mb' }));
 app.use(express.json({ limit: '10mb' }));
+// 接口参数传输加密（2027-01-02）：前端统一发送 __yzEnc 信封，这里在业务路由前还原 req.body；
+// 明文请求保持兼容（脚本/第三方回调/旧客户端），仅对信封做严格解密。
+app.use('/api', transportDecryptMiddleware);
 app.use(attachRequestProvenance);
 // 跨设备剪贴板同步的图片推送收 base64（原图上限 8MB，编码后约 11MB），全局 10MB 会拦掉大图。
 // 必须挂在全局 JSON 之前（body-parser 发现 req._body 已解析就跳过，顺序反了会被 10MB 先拒）。
 app.use('/api/clipboard-sync/push', express.json({ limit: '32mb' }));
 app.use('/api/notifications/ingest', express.json({ limit: '2mb' }));
+
+// 传输加密公钥：登录前即可获取、不依赖授权码，必须挂在鉴权/授权门禁之前。
+app.get('/api/security/transport-key', transportKeyHandler);
 
 app.get('/api/health', (_req, res) => {
   res.json({
