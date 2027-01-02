@@ -46,6 +46,8 @@ export interface TowerSceneController {
   /** 悬停左侧楼层列表 / 3D 标签时高亮对应楼层（null = 取消） */
   setHoverFloor: (no: string | null) => void;
   focusFloor: (no: string) => void;
+  /** 相机缩放（factor < 1 拉近，> 1 拉远） */
+  zoomBy: (factor: number) => void;
   resetView: () => void;
   resize: () => void;
   dispose: () => void;
@@ -1342,20 +1344,64 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
     camera.aspect = w / h; camera.updateProjectionMatrix();
     radius = fitRadius(); updateCamera(); placeLabels();
   }
-  let dragging = false, lastX = 0, lastY = 0;
-  const onDown = (e: PointerEvent) => { dragging = true; lastX = e.clientX; lastY = e.clientY; };
+  // 相机交互：鼠标拖动旋转 / 滚轮缩放；触屏单指旋转 / 双指捏合缩放
+  renderer.domElement.style.touchAction = 'none';
+  renderer.domElement.style.cursor = 'grab';
+  const activePointers = new Map<number, { x: number; y: number }>();
+  let dragging = false, lastX = 0, lastY = 0, pinchDist = 0;
+  const clampRadius = (v: number) => Math.max(16, Math.min(92, v));
+  const onDown = (e: PointerEvent) => {
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (activePointers.size === 1) {
+      dragging = true; lastX = e.clientX; lastY = e.clientY;
+      renderer.domElement.style.cursor = 'grabbing';
+    } else if (activePointers.size === 2) {
+      dragging = false;
+      const [a, b] = [...activePointers.values()];
+      pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+    }
+    try { renderer.domElement.setPointerCapture?.(e.pointerId); } catch { /* ignore */ }
+  };
   const onMove = (e: PointerEvent) => {
+    const p = activePointers.get(e.pointerId);
+    if (!p) return;
+    p.x = e.clientX; p.y = e.clientY;
+    if (activePointers.size >= 2) {
+      const [a, b] = [...activePointers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinchDist > 0 && d > 0) {
+        radius = clampRadius(radius * (pinchDist / d));
+        updateCamera();
+      }
+      pinchDist = d;
+      return;
+    }
     if (!dragging) return;
     theta -= (e.clientX - lastX) * 0.005;
     phi = Math.max(-0.10, Math.min(0.22, phi + (e.clientY - lastY) * 0.004));
     lastX = e.clientX; lastY = e.clientY; updateCamera();
   };
-  const onUp = () => { dragging = false; };
-  const onWheel = (e: WheelEvent) => { radius = Math.max(20, Math.min(76, radius + e.deltaY * 0.025)); updateCamera(); };
+  const onUp = (e: PointerEvent) => {
+    activePointers.delete(e.pointerId);
+    pinchDist = 0;
+    if (activePointers.size === 1) {
+      const rest = [...activePointers.values()][0];
+      dragging = true; lastX = rest.x; lastY = rest.y;
+    } else if (activePointers.size === 0) {
+      dragging = false;
+      renderer.domElement.style.cursor = 'grab';
+    }
+  };
+  const onWheel = (e: WheelEvent) => {
+    e.preventDefault();
+    radius = clampRadius(radius + e.deltaY * 0.025);
+    updateCamera();
+  };
   renderer.domElement.addEventListener('pointerdown', onDown);
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
-  renderer.domElement.addEventListener('wheel', onWheel, { passive: true });
+  window.addEventListener('pointercancel', onUp);
+  renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
   const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
   ro?.observe(host);
   resize();
@@ -1468,6 +1514,7 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
     setCutaway(v) { cutaway = v; },
     setFloors(next) { applyFloors(next); },
     setHoverFloor(no) { setHoverFloor(no); },
+    zoomBy(factor) { radius = clampRadius(radius * factor); updateCamera(); },
     resetView() { theta = 0.22; phi = 0.02; radius = fitRadius(); target.set(2.4, 9.5, 4); updateCamera(); },
     /** 点楼层时近景聚焦到该层，玻璃更透，看清二次元员工与专属办公设施 */
     focusFloor(no) {
@@ -1486,6 +1533,7 @@ export function createWorkforceTowerScene(opts: TowerSceneOptions): TowerSceneCo
       renderer.domElement.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       renderer.domElement.removeEventListener('wheel', onWheel);
       scene.traverse((o) => {
         if (o instanceof THREE.Mesh || o instanceof THREE.Points || o instanceof THREE.Line) {

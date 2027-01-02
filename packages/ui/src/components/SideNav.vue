@@ -500,7 +500,8 @@ const mobilePrimaryItems = computed<MobilePrimaryItem[]>(() => {
     icon: HomeFilled,
     kind: 'action',
     path: '/mobile-home',
-    active: route.path.startsWith('/mobile-home') || route.path === '/chat' || route.path.startsWith('/chat/'),
+    active: route.path.startsWith('/mobile-home') || route.path === '/chat' || route.path.startsWith('/chat/')
+      || route.path === '/tower' || route.path === '/nebula',
     run: openMobileCockpit,
   };
   const meItem: MobilePrimaryItem = {
@@ -601,7 +602,8 @@ const mobilePrimaryItems = computed<MobilePrimaryItem[]>(() => {
       meItem,
     ];
   }
-  const workActive = (route.path.startsWith('/mobile-home') || route.path === workRoute)
+  const workActive = (route.path.startsWith('/mobile-home') || route.path === workRoute
+    || route.path === '/tower' || route.path === '/nebula')
     && activeMode.value !== 'shop'
     && activeMode.value !== 'learning';
   return [

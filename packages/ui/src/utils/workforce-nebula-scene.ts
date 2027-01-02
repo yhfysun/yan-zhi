@@ -36,6 +36,8 @@ export interface WorkforceNebulaController {
   wake: () => void;
   setFlow: (enabled: boolean) => void;
   setLight: (enabled: boolean) => void;
+  /** 相机缩放（factor < 1 拉近，> 1 拉远） */
+  zoomBy: (factor: number) => void;
   resetView: () => void;
   resize: () => void;
   dispose: () => void;
@@ -398,7 +400,9 @@ export function createWorkforceNebulaScene(
   }
 
   let theta = 0.25, phi = 0.22, radius = 47, showFlow = true;
-  let dragging = false, lastX = 0, lastY = 0, moved = false;
+  let dragging = false, lastX = 0, lastY = 0, moved = false, pinchDist = 0;
+  const activePointers = new Map<number, { x: number; y: number }>();
+  const clampRadius = (v: number) => Math.max(22, Math.min(120, v));
   function isPortrait() { return host.clientWidth / Math.max(host.clientHeight, 1) < 0.85; }
   function fitRadius() { return isPortrait() ? 62 : 47; }
   function updateCamera() {
@@ -455,9 +459,31 @@ export function createWorkforceNebulaScene(
   }
 
   const onPointerDown = (e: PointerEvent) => {
-    dragging = true; moved = false; lastX = e.clientX; lastY = e.clientY;
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (activePointers.size === 1) {
+      dragging = true; moved = false; lastX = e.clientX; lastY = e.clientY;
+    } else if (activePointers.size === 2) {
+      dragging = false; moved = true;
+      const [a, b] = [...activePointers.values()];
+      pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+    }
+    try { renderer.domElement.setPointerCapture?.(e.pointerId); } catch { /* ignore */ }
   };
   const onPointerMove = (e: PointerEvent) => {
+    const p = activePointers.get(e.pointerId);
+    if (!p) return;
+    p.x = e.clientX; p.y = e.clientY;
+    if (activePointers.size >= 2) {
+      moved = true;
+      const [a, b] = [...activePointers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinchDist > 0 && d > 0) {
+        radius = clampRadius(radius * (pinchDist / d));
+        updateCamera();
+      }
+      pinchDist = d;
+      return;
+    }
     if (!dragging) return;
     if (Math.abs(e.clientX - lastX) + Math.abs(e.clientY - lastY) > 3) moved = true;
     theta -= (e.clientX - lastX) * 0.005;
@@ -465,9 +491,19 @@ export function createWorkforceNebulaScene(
     lastX = e.clientX; lastY = e.clientY;
     updateCamera();
   };
-  const onPointerUp = () => { dragging = false; };
+  const onPointerUp = (e: PointerEvent) => {
+    activePointers.delete(e.pointerId);
+    pinchDist = 0;
+    if (activePointers.size === 1) {
+      const rest = [...activePointers.values()][0];
+      dragging = true; lastX = rest.x; lastY = rest.y;
+    } else if (activePointers.size === 0) {
+      dragging = false;
+    }
+  };
   const onWheel = (e: WheelEvent) => {
-    radius = Math.max(28, Math.min(120, radius + e.deltaY * 0.03));
+    e.preventDefault();
+    radius = clampRadius(radius + e.deltaY * 0.03);
     updateCamera();
   };
   const ray = new THREE.Raycaster();
@@ -482,7 +518,7 @@ export function createWorkforceNebulaScene(
   };
   /** 悬停星体本体也能看「正在运行的智能体在执行什么任务」（不只在标签上） */
   const onCanvasMove = (e: PointerEvent) => {
-    if (dragging) return;
+    if (dragging || activePointers.size > 0) return;
     const b = renderer.domElement.getBoundingClientRect();
     ptr.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1);
     ray.setFromCamera(ptr, camera);
@@ -499,12 +535,15 @@ export function createWorkforceNebulaScene(
     canvasHoverKey = '';
     hideIfFree();
   };
+  renderer.domElement.style.touchAction = 'none';
+  renderer.domElement.style.cursor = 'grab';
   renderer.domElement.addEventListener('pointerdown', onPointerDown);
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerUp);
   renderer.domElement.addEventListener('pointermove', onCanvasMove);
   renderer.domElement.addEventListener('pointerleave', onCanvasLeave);
-  renderer.domElement.addEventListener('wheel', onWheel, { passive: true });
+  renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
   renderer.domElement.addEventListener('click', onClick);
   const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => resize()) : null;
   ro?.observe(host);
@@ -626,6 +665,10 @@ export function createWorkforceNebulaScene(
       starMat.opacity = enabled ? 0.55 : 0.95;
       starMat.needsUpdate = true;
     },
+    zoomBy: (factor: number) => {
+      radius = clampRadius(radius * factor);
+      updateCamera();
+    },
     resetView: () => {
       theta = isPortrait() ? 0.12 : 0.25;
       phi = isPortrait() ? 0.15 : 0.22;
@@ -646,6 +689,7 @@ export function createWorkforceNebulaScene(
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
       renderer.domElement.removeEventListener('pointermove', onCanvasMove);
       renderer.domElement.removeEventListener('pointerleave', onCanvasLeave);
       renderer.domElement.removeEventListener('wheel', onWheel);

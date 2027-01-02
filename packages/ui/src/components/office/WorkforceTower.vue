@@ -38,6 +38,8 @@
           <h3>言智商务园区</h3>
           <div class="wt-actions">
             <button type="button" class="wt-mini" @click="emit('switch-view', 'nebula')">切换星系办公</button>
+            <button type="button" class="wt-mini" aria-label="缩小视图" title="缩小视图" @click="zoomOut">−</button>
+            <button type="button" class="wt-mini" aria-label="放大视图" title="放大视图" @click="zoomIn">＋</button>
             <button type="button" class="wt-mini" @click="resetView">复位视角</button>
           </div>
         </header>
@@ -226,6 +228,8 @@ function submitDispatch() {
   dispatchText.value = '';
 }
 function resetView() { controller?.resetView(); }
+function zoomIn() { controller?.zoomBy(0.82); }
+function zoomOut() { controller?.zoomBy(1.22); }
 
 function mountScene() {
   const host = hostRef.value, labelHost = labelHostRef.value;

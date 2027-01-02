@@ -14,6 +14,34 @@
     </header>
 
     <div class="mh-scroll">
+      <!-- 3D 园区主入口：移动端大厦 / 星系核心视图直达 -->
+      <section class="mh-worlds" aria-label="3D 园区">
+        <button type="button" class="mh-world is-tower" @click="openWorld('/tower')">
+          <span class="mh-world-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 21V7l8-4 8 4v14" /><path d="M9 21v-6h6v6" /><path d="M8 10h.01M12 10h.01M16 10h.01" />
+            </svg>
+          </span>
+          <span class="mh-world-txt">
+            <b>大厦园区</b>
+            <small>可拖动旋转 / 双指缩放</small>
+          </span>
+          <el-icon :size="14"><ArrowRight /></el-icon>
+        </button>
+        <button type="button" class="mh-world is-nebula" @click="openWorld('/nebula')">
+          <span class="mh-world-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3.2" /><ellipse cx="12" cy="12" rx="9.5" ry="4.2" transform="rotate(-24 12 12)" /><circle cx="19" cy="8" r="1" fill="currentColor" stroke="none" />
+            </svg>
+          </span>
+          <span class="mh-world-txt">
+            <b>星系办公</b>
+            <small>模式星云 · 可缩放旋转</small>
+          </span>
+          <el-icon :size="14"><ArrowRight /></el-icon>
+        </button>
+      </section>
+
       <!-- 状态总览 -->
       <section class="mh-hero" aria-label="智能体运行概览">
         <div class="mh-hero-main">
@@ -197,6 +225,9 @@ function chooseMode(modeKey: string) {
 function openTask(id: string) {
   void router.push(`/chat/${id}`);
 }
+function openWorld(path: string) {
+  void router.push(path);
+}
 function formatTime(ts: unknown): string {
   const n = Number(ts);
   if (!Number.isFinite(n) || n <= 0) return '';
@@ -261,6 +292,40 @@ onMounted(() => {
 .mh-icon-btn:active { background: var(--color-surface-hover, var(--color-bg-secondary)); }
 
 .mh-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 12px 20px; display: flex; flex-direction: column; gap: 10px; }
+
+/* 3D 园区入口：大厦 / 星系（移动端核心视图直达） */
+.mh-worlds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.mh-world {
+  min-width: 0; display: flex; align-items: center; gap: 8px;
+  padding: 10px 8px 10px 10px; border-radius: 12px;
+  border: 1px solid var(--color-border-light, var(--color-border));
+  background: var(--color-surface); color: var(--color-text);
+  text-align: left; cursor: pointer;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-text) 6%, transparent);
+}
+.mh-world.is-tower {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--color-primary) 14%, var(--color-surface)), var(--color-surface));
+  border-color: color-mix(in srgb, var(--color-primary) 30%, var(--color-border));
+}
+.mh-world.is-nebula {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--color-warning, rgb(217, 119, 6)) 12%, var(--color-surface)), var(--color-surface));
+  border-color: color-mix(in srgb, var(--color-warning, rgb(217, 119, 6)) 30%, var(--color-border));
+}
+.mh-world:active { transform: scale(.98); }
+.mh-world-ico {
+  width: 32px; height: 32px; flex: none; border-radius: 9px;
+  display: grid; place-items: center;
+  background: color-mix(in srgb, var(--color-primary) 16%, transparent);
+  color: var(--color-primary);
+}
+.mh-world.is-nebula .mh-world-ico {
+  background: color-mix(in srgb, var(--color-warning, rgb(217, 119, 6)) 16%, transparent);
+  color: color-mix(in srgb, var(--color-warning, rgb(217, 119, 6)) 82%, var(--color-text));
+}
+.mh-world-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.mh-world-txt b { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.mh-world-txt small { font-size: 9.5px; color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mh-world > .el-icon { flex: none; color: var(--color-text-tertiary); }
 
 .mh-hero {
   display: flex; align-items: stretch; gap: 10px;

@@ -47,6 +47,8 @@
             <button type="button" class="wf-mini" @click="emit('switch-view', 'tower')">切换办公大楼</button>
             <button type="button" class="wf-mini" @click="wake">唤醒星云</button>
             <button type="button" class="wf-mini" :class="{ on: flowOn }" @click="toggleFlow">请求流</button>
+            <button type="button" class="wf-mini" aria-label="缩小视图" title="缩小视图" @click="zoomOut">−</button>
+            <button type="button" class="wf-mini" aria-label="放大视图" title="放大视图" @click="zoomIn">＋</button>
             <button type="button" class="wf-mini" @click="resetView">复位视角</button>
           </div>
         </header>
@@ -240,6 +242,8 @@ function submitDispatch() {
 function wake() { controller?.wake(); }
 function toggleFlow() { flowOn.value = !flowOn.value; controller?.setFlow(flowOn.value); }
 function resetView() { controller?.resetView(); }
+function zoomIn() { controller?.zoomBy(0.82); }
+function zoomOut() { controller?.zoomBy(1.22); }
 
 function mountScene() {
   const host = hostRef.value;
@@ -345,6 +349,9 @@ watch(activitySignature, () => requestAnimationFrame(mountScene));
   border-radius:8px;padding:7px 12px;cursor:pointer;white-space:nowrap}
 .wf-nebula.is-mobile .wf-nebula-main{flex-direction:column}
 .wf-nebula.is-mobile .wf-stage{height:300px;flex:none}
+.wf-nebula.is-mobile .wf-stage-head{flex-wrap:wrap;row-gap:6px}
+.wf-nebula.is-mobile .wf-stage-actions{flex-wrap:wrap;justify-content:flex-end;gap:4px}
+.wf-nebula.is-mobile .wf-mini{font-size:10.5px;padding:3px 6px}
 .wf-nebula.is-mobile .wf-mobile-bottom{flex:1;overflow-y:auto;padding:10px}
 .wf-chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
 .wf-chips button{display:flex;align-items:center;gap:5px;border:1px solid var(--line);background:var(--card);

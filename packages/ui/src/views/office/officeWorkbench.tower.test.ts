@@ -92,4 +92,26 @@ describe('办公模式 7 Tab · 大楼与星系为独立模式', () => {
     const app = read('packages/ui/src/App.vue');
     expect(app).toContain("@import './styles/mobile-mode-shell.css';");
   });
+
+  it('移动端指挥台保留大厦/星系核心入口，3D 场景支持旋转与缩放（滚轮 + 双指捏合 + 按钮）', () => {
+    const home = read('packages/ui/src/views/MobileHome.vue');
+    expect(home).toContain('class="mh-world is-tower"');
+    expect(home).toContain('class="mh-world is-nebula"');
+    expect(home).toContain("openWorld('/tower')");
+    expect(home).toContain("openWorld('/nebula')");
+    const towerScene = read('packages/ui/src/utils/workforce-tower-scene.ts');
+    const nebulaScene = read('packages/ui/src/utils/workforce-nebula-scene.ts');
+    for (const scene of [towerScene, nebulaScene]) {
+      expect(scene).toContain('zoomBy');
+      expect(scene).toContain('pinchDist');
+      expect(scene).toContain("touchAction = 'none'");
+      expect(scene).toContain('activePointers');
+    }
+    const tower = read('packages/ui/src/components/office/WorkforceTower.vue');
+    const nebula = read('packages/ui/src/components/office/WorkforceNebula.vue');
+    expect(tower).toContain('aria-label="放大视图"');
+    expect(tower).toContain('aria-label="缩小视图"');
+    expect(nebula).toContain('aria-label="放大视图"');
+    expect(nebula).toContain('aria-label="缩小视图"');
+  });
 });
